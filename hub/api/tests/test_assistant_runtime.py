@@ -132,6 +132,122 @@ def user_turn(chat: str, message_id: str, text: str) -> dict:
     }
 
 
+@pytest.mark.parametrize("load_from_code", [False, True])
+def test_store_preserves_loaded_capability_instruction(tmp_path, monkeypatch, load_from_code):
+    from pydantic_ai.capabilities import Hooks
+    from pydantic_ai.messages import CapabilityLoadDeltaPart, InstructionDeltaPart, SystemPromptPart
+
+    skill_id = "earnings-comparison"
+    skill = Path(runtime_module.__file__).parent / "skills" / skill_id / "SKILL.md"
+    manual = skill.read_text(encoding="utf-8").split("---\n", 2)[2].strip()
+    marker = "# 财报比较"
+    tool_call_id = "call_0"
+    lookup_prompt = "What is the portfolio total?"
+    seen: list[str] = []
+    calls: list[set[str]] = []
+
+    async def stream(messages, info):
+        seen.append(
+            "\n".join(
+                part.content
+                for message in messages
+                for part in message.parts
+                if isinstance(part, (SystemPromptPart, UserPromptPart))
+                and isinstance(part.content, str)
+            )
+        )
+        calls.append(
+            {
+                part.tool_name
+                for message in messages
+                for part in message.parts
+                if isinstance(part, (ToolCallPart, ToolReturnPart))
+            }
+        )
+        if not load_from_code and len(seen) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="load_capability",
+                    json_args=json.dumps({"id": skill_id}),
+                    tool_call_id=tool_call_id,
+                )
+            }
+        elif any(
+            isinstance(part, UserPromptPart) and part.content == lookup_prompt
+            for part in messages[-1].parts
+        ):
+            yield {0: DeltaToolCall(name="lookup_total", json_args="{}", tool_call_id=tool_call_id)}
+        elif any(
+            isinstance(part, ToolReturnPart)
+            and part.tool_name == "lookup_total"
+            and part.tool_call_id == tool_call_id
+            for part in messages[-1].parts
+        ):
+            yield "Your portfolio summary is ready."
+        else:
+            yield "Compare the reported figure with the contemporaneous consensus."
+
+    async def load_manual(ctx, request):
+        ctx.load_capability(skill_id)
+        return request
+
+    async def bind(_target):
+        capabilities = (
+            (Hooks(before_model_request=load_manual),) if load_from_code and not seen else ()
+        )
+        return BoundModel(FunctionModel(stream_function=stream), {}, capabilities=capabilities)
+
+    app, service = make_app(tmp_path, stream, bind=bind)
+    service.tool_profile = "intent"
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/assistant/chat", json=user_turn("manual", "u1", "Compare the earnings measures.")
+        )
+        assert not [e for e in events(response.text) if e["type"] == "error"]
+        assert marker not in response.text
+        assert marker not in client.get("/v1/assistant/conversations/manual").text
+        if not load_from_code:
+            assert manual not in seen[0]
+        assert manual in seen[-1]
+
+    async def reload():
+        store = SqliteConversationStore(database(tmp_path))
+        conversation = await store.load("manual", scope="workspace")
+        assert conversation is not None
+        return [part for message in conversation.messages for part in message.parts]
+
+    parts = anyio.run(reload)
+    assert (
+        sum(isinstance(part, InstructionDeltaPart) and manual == part.content for part in parts)
+        == 1
+    )
+    assert any(isinstance(part, CapabilityLoadDeltaPart) for part in parts) == load_from_code
+
+    fresh_app, fresh_service = make_app(tmp_path, stream, bind=bind)
+    with TestClient(fresh_app) as client:
+        for turn, profile in enumerate(("tuned", "legacy", "intent", "intent", "intent"), 2):
+            fresh_service.tool_profile = profile
+            if turn == 5:
+                monkeypatch.setattr(runtime_module, "TURN_SOFT_TOKENS", 1)
+            prompt = (
+                lookup_prompt if profile == "tuned" else "And how should I read the comparison?"
+            )
+            response = client.post(
+                "/v1/assistant/chat",
+                json=user_turn("manual", f"u{turn}", prompt),
+            )
+            chunks = events(response.text)
+            assert not [e for e in chunks if e["type"] == "error"]
+            if profile == "tuned":
+                assert block_text(chunks) == "Your portfolio summary is ready."
+            assert seen[-1].count(manual) == int(profile == "intent")
+            if profile != "intent":
+                assert skill_id not in seen[-1]
+                assert "load_capability" not in calls[-1]
+
+    assert parts == anyio.run(reload)[: len(parts)]
+
+
 def test_store_survives_a_fresh_process_and_prunes_on_delete(tmp_path):
     async def scenario():
         agent = Agent(TestModel())
@@ -1640,6 +1756,29 @@ def test_trimmed_summaries_follow_each_response_and_keep_bound_selections():
     assert "ordinal=12" in first and "date=2026-02-03" in first
     assert "limit=" not in first and "cursor=" not in first
     assert "scope=isa" in second
+
+
+def test_estimate_request_tokens_accounts_for_loaded_manual_delta():
+    from pydantic_ai.messages import (
+        CapabilityInstructionSource,
+        InstructionDeltaPart,
+        InstructionId,
+    )
+    from pydantic_ai.models import ModelRequestContext, ModelRequestParameters
+
+    delta = InstructionDeltaPart(
+        id=InstructionId(CapabilityInstructionSource("earnings-comparison")),
+        content="Compare reported and consensus figures on the same basis.",
+    )
+    context = ModelRequestContext(
+        model=FunctionModel(lambda _messages, _info: "ok"),
+        messages=[ModelRequest(parts=[UserPromptPart("Compare."), delta])],
+        model_settings=None,
+        model_request_parameters=ModelRequestParameters(),
+    )
+    with_manual = runtime_module.estimate_request_tokens(context)
+    context.messages[0].parts.pop()
+    assert with_manual > runtime_module.estimate_request_tokens(context)
 
 
 def test_estimate_request_tokens_accounts_for_ascii_chinese_messages_and_schemas():

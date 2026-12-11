@@ -70,6 +70,7 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.settings import ModelSettings
+from pydantic_ai.ui._adapter import get_ui_message_id
 from pydantic_ai.usage import RunUsage
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import EvaluationReason, Evaluator, EvaluatorContext
@@ -77,6 +78,7 @@ from pydantic_evals.reporting import EvaluationReport
 from trading_max.infrastructure import SqliteDatabase
 from trading_max_api.agent.cache import turn_cache
 from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolProfile
+from trading_max_api.agent.manuals import MANUAL_IDS
 from trading_max_api.agent.roles import role_registry
 from trading_max_api.agent.runtime import (
     INSTRUCTIONS,
@@ -1365,6 +1367,26 @@ def _attach_stream_wall_clock_guard(
     response_stream._get_event_iterator = _bounded_iter  # type: ignore[method-assign]
 
 
+def _history_user_prompts(
+    messages: Sequence[ModelMessage], parameters: ModelRequestParameters
+) -> list[tuple[int, UserPromptPart]]:
+    intent = any(entry.id in MANUAL_IDS for entry in parameters.deferred_capabilities)
+    prompts = []
+    for idx, message in enumerate(messages):
+        if not isinstance(message, ModelRequest):
+            continue
+        parts = message.parts
+        if intent:
+            if get_ui_message_id(message) is None:
+                continue
+            namespace = (message.metadata or {}).get("__pydantic_ai__")
+            tail = namespace.get("request_scoped_tail") if isinstance(namespace, dict) else None
+            if isinstance(tail, int) and tail > 0:
+                parts = parts[:-tail]
+        prompts.extend((idx, part) for part in parts if isinstance(part, UserPromptPart))
+    return prompts
+
+
 class _ObservingModel(WrapperModel):
     """Wrap any Model (fake or real) to capture inputs, usage, and enforce budget."""
 
@@ -1402,12 +1424,9 @@ class _ObservingModel(WrapperModel):
                     separators=(",", ":"),
                 ).encode()
             )
+        user_prompts = _history_user_prompts(messages, model_request_parameters)
         self._trace["history_prompts"] = tuple(
-            part.content
-            for msg in messages
-            if isinstance(msg, ModelRequest)
-            for part in msg.parts
-            if isinstance(part, UserPromptPart) and isinstance(part.content, str)
+            part.content for _, part in user_prompts if isinstance(part.content, str)
         )
         self._trace["history_assistant_texts"] = tuple(
             part.content
@@ -1428,15 +1447,7 @@ class _ObservingModel(WrapperModel):
         current_calls: list[dict[str, Any]] = []
         current_retries: list[dict[str, Any]] = []
         timed_out: list[str] = []
-        last_user_idx = max(
-            (
-                idx
-                for idx, msg in enumerate(messages)
-                if isinstance(msg, ModelRequest)
-                and any(isinstance(p, UserPromptPart) for p in msg.parts)
-            ),
-            default=0,
-        )
+        last_user_idx = user_prompts[-1][0] if user_prompts else 0
         for idx, msg in enumerate(messages):
             if isinstance(msg, ModelResponse) and idx >= last_user_idx:
                 for part in msg.parts:
@@ -1816,15 +1827,8 @@ def scripted_model_from_transcript(
             getattr(part, "outcome", "success") != "success" for part in last_returns
         )
 
-        last_user_idx = max(
-            (
-                idx
-                for idx, msg in enumerate(messages)
-                if isinstance(msg, ModelRequest)
-                and any(isinstance(p, UserPromptPart) for p in msg.parts)
-            ),
-            default=0,
-        )
+        user_prompts = _history_user_prompts(messages, info.model_request_parameters)
+        last_user_idx = user_prompts[-1][0] if user_prompts else 0
         successful_returns: list[ToolReturnPart] = []
         prior_tool_rounds = 0
         for msg in messages[last_user_idx:]:

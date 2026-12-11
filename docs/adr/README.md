@@ -169,3 +169,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0125](0125-suite-a-subscription-budget.md) | Suite A subscription budgets and read-only Codex credentials | Accepted |
 | [ADR-0126](0126-maxai-fact-evidence-kinds.md) | MaxAI fact registration by evidence kind | Accepted |
 | [ADR-0127](0127-maxai-intent-tool-profile.md) | MaxAI intent tool profile | Accepted |
+| [ADR-0128](0128-maxai-deferred-manuals-and-fixed-prefix.md) | MaxAI deferred manuals and fixed request prefix | Accepted |
