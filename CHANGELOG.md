@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.57] - 2026-12-12
+
+### Fixed
+
+- MaxAI macro calendar reads no longer need an account, so a question about scheduled economic releases is not stopped before it reads. Account-bound calendar entries such as holding earnings, dividends and your own trades still need an authorized account.
+- MaxAI decision reads accept an exact decision date together with a start date, and personal trade amounts, directions and dates are read from decisions only. The events timeline keeps your own trades only for viewing them beside news. Four Suite A development questions cover these cases. MaxAI stays hidden.
+
 ## [1.97.56] - 2026-12-11
 
 ### Changed
