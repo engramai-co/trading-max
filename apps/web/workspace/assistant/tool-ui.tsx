@@ -93,7 +93,7 @@ function WorkParts() {
     : <></>}</MessagePrimitive.Parts>;
 }
 
-function ToolStep({toolCallId, toolName, args, result, status, isError, timing, approval, respondToApproval}: ToolCallMessagePartProps) {
+export function ToolStep({toolCallId, toolName, args, result, status, isError, timing, approval, respondToApproval}: ToolCallMessagePartProps) {
   const {locale, timeZone} = useLocale();
   const { durations, stepStatuses, live } = useContext(WorkStepsContext);
   const t = useCopy();
@@ -130,7 +130,7 @@ function ToolStep({toolCallId, toolName, args, result, status, isError, timing, 
       shimmer={!awaitingApproval && state === "running"}
       animate={live}
       icon={<WorkStepIcon status={state} awaitingApproval={awaitingApproval} />}
-      label={toolStepLabel(toolName, locale)}
+      label={toolStepLabel(toolName, locale, result)}
       description={detail || undefined}
       meta={
         <span className={assistantStepStatusClass}>

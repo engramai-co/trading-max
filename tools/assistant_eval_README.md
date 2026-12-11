@@ -15,7 +15,7 @@ readiness. [ADR-0130](../docs/adr/0130-maxai-intent-tool-surface.md)
 
 The first-operation and first-parameter rates use attempts on comparable questions that expect a read. They skip manual loads when identifying the first operation and acknowledge the intended first timeout in a fault-recovery question. The first parameters must match the applicable argument rules for the correct operation. `manual_loads` counts calls to `load_capability` across all attempts.
 
-Use `--script /path/to/transcripts.json` for an offline run with either profile. The JSON maps each question ID to `calls`, `reply_template` and optional `on_retry_calls`. Calls use the selected profile's tool names and parameter names. For example, a scripted greeting can use `{"calls": [], "reply_template": "Hello!"}`.
+Use `--script /path/to/transcripts.json` for an offline run. The JSON maps each question ID to `calls`, `reply_template` and optional `on_retry_calls`. Calls use the intent tool names and parameter names. For example, a scripted greeting can use `{"calls": [], "reply_template": "Hello!"}`.
 
 ```bash
 # Static seal, schema and quota check (zero cost/network)
