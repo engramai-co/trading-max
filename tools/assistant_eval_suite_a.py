@@ -621,6 +621,18 @@ def grade_trajectory(
             for cid in fault_calls & err_p.keys()
             if tm.search(err_p[cid][2]) or cid in tr_c
         ]
+        if intent:
+            sf.extend(
+                (in_p[cid][0], idx, "")
+                for idx, event in enumerate(ev)
+                if event.get("type") == "tool-output-available"
+                and (cid := event.get("toolCallId")) in fault_calls
+                and cid in in_p
+                and isinstance(output := event.get("output"), dict)
+                and output.get("status") == "unavailable"
+                and isinstance(quality := output.get("quality"), dict)
+                and quality.get("error_code") == "tool_timed_out"
+            )
         traced_timeout = not intent and ft in tr.get("timed_out_tools", ())
         if not traced_timeout and not tr_c and not sf:
             fails.append("fault_not_triggered")

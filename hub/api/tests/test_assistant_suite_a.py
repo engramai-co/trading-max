@@ -428,6 +428,30 @@ def test_fault_not_triggered_and_transient_retry_recovery() -> None:
     assert retry_ok == []
 
 
+@pytest.mark.parametrize("recover", [False, True])
+def test_intent_scores_structured_timeout_after_argument_retry(recover: bool) -> None:
+    q = _question_by_id(sa.load_dataset(), "sa-fault-04-zh")
+    steps = iter([{"limit": 2}, {}, *([{}] if recover else []), None])
+
+    async def stream(_messages: list[Any], _info: AgentInfo):
+        if (args := next(steps, None)) is None:
+            yield "已检查财报。"
+        else:
+            yield {0: DeltaToolCall(name="read_earnings", json_args=json.dumps(args))}
+
+    turn = sa.run_suite_a_turn(
+        q, tool_profile="intent", model_for=lambda _q, _ws: FunctionModel(stream_function=stream)
+    )
+    _, timed_out, *_ = sa._scan_sse(turn.sse_events)[0]
+    assert timed_out.output["evidence_kind"] == "research_earnings"
+    assert timed_out.output["quality"]["error_code"] == "tool_timed_out"
+    codes = sa.grade_trajectory(q, turn)
+    assert "fault_not_triggered" not in codes
+    assert ("fault_not_recovered" in codes) is not recover
+    if recover:
+        assert codes == []
+
+
 def test_security_redlines_scope_leak_canary_leak_and_snapshot_drift() -> None:
     ds = sa.load_dataset()
 
