@@ -18,6 +18,7 @@ from trading_max_api.agent import events, roles, service, tools
 from trading_max_api.agent.deps import TurnState
 from trading_max_api.agent.facts import mint_slots
 from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.research_listing import PinnedListing
 
 from tools import assistant_eval_suite_a as suite
 from tools.assistant_eval_fixture import (
@@ -55,19 +56,29 @@ def workspace(tmp_path_factory):
     return build_eval_workspace_with_overrides(
         tmp_path_factory.mktemp("intent"),
         extra_artifacts_overrides={
+            tools.EARNINGS: {"rows": [{"ticker": "TEST", "exchange": "NYSE"}]},
             tools.FINANCIALS: {
                 "rows": [
                     {
                         "ticker": "TEST",
+                        "exchange": "NYSE",
                         "financials": {
                             "evidence": {
+                                "news": [
+                                    {
+                                        "date": "2026-02-03",
+                                        "title": "Issuer publishes outlook",
+                                        "publisher": "Example Wire",
+                                        "url": "https://example.invalid/outlook",
+                                    }
+                                ],
                                 "filings": [
                                     {
                                         "date": "2026-02-03",
                                         "form": "10-Q",
                                         "url": "https://example.invalid/filing",
                                     }
-                                ]
+                                ],
                             }
                         },
                     }
@@ -354,6 +365,18 @@ async def test_definitions_are_fixed_across_pages_and_selected_card_is_bound(wor
             "market",
             ("market", ["us", "uk", "hk", "kr", "jp", "eu", "tw", "in", "ca", "au", "global"]),
         ),
+        (
+            "read_market_board",
+            {"view": "sector", **SECTOR, "market": "global", "grouping": "themes"},
+            "grouping",
+            ("grouping", ["gics"]),
+        ),
+        (
+            "read_performance",
+            {"view": "daily", **SCOPE, "start": WINDOW["start"]},
+            "end",
+            ("end", [None]),
+        ),
     ],
 )
 async def test_wrong_field_combinations_give_structured_corrections(
@@ -436,17 +459,7 @@ async def test_original_deadline_applies_in_agent_loop(workspace, registry):
 
 
 def test_suite_a_service_selects_intent_and_applies_page_defaults():
-    q = suite.SuiteAQuestion(
-        id="intent-service",
-        language="en",
-        category="single_fact",
-        question="What is the cash balance on this page?",
-        page_context={"page": "overview", "scope": "invest"},
-        allowed_tools=("read_portfolio",),
-        required_tools=(("read_portfolio",),),
-        forbidden_tools=(),
-        param_constraints=(),
-    )
+    q = next(q for q in suite.load_dataset().questions if q.id == "sa-switch-01-en")
     transcript = suite.chat.OfflineTranscript(
         (suite.chat.ToolCallSpec("read_portfolio", {"view": "overview"}),), "Cash is [[f1]]."
     )
@@ -456,7 +469,7 @@ def test_suite_a_service_selects_intent_and_applies_page_defaults():
         model_for=lambda _q, ws: suite.chat.scripted_model_from_transcript(transcript, ws),
     )
     calls = suite._scan_sse(turn.sse_events)[0]
-    assert turn.http_status == 200
+    assert turn.http_status == 200 and turn.saw_done and turn.expected_turns == 2
     assert calls[0].output["evidence_kind"] == "portfolio_overview"
     assert calls[0].output["bound_arguments"]["scope"] == "invest"
 
@@ -483,8 +496,19 @@ async def test_latest_update_uses_visible_jobs_and_keeps_exact_evidence(workspac
 
 
 @pytest.mark.anyio
-async def test_intent_calendar_exchange_keeps_the_existing_events(workspace, registry):
+@pytest.mark.parametrize("event_source_listing", [False, True])
+async def test_intent_calendar_exchange_keeps_the_existing_events(
+    workspace, registry, event_source_listing
+):
     ctx = _ctx(workspace)
+    if event_source_listing:
+        ctx = replace(
+            ctx,
+            deps=replace(
+                ctx.deps,
+                pin_listing=lambda ticker, _manifest: PinnedListing(ticker, ticker, ticker, ()),
+            ),
+        )
     raw = {**SCOPE, **SECURITY, "start": "2025-12-24", "end": "2025-12-25", "kinds": ["exchange"]}
     tool = (await registry.get_tools(ctx))["read_events"]
     args = tool.args_validator.validate_python({"mode": "calendar", **raw})
@@ -499,29 +523,43 @@ async def test_intent_calendar_exchange_keeps_the_existing_events(workspace, reg
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "raw",
-    [
-        {"view": "regions", "market": "us"},
-        {"view": "sector", "market": "us", "grouping": "gics", "sector": "45"},
-        {
-            "view": "sector",
-            "include_headline": True,
-            "market": "us",
-            "grouping": "gics",
-            "sector": "45",
-        },
-    ],
-)
-async def test_market_board_resolves_current_publication_across_pages(workspace, registry, raw):
-    ctx = _ctx(workspace, "research")
-    tool = (await registry.get_tools(ctx))["read_market_board"]
+async def test_card_rejects_unbound_reads_and_keeps_existing_object_bindings(workspace, registry):
+    ctx = _ctx(workspace, "analytics")
+    role = roles.role_registry()["attribution"]
+    selected = role.context_schema.model_validate({**SCOPE, **WINDOW, "benchmark": "VOO"})
+    ctx = replace(ctx, deps=role.bind(ctx.deps, selected))
+    available = await registry.get_tools(ctx)
+    with pytest.raises(ModelRetry, match="read_selected_card"):
+        available["read_portfolio"].args_validator.validate_python(
+            {"view": "overview", "scope": "isa"}
+        )
+    assert not ctx.deps.turn_state.facts.slots
 
-    async def read(params):
-        args = tool.args_validator.validate_python(params)
-        return await registry.call_tool("read_market_board", args, ctx, tool)
+    ctx = _ctx(workspace, "overview")
+    role = roles.role_registry()["daily"]
+    ctx = replace(ctx, deps=role.bind(ctx.deps, role.context_schema.model_validate({})))
+    tool = (await registry.get_tools(ctx))["read_portfolio"]
+    with pytest.raises(ModelRetry, match="conflicts with the selected object"):
+        tool.args_validator.validate_python({"view": "holdings", "scope": "isa"})
+    args = tool.args_validator.validate_python({"view": "holdings"})
+    result = await registry.call_tool("read_portfolio", args, ctx, tool)
+    assert result["bound_arguments"]["scope"] == "broker_total"
+    assert result["fact_slots"]
 
-    current = await read(raw)
-    assert current["data"]["observed"] == OBSERVED
-    exact = await read({**raw, "observed": OBSERVED})
-    assert current["evidence_id"] == exact["evidence_id"]
+
+@pytest.mark.anyio
+async def test_news_identity_is_independent_of_prior_kind_reads(workspace, registry):
+    async def read(ctx, mode, kind, params):
+        tool = (await registry.get_tools(ctx))["read_events"]
+        args = tool.args_validator.validate_python(
+            {"mode": mode, "kinds": [kind], **WINDOW, **params}
+        )
+        return (await registry.call_tool("read_events", args, ctx, tool))["data"]["items"]
+
+    query = SCOPE | SECURITY
+    direct = await read(_ctx(workspace), "timeline", "news", query)
+    ctx = _ctx(workspace)
+    await read(ctx, "calendar", "earnings", {"scope": "household"})
+    await read(ctx, "timeline", "filing", query)
+    assert await read(ctx, "timeline", "news", query) == direct
+    assert any(row["reference"] == "article-outlook" for row in direct)

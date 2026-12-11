@@ -166,7 +166,7 @@ def run_suite_a_turn(
             return deps
 
         svc = chat.AssistantService(g, s, bind, make_deps)
-        svc.clock, svc.tool_profile, app = (lambda: chat.STALE_NOW), tool_profile, chat.FastAPI()
+        svc.clock, svc.tool_profile, app = (lambda: chat.STALE_NOW), "tuned", chat.FastAPI()
         app.state.settings, app.state.assistant = type("S", (), {"api_token": None})(), svc
         app.include_router(chat.assistant_router)
         cid = chat.re.sub(r"[^A-Za-z0-9_-]", "_", f"sa_{q.id}_r{kw.get('attempt_index', 0)}")[:64]
@@ -189,6 +189,7 @@ def run_suite_a_turn(
                 if pr.status_code != 200 or not pd or not sv:
                     raise RuntimeError(f"pre_turn {i} failed for {q.id}")
                 newer = ws.publish_newer_snapshot() if pre.get("publish_newer_after") else newer
+            svc.tool_profile = tool_profile
             if q.fault_injection:
                 chat._inject_tool_fault(ts, q.fault_injection)
             m, unm0 = model_for(q, ws), budget.unmeasured_requests if budget else 0

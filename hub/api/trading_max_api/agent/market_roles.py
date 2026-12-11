@@ -1,7 +1,6 @@
 """Select observations from the same sector board or regional map that was inspected."""
 
 import json
-from dataclasses import replace
 from datetime import datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -22,7 +21,7 @@ class MarketContext(RoleContext):
     @field_validator("observed")
     @classmethod
     def observed_instant(cls, value):
-        if value is not None and datetime.fromisoformat(value).utcoffset() is None:
+        if datetime.fromisoformat(value).utcoffset() is None:
             raise ValueError("Market observations need an offset")
         return value
 
@@ -38,43 +37,18 @@ class SectorContext(MarketContext):
     sector: str = Field(min_length=1, max_length=80, pattern=r"^[\w .&/-]+$")
 
 
-class CurrentRegionsArgs(RegionalMapContext):
-    observed: str | None = Field(default=None, max_length=40)
-
-
-class CurrentSectorArgs(SectorContext):
-    observed: str | None = Field(default=None, max_length=40)
-
-
-def _bind_observed(read, stamp: datetime):
-    if read.args.observed is not None:
-        return read, {}
-    observed = stamp.isoformat()
-    return replace(read, args=read.args.model_copy(update={"observed": observed})), {
-        "observed": observed
-    }
-
-
 def market_sector(ctx: tools.Context, args: SectorContext):
     """Inspect a matching regional or world sector at the observed board timestamp."""
     read = tools._Read(ctx.deps, "market_sector", args, "market")
     sources = ctx.deps.resolved_page_sources()
-    stamp = datetime.fromisoformat(args.observed) if args.observed is not None else None
+    stamp = datetime.fromisoformat(args.observed)
     if sources and args.market == "global":
         board = sources.world()
-        if (
-            board
-            and board.as_of
-            and stamp in (None, board.as_of)
-            and not board.prices_stale
-            and args.grouping == "gics"
-        ):
+        if board and board.as_of == stamp and not board.prices_stale and args.grouping == "gics":
             sector = next((s for s in board.sectors if s.gics == args.sector), None)
             if sector:
-                read, observation = _bind_observed(read, board.as_of)
                 return read.result(
                     data={
-                        **observation,
                         "day": str(board.reference_date),
                         "name": sector.name,
                         "move": sector.move,
@@ -86,7 +60,7 @@ def market_sector(ctx: tools.Context, args: SectorContext):
                 )
     elif sources:
         board = sources.board(args.market)
-        if board and board.market == args.market and stamp in (None, board.fetched_at):
+        if board and board.market == args.market and board.fetched_at == stamp:
             group = next(
                 (
                     s
@@ -98,7 +72,6 @@ def market_sector(ctx: tools.Context, args: SectorContext):
                 None,
             )
             if group:
-                read, observation = _bind_observed(read, board.fetched_at)
                 exposure = None
                 if {"broker_total", "invest", "isa"}.issubset(
                     ctx.deps.allowed_scopes
@@ -106,7 +79,6 @@ def market_sector(ctx: tools.Context, args: SectorContext):
                     exposure = group.exposure_gbp
                 return read.result(
                     data={
-                        **observation,
                         "day": board.session_date,
                         "name": group.name,
                         "move": group.change,
@@ -136,8 +108,6 @@ def sector_headline(ctx: tools.Context, args: SectorContext):
         return read.missing("headline_unavailable")
     if args.market == "global":
         return read.missing("headline_unavailable")
-    stamp = datetime.fromisoformat(args.observed or board["observed"])
-    read, observation = _bind_observed(read, stamp)
     query = events.EventArgs(ticker=ticker, scope="broker_total", start=day, end=day, limit=20)
     zone = ZoneInfo(MARKETS[args.market].timezone)
     while True:
@@ -150,7 +120,10 @@ def sector_headline(ctx: tools.Context, args: SectorContext):
                 if r.get("kind") == "news"
                 and r.get("publisher")
                 and r.get("source_url")
-                and (not r.get("instant") or datetime.fromisoformat(r["instant"]) <= stamp)
+                and (
+                    not r.get("instant")
+                    or datetime.fromisoformat(r["instant"]) <= datetime.fromisoformat(args.observed)
+                )
             ),
             None,
         )
@@ -161,7 +134,7 @@ def sector_headline(ctx: tools.Context, args: SectorContext):
     if not row:
         return read.missing("headline_unavailable")
     return {
-        **read.result(data={**observation, "items": [row], "day": day, "ticker": ticker}),
+        **read.result(data={"items": [row], "day": day, "ticker": ticker}),
         "sources": event["sources"],
         "quality": event["quality"],
     }
@@ -269,17 +242,15 @@ def global_map(ctx: tools.Context, args: RegionalMapContext):
     if (
         not board
         or not board.as_of
-        or (args.observed is not None and board.as_of != datetime.fromisoformat(args.observed))
+        or board.as_of != datetime.fromisoformat(args.observed)
         or board.prices_stale
     ):
         return read.missing("map_observation_changed")
     rows = {
         r.market: r.contribution for r in board.rows if not r.not_open and not board.weights_stale
     }
-    read, observation = _bind_observed(read, board.as_of)
     return read.result(
         data={
-            **observation,
             "day": str(board.reference_date),
             "markets": [
                 {

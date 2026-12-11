@@ -13,7 +13,6 @@ from .deps import AssistantDeps, bind_arguments, bind_page_defaults
 from .diagnosis_role import LatestDiagnosisArgs
 from .events import TimelineEventArgs
 from .insights import DatedCategoryArgs
-from .market_roles import CurrentRegionsArgs, CurrentSectorArgs
 from .tools import CategoryExposureArgs, Context, _arg_retry, _BoundedValidator, _tool_args_model
 
 _JSON_OBJECT = TypeAdapter(dict[str, Any]).validator
@@ -135,11 +134,11 @@ _INTENTS = {
         },
     ),
     "read_market_board": Intent(
-        "Use regions for market moves, sector for a group, or include_headline for its leader's story. Omit observed for the current board.",
+        "Use the observed board timestamp. Choose regions for market moves, sector for a group, or include_headline for its leader's story.",
         {
-            "regions": Branch("global_map", model=CurrentRegionsArgs),
-            "sector": Branch("market_sector", model=CurrentSectorArgs),
-            "headline": Branch("sector_headline", model=CurrentSectorArgs),
+            "regions": Branch("global_map"),
+            "sector": Branch("market_sector"),
+            "headline": Branch("sector_headline"),
         },
         flag="include_headline",
     ),
@@ -306,6 +305,10 @@ class _IntentValidator:
         supplied = {key: val for key, val in raw.items() if val is not None}
         view = self._view(supplied)
         branch = self.branches[view]
+        operation = branch.tool.tool_def.name
+        bindings = self.deps.role_bindings
+        if bindings is not None and operation not in bindings:
+            raise _arg_retry("Use read_selected_card for a reading allowed on this card.")
         unknown = raw.keys() - {
             key for item in self.branches.values() for key in item.properties | item.bound
         }
@@ -328,7 +331,6 @@ class _IntentValidator:
             raise _arg_retry(
                 "Use the fields for the chosen view.", invalid=unexpected, allowed=allowed
             )
-        operation = branch.tool.tool_def.name
         if (
             self.name == "read_exposure"
             and view == "benchmark"
@@ -339,8 +341,8 @@ class _IntentValidator:
                 invalid=["dimension"],
                 allowed={"dimension": ["country", "sector"]},
             )
-        if self.selected:
-            supplied = bind_arguments(supplied, branch.bound, branch.model)
+        if bindings is not None:
+            supplied = bind_arguments(supplied | branch.fixed, bindings[operation], branch.model)
         else:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
@@ -350,16 +352,19 @@ class _IntentValidator:
                 branch.model,
                 page_meta=self.deps.page_binding_meta,
             )
-        if (
-            view == "headline"
-            and self.name == "read_market_board"
-            and supplied.get("market") == "global"
-        ):
-            raise _arg_retry(
-                "A headline requires a regional sector leader.",
-                invalid=["market", "include_headline"],
-                allowed={"include_headline": [False]},
-            )
+        if operation in {"market_sector", "sector_headline"} and supplied.get("market") == "global":
+            if operation == "sector_headline":
+                raise _arg_retry(
+                    "A headline requires a regional sector leader.",
+                    invalid=["market", "include_headline"],
+                    allowed={"include_headline": [False]},
+                )
+            if supplied.get("grouping") not in (None, "gics"):
+                raise _arg_retry(
+                    "The global sector board uses GICS.",
+                    invalid=["grouping"],
+                    allowed={"grouping": ["gics"]},
+                )
         try:
             args = branch.model.model_validate(supplied | branch.fixed)
         except ValidationError as error:
@@ -373,6 +378,12 @@ class _IntentValidator:
                 }
                 if operation == "decision_timing_and_habits":
                     allowed["scope"] = ["invest", "isa"]
+                if operation == "daily_returns":
+                    raise _arg_retry(
+                        "Provide both dates in order or omit both to use the preset range.",
+                        invalid=list(fields),
+                        allowed={"start": [None], "end": [None]},
+                    ) from None
                 raise _arg_retry(problem["msg"], invalid=list(fields), allowed=allowed) from None
             if problem["loc"][:1] == ("kinds",):
                 kinds = next(

@@ -1120,6 +1120,22 @@ def _build_event_index(
             symbols.update(_listing(r) for r in positions)
         if "C" in codes:
             issues.append("cfd_open_positions_not_published")
+    universe = upcoming and args.scope == "household" and not args.ticker
+    exchange_pins = (
+        {ticker: deps.selected_listing(ticker, light=True) for ticker in sorted(symbols)}
+        if narrow and "exchange" in kinds and deps.pin_listing and not universe
+        else {}
+    )
+    if (
+        narrow
+        and "exchange" in kinds
+        and (
+            universe
+            or not deps.pin_listing
+            or any(not pin.venue().venues for pin in exchange_pins.values())
+        )
+    ):
+        narrow = False
     data: dict[str, Any] = {}
     indexed_keys = {
         ANALYST: {"earnings", "rating_change"},
@@ -1135,7 +1151,6 @@ def _build_event_index(
         if raw is None:
             issues.append(key.split("/")[-1].removesuffix(".json") + "_unavailable")
         data[key] = indexed
-    universe = upcoming and args.scope == "household" and not args.ticker and needs_listings
     use_news = not narrow or "news" in kinds or universe
     raw_news = read.read(NEWS_KEY) if use_news else None
     diagnostics = read.read(NEWS_STATUS_KEY) if use_news else None
@@ -1174,7 +1189,7 @@ def _build_event_index(
         )
     for requested in sorted(symbols):
         if deps.pin_listing:
-            pinned = deps.selected_listing(requested, light=True)
+            pinned = exchange_pins.get(requested) or deps.selected_listing(requested, light=True)
         else:
             pinned = PinnedListing(requested, requested, requested, ()).with_event_claims(
                 technical.get(requested),
@@ -1234,7 +1249,9 @@ def _build_event_index(
             pad_end_ts,
             issues,
         ):
-            if entry:
+            if entry and (
+                not narrow or _EVENT_KIND_GROUPS.get(entry["kind"], entry["kind"]) in kinds
+            ):
                 entries.append(entry)
     if upcoming:
         if not kinds or "macro" in kinds:

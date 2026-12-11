@@ -1056,7 +1056,7 @@ class RoleToolset(WrapperToolset):
     async def call_tool(self, name, tool_args, ctx, tool):
         receipt = {}
         if getattr(ctx.deps, "tool_profile", "tuned") == "intent":
-            from .intent import SELECTED_CARD, IntentTool
+            from .intent import IntentTool
 
             if isinstance(tool, IntentTool):
                 view = tool_args["intent_view"]
@@ -1070,8 +1070,6 @@ class RoleToolset(WrapperToolset):
                     if name == "read_market_board" and view == "headline"
                     else view,
                 }
-                if name != SELECTED_CARD and ctx.deps.role_bindings is not None:
-                    ctx = replace(ctx, deps=replace(ctx.deps, role_bindings=None))
                 name = operation
         if not self.mint_facts or name not in FACT_EVIDENCE:
             result = await self._call_read(name, tool_args, ctx, tool)
