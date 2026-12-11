@@ -780,6 +780,9 @@ def _effective_tool_args(tool_args: Any) -> Any:
 
 def _attach_bound_arguments(deps: AssistantDeps, name: str, tool_args: Any, result: Json) -> Json:
     effective = _mapped(_effective_tool_args(tool_args))
+    earnings_events = name == "read_research_lens" and effective.get("field") == "earningsEvents"
+    if earnings_events:
+        effective = {**effective, "lens": "analyst", "discover": False}
     page_bindings = getattr(deps, "page_bindings", None)
     bound = {}
     if getattr(deps, "role_bindings", None) is not None and name in deps.role_bindings:
@@ -796,7 +799,7 @@ def _attach_bound_arguments(deps: AssistantDeps, name: str, tool_args: Any, resu
         }
         if bound and deps.snapshot_id:
             bound["snapshotId"] = deps.snapshot_id
-    if name == "read_research_lens" and effective.get("field") == "earningsEvents":
+    if earnings_events:
         bound.update(lens="analyst", discover="false")
     return {**result, "bound_arguments": bound} if bound else result
 

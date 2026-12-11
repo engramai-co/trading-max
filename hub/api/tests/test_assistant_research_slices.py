@@ -562,23 +562,26 @@ def test_sliced_and_whole_artifact_paths_match_for_all_affected_tools(
         expected = tools.read_research_lens(unsliced_ctx, explicit)
         assert [row["status"] for row in expected["data"]["items"]] == ["reported", "scheduled"]
         assert tools.read_research_lens(sliced_ctx, direct) == expected
-        technical_ctx = replace(
-            sliced_ctx,
-            deps=replace(
-                sliced_ctx.deps, page_bindings={"read_research_lens": {"lens": "technical"}}
-            ),
-        )
-        routed = asyncio.run(
-            toolbench.dispatch_call(
-                tools.RoleToolset(tools.build_assistant_toolset()),
-                "read_research_lens",
-                technical_ctx,
-                {"ticker": ticker, "field": "earningsEvents", "discover": True},
+        assert expected["bound_arguments"] == {"lens": "analyst", "discover": "false"}
+        for ctx in (sliced_ctx, unsliced_ctx):
+            technical_ctx = replace(
+                ctx,
+                deps=replace(ctx.deps, page_bindings={"read_research_lens": {"lens": "technical"}}),
             )
-        )
-        bound = routed.pop("bound_arguments")
-        assert (bound["lens"], bound["discover"]) == ("analyst", "false")
-        assert routed == expected
+            routed = asyncio.run(
+                toolbench.dispatch_call(
+                    tools.RoleToolset(tools.build_assistant_toolset()),
+                    "read_research_lens",
+                    technical_ctx,
+                    {
+                        "ticker": ticker,
+                        "field": "earningsEvents",
+                        "lens": "technical",
+                        "discover": True,
+                    },
+                )
+            )
+            assert routed == expected
 
         earnings_args = research_tools.SecurityArgs(ticker=ticker)
         sliced_earnings = research_tools.research_earnings(sliced_ctx, earnings_args)
