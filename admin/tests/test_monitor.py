@@ -68,7 +68,9 @@ def test_atomic_cursor_expiry_catchup_and_recovery(connection):
     assert read.call_args_list[4].args[0].endswith("&cursor=" + BASE + "c.2")
     assert store.latest(db)["cursor"] == BASE + "3"
     assert db.execute("SELECT count(*) FROM issues WHERE ended IS NOT NULL").fetchone()[0] == 2
-    assert db.execute("SELECT ended FROM gaps").fetchone()[0] == NOW + 2
+    with db:
+        db.execute("UPDATE rounds SET visible=1")
+    assert store.recovered_gaps(db)[0]["ended"] == NOW + 2
 
 
 @pytest.mark.parametrize(
@@ -107,8 +109,10 @@ def test_one_gap_until_first_recovery(connection, failure, reason):
         assert not probe.observe(connection, NOW + i, Mock(side_effect=failure))[1]
         assert store.latest(connection)["fault"] == reason
     assert probe.observe(connection, NOW + 240, feed)[1]
-    assert [tuple(x) for x in connection.execute("SELECT * FROM gaps")] == [
-        (NOW, reason, NOW + 240)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    assert store.recovered_gaps(connection) == [
+        {"started": NOW, "fault": reason, "ended": NOW + 240}
     ]
 
 
@@ -245,3 +249,29 @@ def test_partial_evaluation_reports_confirmed_issues_and_no_all_clear(connection
         tmp_path / "ops.db", datetime.fromtimestamp(NOW + 20, dashboard.ZONE)
     ).decode()
     assert "Hub 诊断数据过期" in expired and "部分看不见" not in expired
+
+
+def test_hub_recovers_while_freshness_remains_degraded(connection, tmp_path):
+    for offset, fault in ((0, "partial"), (120, "service"), (240, "partial")):
+        store.record(connection, NOW + offset, fault=fault)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1, evaluated=?", (NOW,))
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW + 240, dashboard.ZONE)
+    ).decode()
+    assert "部分看不见" in html and "运行正常" not in html
+    assert html.count("Mac mini 可达，Hub 无响应") == 1
+    assert store.recovered_gaps(connection) == [
+        {"started": NOW + 120, "fault": "service", "ended": NOW + 240}
+    ]
+
+
+def test_partial_observations_do_not_hide_silent_or_unread_rounds(connection):
+    for offset in (0, 480, 600, 720):
+        store.record(connection, NOW + offset, fault="partial")
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1 WHERE observed!=?", (NOW + 600,))
+    assert store.recovered_gaps(connection) == [
+        {"started": NOW + 360, "fault": "silent", "ended": NOW + 480},
+        {"started": NOW + 600, "fault": "readback", "ended": NOW + 720},
+    ]

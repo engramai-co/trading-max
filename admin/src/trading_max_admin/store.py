@@ -30,9 +30,6 @@ def writer(path: Path) -> sqlite3.Connection:
             impact TEXT NOT NULL, started INTEGER NOT NULL, confirmed INTEGER NOT NULL,
             ended INTEGER, lost INTEGER
         );
-        CREATE TABLE IF NOT EXISTS gaps (
-            started INTEGER PRIMARY KEY, fault TEXT NOT NULL, ended INTEGER
-        );
     """)
     return conn
 
@@ -61,19 +58,6 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 current -= missing
             if current != batch.active:
                 raise ValueError("inconsistent diagnostics")
-        if previous and now - previous["observed"] > FRESH and not previous["fault"]:
-            db.execute(
-                "INSERT INTO gaps VALUES (?, 'silent', NULL)", (previous["observed"] + FRESH,)
-            )
-        if fault:
-            db.execute(
-                "INSERT OR IGNORE INTO gaps SELECT ?, ?, NULL WHERE NOT EXISTS "
-                "(SELECT 1 FROM gaps WHERE ended IS NULL)",
-                (now, fault),
-            )
-        else:
-            db.execute("UPDATE gaps SET ended=? WHERE ended IS NULL", (now,))
-        db.execute("DELETE FROM gaps WHERE ended < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
         seq = db.execute(
             "INSERT INTO rounds(observed,evaluated,cursor,fault) VALUES (?,?,?,?)",
@@ -88,6 +72,29 @@ def record(db, now, *, batch=None, fault=None, resync=False):
     return seq
 
 
+def recovered_gaps(db):
+    recovered = []
+    gap = None
+    previous = None
+    for observed, fault, visible in db.execute(
+        "SELECT observed, fault, visible FROM rounds ORDER BY id"
+    ):
+        if gap is None and previous is not None and observed - previous > FRESH:
+            gap = {"started": previous + FRESH, "fault": "silent"}
+        previous = observed
+        if fault == "partial":
+            fault = None
+        if not visible and not fault:
+            fault = "readback"
+        if fault:
+            if gap is None:
+                gap = {"started": observed, "fault": fault}
+        elif gap is not None:
+            recovered.append({**gap, "ended": observed})
+            gap = None
+    return recovered
+
+
 def snapshot(path: Path, now: datetime):
     with closing(reader(path)) as db:
         last = latest(db)
@@ -97,10 +104,5 @@ def snapshot(path: Path, now: datetime):
                 (int(now.timestamp()) - 30 * DAY,),
             )
         )
-        gaps = list(
-            db.execute(
-                "SELECT * FROM gaps WHERE ended IS NULL OR ended >= ? ORDER BY started DESC",
-                (int(now.timestamp()) - 30 * DAY,),
-            )
-        )
+        gaps = recovered_gaps(db)
     return last, issues, gaps
