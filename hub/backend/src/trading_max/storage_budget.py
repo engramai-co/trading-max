@@ -10,6 +10,8 @@ import json
 import os
 import re
 import stat
+import time
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -141,6 +143,38 @@ def write_budget_report(
     atomic_json(directory / "latest.json", report)
     atomic_json(state / "runtime/storage-budget.json", report)
     return report
+
+
+def filing_cache_over_budget(
+    state: Path, *, deadline: float, budget: int = DEFAULT_CACHE_BYTES
+) -> bool:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    with ExitStack() as opened:
+        parent = os.open(state, flags)
+        opened.callback(os.close, parent)
+        for name in ("research-cache", "disclosures"):
+            try:
+                parent = os.open(name, flags, dir_fd=parent)
+            except FileNotFoundError:
+                return False
+            opened.callback(os.close, parent)
+        size = 0
+        with os.scandir(parent) as entries:
+            for entry in entries:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("filing cache observation timed out")
+                if not _CACHE_NAME.fullmatch(entry.name):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("unexpected filing cache entry")
+                size += max(info.st_size, getattr(info, "st_blocks", 0) * 512)
+                if size > budget:
+                    return True
+    return False
 
 
 def bound_filing_cache(

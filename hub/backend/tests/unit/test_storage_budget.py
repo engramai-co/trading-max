@@ -102,3 +102,30 @@ def test_daily_incremental_history_stays_compact_and_lossless(tmp_path):
         assert len(reader.get_json(artifact_id).payload["points"]) == count
     live = usage({"state": state})
     assert live["fileBytes"] < logical / 2
+
+
+def test_read_only_cache_check_rejects_links_and_bounds_traversal(tmp_path):
+    import time
+
+    import pytest
+    from trading_max.storage_budget import filing_cache_over_budget
+
+    deadline = time.monotonic() + 10
+    cache = tmp_path / "research-cache/disclosures"
+    assert not filing_cache_over_budget(tmp_path, deadline=deadline)
+    assert not cache.exists()
+    cache.mkdir(parents=True)
+    target = tmp_path / "broker.csv"
+    target.write_bytes(b"1" * 32_000)
+    path = cache / ("a" * 64 + ".html")
+    path.symlink_to(target)
+    with pytest.raises(ValueError):
+        filing_cache_over_budget(tmp_path, deadline=deadline, budget=1)
+    path.unlink()
+    path.write_bytes(b"2" * 32_000)
+    with pytest.raises(TimeoutError):
+        filing_cache_over_budget(tmp_path, deadline=0)
+    size = max(path.stat().st_size, path.stat().st_blocks * 512)
+    assert not filing_cache_over_budget(tmp_path, deadline=deadline, budget=size)
+    assert filing_cache_over_budget(tmp_path, deadline=deadline, budget=size - 1)
+    assert target.stat().st_size == 32_000 and path.stat().st_size == 32_000

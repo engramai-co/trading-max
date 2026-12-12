@@ -27,6 +27,7 @@ from trading_max.diagnostics import (
     DiagnosticsStore,
     DiagnosticsUnavailableError,
     IssuedAdminCredential,
+    ObservedIssue,
     PointInTimeEvent,
     RuleEvaluationResult,
     diagnostics_db_path,
@@ -58,6 +59,7 @@ from trading_max.diagnostics.store import (
 from trading_max.domain.freshness import DataFreshnessReport, parse_utc_timestamp
 from trading_max.infrastructure import SnapshotIntegrityError, SqliteDatabase, derive_error_code
 from trading_max.research.venues import watchlist_claims
+from trading_max.storage_budget import filing_cache_over_budget
 
 from .assistant_settings import ASSISTANT_CONSENT_REVISION
 from .config import APP_ROOT
@@ -1058,6 +1060,15 @@ class DiagnosticsMonitor:
             return RuleEvaluationResult(succeeded=False)
         return evaluate_account_refresh_window(events, now=now, missing_scopes=missing_scopes)
 
+    def _run_filing_cache_rule(self, now: datetime, deadline: float) -> RuleEvaluationResult:
+        over = filing_cache_over_budget(Path(self.settings.data_root), deadline=deadline)
+        return RuleEvaluationResult(
+            succeeded=True,
+            active=(ObservedIssue("disk_space_low", "storage:filings", "minor", now),)
+            if over
+            else (),
+        )
+
     def _run_disk_space_rule(self, now: datetime) -> RuleEvaluationResult:
         return evaluate_disk_space_rule(
             read_volume_available_bytes(self._disk_roots(), statvfs=self.statvfs), now=now
@@ -1270,6 +1281,7 @@ class DiagnosticsMonitor:
                 "account_refresh": lambda dl: self._run_account_refresh_rule(
                     now_utc, active_issues=active_refresh, deadline=dl
                 ),
+                "filing_cache": lambda dl: self._run_filing_cache_rule(now_utc, dl),
                 "disk_space": lambda _dl: self._run_disk_space_rule(now_utc),
                 "backup": lambda _dl: self._run_backup_rule(now_utc),
                 "assistant": lambda dl: self._run_assistant_rule(now_utc, deadline=dl),
@@ -1282,7 +1294,13 @@ class DiagnosticsMonitor:
             if outcomes is None:
                 return None
 
-            for rule_name in ("data_freshness", "account_refresh", "disk_space", "assistant"):
+            for rule_name in (
+                "data_freshness",
+                "account_refresh",
+                "disk_space",
+                "assistant",
+                "filing_cache",
+            ):
                 ok, value = unwrap(rule_name, outcomes[rule_name])
                 if ok:
                     rule_results[rule_name] = value
