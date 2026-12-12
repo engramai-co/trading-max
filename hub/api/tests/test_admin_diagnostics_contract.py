@@ -3675,3 +3675,39 @@ def test_w2_migration_0003_backfills_last_gap_seq_from_existing_gap_row(tmp_path
         assert delta.issues[0].last_confirmed_at == t_after_prune
     finally:
         store.close()
+
+
+def test_cache_monitor_only_reports_and_keeps_confirmed_issue_on_unsafe_path(tmp_path):
+    app = _make_app(tmp_path, diagnostics_enabled=False)
+    root = tmp_path / "research-cache"
+    cache = root / "disclosures"
+    cache.mkdir(parents=True, exist_ok=True)
+    entry = cache / ("a" * 64 + ".parsed.json")
+    with entry.open("wb") as stream:
+        stream.truncate(64_000_001)
+    t = datetime(2026, 12, 12, tzinfo=UTC)
+
+    def observed(step):
+        app.state.diagnostics.evaluate_once(now=t + timedelta(minutes=step))
+        state = app.state.diagnostics_store.read_state()
+        return {
+            v.issue_code: v
+            for v in state.active_issues
+            if v.subject in ("storage:filings", "rule:filing_cache")
+        }
+
+    key = "disk_space_low"
+    first = observed(0)[key]
+    assert first.subject == "storage:filings"
+    assert entry.stat().st_size == 64_000_001
+    other = tmp_path / "detached"
+    root.rename(other)
+    root.symlink_to(other, target_is_directory=True)
+    gap = observed(1)
+    assert gap[key].event_id == first.event_id
+    assert gap["diagnostics_rule_failed"].subject == "rule:filing_cache"
+    root.unlink()
+    other.rename(root)
+    entry.write_text("small")
+    assert key not in observed(2)
+    assert entry.read_text() == "small"

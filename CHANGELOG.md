@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.66] - 2026-12-12
+
+### Changed
+
+- Report oversized disclosure caches from the existing diagnostic loop without removing any files.
+
 ## [1.97.65] - 2026-12-12
 
 ### Changed
