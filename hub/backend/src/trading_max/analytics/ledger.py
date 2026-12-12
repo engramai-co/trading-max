@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS, CASH_ONLY_ACTIONS
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.listing import broker_listing
 
@@ -90,7 +91,16 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
     combined = pd.concat(frames, ignore_index=True, sort=False)
     required = {"Action", "Time (UTC)", "Ticker", "No. of shares", "Total"}
     missing_columns = sorted(required - set(combined.columns))
-    if missing_columns:
+    if missing_columns and (
+        not CASH_EXPORT_COLUMNS.issubset(combined.columns)
+        or not combined["Action"]
+        .fillna("")
+        .astype(str)
+        .str.strip()
+        .str.lower()
+        .isin(CASH_ONLY_ACTIONS)
+        .all()
+    ):
         raise ValueError(f"Trading 212 export is missing columns: {missing_columns}")
 
     source_columns = list(combined.columns)
@@ -114,7 +124,13 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
     combined["Time"] = pd.to_datetime(combined["Time (UTC)"], utc=True, errors="coerce")
     if combined["Time"].isna().any():
         raise ValueError("Trading 212 export contains an invalid Time (UTC) value")
-    combined["Shares"] = pd.to_numeric(combined["No. of shares"], errors="coerce")
+    if "Ticker" not in combined:
+        combined["Ticker"] = pd.Series(pd.NA, index=combined.index, dtype="object")
+    combined["Shares"] = (
+        pd.to_numeric(combined["No. of shares"], errors="coerce")
+        if "No. of shares" in combined
+        else pd.Series(float("nan"), index=combined.index)
+    )
     combined["PriceN"] = (
         pd.to_numeric(combined["Price / share"], errors="coerce")
         if "Price / share" in combined

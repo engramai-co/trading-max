@@ -571,6 +571,17 @@ class AccountNavStage:
                     row.get("PerformanceStatus") == "eligible"
                     for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                 )
+                if (
+                    not can_extend_flows
+                    and not is_initial_baseline
+                    and previous_bytes
+                    and ledger_source is not None
+                    and (prior_flows is None or prior_flows.source_digest != source_digest)
+                ):
+                    can_extend_flows = all(
+                        re.fullmatch(r"[+-]?0+(?:[.]0+)?", row.get("MarketValueGBP") or "")
+                        for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
+                    )
                 needs_reconstruction = is_initial_baseline or can_extend_flows
                 reconstruction = None
                 fetched_at = current_time.astimezone(UTC)
@@ -622,7 +633,7 @@ class AccountNavStage:
             ):
                 raise
             except HistoricalNavError as exc:
-                failures.append(("account.nav_reconstruction_failed", code, str(exc)))
+                failures.append((exc.code, code, str(exc)))
                 continue
             except (
                 Trading212Error,

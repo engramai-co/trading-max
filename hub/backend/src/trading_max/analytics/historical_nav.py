@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -41,6 +41,7 @@ from trading_max.domain.broker_balance import (
     reconcile_broker_components,
 )
 from trading_max.infrastructure.durable_files import atomic_bytes
+from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS, CASH_ONLY_ACTIONS
 from trading_max.reference.historical_listings import historical_listing_symbols
 
 EXTERNAL_FLOW_ACTIONS = frozenset({"deposit", "withdrawal", "card debit", "spending cashback"})
@@ -77,6 +78,10 @@ YAHOO_VENUE_SUFFIXES_BY_CURRENCY: Mapping[str, tuple[str, ...]] = {
 
 class HistoricalNavError(ValueError):
     """Raised when a historical NAV cannot be reconstructed without guessing."""
+
+    def __init__(self, message: str, *, code: str = "account.nav_reconstruction_failed") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 def _is_control_or_queue_error(exc: BaseException) -> bool:
@@ -809,9 +814,122 @@ def _trade_columns(transactions: pd.DataFrame) -> pd.DataFrame:
     return result
 
 
+_MONETARY_SUFFIXES = frozenset(
+    {"fee", "fees", "tax", "taxes", "duty", "charge", "charges", "amount"}
+)
+_MONETARY_EXACT = frozenset({"result", "price / share"})
+_FULL_LEDGER_COLUMNS = frozenset({"Action", "Time (UTC)", "Ticker", "No. of shares", "Total"})
+
+
+def _is_monetary_column(name: str) -> bool:
+    clean = name.strip().lower()
+    if clean in _MONETARY_EXACT:
+        return True
+    base = clean.split("(", 1)[0].strip()
+    words = base.replace("_", " ").replace("-", " ").split()
+    return bool(words) and words[-1] in _MONETARY_SUFFIXES
+
+
+def _has_nonzero_amount(raw: object) -> bool:
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        return False
+    try:
+        parsed = Decimal(text.replace(",", ""))
+    except InvalidOperation:
+        return True
+    return not parsed.is_finite() or parsed != 0
+
+
+def _check_cash_only_currencies(
+    values: Iterable[object],
+    extra_invalid: Iterable[str] = (),
+    account_currency: str = "GBP",
+) -> None:
+    invalid = set(extra_invalid)
+    for value in values:
+        raw = "" if value is None else (value if isinstance(value, str) else repr(value))
+        if raw != account_currency:
+            invalid.add(raw if raw.strip() else "<empty>")
+    if invalid:
+        raise HistoricalNavError(
+            f"cash-only historical NAV only supports {account_currency} account-currency "
+            f"cash rows; found {', '.join(sorted(invalid))}",
+            code="account.nav_cash_only_foreign_currency_unsupported",
+        )
+
+
+def validate_cash_only_csv_currencies(
+    export_paths: Path | Iterable[Path],
+    *,
+    account_currency: str = "GBP",
+    force: bool = False,
+) -> bool:
+    paths = (
+        (Path(export_paths),)
+        if isinstance(export_paths, (Path, str))
+        else tuple(Path(path) for path in export_paths)
+    )
+    values: list[object] = []
+    extra: set[str] = set()
+    row_count = 0
+    try:
+        for path in paths:
+            with path.open(newline="", encoding="utf-8-sig") as handle:
+                reader = csv.DictReader(handle)
+                fields = set(reader.fieldnames or ())
+                if not force and not (
+                    fields >= _FULL_LEDGER_COLUMNS or fields >= CASH_EXPORT_COLUMNS
+                ):
+                    return False
+                ccy_cols = {
+                    c: c[10:-1]
+                    for c in fields
+                    if c.startswith("Currency (") and c.endswith(")") and c != "Currency (Total)"
+                }
+                unpaired = [
+                    c
+                    for c in fields - {"Total", "Currency (Total)"} - set(ccy_cols)
+                    if f"Currency ({c})" not in ccy_cols and _is_monetary_column(c)
+                ]
+                for row in reader:
+                    if None in row or any(value is None for value in row.values()):
+                        if not force:
+                            return False
+                        continue
+                    row_count += 1
+                    if not force and (
+                        _identifier(row.get("ISIN"))
+                        or _identifier(row.get("Ticker"))
+                        or str(row.get("Action") or "").strip().lower() not in CASH_ONLY_ACTIONS
+                    ):
+                        return False
+                    if "Currency (Total)" in fields:
+                        values.append(row.get("Currency (Total)"))
+                    else:
+                        extra.add("<missing Currency (Total)>")
+                    values.extend(
+                        row.get(ccy_col)
+                        for ccy_col, target in ccy_cols.items()
+                        if target in fields and _has_nonzero_amount(row.get(target))
+                    )
+                    if any(_has_nonzero_amount(row.get(col)) for col in unpaired):
+                        extra.add("<empty>")
+    except (OSError, UnicodeError, csv.Error) as exc:
+        if force:
+            raise HistoricalNavError(f"broker export is unreadable: {exc}") from exc
+        return False
+    if row_count == 0 and not force:
+        return False
+    _check_cash_only_currencies(values, extra, account_currency)
+    return True
+
+
 def _supplemental_cash_events(
     path: Path | None,
     transactions: pd.DataFrame,
+    *,
+    required_currency: str | None = None,
 ) -> list[SupplementalCashEvent]:
     """Load API cash events genuinely absent from the CSV export.
 
@@ -832,6 +950,15 @@ def _supplemental_cash_events(
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         raise HistoricalNavError("cash transaction sidecar has no items")
+    if required_currency is not None:
+        raw_values = [item.get("currency") for item in items if isinstance(item, dict)]
+        extra = {"<invalid>"} if len(raw_values) != len(items) else set()
+        raw_by_ref = payload.get("reference_currencies")
+        if isinstance(raw_by_ref, dict) and all(isinstance(v, list) for v in raw_by_ref.values()):
+            raw_values.extend(v for vals in raw_by_ref.values() for v in vals)
+        elif raw_by_ref is not None:
+            extra.add("<invalid>")
+        _check_cash_only_currencies(raw_values, extra, required_currency)
     exported_references = {
         _identifier(value)
         for value in transactions.get("ID", pd.Series(dtype=object))
@@ -1199,6 +1326,8 @@ def reconstruct_historical_nav(
     implausible reconstructed cash balance.
     """
 
+    positions = list(account.get("positions") or [])
+    validated_cash_only = (not positions) and validate_cash_only_csv_currencies(export_path)
     try:
         transactions = _trade_columns(load_transactions([export_path]))
     except HistoricalNavError:
@@ -1207,13 +1336,18 @@ def reconstruct_historical_nav(
         raise HistoricalNavError(f"broker export is unreadable: {exc}") from exc
     if transactions.empty:
         raise HistoricalNavError("broker export contains no transactions")
-    positions = list(account.get("positions") or [])
     current_positions = _current_position_map(positions)
     identities = sorted(item for item in transactions["SecurityIdentity"].dropna().unique())
-    if not identities:
+    actions = transactions["Action"].fillna("").astype(str).str.strip().str.lower()
+    is_cash_only = not identities and not positions and bool(actions.isin(CASH_ONLY_ACTIONS).all())
+    if not identities and not is_cash_only:
         raise HistoricalNavError("broker export contains no security identities")
 
-    supplemental_events = _supplemental_cash_events(cash_transactions_path, transactions)
+    if is_cash_only and not validated_cash_only:
+        validate_cash_only_csv_currencies(export_path, force=True)
+    supplemental_events = _supplemental_cash_events(
+        cash_transactions_path, transactions, required_currency="GBP" if is_cash_only else None
+    )
     start_day = min(
         [transactions["BusinessDate"].min()]
         + [_business_date(event.timestamp) for event in supplemental_events]
@@ -1245,7 +1379,7 @@ def reconstruct_historical_nav(
         .union(pd.DatetimeIndex(observed_days).unique())
         .sort_values()
     )
-    if len(days) < 2:
+    if days.empty or (not is_cash_only and len(days) < 2):
         raise HistoricalNavError("broker ledger does not span two valuation dates")
 
     valuation_times = [
@@ -1274,10 +1408,9 @@ def reconstruct_historical_nav(
         valuation_times[days.get_loc(day)] = observed
 
     try:
-        fx_frame = history_loader(
-            "GBPUSD=X",
-            (start_day - pd.Timedelta(days=14)).date(),
-            end_day.date(),
+        fx_start = (start_day - pd.Timedelta(days=14)).date()
+        fx_frame = (
+            pd.DataFrame() if is_cash_only else history_loader("GBPUSD=X", fx_start, end_day.date())
         )
     except HistoricalNavError:
         raise
@@ -1285,18 +1418,23 @@ def reconstruct_historical_nav(
         if _is_control_or_queue_error(exc):
             raise
         raise HistoricalNavError("GBPUSD history is unavailable") from exc
-    gbpusd = _nominal_close(fx_frame).reindex(days).ffill().bfill()
-    if gbpusd.isna().any():
+    gbpusd = (
+        pd.Series(dtype=float)
+        if is_cash_only
+        else _nominal_close(fx_frame).reindex(days).ffill().bfill()
+    )
+    if not is_cash_only and gbpusd.isna().any():
         raise HistoricalNavError("GBPUSD history is unavailable")
 
     wallet_currencies = set(transactions["TotalCurrency"].dropna().astype(str))
     wallet_currencies.update(event.currency for event in supplemental_events)
     valuation_currencies = set(wallet_currencies)
-    valuation_currencies.update(
-        value
-        for value in transactions["TradeCurrency"].dropna().astype(str)
-        if value and value != "GBX"
-    )
+    if not is_cash_only:
+        valuation_currencies.update(
+            value
+            for value in transactions["TradeCurrency"].dropna().astype(str)
+            if value and value != "GBX"
+        )
     cash_fx = _cash_fx_series(
         currencies=valuation_currencies,
         days=days,

@@ -557,6 +557,7 @@ class Trading212Client:
         self._jitter = jitter
         self._rate_limiter = rate_limiter or Trading212RateLimiter()
         self._origin = self.base_url.removesuffix("/api/v0")
+        self.last_cash_transaction_currencies: dict[str, list[str]] = {}
 
     def __enter__(self) -> Self:
         return self
@@ -754,6 +755,8 @@ class Trading212Client:
 
         path = "/equity/history/transactions?limit=50"
         items: list[dict[str, Any]] = []
+        observed: dict[str, set[str]] = {}
+        self.last_cash_transaction_currencies = {}
         visited_paths: set[str] = set()
         for _ in range(500):
             if path in visited_paths:
@@ -763,6 +766,10 @@ class Trading212Client:
             if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
                 raise Trading212Error("cash transactions response was not a paginated object")
             page_items = [item for item in payload["items"] if isinstance(item, dict)]
+            for item in page_items:
+                reference = str(item.get("reference") or "").strip()
+                if reference:
+                    observed.setdefault(reference, set()).add(_raw_cash_currency(item))
             overlap = any(
                 str(item.get("reference") or "") in stop_references for item in page_items
             )
@@ -773,6 +780,9 @@ class Trading212Client:
             )
             next_path = payload.get("nextPagePath")
             if overlap or not next_path:
+                self.last_cash_transaction_currencies = {
+                    ref: sorted(values) for ref, values in observed.items()
+                }
                 return items
             text = str(next_path)
             path = (
@@ -971,6 +981,11 @@ def _publish_export(temporary: Path, destination: Path) -> None:
     sync_directory(destination.parent, barrier=True)
 
 
+def _raw_cash_currency(item: Mapping[str, Any]) -> str:
+    value = item.get("currency")
+    return "" if value is None else (value if isinstance(value, str) else repr(value))
+
+
 def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
     from trading_max.infrastructure.durable_files import commit_bytes
 
@@ -1086,24 +1101,40 @@ class ManagedAccountStore:
             raise Trading212ExportError("cached cash transaction history has invalid items")
         return items
 
-    def write_cash_transactions(self, items: list[dict[str, Any]]) -> Path:
+    def write_cash_transactions(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        observed_currencies: Mapping[str, Iterable[str]] | None = None,
+    ) -> Path:
         """Persist a deduplicated, newest-first cash-movement feed."""
 
+        observed: dict[str, set[str]] = {}
+        if observed_currencies is not None:
+            for reference, currencies in observed_currencies.items():
+                observed.setdefault(reference, set()).update(currencies)
         deduplicated: dict[str, dict[str, Any]] = {}
         for item in items:
             reference = str(item.get("reference") or "").strip()
             if not reference:
                 raise Trading212ExportError("cash transaction is missing its reference")
+            if observed_currencies is not None:
+                observed.setdefault(reference, set()).add(_raw_cash_currency(item))
             deduplicated[reference] = item
         ordered = sorted(
             deduplicated.values(),
             key=lambda item: str(item.get("dateTime") or ""),
             reverse=True,
         )
-        _write_private_json(
-            self.cash_transactions_path,
-            {"schema_version": 1, "profile": self.profile, "items": ordered},
-        )
+        ref_currencies = {
+            ref: sorted(observed[ref])
+            for ref, item in deduplicated.items()
+            if ref in observed and observed[ref] != {_raw_cash_currency(item)}
+        }
+        payload: dict[str, Any] = {"schema_version": 1, "profile": self.profile, "items": ordered}
+        if ref_currencies:
+            payload["reference_currencies"] = ref_currencies
+        _write_private_json(self.cash_transactions_path, payload)
         return self.cash_transactions_path
 
     def write_live_cash_transactions(

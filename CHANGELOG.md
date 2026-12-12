@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.64] - 2026-12-12
+
+### Changed
+
+- Show funded GBP accounts before their first purchase and replay cash history when previously missing activity arrives.
+
 ## [1.97.63] - 2026-12-12
 
 ### Changed

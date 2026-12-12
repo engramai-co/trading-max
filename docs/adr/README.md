@@ -178,3 +178,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0134](0134-directive-rationale.md) | Preserve behavior behind lint directives | Accepted |
 | [ADR-0135](0135-durable-publication.md) | Commit before making a replacement visible | Accepted |
 | [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Accepted |
+| [ADR-0137](0137-cash-only-first-sync.md) | Publish funded GBP accounts before their first purchase | Accepted |
