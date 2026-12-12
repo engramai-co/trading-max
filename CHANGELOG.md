@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.62] - 2026-12-12
+
+### Changed
+
+- Flush broker originals, database commits and local upgrade recovery copies before publishing their replacement. Report an interrupted disk flush as a failure.
+
 ## [1.97.61] - 2026-12-12
 
 ### Changed
