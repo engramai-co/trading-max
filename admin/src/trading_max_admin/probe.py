@@ -1,0 +1,159 @@
+"""Read a coherent pair of Hub feeds and verify the committed round through the web process."""
+
+import http.client
+import json
+import os
+import re
+import sqlite3
+import sys
+import time
+import zlib
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from .store import FRESH, latest, record, writer
+from .transport import CURSOR, ISSUES, STATE, Expired, Unavailable, heartbeat, read_hub
+
+
+@dataclass(frozen=True)
+class Batch:
+    cursor: str
+    evaluated: int
+    active: set[str]
+    updates: dict[str, tuple]
+
+
+def stamp(value):
+    if not isinstance(value, str):
+        raise ValueError
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None:
+        raise ValueError
+    return int(timestamp.timestamp())
+
+
+def issue(raw, now):
+    key, code, subject = raw["eventId"], raw["issueCode"], raw["subject"]
+    status, impact = raw["status"], raw["impact"]
+    if not (
+        re.fullmatch("evt_[a-f0-9]{24}", key)
+        and re.fullmatch("[a-z_]{1,64}", code)
+        and len(subject) <= 128
+        and re.fullmatch(r"[a-z0-9]+:[a-z0-9_.-]+", subject)
+        and status in ("active", "resolved", "merged")
+        and impact in ("minor", "outage", "degraded")
+    ):
+        raise ValueError
+    start, confirmed = stamp(raw["firstSeenAt"]), stamp(raw["lastConfirmedAt"])
+    end = stamp(raw["resolvedAt"]) if raw.get("resolvedAt") else None
+    if status == "merged" and end is None:
+        end = confirmed
+    if (status == "active") != (end is None) or not start <= confirmed <= (
+        end or now + 60
+    ) <= now + 60:
+        raise ValueError
+    return key, code, subject, impact, start, confirmed, end
+
+
+def read_batch(fetch: Callable, cursor, now: int) -> Batch:
+    state = fetch(STATE)
+    if state["schemaVersion"] != 1 or state["evaluationStatus"] != "ok":
+        raise Unavailable("evaluation")
+    moment = stamp(state["evaluatedAt"])
+    if not -60 <= now - moment <= FRESH:
+        raise Unavailable("stale")
+    if not isinstance(state["activeIssues"], list):
+        raise ValueError
+    active = {}
+    for raw in state["activeIssues"]:
+        row = issue(raw, now)
+        if row[-1] is not None or row[0] in active:
+            raise ValueError
+        active[row[0]] = row
+    updates = {}
+    for _ in range(64):
+        page = fetch(ISSUES + ("&cursor=" + cursor if cursor else ""))
+        if (
+            page["schemaVersion"] != 1
+            or page["evaluatedAt"] != state["evaluatedAt"]
+            or not isinstance(page["issues"], list)
+            or type(page["hasMore"]) is not bool
+            or not re.fullmatch(CURSOR, page["nextCursor"])
+        ):
+            raise ValueError
+        for raw in page["issues"]:
+            row = issue(raw, now)
+            if row[0] in updates or (row[-1] is None and active.get(row[0]) != row):
+                raise ValueError
+            updates[row[0]] = row
+        after = page["nextCursor"]
+        if not page["hasMore"]:
+            if (
+                after != state["cursor"]
+                or ".c." in after
+                or any(key in updates and updates[key] != row for key, row in active.items())
+            ):
+                raise ValueError
+            return Batch(after, moment, set(active), updates | active)
+        if not page["issues"] or after == cursor:
+            raise ValueError
+        cursor = after
+    raise ValueError
+
+
+def observe(db, now: int, fetch=read_hub):
+    last = latest(db)
+    cursor = last and last["cursor"]
+    resync = False
+    for _ in range(2):
+        try:
+            batch = read_batch(fetch, cursor, now)
+            return record(db, now, batch=batch, resync=resync), True
+        except Unavailable as exc:
+            fault = str(exc)
+            break
+        except Expired:
+            resync = True
+            cursor = None
+            fault = "inconsistent"
+        except (TypeError, KeyError, ValueError, OverflowError, EOFError, zlib.error):
+            cursor = None
+            fault = "inconsistent"
+        except (http.client.HTTPException, OSError, TimeoutError):
+            fault = "network"
+            break
+    return record(db, now, fault=fault), False
+
+
+def visible(seq: int):
+    with closing(http.client.HTTPConnection("127.0.0.1", 18422, timeout=4)) as conn:
+        conn.request("GET", "/round")
+        response = conn.getresponse()
+        return response.status == 200 and json.loads(response.read(256)) == {"id": seq}
+
+
+def run(path, check=visible, notify=heartbeat):
+    hub = page = False
+    try:
+        with closing(writer(path)) as db:
+            seq, hub = observe(db, int(time.time()))
+            if check(seq):
+                with db:
+                    db.execute("UPDATE rounds SET visible=1 WHERE id=?", (seq,))
+                page = True
+    except (sqlite3.Error, OSError, ValueError, http.client.HTTPException):
+        page = False
+    sent = True
+    for name, success in (("hc-hub", hub), ("hc-page", page)):
+        try:
+            notify(name, success)
+        except (OSError, ValueError, Unavailable, http.client.HTTPException):
+            sent = False
+    return sent and page
+
+
+if __name__ == "__main__":
+    sys.exit(0 if run(Path(os.environ["ADMIN_DB"])) else 1)

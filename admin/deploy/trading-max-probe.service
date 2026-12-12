@@ -1,0 +1,24 @@
+[Unit]
+Description=Trading Max private diagnostic poll
+Wants=network-online.target trading-max-admin.service
+After=network-online.target trading-max-admin.service
+
+[Service]
+Type=oneshot
+User=tm-admin
+WorkingDirectory=/opt/trading-max-admin/current
+EnvironmentFile=/etc/trading-max-admin/monitor
+Environment=ADMIN_DB=/var/lib/trading-max-admin/ops.db
+LoadCredentialEncrypted=hub:/etc/credstore.encrypted/tm-hub
+ExecStart=/usr/bin/python3 -EBs -m trading_max_admin.probe
+TimeoutStartSec=85
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/trading-max-admin
+UMask=0077
+MemoryMax=128M
+LimitFSIZE=64M
+TasksMax=12
