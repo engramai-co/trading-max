@@ -176,3 +176,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0132](0132-maxai-macro-calendar-scope.md) | Default scope for macro-only MaxAI calendars | Accepted |
 | [ADR-0133](0133-python-device-login.md) | Use Pydantic AI for ChatGPT device login | Accepted |
 | [ADR-0134](0134-directive-rationale.md) | Preserve behavior behind lint directives | Accepted |
+| [ADR-0135](0135-durable-publication.md) | Commit before making a replacement visible | Accepted |

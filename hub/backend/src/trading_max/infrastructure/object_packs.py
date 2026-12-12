@@ -21,7 +21,8 @@ from pathlib import Path, PurePosixPath
 
 import zstandard as zstd
 
-from .durable_files import atomic_bytes, durable_directory, sync_directory
+from .durable_files import commit_bytes as atomic_bytes
+from .durable_files import durable_directory, sync_directory
 from .packed_read_cache import PackedReadCache
 
 
@@ -379,6 +380,7 @@ class ObjectPacks:
             self.index.chmod(0o600)
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute("PRAGMA synchronous=FULL")
+            connection.execute("PRAGMA fullfsync=ON")
             if connection.execute("PRAGMA user_version").fetchone() == (0,):
                 connection.executescript(_SCHEMA)
             if connection.execute("PRAGMA user_version").fetchone() != (1,):
@@ -416,7 +418,7 @@ class ObjectPacks:
                 ((key, digest, *entry) for key, entry in entries.items()),
             )
             connection.commit()
-            sync_directory(self.root)
+            sync_directory(self.root, barrier=True)
             return {"records": len(new), "bytes": len(content), "pack": digest}
 
     def recover_pending(self) -> None:
@@ -435,6 +437,7 @@ class ObjectPacks:
                 return
             with closing(sqlite3.connect(self.index, timeout=30)) as connection:
                 connection.execute("PRAGMA synchronous=FULL")
+                connection.execute("PRAGMA fullfsync=ON")
                 connection.execute("BEGIN IMMEDIATE")
                 for path in sorted(missing):
                     entries, _ = self._load(path.stem)
@@ -492,7 +495,7 @@ class ObjectPacks:
 
                     os.fsync(handle.fileno())
                 temporary.replace(self.index)
-                sync_directory(self.root)
+                sync_directory(self.root, barrier=True)
             return {"records": count}
         finally:
             temporary.unlink(missing_ok=True)

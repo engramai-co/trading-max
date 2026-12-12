@@ -32,6 +32,7 @@ from trading_max.domain.freshness import (
     parse_utc_timestamp,
 )
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
+from trading_max.infrastructure.durable_files import commit_bytes, durable_directory
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.calendar import (
     DefaultSessionCalendarProvider,
@@ -553,7 +554,7 @@ class LiveAlertStore:
         """Serialize commits across LiveAlertStore instances and OS processes."""
 
         with self._lock:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            durable_directory(self.path.parent)
             lock_fd: int | None = None
             if fcntl is not None and self._lock_ref.flock_depth == 0:
                 lock_path = self.path.with_name(f"{self.path.name}.lock")
@@ -593,14 +594,8 @@ class LiveAlertStore:
 
     def save(self, payload: JsonObject) -> None:
         with self._commit_lock():
-            temporary = self.path.with_name(
-                f"{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-            )
-            temporary.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-                encoding="utf-8",
-            )
-            temporary.replace(self.path)
+            content = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            commit_bytes(self.path, content.encode())
 
     def _default_reevaluate_alerts(
         self,
