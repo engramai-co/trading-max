@@ -134,7 +134,7 @@ def test_analysis_repository_serializes_concurrent_upserts(tmp_path: Path) -> No
         try:
             barrier.wait(timeout=5)
             repository.save(_record().model_copy(update={"run_id": run_id}))
-        except Exception as exc:  # pragma: no cover - assertion below reports it
+        except Exception as exc:  # pragma: no cover
             errors.append(exc)
 
     threads = [Thread(target=save, args=(f"analysis-{index}",)) for index in (4, 5)]

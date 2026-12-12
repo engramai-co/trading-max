@@ -1144,7 +1144,7 @@ def test_queued_tool_result_rechecks_access_at_wire_dispatch(
 
     def transport():
         native = httpx2.AsyncHTTPTransport(trust_env=False)
-        native._pool._network_backend = Network([])  # noqa: SLF001 - substitute only the network
+        native._pool._network_backend = Network([])  # noqa: SLF001
         return native
 
     monkeypatch.setattr("trading_max.llm.model._base_transport", transport)

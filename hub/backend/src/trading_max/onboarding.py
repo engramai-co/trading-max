@@ -54,7 +54,7 @@ def _run(
     rendered = " ".join(arguments)
     print(f"  → {rendered}")
     try:
-        subprocess.run(  # noqa: S603 - argv is fixed or operator-selected path
+        subprocess.run(  # noqa: S603
             arguments,
             cwd=cwd,
             env=env,
@@ -69,7 +69,7 @@ def _tool_version(command: str, *arguments: str) -> str:
     if executable is None:
         raise OnboardingError(f"required tool is missing: {command}")
     try:
-        result = subprocess.run(  # noqa: S603 - resolved executable, fixed argv
+        result = subprocess.run(  # noqa: S603
             [executable, *arguments],
             check=True,
             capture_output=True,

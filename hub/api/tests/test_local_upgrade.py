@@ -36,7 +36,7 @@ PS = shutil.which("ps") or "/bin/ps"
 MACOS_SERVICE_MODE = pytest.mark.skipif(
     sys.platform != "darwin", reason="exercises the macOS LaunchAgent service mode"
 )
-if GIT is None:  # pragma: no cover - Git is a repository test prerequisite.
+if GIT is None:  # pragma: no cover
     raise RuntimeError("git executable is required")
 
 
@@ -962,7 +962,7 @@ def _seed_broker_preview_state(
 
 
 def _fetch_json(url: str) -> dict:
-    with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310 - fixed loopback test URL
+    with urllib.request.urlopen(url, timeout=3) as response:  # noqa: S310
         assert response.status == 200
         return json.load(response)
 
@@ -979,7 +979,7 @@ def _wait_ready(api_port: int, web_port: int, timeout: float = 30.0) -> tuple[di
                 and isinstance(ready.get("worker"), dict)
                 and ready["worker"].get("healthy") is True
             ):
-                with urllib.request.urlopen(  # noqa: S310 - fixed loopback test URL
+                with urllib.request.urlopen(  # noqa: S310
                     f"http://127.0.0.1:{web_port}/", timeout=3
                 ) as web_resp:
                     if web_resp.status == 200:

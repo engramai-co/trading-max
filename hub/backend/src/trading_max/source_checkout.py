@@ -48,7 +48,7 @@ def _git(root: Path, *arguments: str) -> str:
     if executable is None:
         raise SourceCheckoutError("git is required to inspect source provenance")
     try:
-        result = subprocess.run(  # noqa: S603 - resolved executable and bounded argv
+        result = subprocess.run(  # noqa: S603
             [executable, "--no-optional-locks", *arguments],
             cwd=root,
             check=True,

@@ -30,7 +30,7 @@ def tracked_markdown_files() -> list[Path]:
     git = shutil.which("git")
     if git is None:
         raise RuntimeError("git executable is required for documentation checks")
-    result = subprocess.run(  # noqa: S603 - executable resolved from trusted PATH
+    result = subprocess.run(  # noqa: S603
         [git, "ls-files", "--cached", "-z", "--", "*.md"],
         cwd=ROOT,
         check=True,

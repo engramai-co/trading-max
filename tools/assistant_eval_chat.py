@@ -470,7 +470,7 @@ class FrontendVerifierClient:
         ]
         if self._override_dir is not None:
             cmd.extend(["--override-dir", str(self._override_dir)])
-        self._proc = subprocess.Popen(  # noqa: S603 - resolved trusted node binary & repo script
+        self._proc = subprocess.Popen(  # noqa: S603
             cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

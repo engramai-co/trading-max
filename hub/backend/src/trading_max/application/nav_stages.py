@@ -1106,7 +1106,7 @@ class AccountDayAttributionStage:
             for path in self._day_snapshots(profile, day)[:OPENING_CANDIDATES]:
                 try:
                     metrics = metrics_from_snapshot_file(profile, path)
-                except Exception:  # noqa: S112 - an unreconciled observation cannot open a day
+                except Exception:  # noqa: S112
                     continue
                 accounts[code] = metrics.model_dump(mode="json", by_alias=False)
                 break

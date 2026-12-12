@@ -348,7 +348,7 @@ class ObjectPacks:
                 part = keys[offset : offset + 400]
                 placeholders = ",".join("?" for _ in part)
                 rows = reader.execute(
-                    "SELECT key, pack, offset, size, digest FROM records WHERE key IN ("  # noqa: S608 - only generated placeholders; keys are bound
+                    "SELECT key, pack, offset, size, digest FROM records WHERE key IN ("  # noqa: S608
                     + placeholders
                     + ")",
                     part,

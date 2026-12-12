@@ -81,7 +81,7 @@ CONTENT_SCAN_EXCLUDES = (
 
 
 def git(*arguments: str, check: bool = True) -> str:
-    result = subprocess.run(  # noqa: S603 - executable and arguments are fixed by this tool
+    result = subprocess.run(  # noqa: S603
         [GIT, *arguments],
         cwd=ROOT,
         check=check,

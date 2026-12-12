@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.60] - 2026-12-12
+
+### Changed
+
+- Kept existing lint and type-check directives in place while moving their rationale into the engineering decision log. No change to portfolio calculations.
+
 ## [1.97.59] - 2026-12-12
 
 ### Changed

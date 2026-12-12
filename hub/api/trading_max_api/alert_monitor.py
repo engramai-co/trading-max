@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - non-POSIX platforms
+except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 import yfinance as yf
