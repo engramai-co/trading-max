@@ -58,7 +58,7 @@ jobs:
           set -euo pipefail
           uv lock --check --project admin
           uv export --project admin --all-groups --no-emit-project --locked > "$RUNNER_TEMP/admin-audit-requirements.txt"
-          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt"
+          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt" --format json --output "$RUNNER_TEMP/admin-python-audit.json"
       - if: ${{ !cancelled() }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

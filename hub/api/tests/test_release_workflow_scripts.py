@@ -379,6 +379,10 @@ def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies
     assert audit_log.exists(), "pip-audit was not invoked for admin dev dependencies"
     logged_args = audit_log.read_text(encoding="utf-8").splitlines()
     assert "--requirement" in logged_args
+    assert logged_args[logged_args.index("--format") + 1] == "json"
+    assert logged_args[logged_args.index("--output") + 1] == str(
+        runner_temp / "admin-python-audit.json"
+    )
     exported = (runner_temp / "admin-audit-requirements.txt").read_text(encoding="utf-8")
     assert "pytest==" in exported
     assert "ruff==" in exported
