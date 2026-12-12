@@ -37,6 +37,7 @@ from trading_max.analytics.historical_nav import (
     HistoryLoader,
     parse_broker_snapshot_evidence,
     reconstruct_historical_nav,
+    validate_cash_only_csv_currencies,
 )
 from trading_max.analytics.intraday import (
     DEFAULT_INTRADAY_RETENTION_DAYS,
@@ -571,6 +572,14 @@ class AccountNavStage:
                     row.get("PerformanceStatus") == "eligible"
                     for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                 )
+                if (
+                    not can_extend_flows
+                    and not is_initial_baseline
+                    and not account.payload.get("positions")
+                    and ledger_source is not None
+                    and (prior_flows is None or prior_flows.source_digest != source_digest)
+                ):
+                    can_extend_flows = validate_cash_only_csv_currencies(ledger_source)
                 needs_reconstruction = is_initial_baseline or can_extend_flows
                 reconstruction = None
                 fetched_at = current_time.astimezone(UTC)
@@ -622,7 +631,7 @@ class AccountNavStage:
             ):
                 raise
             except HistoricalNavError as exc:
-                failures.append(("account.nav_reconstruction_failed", code, str(exc)))
+                failures.append((exc.code, code, str(exc)))
                 continue
             except (
                 Trading212Error,

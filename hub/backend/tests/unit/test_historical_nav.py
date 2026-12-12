@@ -1954,3 +1954,805 @@ def test_tiered_and_flat_resolution_agree_for_same_second_conflicts_copies_and_m
         assert row["BrokerResidualGBP"] == "0.03000000"
         assert row["DailyReturn"] == "0.000272727273"
         assert row["PerformanceStatus"] == "eligible"
+
+
+def test_deposit_only_gbp_reconstruction_and_continuity_into_first_trade(tmp_path: Path) -> None:
+    day1_csv = tmp_path / "day1.csv"
+    day1_csv.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-03 10:00:00,100.00,GBP,DEP-1\n"
+        "Interest on cash,2026-11-04 10:00:00,2.00,GBP,INT-1\n"
+        "Withdrawal,2026-11-05 10:00:00,-2.00,GBP,WDR-1\n",
+        encoding="utf-8",
+    )
+    day1_account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    first = reconstruct_historical_nav(
+        export_path=day1_csv,
+        account=day1_account,
+        history_loader=lambda *_args: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    first_rows = list(csv.DictReader(io.StringIO(first.content.decode())))
+    assert [row["Date"] for row in first_rows] == ["2026-11-03", "2026-11-04", "2026-11-05"]
+    assert first.symbols == {}
+    assert first.performance_eligible is True
+    assert first.cash_flows.verified is True
+    assert [event.amount_gbp for event in first.cash_flows.events] == [100.0, -2.0]
+    assert first_rows[0]["SyntheticNAVGBP"] == "100.00000000"
+    assert first_rows[0]["ExternalFlowGBP"] == "100.00000000"
+    assert first_rows[1]["SyntheticNAVGBP"] == "102.00000000"
+    assert first_rows[1]["ExternalFlowGBP"] == "0.00000000"
+    assert first_rows[2]["SyntheticNAVGBP"] == "100.00000000"
+    assert first_rows[2]["ExternalFlowGBP"] == "-2.00000000"
+    assert first_rows[2]["ValuationSource"] == "broker_native"
+    assert all(row["PerformanceStatus"] == "eligible" for row in first_rows)
+
+    day2_csv = tmp_path / "day2.csv"
+    day2_csv.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result\n"
+        "Deposit,2026-11-03 10:00:00,,,,DEP-1,,,,,100.00,GBP,0,\n"
+        "Interest on cash,2026-11-04 10:00:00,,,,INT-1,,,,,2.00,GBP,0,\n"
+        "Withdrawal,2026-11-05 10:00:00,,,,WDR-1,,,,,-2.00,GBP,0,\n"
+        "Market buy,2026-11-06 10:00:00,US0000000001,AAA,Alpha,BUY-1,1,80.00,GBP,1,80.00,GBP,0,\n",
+        encoding="utf-8",
+    )
+    day2_account = {
+        "fetched_at": "2026-11-06T20:00:00Z",
+        "total_value_gbp": 108.0,
+        "cash_gbp": 20.0,
+        "investments_value_gbp": 88.0,
+        "positions": [
+            {
+                "ticker": "AAA",
+                "isin": "US0000000001",
+                "quantity": 1.0,
+                "price_currency": "GBP",
+            }
+        ],
+    }
+
+    def loader(symbol: str, _start, _end) -> pd.DataFrame:
+        if symbol == "GBPUSD=X":
+            return pd.DataFrame(
+                {"Close": [1.25, 1.25, 1.25, 1.25], "Stock Splits": [0.0, 0.0, 0.0, 0.0]},
+                index=pd.to_datetime(["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"]),
+            )
+        if symbol in {"AAA.L", "AAA"}:
+            return pd.DataFrame(
+                {"Close": [88.0], "Stock Splits": [0.0]},
+                index=pd.to_datetime(["2026-11-06"]),
+            )
+        return pd.DataFrame()
+
+    second = reconstruct_historical_nav(
+        export_path=day2_csv,
+        account=day2_account,
+        history_loader=loader,
+        previous_nav=first.content,
+    )
+    second_rows = list(csv.DictReader(io.StringIO(second.content.decode())))
+    assert [row["Date"] for row in second_rows] == [
+        "2026-11-03",
+        "2026-11-04",
+        "2026-11-05",
+        "2026-11-06",
+    ]
+    assert second_rows[:3] == first_rows
+    assert second_rows[3]["SyntheticNAVGBP"] == "108.00000000"
+    assert second_rows[3]["ExternalFlowGBP"] == "0.00000000"
+    assert float(second_rows[3]["DailyReturn"]) == pytest.approx(0.08)
+    assert second.performance_eligible is True
+    assert second.cash_flows.verified is True
+
+
+def test_cash_only_branch_rejects_foreign_currency_and_non_cash_actions(
+    tmp_path: Path,
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    fx_calls: list[str] = []
+
+    def fail_if_called(symbol: str, _start, _end) -> pd.DataFrame:
+        fx_calls.append(symbol)
+        raise AssertionError("cash-only branch must not fetch FX")
+
+    usd_csv = tmp_path / "usd-deposit.csv"
+    usd_csv.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,125.00,USD,DEP-USD-1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError, match="USD") as usd_exc:
+        reconstruct_historical_nav(
+            export_path=usd_csv,
+            account=account,
+            history_loader=fail_if_called,
+        )
+    assert usd_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+    assert fx_calls == []
+
+    mixed_csv = tmp_path / "mixed-deposit.csv"
+    mixed_csv.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-GBP-1\n"
+        "Deposit,2026-11-04 10:00:00,120.00,USD,DEP-USD-2\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError, match="USD") as mixed_exc:
+        reconstruct_historical_nav(
+            export_path=mixed_csv,
+            account=account,
+            history_loader=fail_if_called,
+        )
+    assert mixed_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    gbp_csv = tmp_path / "gbp-deposit.csv"
+    gbp_csv.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-GBP-1\n",
+        encoding="utf-8",
+    )
+    sidecar = tmp_path / "cash_transactions.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "type": "DEPOSIT",
+                        "dateTime": "2026-11-03T10:00:00Z",
+                        "amount": 50.0,
+                        "currency": "EUR",
+                        "reference": "EUR-1",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError, match="EUR") as sidecar_exc:
+        reconstruct_historical_nav(
+            export_path=gbp_csv,
+            account=account,
+            cash_transactions_path=sidecar,
+            history_loader=fail_if_called,
+        )
+    assert sidecar_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    for bad_ccy in ("GBp", "GBX", "gbp", "Gbp"):
+        penny_csv = tmp_path / f"penny-{bad_ccy}.csv"
+        penny_csv.write_text(
+            "Action,Time (UTC),Total,Currency (Total),ID\n"
+            "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-1\n"
+            f"Deposit,2026-11-03 10:00:00,100.00,{bad_ccy},DEP-2\n"
+            f"Withdrawal,2026-11-04 10:00:00,-100.00,{bad_ccy},WDR-1\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(HistoricalNavError, match=bad_ccy) as penny_exc:
+            reconstruct_historical_nav(
+                export_path=penny_csv,
+                account=account,
+                history_loader=fail_if_called,
+            )
+        assert penny_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    for sidecar_ccy, sidecar_ref in (
+        ("USD", "DEP-GBP-1"),
+        ("USD", "DEP-NEW"),
+        ("GBp", "DEP-GBP-1"),
+        ("GBX", "DEP-GBP-1"),
+        ("gbp", "DEP-GBP-1"),
+    ):
+        dup_sidecar = tmp_path / f"sidecar-{sidecar_ccy}-{sidecar_ref}.json"
+        dup_sidecar.write_text(
+            json.dumps(
+                {
+                    "items": [
+                        {
+                            "type": "DEPOSIT",
+                            "dateTime": "2026-11-02T10:00:00Z",
+                            "amount": 120.0,
+                            "currency": sidecar_ccy,
+                            "reference": sidecar_ref,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(HistoricalNavError, match=sidecar_ccy) as dup_exc:
+            reconstruct_historical_nav(
+                export_path=gbp_csv,
+                account=account,
+                cash_transactions_path=dup_sidecar,
+                history_loader=fail_if_called,
+            )
+        assert dup_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    gbp_sidecar = tmp_path / "sidecar-gbp-same-ref.json"
+    gbp_sidecar.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "type": "DEPOSIT",
+                        "dateTime": "2026-11-02T10:00:00Z",
+                        "amount": 100.0,
+                        "currency": "GBP",
+                        "reference": "DEP-GBP-1",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    gbp_with_sidecar = reconstruct_historical_nav(
+        export_path=gbp_csv,
+        account=account,
+        cash_transactions_path=gbp_sidecar,
+        history_loader=fail_if_called,
+    )
+    assert gbp_with_sidecar.performance_eligible is True
+    assert gbp_with_sidecar.cash_flows.verified is True
+    assert [event.amount_gbp for event in gbp_with_sidecar.cash_flows.events] == [100.0]
+
+    missing_identity_trades_csv = tmp_path / "missing-id-trades.csv"
+    missing_identity_trades_csv.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result\n"
+        "Deposit,2026-11-02 10:00:00,,,,DEP-1,,,,,100.00,GBP,0,\n"
+        "Market buy,2026-11-03 10:00:00,,,,BUY-1,1,50.00,GBP,1,50.00,GBP,0,\n"
+        "Market sell,2026-11-04 10:00:00,,,,SELL-1,1,50.00,GBP,1,50.00,GBP,0,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        HistoricalNavError, match="broker export contains no security identities"
+    ) as trade_exc:
+        reconstruct_historical_nav(
+            export_path=missing_identity_trades_csv,
+            account=account,
+            history_loader=fail_if_called,
+        )
+    assert trade_exc.value.code == "account.nav_reconstruction_failed"
+
+    missing_identity_div_csv = tmp_path / "missing-id-dividend.csv"
+    missing_identity_div_csv.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result\n"
+        "Deposit,2026-11-02 10:00:00,,,,DEP-1,,,,,100.00,GBP,0,\n"
+        "Dividend (Dividend),2026-11-03 10:00:00,,,,DIV-1,,,,,1.00,GBP,0,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError, match="broker export contains no security identities"):
+        reconstruct_historical_nav(
+            export_path=missing_identity_div_csv,
+            account=account,
+            history_loader=fail_if_called,
+        )
+
+    with pytest.raises(HistoricalNavError, match="broker export contains no security identities"):
+        reconstruct_historical_nav(
+            export_path=gbp_csv,
+            account={
+                **account,
+                "positions": [{"ticker": "AAA", "isin": "US0000000001", "quantity": 1.0}],
+            },
+            history_loader=fail_if_called,
+        )
+
+
+def test_gbp_holding_path_keeps_main_gbpusd_handling_without_extra_zero_check(
+    tmp_path: Path,
+) -> None:
+    csv_path = tmp_path / "gbp-holding.csv"
+    csv_path.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result\n"
+        "Deposit,2026-11-03 10:00:00,,,,DEP-1,,,,,100.00,GBP,0,\n"
+        "Market buy,2026-11-04 10:00:00,US0000000001,AAA,Alpha,BUY-1,1,80.00,GBP,1,80.00,GBP,0,\n",
+        encoding="utf-8",
+    )
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 105.0,
+        "cash_gbp": 20.0,
+        "investments_value_gbp": 85.0,
+        "positions": [
+            {
+                "ticker": "AAA",
+                "isin": "US0000000001",
+                "quantity": 1.0,
+                "price_currency": "GBP",
+            }
+        ],
+    }
+
+    def loader(symbol: str, _start, _end) -> pd.DataFrame:
+        dates = pd.to_datetime(["2026-11-03", "2026-11-04", "2026-11-05"])
+        if symbol == "GBPUSD=X":
+            return pd.DataFrame(
+                {"Close": [0.0, 0.0, 0.0], "Stock Splits": [0.0, 0.0, 0.0]}, index=dates
+            )
+        if symbol in {"AAA.L", "AAA"}:
+            return pd.DataFrame(
+                {"Close": [80.0, 80.0, 85.0], "Stock Splits": [0.0, 0.0, 0.0]},
+                index=dates,
+            )
+        return pd.DataFrame()
+
+    result = reconstruct_historical_nav(
+        export_path=csv_path,
+        account=account,
+        history_loader=loader,
+    )
+    assert result.performance_eligible is True
+    assert result.cash_flows.verified is True
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+@pytest.mark.parametrize(
+    "bad_ccy", ["", "   ", "N/A", "NULL", "NaN", "None", "GBp", "GBX", "gbp", "USD"]
+)
+def test_cash_only_csv_total_currency_rejects_non_exact_literals_in_both_orders(
+    tmp_path: Path, reverse_order: bool, bad_ccy: str
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    rows = [
+        f"Deposit,2026-11-02 10:00:00,50.00,{bad_ccy},DEP-BAD\n",
+        "Deposit,2026-11-03 10:00:00,50.00,GBP,DEP-GBP\n",
+    ]
+    if reverse_order:
+        rows.reverse()
+    csv_path = tmp_path / "cash-total-ccy.csv"
+    csv_path.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n" + "".join(rows), encoding="utf-8"
+    )
+
+    with pytest.raises(HistoricalNavError) as exc_info:
+        reconstruct_historical_nav(
+            export_path=csv_path,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("offline")),
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+@pytest.mark.parametrize(
+    ("fee_col", "fee_ccy_col", "fee_val", "fee_ccy", "same_id"),
+    [
+        ("Deposit fee", "Currency (Deposit fee)", "1", "USD", False),
+        ("Deposit fee", "Currency (Deposit fee)", "(1.00)", "EUR", False),
+        ("Deposit fee", "Currency (Deposit fee)", "€1.00", "", False),
+        ("Deposit fee", "Currency (Deposit fee)", "1", "USD", True),
+        ("Deposit fee", "Currency (Deposit fee)", "1", "GBp", False),
+        ("Deposit fee", "Currency (Deposit fee)", "1", "", False),
+        ("Deposit fee", "Currency (Deposit fee)", "1", "N/A", False),
+        ("Deposit fee", "Currency (Deposit fee)", "1", "NULL", False),
+        ("Deposit fee", None, "1", None, False),
+        ("Deposit fee", None, "1", None, True),
+        ("Currency conversion fee", "Currency (Currency conversion fee)", "0.50", "EUR", False),
+        ("Currency conversion fee", "Currency (Currency conversion fee)", "0.50", "", False),
+        ("Currency conversion fee", None, "0.50", None, False),
+        ("Withholding tax", "Currency (Withholding tax)", "0.25", "USD", False),
+        ("Withholding tax", "Currency (Withholding tax)", "0.25", "USD", True),
+    ],
+)
+def test_cash_only_csv_fee_currency_rejects_non_exact_literals_in_both_orders(
+    tmp_path: Path,
+    reverse_order: bool,
+    fee_col: str,
+    fee_ccy_col: str | None,
+    fee_val: str,
+    fee_ccy: str | None,
+    same_id: bool,
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    second_id = "DEP-1" if same_id else "DEP-2"
+    first_total = "100.00" if same_id else "50.00"
+    second_total = "100.00" if same_id else "50.00"
+    second_time = "2026-11-02 10:00:00" if same_id else "2026-11-03 10:00:00"
+    if fee_ccy_col is None:
+        header = f"Action,Time (UTC),Total,Currency (Total),ID,{fee_col}\n"
+        rows = [
+            f"Deposit,2026-11-02 10:00:00,{first_total},GBP,DEP-1,{fee_val}\n",
+            f"Deposit,{second_time},{second_total},GBP,{second_id},0\n",
+        ]
+    else:
+        header = f"Action,Time (UTC),Total,Currency (Total),ID,{fee_col},{fee_ccy_col}\n"
+        rows = [
+            f"Deposit,2026-11-02 10:00:00,{first_total},GBP,DEP-1,{fee_val},{fee_ccy}\n",
+            f"Deposit,{second_time},{second_total},GBP,{second_id},1,GBP\n",
+        ]
+    if reverse_order:
+        rows.reverse()
+    csv_path = tmp_path / "cash-fee-ccy.csv"
+    csv_path.write_text(header + "".join(rows), encoding="utf-8")
+
+    with pytest.raises(HistoricalNavError) as exc_info:
+        reconstruct_historical_nav(
+            export_path=csv_path,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("offline")),
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+
+def test_cash_only_csv_gbp_fee_and_gbp_other_sidecar_still_succeed(tmp_path: Path) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    csv_path = tmp_path / "cash-gbp-fee.csv"
+    csv_path.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID,Deposit fee,Currency (Deposit fee)\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-1,1.00,GBP\n",
+        encoding="utf-8",
+    )
+    sidecar = tmp_path / "cash_transactions.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "type": "OTHER",
+                        "dateTime": "2026-11-02T10:00:00Z",
+                        "amount": 5.0,
+                        "currency": "GBP",
+                        "reference": "OTH-1",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = reconstruct_historical_nav(
+        export_path=csv_path,
+        account=account,
+        cash_transactions_path=sidecar,
+        history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("offline")),
+    )
+    assert result.performance_eligible is True
+    assert result.cash_flows.verified is True
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+@pytest.mark.parametrize("event_type", ["OTHER", "DEPOSIT", "DIVIDEND", ""])
+@pytest.mark.parametrize("bad_ccy", ["USD", "GBp", "", None, "N/A", "NULL"])
+def test_cash_only_sidecar_rejects_all_types_and_bad_currencies_in_both_orders(
+    tmp_path: Path, reverse_order: bool, event_type: str, bad_ccy: str | None
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    csv_path = tmp_path / "gbp.csv"
+    csv_path.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\nDeposit,2026-11-02 10:00:00,100.00,GBP,DEP\n",
+        encoding="utf-8",
+    )
+    bad_item: dict[str, object] = {
+        "type": event_type,
+        "dateTime": "2026-11-02T10:00:00Z",
+        "amount": 50.0,
+        "reference": "DEP",
+    }
+    if bad_ccy is not None:
+        bad_item["currency"] = bad_ccy
+    gbp_item = {
+        "type": "DEPOSIT",
+        "dateTime": "2026-11-02T10:00:00Z",
+        "amount": 100.0,
+        "currency": "GBP",
+        "reference": "DEP",
+    }
+    items = [gbp_item, bad_item] if reverse_order else [bad_item, gbp_item]
+    sidecar = tmp_path / "cash_transactions.json"
+    sidecar.write_text(json.dumps({"items": items}), encoding="utf-8")
+
+    with pytest.raises(HistoricalNavError) as exc_info:
+        reconstruct_historical_nav(
+            export_path=csv_path,
+            account=account,
+            cash_transactions_path=sidecar,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("offline")),
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+
+def test_holding_account_skips_cash_only_raw_currency_guard(tmp_path: Path) -> None:
+    csv_path = tmp_path / "holding-with-fee.csv"
+    csv_path.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result,Deposit fee,Currency (Deposit fee)\n"
+        "Deposit,2026-11-03 10:00:00,,,,DEP-1,,,,,100.00,GBP,0,,1.00,USD\n"
+        "Market buy,2026-11-04 10:00:00,US0000000001,AAA,Alpha,BUY-1,1,80.00,GBP,1,80.00,GBP,0,,,\n",
+        encoding="utf-8",
+    )
+    sidecar = tmp_path / "cash_transactions.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "type": "OTHER",
+                        "dateTime": "2026-11-03T10:00:00Z",
+                        "amount": 50.0,
+                        "currency": "USD",
+                        "reference": "OTH-1",
+                    },
+                    {
+                        "type": "DEPOSIT",
+                        "dateTime": "2026-11-03T10:00:00Z",
+                        "amount": 100.0,
+                        "currency": "GBP",
+                        "reference": "DEP-1",
+                    },
+                ],
+                "reference_currencies": {"DEP-1": ["GBP", "USD"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 105.0,
+        "cash_gbp": 20.0,
+        "investments_value_gbp": 85.0,
+        "positions": [
+            {
+                "ticker": "AAA",
+                "isin": "US0000000001",
+                "quantity": 1.0,
+                "price_currency": "GBP",
+            }
+        ],
+    }
+
+    def loader(symbol: str, _start, _end) -> pd.DataFrame:
+        dates = pd.to_datetime(["2026-11-03", "2026-11-04", "2026-11-05"])
+        if symbol == "GBPUSD=X":
+            return pd.DataFrame(
+                {"Close": [1.25, 1.25, 1.25], "Stock Splits": [0.0, 0.0, 0.0]}, index=dates
+            )
+        if symbol in {"AAA.L", "AAA"}:
+            return pd.DataFrame(
+                {"Close": [80.0, 80.0, 85.0], "Stock Splits": [0.0, 0.0, 0.0]}, index=dates
+            )
+        return pd.DataFrame()
+
+    result = reconstruct_historical_nav(
+        export_path=csv_path,
+        account=account,
+        cash_transactions_path=sidecar,
+        history_loader=loader,
+    )
+    assert result.performance_eligible is True
+    assert result.cash_flows.verified is True
+
+
+def test_cash_only_full_header_missing_total_currency_rejected_and_gbp_equivalent_succeeds(
+    tmp_path: Path,
+) -> None:
+    from trading_max.application.errors import StageExecutionError
+    from trading_max.application.nav_stages import AccountNavStage
+    from trading_max.application.stages import StageContext
+    from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
+
+    aud1_path = _export(tmp_path / "aud1-no-trades.csv")
+    aud1_frame = pd.read_csv(aud1_path)
+    aud1_deposits = aud1_frame.loc[aud1_frame["Action"] == "Deposit"]
+    aud1_deposits.to_csv(aud1_path, index=False)
+    account = {
+        **_account(),
+        "positions": [],
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+    }
+
+    with pytest.raises(HistoricalNavError) as exc_info:
+        reconstruct_historical_nav(
+            export_path=aud1_path,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    state = tmp_path / "stage-missing-ccy"
+    artifacts = ContentAddressedArtifactStore(state / "artifacts")
+    stage = AccountNavStage(
+        artifacts,
+        SnapshotStore(state),
+        history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+    )
+    stage._historical_export = lambda _profile: aud1_path
+    ref = artifacts.put_json(key="account/invest.json", payload=account).ref
+    selection = artifacts.put_json(
+        key="account/selection.json", payload={"profiles": ["invest"]}
+    ).ref
+    with pytest.raises(StageExecutionError) as stage_exc:
+        stage.run(
+            StageContext(
+                job_id="aud1-missing-ccy",
+                scope="accounts",
+                upstream_artifact_ids=(ref.artifact_id, selection.artifact_id),
+            )
+        )
+    assert stage_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    gbp_path = tmp_path / "aud1-with-gbp.csv"
+    explicit_gbp = aud1_deposits.copy()
+    explicit_gbp["Currency (Total)"] = "GBP"
+    explicit_gbp.to_csv(gbp_path, index=False)
+    reconstructed = reconstruct_historical_nav(
+        export_path=gbp_path,
+        account=account,
+        history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+    )
+    assert reconstructed.performance_eligible is True
+    assert reconstructed.cash_flows.verified is True
+    assert [event.amount_gbp for event in reconstructed.cash_flows.events] == [100.0]
+
+    stage._historical_export = lambda _profile: gbp_path
+    published = stage.run(
+        StageContext(
+            job_id="aud1-explicit-gbp",
+            scope="accounts",
+            upstream_artifact_ids=(ref.artifact_id, selection.artifact_id),
+        )
+    )
+    assert [item.key for item in published.artifacts] == [
+        "account/nav/daily_nav_a.csv",
+        "account/nav/cash_flows_a.json",
+    ]
+
+
+@pytest.mark.parametrize("reverse_order", [False, True])
+@pytest.mark.parametrize("full_header", [False, True])
+@pytest.mark.parametrize("bad_ccy", ["USD", "GBp", "", "N/A", "NULL"])
+def test_cash_only_same_id_conflicting_currency_returns_dedicated_error_in_both_orders(
+    tmp_path: Path, reverse_order: bool, full_header: bool, bad_ccy: str
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+    if full_header:
+        header = (
+            "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+            "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+            "Currency conversion fee,Result\n"
+        )
+        rows = [
+            "Deposit,2026-11-02 10:00:00,,,,DEP,,,,,100.00,GBP,0,\n",
+            f"Deposit,2026-11-02 10:00:00,,,,DEP,,,,,100.00,{bad_ccy},0,\n",
+        ]
+    else:
+        header = "Action,Time (UTC),Total,Currency (Total),ID\n"
+        rows = [
+            "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP\n",
+            f"Deposit,2026-11-02 10:00:00,100.00,{bad_ccy},DEP\n",
+        ]
+    if reverse_order:
+        rows.reverse()
+    csv_path = tmp_path / "same-id-conflict.csv"
+    csv_path.write_text(header + "".join(rows), encoding="utf-8")
+
+    with pytest.raises(HistoricalNavError) as exc_info:
+        reconstruct_historical_nav(
+            export_path=csv_path,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+    same_ccy_conflict = tmp_path / "same-id-same-ccy-conflict.csv"
+    same_ccy_conflict.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP\n"
+        "Deposit,2026-11-02 10:00:00,200.00,GBP,DEP\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError) as same_ccy_exc:
+        reconstruct_historical_nav(
+            export_path=same_ccy_conflict,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+        )
+    assert same_ccy_exc.value.code == "account.nav_reconstruction_failed"
+
+
+def test_cash_only_ignores_empty_price_currency_and_non_monetary_text_columns(
+    tmp_path: Path,
+) -> None:
+    account = {
+        "fetched_at": "2026-11-05T16:00:00Z",
+        "total_value_gbp": 100.0,
+        "cash_gbp": 100.0,
+        "investments_value_gbp": 0.0,
+        "positions": [],
+    }
+
+    for stray_price_ccy in ("USD", "EUR"):
+        empty_price_csv = tmp_path / f"empty-price-{stray_price_ccy}.csv"
+        empty_price_csv.write_text(
+            "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+            "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+            "Currency conversion fee,Result\n"
+            f"Deposit,2026-11-02 10:00:00,,,,DEP-1,,,{stray_price_ccy},,100.00,GBP,0,\n",
+            encoding="utf-8",
+        )
+        result = reconstruct_historical_nav(
+            export_path=empty_price_csv,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+        )
+        assert result.performance_eligible is True
+        assert result.cash_flows.verified is True
+
+    text_col_csv = tmp_path / "fee-description.csv"
+    text_col_csv.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID,Fee description,Fee notes\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-1,No fee,Waived\n",
+        encoding="utf-8",
+    )
+    text_result = reconstruct_historical_nav(
+        export_path=text_col_csv,
+        account=account,
+        history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+    )
+    assert text_result.performance_eligible is True
+    assert text_result.cash_flows.verified is True
+
+    nonzero_price_csv = tmp_path / "nonzero-price-usd.csv"
+    nonzero_price_csv.write_text(
+        "Action,Time (UTC),ISIN,Ticker,Name,ID,No. of shares,Price / share,"
+        "Currency (Price / share),Exchange rate,Total,Currency (Total),"
+        "Currency conversion fee,Result\n"
+        "Deposit,2026-11-02 10:00:00,,,,DEP-1,,10.00,USD,,100.00,GBP,0,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(HistoricalNavError) as price_exc:
+        reconstruct_historical_nav(
+            export_path=nonzero_price_csv,
+            account=account,
+            history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
+        )
+    assert price_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
