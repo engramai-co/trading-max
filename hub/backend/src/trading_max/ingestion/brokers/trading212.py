@@ -1006,6 +1006,7 @@ class ManagedAccountStore:
         self.snapshots_dir = self.root / "snapshots"
         self.manifest_path = self.root / "latest_export.json"
         self.pending_path = self.root / "pending_export.json"
+        self.partial_history_path = self.root / "partial_history.json"
         self.cash_transactions_path = self.root / "cash_transactions.json"
         self.live_cash_transactions_path = self.root / "live_cash_transactions.json"
         for path in (self.root, self.exports_dir, self.snapshots_dir):
@@ -1041,6 +1042,33 @@ class ManagedAccountStore:
         _write_private_json(path, payload)
         return path
 
+    def record_partial_history(self, environment: str, anchor: date, next_end: date) -> None:
+        _write_private_json(
+            self.partial_history_path,
+            {
+                "coverage": "partial",
+                "environment": environment,
+                "anchor": anchor.isoformat(),
+                "next_end": next_end.isoformat(),
+            },
+        )
+
+    def history_anchor(self, environment: str, start: date) -> date:
+        try:
+            partial = json.loads(self.partial_history_path.read_text(encoding="utf-8"))
+            if partial["environment"] == environment:
+                anchor = date.fromisoformat(partial["anchor"])
+                if 0 < (start - anchor).days < 365:
+                    return anchor
+        except (FileNotFoundError, KeyError, TypeError, ValueError):
+            pass
+        return start
+
+    def _pending_path(self, window_end: date | None) -> Path:
+        if window_end is None:
+            return self.pending_path
+        return self.root / f"pending_history_{window_end.isoformat()}.json"
+
     def save_pending(
         self,
         *,
@@ -1048,9 +1076,10 @@ class ManagedAccountStore:
         environment: str,
         time_from: datetime,
         time_to: datetime,
+        window_end: date | None = None,
     ) -> None:
         _write_private_json(
-            self.pending_path,
+            self._pending_path(window_end),
             {
                 "schema_version": 1,
                 "profile": self.profile,
@@ -1067,11 +1096,13 @@ class ManagedAccountStore:
         environment: str,
         time_from: datetime,
         time_to: datetime,
+        window_end: date | None = None,
     ) -> int | None:
-        if not self.pending_path.is_file():
+        path = self._pending_path(window_end)
+        if not path.is_file():
             return None
         try:
-            payload = json.loads(self.pending_path.read_text(encoding="utf-8"))
+            payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return None
         expected = (
@@ -1083,9 +1114,9 @@ class ManagedAccountStore:
         report_id = payload.get("report_id")
         return report_id if expected and isinstance(report_id, int) else None
 
-    def clear_pending(self) -> None:
-        if self.pending_path.exists():
-            self.pending_path.unlink()
+    def clear_pending(self, *, window_end: date | None = None) -> None:
+        path = self._pending_path(window_end)
+        path.unlink(missing_ok=True)
 
     def read_cash_transactions(self) -> list[dict[str, Any]]:
         """Read the cached official cash-movement feed for this profile."""

@@ -180,6 +180,7 @@ function SecurityResearchWorkspace() {
   });
   const [universeOpen, setUniverseOpen] = useState(false);
   const universeTrigger = useRef<HTMLElement>(null);
+  const pinnedList = useRef<HTMLElement>(null);
   const [manage, setManage] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<{ ticker: string; watchlistTicker: string } | null>(null);
   const client = useQueryClient();
@@ -388,8 +389,8 @@ function SecurityResearchWorkspace() {
   const listOpen = universeOpen || (wide && pinned);
   function openUniverse(event: MouseEvent<HTMLElement>) {
     if (wide && pinned)
-      document
-        .querySelector<HTMLInputElement>(".mx-research-universe input")
+      pinnedList.current
+        ?.querySelector<HTMLInputElement>("input")
         ?.focus();
     else {
       universeTrigger.current = event.currentTarget;
@@ -572,6 +573,7 @@ function SecurityResearchWorkspace() {
         >
           {pinned && wide && (
             <aside
+              ref={pinnedList}
               className="mx-research-universe sticky top-[20px] max-h-[calc(100vh-60px)] overflow-auto rounded-[var(--radius-panel)] border border-panel-edge bg-card p-mx-md shadow-[var(--shadow-panel)]"
               aria-label={t("研究清单", "Research list")}
             >
@@ -852,7 +854,7 @@ function SecurityResearchWorkspace() {
       )}
       <WorkspaceSheet
         open={universeOpen}
-        finalFocus={universeTrigger}
+        finalFocus={() => pinnedList.current?.contains(document.activeElement) ? false : universeTrigger.current}
         onClose={() => setUniverseOpen(false)}
         title={t("研究清单", "Research list")}
         headerActions={universeHeading(true)}

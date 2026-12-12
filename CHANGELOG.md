@@ -4,6 +4,18 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.68] - 2026-12-12
+
+### Changed
+
+- Preserve keyboard focus in the pinned research list when its drawer finishes closing.
+
+## [1.97.67] - 2026-12-12
+
+### Changed
+
+- Continue broker history across years without activity, fill gaps after older exports, and resume throttled requests without publishing partial results.
+
 ## [1.97.66] - 2026-12-12
 
 ### Changed

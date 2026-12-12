@@ -29,6 +29,7 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
     Trading212ExportSchemaError,
     Trading212RateLimiter,
+    Trading212RateLimitError,
     Trading212ReconciliationError,
     broker_snapshot_reconciliation,
     export_window,
@@ -171,13 +172,13 @@ class Trading212BrokerSync:
     def _existing_export(
         store: ManagedAccountStore,
         request: BrokerSyncRequest,
-    ) -> tuple[Path | None, date | None, list[int]]:
+    ) -> tuple[Path | None, date | None, date | None, list[int]]:
         metadata = latest_export_metadata(request.profile, data_root=store.data_root)
         if metadata is None or metadata.get("environment") != request.environment:
-            return None, None, []
+            return None, None, None, []
         reconciliation = metadata.get("reconciliation") or {}
         if reconciliation.get("status") != "verified":
-            return None, None, []
+            return None, None, None, []
         path = latest_export_path(request.profile, data_root=store.data_root)
         report = metadata.get("report") or {}
         time_from = str(report.get("time_from") or "")
@@ -185,12 +186,19 @@ class Trading212BrokerSync:
             start = date.fromisoformat(time_from[:10])
         except ValueError:
             start = None
+        try:
+            through = datetime.fromisoformat(str(report.get("time_to") or ""))
+            if through.tzinfo is None:
+                raise ValueError
+            end = (through.astimezone(UTC) + timedelta(seconds=1)).date() - timedelta(days=1)
+        except ValueError:
+            end = None
         report_ids = [
             value
             for value in (report.get("component_report_ids") or [report.get("report_id")])
             if isinstance(value, int)
         ]
-        return path, start, report_ids
+        return path, start, end, report_ids
 
     @staticmethod
     def _download_window(
@@ -200,9 +208,11 @@ class Trading212BrokerSync:
         environment: str,
         start_date: date,
         end_date: date,
+        historical: bool = False,
     ) -> tuple[Path, dict, int]:
         time_from, time_to = export_window(start_date, end_date)
         mutable_window = end_date >= datetime.now(UTC).date()
+        pending_end = end_date if historical else None
         cached = (
             []
             if mutable_window
@@ -217,6 +227,8 @@ class Trading212BrokerSync:
         )
         for candidate in reversed(cached):
             try:
+                if datetime.fromtimestamp(candidate.stat().st_mtime, UTC).date() <= end_date:
+                    continue
                 inspect_export_csv(candidate)
                 cached_report_id = int(candidate.stem.rsplit("_", 1)[-1])
             except (Trading212Error, ValueError):
@@ -236,6 +248,7 @@ class Trading212BrokerSync:
             environment=environment,
             time_from=time_from,
             time_to=time_to,
+            window_end=pending_end,
         )
         if report_id is not None and mutable_window:
             downloaded = store.export_destination(
@@ -244,7 +257,7 @@ class Trading212BrokerSync:
                 end=end_date,
             )
             if downloaded.is_file():
-                store.clear_pending()
+                store.clear_pending(window_end=pending_end)
                 report_id = None
         if report_id is None:
             report_id = client.request_export(time_from, time_to)
@@ -253,6 +266,7 @@ class Trading212BrokerSync:
                 environment=environment,
                 time_from=time_from,
                 time_to=time_to,
+                window_end=pending_end,
             )
         report = client.wait_for_export(report_id)
         destination = store.export_destination(
@@ -261,7 +275,8 @@ class Trading212BrokerSync:
             end=end_date,
         )
         client.download_export(report["downloadLink"], destination)
-        store.clear_pending()
+        report = {**report, "timeTo": report.get("timeTo") or utc_iso(time_to)}
+        store.clear_pending(window_end=pending_end)
         return destination, report, report_id
 
     def sync(self, request: BrokerSyncRequest) -> BrokerSyncResult:
@@ -297,9 +312,11 @@ class Trading212BrokerSync:
                     observed_cash_currencies = raw_observed
                 cash_transactions = [*new_cash_transactions, *cached_cash_transactions]
 
-            existing_path, existing_start, component_report_ids = self._existing_export(
-                store,
-                request,
+            existing_path, existing_start, existing_end, component_report_ids = (
+                self._existing_export(
+                    store,
+                    request,
+                )
             )
             current_path, report, report_id = self._download_window(
                 client=client,
@@ -310,9 +327,9 @@ class Trading212BrokerSync:
             )
             component_report_ids.append(report_id)
             export_paths = [path for path in (existing_path, current_path) if path is not None]
-            oldest_start = min(
-                start for start in (existing_start, request.export_start) if start is not None
-            )
+            oldest_start = request.export_start
+            if existing_start and existing_end and existing_end >= oldest_start - timedelta(days=1):
+                oldest_start = min(oldest_start, existing_start)
             reconciliation = self._reconcile_exports(
                 export_paths,
                 snapshot.positions,
@@ -320,6 +337,7 @@ class Trading212BrokerSync:
                 coverage_note=request.coverage_note,
             )
 
+            anchor = store.history_anchor(request.environment, oldest_start)
             while (
                 request.coverage == "complete"
                 and (reconciliation.status == "mismatch" or request.complete_history)
@@ -330,18 +348,33 @@ class Trading212BrokerSync:
                     request.history_floor,
                     older_end - timedelta(days=364),
                 )
-                older_path, _older_report, older_report_id = self._download_window(
-                    client=client,
-                    store=store,
-                    environment=request.environment,
-                    start_date=older_start,
-                    end_date=older_end,
-                )
+                if existing_start and existing_end and existing_start <= existing_end < older_end:
+                    older_start = max(older_start, existing_end + timedelta(days=1))
+                if older_start < anchor < oldest_start:
+                    older_start = anchor
+                try:
+                    older_path, _older_report, older_report_id = self._download_window(
+                        client=client,
+                        store=store,
+                        environment=request.environment,
+                        start_date=older_start,
+                        end_date=older_end,
+                        historical=True,
+                    )
+                except Trading212RateLimitError:
+                    store.record_partial_history(request.environment, anchor, older_end)
+                    raise
                 export_paths.append(older_path)
                 component_report_ids.append(older_report_id)
                 oldest_start = older_start
+                if (
+                    existing_start
+                    and existing_end
+                    and existing_end >= oldest_start - timedelta(days=1)
+                ):
+                    oldest_start = min(oldest_start, existing_start)
                 if inspect_export_csv(older_path)["row_count"] == 0:
-                    break
+                    continue
                 reconciliation = self._reconcile_exports(
                     export_paths,
                     snapshot.positions,
@@ -391,6 +424,9 @@ class Trading212BrokerSync:
                 account_summary=raw_snapshot["account_summary"],
                 reconciliation=reconciliation,
             )
+
+            if oldest_start <= request.history_floor:
+                store.partial_history_path.unlink(missing_ok=True)
 
         return BrokerSyncResult(
             profile=request.profile,
