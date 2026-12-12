@@ -93,7 +93,6 @@ _UNSUPPORTED_SWAP_ERRNOS = frozenset(
 )
 
 WEB_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
-SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST: tuple[str, ...] = ()
 
 
 def rebuild_allowlisted_packages(
@@ -2672,14 +2671,6 @@ class Deployment:
         self.environment["PATH"] = str(node.parent) + os.pathsep + self.environment.get("PATH", "")
         self.run("uv", "sync", "--all-packages", "--no-dev", "--frozen", cwd=self.candidate)
         self.validate_sqlite_runtime()
-        LOGGER.info("sign-in helper: running npm run oauth:install (--ignore-scripts)")
-        self.run("npm", "run", "oauth:install", cwd=self.candidate)
-        rebuild_allowlisted_packages(
-            self.run,
-            self.candidate / "hub/backend/src/trading_max/synthesis/_pi",
-            SIGNIN_HELPER_NPM_REBUILD_ALLOWLIST,
-            label="sign-in helper",
-        )
         web = self.candidate / "apps" / "web"
         install_web_dependencies(self.run, web)
         self.run("npm", "run", "build", cwd=web)

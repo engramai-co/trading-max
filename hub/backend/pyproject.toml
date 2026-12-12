@@ -1,6 +1,6 @@
 [project]
 name = "trading-max-backend"
-version = "1.97.58"
+version = "1.97.59"
 description = "Installable domain, application, and worker package for Trading Max Portfolio"
 license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
@@ -43,8 +43,7 @@ artifacts = [
 "migrations" = "trading_max/migrations"
 
 [tool.hatch.build]
-# Keep the device-login scripts and lock; dependent Node packages are installed separately.
-exclude = ["**/node_modules/**", "**/_pi/test/**", "**/_pi/complete.mjs"]
+exclude = ["**/node_modules/**"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = [

@@ -36,7 +36,7 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `apps/web/lib/` | Proxy helpers, generated `api-schema.ts`, pure `lib/portfolio/` math + parity fixtures |
 | `apps/web/scripts/`, `apps/web/e2e/`, `apps/web/tests/` | Architecture/bundle/audit checks, Playwright E2E specs and loading benchmark |
 | `hub/api/trading_max_api/` | FastAPI app, `routes/`, `projections/` (no route/FastAPI/dashboard imports), `agent/` (MaxAI runtime), schedulers and `worker_main.py` |
-| `hub/backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/` (+ `_pi/` Node OAuth helper), `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
+| `hub/backend/src/trading_max/` | Pure `domain/`, `application/` stages, `analytics/`, `ingestion/`, `reference/` (+ `reference/data/`), `research/`, `portfolio_math/` (Python parity port), `llm/`, `synthesis/`, `infrastructure/` (stores, chunks, read-only packs, redaction), `worker/` |
 | `hub/backend/migrations/` | Sequential SQL migrations for `trading_max.db` (`0001`–`0030`) |
 | `contracts/` | Generated `openapi.json` HTTP contract |
 | `admin/` | Standalone operations dashboard, probes and weekly reporting package (`admin/pyproject.toml`, `admin/uv.lock`; reads the Hub only via `contracts/openapi.json`) |
@@ -51,6 +51,6 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 
 - `uv run python tools/generate_openapi.py` → `contracts/openapi.json`
 - `npm --prefix apps/web run generate:api-types` → `apps/web/lib/api-schema.ts`
-- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `hub/backend/src/trading_max/synthesis/_pi/package-lock.json`. Product version checks align `VERSION` across 13 surfaces (`tools/release_contract.py`).
+- Active lockfiles: `uv.lock`, `apps/web/package-lock.json`, `admin/uv.lock`. Product version checks align `VERSION` across 13 surfaces (`tools/release_contract.py`).
 
 Setup: [local installation](../installation/local-installation.md) · Upgrades: [deploy/local/README.md](../../deploy/local/README.md) · API: [docs/api/README.md](../api/README.md).

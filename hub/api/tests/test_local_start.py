@@ -37,11 +37,6 @@ def foreground_host(tmp_path: Path):
     (build / "standalone").mkdir(parents=True)
     (build / "BUILD_ID").write_text("synthetic")
     (build / "standalone/server.js").touch()
-    pi_helper = checkout / "hub/backend/src/trading_max/synthesis/_pi"
-    pi_package = pi_helper / "node_modules/@earendil-works/pi-ai"
-    pi_package.mkdir(parents=True)
-    (pi_helper / "package.json").write_text('{"name":"trading-max-pi-helper"}')
-    (pi_package / "package.json").write_text('{"version":"synthetic"}')
     state = tmp_path / "state with spaces"
     (state / "secrets").mkdir(parents=True)
     (state / "secrets/trading_max.env").write_text(
@@ -188,11 +183,6 @@ def test_start_first_run_compatible_with_system_python39(tmp_path: Path):
     (build / "standalone").mkdir(parents=True)
     (build / "BUILD_ID").write_text("synthetic")
     (build / "standalone/server.js").touch()
-    pi_helper = checkout / "hub/backend/src/trading_max/synthesis/_pi"
-    pi_package = pi_helper / "node_modules/@earendil-works/pi-ai"
-    pi_package.mkdir(parents=True)
-    (pi_helper / "package.json").write_text('{"name":"trading-max-pi-helper"}')
-    (pi_package / "package.json").write_text('{"version":"synthetic"}')
 
     state = tmp_path / "fresh state"
     setup_marker = tmp_path / "setup-called.txt"
@@ -249,11 +239,6 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
     info_dir = checkout / ".git" / "info"
     info_dir.mkdir(parents=True, exist_ok=True)
     (info_dir / "exclude").write_text("", encoding="utf-8")
-    pi_helper = checkout / "hub/backend/src/trading_max/synthesis/_pi"
-    pi_package = pi_helper / "node_modules/@earendil-works/pi-ai"
-    pi_package.mkdir(parents=True)
-    (pi_helper / "package.json").write_text('{"name":"trading-max-pi-helper"}', encoding="utf-8")
-    (pi_package / "package.json").write_text('{"version":"synthetic"}', encoding="utf-8")
 
     state = tmp_path / "state with spaces"
     (state / "secrets").mkdir(parents=True)

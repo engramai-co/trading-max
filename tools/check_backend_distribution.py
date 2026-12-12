@@ -20,11 +20,7 @@ def validate_distributions(directory: Path) -> None:
     }
     if not references:
         raise ValueError("backend reference data is missing from the source checkout")
-    for name in ("package.json", "package-lock.json", "index.mjs", "oauth.mjs"):
-        references[f"synthesis/_pi/{name}"] = (
-            ROOT / "hub/backend/src/trading_max/synthesis/_pi" / name
-        ).read_bytes()
-    for name in ("__init__.py", "completion.py", "model.py", "device_login.py"):
+    for name in ("__init__.py", "completion.py", "model.py"):
         references[f"llm/{name}"] = (ROOT / "hub/backend/src/trading_max/llm" / name).read_bytes()
     migrations = {
         f"migrations/{path.name}": path.read_bytes()
@@ -36,7 +32,7 @@ def validate_distributions(directory: Path) -> None:
     wheel_files.update({f"trading_max/{name}": data for name, data in migrations.items()})
     source_files = {f"{stem}/src/trading_max/{name}": data for name, data in references.items()}
     source_files.update({f"{stem}/{name}": data for name, data in migrations.items()})
-    forbidden = ("/synthesis/_pi/complete.mjs", "/synthesis/_pi/node_modules/")
+    forbidden = ("/synthesis/_pi/", "/llm/device_login.py")
     with zipfile.ZipFile(directory / f"{stem}-py3-none-any.whl") as wheel:
         names = wheel.namelist()
         if any(part in name for name in names for part in forbidden):

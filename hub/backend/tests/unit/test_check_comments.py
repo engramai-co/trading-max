@@ -392,9 +392,6 @@ def test_skipped_paths_and_sql_reporting(tmp_path: Path) -> None:
     _write(tmp_path, "dist/bundle.js", "// dist\n")
     _write(tmp_path, "build/out.py", "# build\n")
     _write(
-        tmp_path, "backend/src/trading_max/synthesis/_pi/node_modules/pi/index.mjs", "// vendor\n"
-    )
-    _write(
         tmp_path,
         "backend/migrations/0001_init.sql",
         "-- migration note\n"
@@ -1506,9 +1503,6 @@ def test_should_skip_path_preserves_leading_dot_directories() -> None:
     assert cc.should_skip_path(".turbo/foo.py") is True
     assert cc.should_skip_path("./contracts/foo.py") is True
     assert cc.should_skip_path("././benchmarks/foo.py") is True
-    assert (
-        cc.should_skip_path("hub/backend/src/trading_max/synthesis/_pi/node_modules/a.js") is True
-    )
     assert cc.should_skip_path(".contracts/foo.py") is False
     assert cc.should_skip_path(".benchmarks/foo.py") is False
     assert cc.should_skip_path(".build/foo.py") is False

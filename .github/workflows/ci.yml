@@ -51,11 +51,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
 
-      - name: Install and test ChatGPT device login
-        run: |
-          npm run oauth:install
-          npm run test:llm
-
       - name: Install uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
@@ -608,10 +603,6 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run audit:dependencies
-      - name: Audit ChatGPT device login dependencies
-        working-directory: hub/backend/src/trading_max/synthesis/_pi
-        run: npm audit --audit-level=high
-
   prepare-release:
     name: Prepare release
     needs:

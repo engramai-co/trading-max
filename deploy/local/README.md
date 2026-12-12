@@ -1,5 +1,22 @@
 # Local workstation upgrades, rollback and uninstall
 
+**Upgrading from a release with Pi login to native Python login.** The old
+script always tries to install a removed package. After fetching and verifying
+the target release tag, use its script for this upgrade. Run from the checkout
+with the same state root and service user as usual.
+
+```bash
+(
+  set -eu
+  : "${TARGET_TAG:?Set TARGET_TAG to the verified native-login release tag}"
+  runner="$(mktemp)"
+  trap 'rm -f "$runner"' EXIT
+  git show "refs/tags/$TARGET_TAG:deploy/local/upgrade.sh" > "$runner"
+  TRADING_MAX_APP_ROOT="$PWD" /bin/bash "$runner" "$TARGET_TAG"
+)
+```
+
+
 Maintains a source checkout in `local_workstation` mode, either in the foreground with [start.sh](start.sh) or as three per-user macOS login services (`com.engram.trading-max.local.{api,worker,web}`) via [install-macos-service.py](install-macos-service.py). For first-time setup, see [local installation](../../docs/installation/local-installation.md).
 
 ## Upgrade to a release tag
@@ -29,7 +46,7 @@ Steps performed:
 2. **Stop** running `com.engram.trading-max.local.*` LaunchAgents or verified foreground `start.sh` and worker processes; wait for writers and ports to close.
 3. **Quiescent backup** to `~/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<tag>` (`0700`/`0600`), excluding transient PID/lock files, verifying `latest.json`, manifests and referenced objects. Backups are never deleted automatically; never restore `.partial-*` directories.
 4. **Runtime snapshot** of `.venv`, `.next` and helper dependencies so offline rollback needs no network.
-5. **Checkout & rebuild** (`uv sync --all-packages --frozen`, `npm run oauth:install`, `npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund`, `npm --prefix apps/web run build`), run `trading-max setup`, start services and verify `/ready`, worker PID and fresh heartbeat, `/health` metadata, `/v1/snapshots/latest` and web root. If foreground `start.sh` was stopped before the run, temporary verification processes are stopped afterward.
+5. **Checkout & rebuild** (`uv sync --all-packages --frozen`, `npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund`, `npm --prefix apps/web run build`), run `trading-max setup`, start services and verify `/ready`, worker PID and fresh heartbeat, `/health` metadata, `/v1/snapshots/latest` and web root. If foreground `start.sh` was stopped before the run, temporary verification processes are stopped afterward.
 
 After `SIGKILL` or power loss, inspect the journal and run:
 
@@ -47,7 +64,7 @@ Upgrade existing legacy-layout checkouts in two steps:
    ```bash
    deploy/local/upgrade.sh v1.97.23
    ```
-2. Upgrade from the bridge release to the target `hub/` layout release (set `TARGET_TAG` to the accepted `hub/` layout release tag):
+2. For a native-login target, use the target script shown at the top of this guide instead. For older targets, upgrade from the bridge release to the target `hub/` layout release (set `TARGET_TAG` to the accepted `hub/` layout release tag):
    ```bash
    deploy/local/upgrade.sh "${TARGET_TAG:?Set TARGET_TAG to the accepted hub-layout release tag}"
    ```

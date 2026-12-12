@@ -170,7 +170,6 @@ def test_dependabot_configures_7_day_cooldown_for_every_managed_ecosystem():
         ("uv", "/"),
         ("uv", "/admin"),
         ("npm", "/apps/web"),
-        ("npm", "/hub/backend/src/trading_max/synthesis/_pi"),
         ("github-actions", "/"),
     }
     assert observed == expected
@@ -479,8 +478,6 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     checks_runs = [step.get("run", "") for step in checks_job["steps"]]
     checks_text = "\n".join(checks_runs)
     for required_fragment in (
-        "npm run oauth:install",
-        "npm run test:llm",
         "tools/check_repository_hygiene.py",
         "tools/check_release_readiness.py",
         "tools/generate_openapi.py --check",
@@ -970,7 +967,6 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     assert "npm test" not in publish_steps_text
     assert "npm run lint" not in publish_steps_text
     assert "npm run typecheck" not in publish_steps_text
-    assert "npm run test:llm" not in publish_steps_text
     assert "--clobber" not in publish_steps_text
     assert "--clobber" not in publish_script_text
     assert "gh release download" not in publish_script_text
@@ -995,7 +991,6 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         "git archive --format=tar.gz",
         "sha256sum",
         "uv sync --all-packages --group dev --frozen",
-        "npm run oauth:install",
         "npm ci",
         "npm run build",
         "tools/publish_release.py inspect",
@@ -1048,10 +1043,7 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         < step_index["Sync Python dependencies for SBOM"]
     )
     assert step_index["Sync Python dependencies for SBOM"] < step_index["Generate release SBOM"]
-    assert (
-        step_index["Install ChatGPT device login dependencies for SBOM"]
-        < step_index["Generate release SBOM"]
-    )
+    assert "Install ChatGPT device login dependencies for SBOM" not in step_index
     assert step_index["Build web release surface"] < step_index["Generate release SBOM"]
     assert step_index["Generate release SBOM"] < step_index["Inspect GitHub release state"]
     assert (
