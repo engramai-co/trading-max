@@ -79,6 +79,7 @@ jobs:
 
       - name: Documentation links
         run: uv run python tools/check_documentation.py
+      - run: uv run python tools/design_tokens.py --check
 
       - name: Comment ratchet
         env:
