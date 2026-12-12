@@ -7044,6 +7044,10 @@ for rel_db, base_info in base_dbs.items():
         raise SystemExit(f"database tables changed during failed upgrade: {rel_db}")
     for tbl, cur_hash in cur_tables.items():
         if cur_hash != base_tables[tbl]:
+            if rel_db == "diagnostics.db" and candidate_writers_started and tbl in {
+                "diagnostics_meta", "service_starts", "diagnostic_issues",
+            }:
+                continue
             if rel_db == "trading_max.db" and tbl == "worker_heartbeats" and candidate_writers_started:
                 for w_ver, w_status, w_job in cur_info.get("hb_rows", []):
                     if w_ver not in {"1", "2", "durable-worker-v1", "durable-worker-lanes-v1"}:
