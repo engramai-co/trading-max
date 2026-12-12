@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import tempfile
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -19,6 +17,7 @@ from trading_max.analytics.cfd import (
     combine_cfd_ledgers,
     parse_cfd_csv_bytes,
 )
+from trading_max.infrastructure.durable_files import commit_bytes as _atomic_write
 
 MAX_CFD_IMPORT_BYTES = 1_000_000
 MANIFEST_SCHEMA_VERSION = 1
@@ -30,24 +29,6 @@ class CfdImportError(ValueError):
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
-
-
-def _atomic_write(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(
-        prefix=f".{path.name}.",
-        suffix=".tmp",
-        dir=path.parent,
-    )
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        Path(temporary).replace(path)
-    except Exception:
-        Path(temporary).unlink(missing_ok=True)
-        raise
 
 
 def _atomic_json(path: Path, payload: dict[str, Any]) -> None:

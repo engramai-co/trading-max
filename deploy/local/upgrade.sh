@@ -2347,6 +2347,28 @@ EPHEMERAL_RUNTIME_FILES = {
 }
 
 
+def sync_directory(path: Path, *, barrier: bool = True) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+        if barrier and sys.platform == "darwin":
+            import fcntl
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+    finally:
+        os.close(fd)
+
+
+def sync_replica(root: Path) -> None:
+    for directory, _, names in os.walk(root, topdown=False, onerror=raise_walk_error):
+        for name in names:
+            file = Path(directory) / name
+            if stat.S_ISREG(file.lstat().st_mode):
+                with file.open("rb") as stream:
+                    os.fsync(stream.fileno())
+        sync_directory(Path(directory), barrier=False)
+    sync_directory(root.parent)
+
+
 def raise_walk_error(exc: OSError) -> None:
     raise exc
 
@@ -5408,7 +5430,14 @@ def ensure_private_dir(path: Path) -> None:
         finally:
             os.close(fd)
     else:
+        missing = []
+        parent = path
+        while not parent.exists():
+            missing.append(parent)
+            parent = parent.parent
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for created in missing:
+            tm_fp_lib.sync_directory(created.parent, barrier=False)
         fd = open_dir_nofollow(path)
         try:
             os.fchmod(fd, 0o700)
@@ -5491,14 +5520,7 @@ def _atomic_write_json(dest: Path, obj: object) -> str:
         os.fsync(fh.fileno())
     os.chmod(tmp, 0o600)
     os.replace(tmp, dest)
-    try:
-        dfd = os.open(dest.parent, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-    except OSError:
-        pass
+    tm_fp_lib.sync_directory(dest.parent)
     return tm_fp_lib.sha256_file(dest)
 
 def _parse_env(path: Path) -> dict[str, str]:
@@ -5632,6 +5654,7 @@ try:
         with closing(sqlite3.connect(f"{backed_db.as_uri()}?mode=ro&immutable=1", uri=True)) as conn:
             conn.execute("SELECT version FROM schema_migrations").fetchall()
 
+    tm_fp_lib.sync_replica(staging)
     fp_payload = tm_fp_lib.compute_backup_fingerprint(staging)
     fp_payload["backup_kind"] = backup_kind
     fp_payload["backup_dir"] = str(backup_dir.resolve(strict=False))
@@ -5641,16 +5664,10 @@ try:
     _atomic_write_json(sibling_manifest, fp_payload)
 
     staging.rename(backup_dir)
-    try:
-        dfd = os.open(backup_container, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-    except OSError:
-        pass
+    tm_fp_lib.sync_directory(backup_container)
 except BaseException:
-    sibling_manifest.unlink(missing_ok=True)
+    if not backup_dir.exists():
+        sibling_manifest.unlink(missing_ok=True)
     shutil.rmtree(staging, ignore_errors=True)
     raise
 
@@ -8441,15 +8458,7 @@ base_name = state_root.name
 expected_fp = json.loads(Path(manifest_path).read_text(encoding="utf-8")) if manifest_path else None
 
 
-def _fsync_dir(path: Path) -> None:
-    try:
-        dfd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(dfd)
-        finally:
-            os.close(dfd)
-    except OSError:
-        pass
+_fsync_dir = tm_fp_lib.sync_directory
 
 
 def _atomic_write_json(dest: Path, data: object) -> None:
@@ -8614,6 +8623,7 @@ if swap_file.is_file() and not swap_file.is_symlink():
             ) from exc
         # Refresh pre-seeded journal token for this retry run before completing rename 2.
         _atomic_write_json(restore_stage / "runtime/upgrade-journal.json", _build_preseeded_state_journal(intent))
+        tm_fp_lib.sync_replica(restore_stage)
         try:
             os.rename(restore_stage, state_root)
             _fsync_dir(parent)
@@ -8772,6 +8782,7 @@ try:
     # Pre-seed non-terminal 'restoring' journal inside restore_stage BEFORE rename 1
     # so the swapped live directory is never exposed without a blocking journal.
     _atomic_write_json(restore_stage / "runtime/upgrade-journal.json", _build_preseeded_state_journal(intent))
+    tm_fp_lib.sync_replica(restore_stage)
 except BaseException:
     shutil.rmtree(restore_stage, ignore_errors=True)
     raise

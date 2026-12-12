@@ -15,7 +15,6 @@ import os
 import random
 import re
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
@@ -859,11 +858,13 @@ class Trading212Client:
             self._sleep(poll_seconds)
 
     def download_export(self, download_link: str, destination: Path) -> Path:
+        from trading_max.infrastructure.durable_files import durable_directory
+
         parsed = urlparse(download_link)
         if parsed.scheme != "https" or not parsed.netloc:
             raise Trading212ExportError("export downloadLink must be an HTTPS URL")
         destination = destination.resolve()
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        durable_directory(destination.parent)
         temporary = destination.with_suffix(destination.suffix + ".part")
         try:
             with self._http.stream(
@@ -877,10 +878,7 @@ class Trading212Client:
             if not temporary.read_bytes().strip():
                 with temporary.open("w", newline="", encoding="utf-8") as handle:
                     csv.writer(handle).writerow(sorted(REQUIRED_EXPORT_COLUMNS))
-            inspect_export_csv(temporary)
-            temporary.replace(destination)
-            with suppress(OSError):
-                destination.chmod(0o600)
+            _publish_export(temporary, destination)
             return destination
         finally:
             if temporary.exists():
@@ -962,25 +960,30 @@ def inspect_export_csv(path: Path) -> dict[str, Any]:
     }
 
 
+def _publish_export(temporary: Path, destination: Path) -> None:
+    from trading_max.infrastructure.durable_files import sync_directory
+
+    inspect_export_csv(temporary)
+    temporary.chmod(0o600)
+    with temporary.open("rb+") as verified:
+        os.fsync(verified.fileno())
+    temporary.replace(destination)
+    sync_directory(destination.parent, barrier=True)
+
+
 def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from trading_max.infrastructure.durable_files import commit_bytes
+
     content = json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    temporary = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        with suppress(OSError):
-            temporary.chmod(0o600)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    commit_bytes(path, content.encode())
 
 
 class ManagedAccountStore:
     """Private state store for one broker profile."""
 
     def __init__(self, profile: str, *, data_root: Path | None = None) -> None:
+        from trading_max.infrastructure.durable_files import durable_directory
+
         self.profile = _profile_token(profile)
         self.data_root = (data_root or default_data_root()).expanduser().resolve()
         self.root = self.data_root / self.profile
@@ -991,7 +994,7 @@ class ManagedAccountStore:
         self.cash_transactions_path = self.root / "cash_transactions.json"
         self.live_cash_transactions_path = self.root / "live_cash_transactions.json"
         for path in (self.root, self.exports_dir, self.snapshots_dir):
-            path.mkdir(parents=True, exist_ok=True)
+            durable_directory(path)
             with suppress(OSError):
                 path.chmod(0o700)
 
@@ -1635,8 +1638,10 @@ def merge_export_csv_files(
                     )
                 rows_by_key[key] = normalized
 
+    from trading_max.infrastructure.durable_files import durable_directory
+
     destination = destination.expanduser().resolve()
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    durable_directory(destination.parent)
     temporary = destination.with_suffix(destination.suffix + ".tmp")
     ordered_rows = sorted(
         rows_by_key.values(),
@@ -1647,10 +1652,7 @@ def merge_export_csv_files(
             writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(ordered_rows)
-        inspect_export_csv(temporary)
-        with suppress(OSError):
-            temporary.chmod(0o600)
-        temporary.replace(destination)
+        _publish_export(temporary, destination)
     finally:
         if temporary.exists():
             temporary.unlink()
