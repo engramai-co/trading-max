@@ -355,7 +355,6 @@
     --loss: #b4473a;
     --warning: #80530c;
     --link: #1768e5;
-    /* Light enough to preserve link, gain and loss ink during text selection. */
     --selection: #edf3fd;
     --field: #f4f4f5;
     --placeholder: #6b6b73;

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.65] - 2026-12-12
+
+### Changed
+
+- Generate web and native color assets from the same light and dark palette and check them for drift.
+
 ## [1.97.64] - 2026-12-12
 
 ### Changed
