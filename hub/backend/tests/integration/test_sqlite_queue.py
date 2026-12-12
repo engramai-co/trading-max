@@ -783,7 +783,11 @@ def test_snapshot_swap_decides_whether_cancellation_is_honored(
             "UPDATE jobs SET snapshot_run_id" in statement
             for statement in sql_trace[full:committed]
         )
-        assert sql_trace[committed + 1] == "PRAGMA synchronous=1"
+        assert sql_trace[full + 1] == "PRAGMA fullfsync=ON"
+        assert sql_trace[committed + 1 : committed + 3] == [
+            "PRAGMA fullfsync=0",
+            "PRAGMA synchronous=1",
+        ]
         if visible:
             real_write(path, content)
         assert queue.cancel(job.job_id).cancel_requested
