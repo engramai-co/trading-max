@@ -228,6 +228,50 @@ def test_layer2_normal_streaming_and_gate_through_llm_model(
     asyncio.run(scenario())
 
 
+def test_layer2_followup_reads_new_scope_on_unchanged_page(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        def answer(request: CapturedStubRequest) -> StubTextStream:
+            payload = _latest_tool_message_payload(request)
+            slot = _slot_id(payload, "total_value_gbp", payload["scope"])
+            return StubTextStream(chunks=(f"Total: [[{slot}]].",))
+
+        def overview(scope: str) -> StubToolCallsStream:
+            call = StubToolCall(
+                "read_portfolio", {"view": "overview", "scope": scope}, tool_call_id=f"read_{scope}"
+            )
+            return StubToolCallsStream(calls=(call,))
+
+        stub = LocalOpenAIStub(
+            [
+                overview("invest"),
+                StubDynamicResponse(answer),
+                overview("isa"),
+                StubDynamicResponse(answer),
+            ]
+        )
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            answers = []
+            for mid, question in (("m1", "Invest 总值呢？"), ("m2", "那 ISA 呢？")):
+                turn = await harness.chat(
+                    "switch-account",
+                    question,
+                    message_id=mid,
+                    context={"page": "overview", "scope": "invest", "timezone": "UTC"},
+                )
+                assert turn.saw_done and not turn.errors()
+                answers.append(turn.text())
+            assert answers == ["Total: £1,005.66.", "Total: £420.00 (ISA)."]
+            first, second = (stub.requests[i] for i in (1, 3))
+            assert _latest_tool_message_payload(first)["scope"] == "invest"
+            assert _latest_tool_message_payload(second)["scope"] == "isa"
+            messages = second.json_body["messages"]
+            prior, current = [msg for msg in messages if msg["role"] == "tool"]
+            assert "fact_slots" not in str(prior["content"])
+            assert "fact_slots" in str(current["content"])
+
+    asyncio.run(scenario())
+
+
 def test_layer2_tool_call_and_continuation_with_outbound_structure_checks(tmp_path: Path) -> None:
     async def scenario() -> None:
         def answer_from_tool(request: CapturedStubRequest) -> StubTextStream:
