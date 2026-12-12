@@ -646,7 +646,7 @@ def _parse_event(
         context=context,
         required=True,
     )
-    if occurred_at is None:  # pragma: no cover - guarded by required=True
+    if occurred_at is None:  # pragma: no cover
         raise CfdSchemaError(f"{context} is missing Date (UTC)")
     account_currency = normalized_currency(
         _require_value(

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 DEPLOY_SCRIPT = ROOT / "deploy" / "macos" / "deploy.sh"
 PRODUCTION_SMOKE_SCRIPT = ROOT / "deploy" / "macos" / "production-smoke.sh"
 GIT = shutil.which("git")
-if GIT is None:  # pragma: no cover - Git is a repository test prerequisite.
+if GIT is None:  # pragma: no cover
     raise RuntimeError("git executable is required")
 
 

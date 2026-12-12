@@ -47,7 +47,7 @@ def legacy_score(m):
 
 
 def test_explanations_preserve_legacy_results_and_reconcile_500_scenarios():
-    rng = random.Random(212)  # noqa: S311 — deterministic synthetic test inputs, not secrets
+    rng = random.Random(212)  # noqa: S311
     for _ in range(500):
 
         def pick():

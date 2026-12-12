@@ -25,7 +25,7 @@ def _installer() -> ModuleType:
 def test_service_plist_is_loopback_state_aware_and_restartable(tmp_path: Path) -> None:
     installer = _installer()
     program = tmp_path / "checkout" / "deploy" / "local" / "run-api.sh"
-    payload = installer._plist(  # noqa: SLF001 - contract test for installer output
+    payload = installer._plist(  # noqa: SLF001
         label="com.engram.trading-max.local.api",
         program=program,
         state_root=tmp_path / "state",
@@ -239,7 +239,7 @@ def test_uninstall_checks_ownership_before_stopping_or_deleting_other_checkout(
     worker_plist = agents / f"{installer.LABEL_PREFIX}.worker.plist"
     with api_plist.open("wb") as fh:
         plistlib.dump(
-            installer._plist(  # noqa: SLF001 - test fixture matching installer contract
+            installer._plist(  # noqa: SLF001
                 label=f"{installer.LABEL_PREFIX}.api",
                 program=checkout_a / "deploy/local/run-api.sh",
                 state_root=state_a,
@@ -251,7 +251,7 @@ def test_uninstall_checks_ownership_before_stopping_or_deleting_other_checkout(
         )
     with worker_plist.open("wb") as fh:
         plistlib.dump(
-            installer._plist(  # noqa: SLF001 - test fixture matching installer contract
+            installer._plist(  # noqa: SLF001
                 label=f"{installer.LABEL_PREFIX}.worker",
                 program=checkout_b / "deploy/local/run-worker.sh",
                 state_root=state_b,
@@ -314,7 +314,7 @@ def test_uninstall_checks_ownership_before_stopping_or_deleting_other_checkout(
 
     spaced = (tmp_path / "checkout with spaces").resolve()
     assert (
-        installer._checkout_from_script(  # noqa: SLF001 - unit check for ps args parser
+        installer._checkout_from_script(  # noqa: SLF001
             f"/usr/bin/env bash {spaced}/deploy/local/run-web.sh"
         )
         == spaced

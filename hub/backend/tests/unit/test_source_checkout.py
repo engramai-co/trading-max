@@ -96,7 +96,7 @@ def test_source_provenance_requires_origin_or_upstream(tmp_path: Path, monkeypat
 def _git(root: Path, *arguments: str) -> None:
     executable = shutil.which("git")
     assert executable is not None
-    subprocess.run(  # noqa: S603 - resolved test executable and fixture argv
+    subprocess.run(  # noqa: S603
         [executable, *arguments],
         cwd=root,
         check=True,

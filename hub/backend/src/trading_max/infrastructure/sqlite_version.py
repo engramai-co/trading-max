@@ -242,7 +242,7 @@ def probe_python_sqlite(
                 )
             stdout = getattr(result, "stdout", "")
         else:
-            completed = subprocess.run(  # noqa: S603 - explicit interpreter path without shell
+            completed = subprocess.run(  # noqa: S603
                 command,
                 capture_output=True,
                 text=True,

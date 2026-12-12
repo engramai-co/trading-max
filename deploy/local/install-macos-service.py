@@ -57,7 +57,7 @@ def _plist(
 
 
 def _run(*arguments: str, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(  # noqa: S603 - fixed system commands and arguments
+    return subprocess.run(  # noqa: S603
         list(arguments),
         check=check,
         capture_output=True,

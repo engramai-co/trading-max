@@ -204,12 +204,12 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
             api_secret = str(payload.get("api_secret", "")).strip()
             if api_key and api_secret:
                 return api_key, api_secret
-    except Exception:  # noqa: S110 -- credential-store exceptions may contain secrets
+    except Exception:  # noqa: S110
         pass
 
     for service, account in keyring_locations:
         try:
-            result = subprocess.run(  # noqa: S603 - fixed macOS executable and validated arguments
+            result = subprocess.run(  # noqa: S603
                 [
                     KEYCHAIN_EXECUTABLE,
                     "find-generic-password",

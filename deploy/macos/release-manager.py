@@ -200,7 +200,7 @@ def pin_node_runtime(
     executable = Path(source or shutil.which("node") or "").resolve()
     if not executable.is_file() or not os.access(executable, os.X_OK):
         raise RuntimeError("Node.js 22 is required; set TRADING_MAX_NODE_BINARY")
-    version = subprocess.run(  # noqa: S603 - explicit local executable, no shell
+    version = subprocess.run(  # noqa: S603
         [str(executable), "--version"], check=True, capture_output=True, text=True
     ).stdout.strip()
     if not re.fullmatch(r"v22\.\d+\.\d+", version):
@@ -2606,7 +2606,7 @@ class Deployment:
         check=True,
         live_stderr=False,
     ):
-        return subprocess.run(  # noqa: S603 - fixed commands, validated revisions, no shell
+        return subprocess.run(  # noqa: S603
             [str(a) for a in args],
             cwd=cwd or self.service,
             env=self.environment,
@@ -2958,7 +2958,7 @@ class Deployment:
         for url in ("http://127.0.0.1:8421/ready", "http://127.0.0.1:3413/"):
             for _ in range(30):
                 try:
-                    with urlopen(url, timeout=5) as response:  # noqa: S310 - fixed loopback URLs
+                    with urlopen(url, timeout=5) as response:  # noqa: S310
                         if response.status == 200:
                             if not url.endswith("/ready"):
                                 break

@@ -600,7 +600,7 @@ def resolve_decision_prices(
                 if venue.conflict:
                     continue
                 frame = completed_daily_bars(listing, now=now, ticker=symbol)
-            except Exception:  # noqa: S112 - an unavailable listing is just a rejected candidate
+            except Exception:  # noqa: S112
                 continue
             decision_frame = frame
             if not frame.empty and listing_start < start_day:

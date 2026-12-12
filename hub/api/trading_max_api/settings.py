@@ -890,11 +890,11 @@ class SettingsRepository:
             row = connection.execute(
                 "SELECT * FROM llm_route_policy WHERE policy_id = 'active'"
             ).fetchone()
-        if row is None:  # pragma: no cover - protected by migration 0009
+        if row is None:  # pragma: no cover
             raise RuntimeError("active LLM route policy was not initialized")
         try:
             overrides = json.loads(row["overrides_json"])
-        except json.JSONDecodeError as exc:  # pragma: no cover - corruption guard
+        except json.JSONDecodeError as exc:  # pragma: no cover
             raise RuntimeError("active LLM route policy is corrupted") from exc
         if not isinstance(overrides, dict) or any(
             not isinstance(key, str) or not isinstance(value, str)
@@ -1123,7 +1123,7 @@ class SettingsRepository:
                     metadata={"default_route": route},
                 )
             result = self.get_integration(provider, profile)
-            if result is None:  # pragma: no cover - transaction invariant
+            if result is None:  # pragma: no cover
                 raise RuntimeError("integration metadata was not persisted")
         return result
 
@@ -1150,7 +1150,7 @@ class SettingsRepository:
                 metadata={"provider": provider, "enabled": enabled},
             )
         result = self.get_integration(provider)
-        if result is None:  # pragma: no cover - transaction invariant
+        if result is None:  # pragma: no cover
             raise RuntimeError("integration metadata was not persisted")
         return result
 

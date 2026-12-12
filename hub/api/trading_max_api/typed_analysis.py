@@ -221,7 +221,7 @@ class TypedAnalysisManager:
         )
 
     def _call_provider_factory(self, workload: str | None = None) -> Any:
-        if self._provider_factory is None:  # pragma: no cover - caller guard
+        if self._provider_factory is None:  # pragma: no cover
             return self.provider
         try:
             parameters = inspect.signature(self._provider_factory).parameters.values()
