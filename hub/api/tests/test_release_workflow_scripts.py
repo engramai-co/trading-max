@@ -4041,3 +4041,34 @@ def test_publish_release_prepublish_verification_rechecks_draft_release_id_befor
 
     final_state = json.loads(state_file.read_text(encoding="utf-8"))
     assert final_state["hooks"][0]["fired"] is True
+
+
+def test_daily_advisories_collect_partial_results_without_pr_write_access(tmp_path: Path):
+    from tools.audit_advisories import advisory_ids
+
+    security = yaml.safe_load((ROOT / ".github/workflows/security.yml").read_text())
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    assert security[True]["schedule"] == [{"cron": "17 3 * * *"}]
+    assert "report-advisories" not in ci["jobs"]
+    assert security["jobs"]["report-advisories"]["permissions"] == {"issues": "write"}
+    assert advisory_ids(tmp_path) == []
+    vuln = {"id": "GHSA-abcd-efgh-ijkl"}
+    (tmp_path / "admin-python-audit.json").write_text(
+        json.dumps({"dependencies": [{"vulns": [vuln, {"id": "CVE-2026-1234"}]}]})
+    )
+    (tmp_path / "web-audit.json").write_text(
+        json.dumps(
+            {
+                "vulnerabilities": {
+                    "package": {
+                        "via": [
+                            "indirect",
+                            {"url": "https://github.com/advisories/GHSA-abcd-efgh-ijkl"},
+                            {"url": "GHSA-unsafe\noutput=bad"},
+                        ]
+                    }
+                }
+            }
+        )
+    )
+    assert advisory_ids(tmp_path) == ["CVE-2026-1234", "GHSA-abcd-efgh-ijkl"]
