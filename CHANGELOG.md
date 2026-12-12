@@ -4,12 +4,6 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
-## [1.97.59] - 2026-12-12
-
-### Fixed
-
-- Prevented premature rollback of healthy macOS deployments during a cold dashboard read. Only that probe gets 30 seconds. A failed probe still stops deployment and identifies the failing route.
-
 ## [1.97.58] - 2026-12-12
 
 ### Changed
