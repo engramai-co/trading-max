@@ -132,6 +132,11 @@ def test_empty_db_contract_and_health_untouched(tmp_path: Path) -> None:
         assert issues_payload["issues"] == []
         assert issues_payload["hasMore"] is False
 
+        recorder = app.state.diagnostics._start_recorder_thread
+        if recorder is not None:
+            recorder.join(timeout=5.0)
+            assert not recorder.is_alive()
+
         with sqlite3.connect(diagnostics_db_path(tmp_path)) as observer:
             before_version = observer.execute("PRAGMA data_version").fetchone()[0]
             assert client.get("/admin/v1/state", headers=headers).status_code == 200

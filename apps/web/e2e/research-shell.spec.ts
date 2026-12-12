@@ -142,6 +142,7 @@ test.describe("research shell", () => {
     const pinned = page.getByRole("complementary", { name: "Research list" });
     const filter = pinned.getByRole("searchbox", { name: "Filter research list" });
     await trigger.press("Enter");
+    await expect(page.locator('[role="dialog"]').filter({ hasText: "Research list" })).toHaveCount(0);
     await expect(filter).toBeFocused();
     await filter.fill("AAPL");
     await pinned.getByRole("link", { name: /AAPL/ }).click();
