@@ -1,0 +1,10 @@
+[Unit]
+Description=Read Trading Max diagnostics every two minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=2min
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,26 @@
+[Unit]
+Description=Trading Max private operations dashboard
+After=network.target
+
+[Service]
+User=tm-admin
+WorkingDirectory=/opt/trading-max-admin/current
+EnvironmentFile=/etc/trading-max-admin/monitor
+Environment=ADMIN_DB=/var/lib/trading-max-admin/ops.db
+LoadCredentialEncrypted=dashboard:/etc/credstore.encrypted/tm-dashboard
+ExecStart=/usr/bin/python3 -EBs -m trading_max_admin.dashboard
+Restart=on-failure
+RestartSec=5s
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+MemoryMax=128M
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target
