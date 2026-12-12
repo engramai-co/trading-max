@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.63] - 2026-12-12
+
+### Changed
+
+- Match CFD cash transactions without broker IDs across overlapping exports while preserving genuine repeated transactions.
+
 ## [1.97.62] - 2026-12-12
 
 ### Changed

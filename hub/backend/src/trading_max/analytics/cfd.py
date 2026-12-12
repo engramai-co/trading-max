@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
+import json
 import statistics
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -21,7 +22,7 @@ from typing import Any, Literal
 
 from .fx import FxQuote, FxResolver, normalized_currency, resolve_fx
 
-PARSER_VERSION = "trading212-cfd-csv-v3"
+PARSER_VERSION = "trading212-cfd-csv-v4"
 CALCULATION_VERSION = "cfd-realised-analysis-v3"
 GBP_QUANTUM = Decimal("0.00000001")
 
@@ -931,6 +932,43 @@ def _event_economic_identity(event: CfdEvent) -> tuple[Any, ...]:
     return (*common, event.event_id)
 
 
+def _canonical_amount(value: Decimal) -> str:
+    if not value:
+        return "0"
+    sign, digits, exponent = value.as_tuple()
+    raw = "".join(map(str, digits))
+    compact = raw.rstrip("0")
+    return f"{sign}:{compact}:{int(exponent) + len(raw) - len(compact)}"
+
+
+def _cash_occurrences(parsed: CfdParsedFile, warnings: list[str]) -> Iterable[CfdEvent]:
+    counts: dict[str, int] = defaultdict(int)
+    for event in parsed.events:
+        if event.record_type != "Transaction" or event.transaction_id:
+            yield event
+            continue
+        values = {
+            column.name: getattr(event, column.name)
+            for column in fields(event)
+            if column.name not in {"event_id", "provenance"}
+        }
+        evidence = sorted(event.provenance[0].unknown_columns) if event.provenance else []
+        key = json.dumps(
+            [values, evidence],
+            default=lambda v: _canonical_amount(v) if isinstance(v, Decimal) else v.isoformat(),
+            sort_keys=True,
+        )
+        counts[key] += 1
+        ordinal = counts[key]
+        if ordinal > 1:
+            row = event.provenance[0].row_number if event.provenance else ordinal
+            warnings.append(
+                f"Ambiguous identical cash rows in same file at row {row}, both retained"
+            )
+        digest = hashlib.sha256(f"cash|{key}|{ordinal}".encode()).hexdigest()
+        yield replace(event, event_id=f"cfd_{digest[:32]}")
+
+
 def combine_cfd_ledgers(files: Iterable[CfdParsedFile]) -> CfdLedger:
     """Combine parsed files and stably deduplicate overlapping broker events."""
 
@@ -959,7 +997,7 @@ def combine_cfd_ledgers(files: Iterable[CfdParsedFile]) -> CfdLedger:
         if parsed.file_sha256 in seen_file_hashes:
             warnings.append(f"duplicate CFD export content supplied: {parsed.source_name}")
         seen_file_hashes.add(parsed.file_sha256)
-        for event in parsed.events:
+        for event in _cash_occurrences(parsed, warnings):
             existing = by_id.get(event.event_id)
             if existing is None:
                 by_id[event.event_id] = event

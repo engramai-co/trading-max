@@ -5,14 +5,18 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from trading_max.analytics.cfd import (
+    PARSER_VERSION,
     CfdAnalysis,
     CfdLedger,
+    CfdParsedFile,
     analyse_cfd_ledger,
     combine_cfd_ledgers,
     parse_cfd_csv_bytes,
@@ -78,6 +82,28 @@ def _valid_digest(value: object) -> str:
     if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
         raise RuntimeError("CFD import manifest contains an invalid file digest")
     return digest
+
+
+def _verify_legacy_replay(files: list[CfdParsedFile], summary: dict[str, Any]) -> None:
+    old_ids = {row.event_id for file in files for row in file.events}
+    if summary.get("unique_events") != len(old_ids):
+        raise RuntimeError("CFD original rows disagree with the previous ledger count")
+
+    def evidence(row):
+        if row.record_type == "Transaction" and not row.transaction_id:
+            return (
+                replace(row, event_id="", provenance=()),
+                tuple(sorted(row.provenance[0].unknown_columns)),
+            )
+        return row.event_id
+
+    expected = Counter()
+    for file in files:
+        counts = Counter(evidence(row) for row in file.events)
+        expected |= Counter({key: 1 if isinstance(key, str) else n for key, n in counts.items()})
+    replay = combine_cfd_ledgers(files)
+    if Counter(evidence(row) for row in replay.events) != expected:
+        raise RuntimeError("CFD replay changed events outside the verified overlap")
 
 
 class CfdImportStore:
@@ -153,6 +179,8 @@ class CfdImportStore:
                 )
             except ValueError as exc:
                 raise RuntimeError(f"CFD original is no longer parseable for {digest}") from exc
+        if parsed and manifest.get("parser_version") == "trading212-cfd-csv-v3":
+            _verify_legacy_replay(parsed, manifest.get("summary", {}))
         return parsed
 
     def build_ledger(self) -> CfdLedger | None:
@@ -225,7 +253,11 @@ class CfdImportStore:
 
     def status(self) -> dict[str, Any]:
         with self._lock:
-            return self._status(self._manifest())
+            manifest = self._manifest()
+            if manifest["files"] and manifest.get("parser_version") != PARSER_VERSION:
+                ledger = combine_cfd_ledgers(self._parsed_files(manifest))
+                manifest = self._manifest_with_summary(manifest, ledger)
+            return self._status(manifest)
 
     def set_account_status(self, account_status: str) -> dict[str, Any]:
         if account_status not in {"active", "retired"}:
