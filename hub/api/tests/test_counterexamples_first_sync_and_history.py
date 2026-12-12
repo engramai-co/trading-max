@@ -917,8 +917,8 @@ def test_deposit_only_incremental_pagination_conflicting_currency_stops_publish_
     assert latest_after.run_id == published_day1.run_id
 
 
-@pytest.mark.parametrize("currency", ["USD", "GBP"])
-def test_cash_evidence_is_rechecked_after_unverified_days(tmp_path, monkeypatch, currency):
+@pytest.mark.parametrize(("currency", "buy"), [("USD", False), ("GBP", False), ("GBP", True)])
+def test_cash_evidence_is_rechecked_after_unverified_days(tmp_path, monkeypatch, currency, buy):
     rows = [invest_row("Deposit", "2026-11-02 10:00:00", "100.00", rid="D1")]
 
     def balance(day):
@@ -928,11 +928,17 @@ def test_cash_evidence_is_rechecked_after_unverified_days(tmp_path, monkeypatch,
             investments_gbp="0.00",
         )
 
-    client = FakeSyncClient(columns=CASH_ONLY_COLUMNS, rows=rows, snapshot_payload=balance(2))
+    client = FakeSyncClient(columns=FULL_INVEST_COLUMNS, rows=rows, snapshot_payload=balance(2))
     store, manager = wire_offline_runtime(
         tmp_path,
         monkeypatch,
-        history_loader=history_loader_from_maps({}),
+        history_loader=history_loader_from_maps(
+            {
+                "GBPUSD=X": bdate_series("2026-10-15", "2026-11-04", "1.25"),
+                "AAA.L": {date(2026, 11, 4): Decimal("80")},
+                "AAA": {date(2026, 11, 4): Decimal("80")},
+            }
+        ),
         clients={"invest": client},
         sync_window=(date(2026, 11, 1), date(2026, 11, 2)),
         history_floor="2026-11-01",
@@ -950,6 +956,39 @@ def test_cash_evidence_is_rechecked_after_unverified_days(tmp_path, monkeypatch,
                 added = invest_row("Deposit", "2026-11-02 11:00:00", "20.00", rid="D2")
                 added["Currency (Total)"] = currency
                 client._rows = [*rows, added]
+                if buy:
+                    client._rows.append(
+                        invest_row(
+                            "Market buy",
+                            "2026-11-04 10:00:00",
+                            "80.00",
+                            rid="B1",
+                            isin="US0000000001",
+                            ticker="AAA",
+                            shares="1",
+                            price="80.00",
+                            price_currency="GBP",
+                            exchange_rate="1",
+                        )
+                    )
+                    client._snapshot = snapshot_payload(
+                        fetched_at_utc="2026-11-04T16:00:00Z",
+                        cash_gbp="40",
+                        investments_gbp="80",
+                        positions=[
+                            {
+                                "ticker": "AAA",
+                                "name": "Alpha Corp",
+                                "isin": "US0000000001",
+                                "quantity": "1",
+                                "current_price": "80",
+                                "average_price": "80",
+                                "current_value_gbp": "80",
+                                "total_cost_gbp": "80",
+                                "price_currency": "GBP",
+                            }
+                        ],
+                    )
             result = run_job_via_sqlite(manager)
             if day == 4 and currency == "USD":
                 assert result.status.value == "failed"

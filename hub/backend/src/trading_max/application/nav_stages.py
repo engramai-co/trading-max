@@ -37,7 +37,6 @@ from trading_max.analytics.historical_nav import (
     HistoryLoader,
     parse_broker_snapshot_evidence,
     reconstruct_historical_nav,
-    validate_cash_only_csv_currencies,
 )
 from trading_max.analytics.intraday import (
     DEFAULT_INTRADAY_RETENTION_DAYS,
@@ -575,11 +574,14 @@ class AccountNavStage:
                 if (
                     not can_extend_flows
                     and not is_initial_baseline
-                    and not account.payload.get("positions")
+                    and previous_bytes
                     and ledger_source is not None
                     and (prior_flows is None or prior_flows.source_digest != source_digest)
                 ):
-                    can_extend_flows = validate_cash_only_csv_currencies(ledger_source)
+                    can_extend_flows = all(
+                        re.fullmatch(r"[+-]?0+(?:[.]0+)?", row.get("MarketValueGBP") or "")
+                        for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
+                    )
                 needs_reconstruction = is_initial_baseline or can_extend_flows
                 reconstruction = None
                 fetched_at = current_time.astimezone(UTC)
