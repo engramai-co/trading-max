@@ -14,7 +14,7 @@ dependencies = [
     "pandas>=2.2",
     "pydantic>=2.11,<3",
     "pydantic-ai-slim[anthropic,google,openai]==2.80.0",
-    "pypdf>=6.15,<7",
+    "pypdf>=6.15,<8",
     "xlrd>=2.0,<3",
     "yfinance>=0.2.54",
     "zstandard>=0.25,<0.26",
