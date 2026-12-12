@@ -2,7 +2,7 @@ name: Security
 
 on:
   schedule:
-    - cron: "17 3 * * 1"
+    - cron: "17 3 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -37,6 +37,8 @@ jobs:
   dependency-audit:
     name: Dependency audit
     runs-on: ubuntu-latest
+    outputs:
+      advisories: ${{ steps.findings.outputs.advisories }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -48,21 +50,51 @@ jobs:
       - name: Audit Python dependencies
         run: |
           python -m pip install --disable-pip-version-check pip-audit
-          uv export --all-packages --no-dev --no-emit-workspace --frozen > "$RUNNER_TEMP/python-audit-requirements.txt"
-          pip-audit --requirement "$RUNNER_TEMP/python-audit-requirements.txt"
+          uv export --all-packages --all-groups --no-emit-workspace --frozen > "$RUNNER_TEMP/python-audit-requirements.txt"
+          pip-audit --requirement "$RUNNER_TEMP/python-audit-requirements.txt" --format json --output "$RUNNER_TEMP/python-audit.json"
       - name: Audit admin Python dependencies
+        if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
           uv lock --check --project admin
           uv export --project admin --all-groups --no-emit-project --locked > "$RUNNER_TEMP/admin-audit-requirements.txt"
-          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt" --format json --output "$RUNNER_TEMP/admin-python-audit.json"
+      - if: ${{ !cancelled() }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - name: Audit frontend dependencies
+        if: ${{ !cancelled() }}
         working-directory: apps/web
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npm run audit:dependencies
+          AUDIT_REPORT="$RUNNER_TEMP/web-audit.json" npm run audit:dependencies
+      - name: Collect advisory IDs
+        id: findings
+        if: ${{ !cancelled() }}
+        run: python tools/audit_advisories.py >> "$GITHUB_OUTPUT"
+
+  report-advisories:
+    needs: dependency-audit
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.dependency-audit.outputs.advisories != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    concurrency: dependency-advisories
+    steps:
+      - name: Open an issue once per advisory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ADVISORIES: ${{ needs.dependency-audit.outputs.advisories }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" --jq '.[] | select(.pull_request == null) | .title')"
+          for advisory in $ADVISORIES; do
+            [[ "$advisory" =~ ^(GHSA|CVE|PYSEC)-[A-Za-z0-9-]+$ ]] || exit 1
+            title="Dependency advisory $advisory"
+            if ! grep -Fxq "$title" <<< "$existing"; then
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Review the affected lockfile in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            fi
+          done

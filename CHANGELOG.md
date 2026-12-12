@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.61] - 2026-12-12
+
+### Changed
+
+- Run daily dependency checks with time-limited development exceptions and consolidate new advisories into tracked issues.
+
 ## [1.97.60] - 2026-12-12
 
 ### Changed

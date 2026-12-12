@@ -25,7 +25,11 @@ function fixture() {
     "node_modules/vite": { dev: true, version: "8.3.8", dependencies: { picomatch: "^4.0.0" } },
     "node_modules/vitest": { dev: true, version: "5.1.0", peerDependencies: { vite: "^8" }, optionalDependencies: { picomatch: "^2" } },
   } };
-  return { report, lock, check: (status = 1, when = now) => auditFindings(report, lock, status, when) };
+  const policy = [{
+    ...advisory, package: advisory.name, expiresAt: "2026-12-18T00:00:00Z",
+    paths: ["node_modules/picomatch", nested],
+  }];
+  return { report, lock, policy, check: (status = 1, when = now) => auditFindings(report, lock, status, when, policy) };
 }
 
 const chain = ["picomatch", "vite", "vitest"];
@@ -156,4 +160,11 @@ test("the npm exit status must match the high threshold, before applying any exc
   report.vulnerabilities.picomatch.severity = "critical";
   Object.assign(totals, { low: 0, critical: 1 });
   assert.throws(() => check(0), /exit status/);
+});
+
+test("a new dev path cannot inherit a retired or differently scoped exception", () => {
+  const { check, policy, report, lock } = fixture();
+  assert.deepEqual(auditFindings(report, lock, 1, now).blocked, chain);
+  policy[0].paths.pop();
+  assert.deepEqual(check().blocked, chain);
 });
