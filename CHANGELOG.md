@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.59] - 2026-12-12
+
+### Changed
+
+- ChatGPT device sign-in now uses Pydantic AI directly and no longer needs Pi. Existing logins keep their keychain entries. For the first upgrade from an older source installation, follow the target-script instructions in deploy/local/README.md.
+- The first dashboard read during a macOS deployment now has 30 seconds to complete. Other probes keep their previous deadlines.
+
 ## [1.97.58] - 2026-12-12
 
 ### Changed
