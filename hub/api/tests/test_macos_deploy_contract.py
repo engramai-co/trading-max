@@ -163,3 +163,37 @@ def test_production_smoke_checks_dynamic_web_routes() -> None:
     assert 'for route in "/" "/health" "/analytics"' in script
     assert '"/health"' in script
     assert '"/analytics"' in script
+
+
+def test_cold_dashboard_has_its_own_deadline_and_failure_is_fatal() -> None:
+    script = PRODUCTION_SMOKE_SCRIPT.read_text().split('health="$(fetch_json')[0]
+    calls = """
+curl() {
+    echo "$*" >&2
+    case "$*" in
+        */v1/dashboard) return 28 ;;
+    esac
+}
+fetch_json "$API_BASE/ready"
+"""
+    dashboard = next(
+        line
+        for line in PRODUCTION_SMOKE_SCRIPT.read_text().splitlines()
+        if line.startswith('fetch_json "$API_BASE/v1/dashboard"')
+    )
+    result = subprocess.run(
+        [
+            shutil.which("zsh") or "/bin/bash",
+            "-c",
+            script + calls + dashboard + "\necho unexpected",
+        ],
+        capture_output=True,
+        text=True,
+        env={"PATH": os.defpath},
+        check=False,
+    )
+    assert result.returncode == 28
+    assert "--max-time 15 http://127.0.0.1:8421/ready" in result.stderr
+    assert "--max-time 30 http://127.0.0.1:8421/v1/dashboard" in result.stderr
+    assert "Smoke failed on /v1/dashboard" in result.stderr
+    assert "unexpected" not in result.stdout
