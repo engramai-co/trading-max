@@ -2948,3 +2948,79 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     comp_lookup.prepare_fallback("invest", frozenset({date(2026, 1, 6)}))
     assert comp_lookup.fallback_raw_observations("invest", date(2026, 1, 6), None) == []
     assert comp_lookup._evidence_cache[comp_ref.artifact_id] is None
+
+
+def test_account_nav_stage_surfaces_cash_only_foreign_currency_error_code(
+    tmp_path: Path,
+) -> None:
+    gbp_export = tmp_path / "gbp-cash.csv"
+    gbp_export.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-1\n",
+        encoding="utf-8",
+    )
+    mixed_export = tmp_path / "mixed-cash.csv"
+    mixed_export.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,100.00,GBP,DEP-1\n"
+        "Deposit,2026-11-04 10:00:00,120.00,USD,DEP-2\n",
+        encoding="utf-8",
+    )
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    snapshots = SnapshotStore(tmp_path)
+    stage = AccountNavStage(
+        artifacts,
+        snapshots,
+        history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX call")),
+    )
+    current_export = {"path": gbp_export}
+    stage._historical_export = lambda _profile: current_export["path"]
+    selection = artifacts.put_json(
+        key="account/selection.json", payload={"profiles": ["invest"]}
+    ).ref
+
+    acct_day1 = artifacts.put_json(
+        key="account/invest.json",
+        payload={
+            "fetched_at": "2026-11-03T16:00:00Z",
+            "total_value_gbp": 100.0,
+            "cash_gbp": 100.0,
+            "investments_value_gbp": 0.0,
+            "positions": [],
+        },
+    ).ref
+    published = stage.run(
+        StageContext(
+            job_id="job-gbp",
+            scope="accounts",
+            upstream_artifact_ids=(acct_day1.artifact_id, selection.artifact_id),
+        )
+    )
+    snapshot_day1 = snapshots.publish(
+        scope="accounts", source="test", artifacts=[acct_day1, selection, *published.artifacts]
+    )
+
+    current_export["path"] = mixed_export
+    acct_day2 = artifacts.put_json(
+        key="account/invest.json",
+        payload={
+            "fetched_at": "2026-11-04T16:00:00Z",
+            "total_value_gbp": 200.0,
+            "cash_gbp": 200.0,
+            "investments_value_gbp": 0.0,
+            "positions": [],
+        },
+    ).ref
+    with pytest.raises(StageExecutionError) as exc_info:
+        stage.run(
+            StageContext(
+                job_id="job-mixed",
+                scope="accounts",
+                upstream_artifact_ids=(acct_day2.artifact_id, selection.artifact_id),
+            )
+        )
+    assert exc_info.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+    assert "USD" in str(exc_info.value)
+    latest = snapshots.latest()
+    assert latest is not None
+    assert latest.manifest.run_id == snapshot_day1.manifest.run_id

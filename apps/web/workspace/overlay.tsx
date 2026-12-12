@@ -136,7 +136,7 @@ export function WorkspaceDrawer({ animateInitialOpen = false, drawerClassName, o
     return requestWorkspaceDrawer({ onReady: setLoaded, onCancel: cancelPending });
   }, [loaded, props.open]);
   useLayoutEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Commit the real drawer closed so Base UI can animate it open before the next paint.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (animateInitialOpen && loaded) setCanOpen(true);
   }, [animateInitialOpen, loaded]);
   useLayoutEffect(() => {

@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
+from trading_max.analytics.historical_nav import HistoricalNavError
 from trading_max.application.broker_sync import (
     BrokerSyncRequest,
     Trading212BrokerSync,
@@ -141,6 +142,12 @@ class BrokerSyncStage:
                 result = self.sync.sync(request)
             except WorkerShutdown:
                 raise
+            except HistoricalNavError as exc:
+                raise StageExecutionError(
+                    exc.code,
+                    _safe_broker_stage_message(profile, exc.code, exc),
+                    retryable=False,
+                ) from exc
             except Exception as exc:
                 retryable = (
                     exc.retryable

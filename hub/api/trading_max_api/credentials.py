@@ -62,7 +62,7 @@ class KeyringCredentialStore:
     def __init__(self, *, service: str = "com.engram.trading-max.credentials") -> None:
         try:
             import keyring
-        except ImportError as exc:  # pragma: no cover - dependency is locked
+        except ImportError as exc:  # pragma: no cover
             raise CredentialStoreError("keyring dependency is not installed") from exc
         self._keyring = keyring
         self.service = service
@@ -73,7 +73,7 @@ class KeyringCredentialStore:
         executable = Path("/usr/bin/security")
         if not executable.is_file():
             raise CredentialStoreError("macOS security CLI is unavailable")
-        return subprocess.run(  # noqa: S603 - fixed absolute executable, no shell
+        return subprocess.run(  # noqa: S603
             [str(executable), *arguments],
             check=False,
             capture_output=True,

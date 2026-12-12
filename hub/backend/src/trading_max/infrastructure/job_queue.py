@@ -387,7 +387,7 @@ class SqliteJobQueue:
         placeholders = ",".join("?" for _ in triggers)
         with self.database.read() as connection:
             row = connection.execute(
-                f"SELECT * FROM jobs WHERE trigger IN ({placeholders}) "  # noqa: S608 -- placeholders only; values are bound
+                f"SELECT * FROM jobs WHERE trigger IN ({placeholders}) "  # noqa: S608
                 "ORDER BY created_at DESC LIMIT 1",
                 tuple(triggers),
             ).fetchone()
@@ -403,7 +403,7 @@ class SqliteJobQueue:
         placeholders = ",".join("?" for _ in triggers)
         with self.database.read() as connection:
             row = connection.execute(
-                f"SELECT * FROM jobs WHERE trigger IN ({placeholders}) "  # noqa: S608 -- placeholders only; values are bound
+                f"SELECT * FROM jobs WHERE trigger IN ({placeholders}) "  # noqa: S608
                 "AND COALESCE(scheduled_for, created_at) = ? "
                 "ORDER BY created_at DESC LIMIT 1",
                 (*triggers, _iso(scheduled_for)),

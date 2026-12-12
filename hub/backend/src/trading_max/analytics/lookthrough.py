@@ -13,6 +13,7 @@ import re
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -179,6 +180,16 @@ def _number(value: Any, fallback: float = 0.0) -> float:
     return parsed if math.isfinite(parsed) else fallback
 
 
+def _is_exact_zero(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (Decimal, int, float, str)):
+        return False
+    try:
+        parsed = value if isinstance(value, Decimal) else Decimal(str(value).strip())
+    except InvalidOperation:
+        return False
+    return parsed.is_finite() and parsed == 0
+
+
 def _country(isin: str) -> str:
     return COUNTRY_BY_ISIN_PREFIX.get(isin[:2].upper(), "Unclassified")
 
@@ -317,7 +328,13 @@ class LookthroughService:
         cash_value = sum(
             _number(accounts.get(profile, {}).get("cash_gbp")) for profile in ("invest", "isa")
         )
-        if invested_value <= 0:
+        selected = [accounts[p] for p in ("invest", "isa") if isinstance(accounts.get(p), Mapping)]
+        if invested_value <= 0 and not (
+            selected
+            and all(_is_exact_zero(a.get("investments_value_gbp")) for a in selected)
+            and not positions
+            and cash_value > 0
+        ):
             raise ValueError("look-through requires positive invested value")
 
         direct_value = 0.0
@@ -765,7 +782,7 @@ class LookthroughService:
             "etfValueGbp": _clean(etf_value),
             "lookthroughValueGbp": _clean(covered_value),
             "nonSecurityValueGbp": _clean(invested_value - covered_value),
-            "lookthroughCoveragePct": covered_value / invested_value,
+            "lookthroughCoveragePct": covered_value / invested_value if invested_value else 0.0,
             "underlyingCount": len(output_positions),
             "countryBasis": (
                 "country of risk / official fund geography; constituent country of risk "
@@ -792,7 +809,9 @@ class LookthroughService:
             "gicsCoveragePct": (
                 gics_classified_value / gics_eligible_value if gics_eligible_value else 0.0
             ),
-            "gicsPortfolioCoveragePct": gics_classified_value / invested_value,
+            "gicsPortfolioCoveragePct": (
+                gics_classified_value / invested_value if invested_value else 0.0
+            ),
             "gicsEligibleValueGbp": _clean(gics_eligible_value),
             "gicsClassifiedValueGbp": _clean(gics_classified_value),
             "gicsPendingValueGbp": _clean(gics_pending_value),

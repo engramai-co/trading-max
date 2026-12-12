@@ -11,20 +11,23 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol
 
+from trading_max.analytics.historical_nav import validate_cash_only_csv_currencies
 from trading_max.domain import DomainModel
 from trading_max.infrastructure.redaction import format_exception_summary
 from trading_max.ingestion.brokers.trading212 import (
+    BrokerPosition,
     BrokerSnapshot,
     ManagedAccountStore,
     ReconciliationResult,
     Trading212Client,
     Trading212Credentials,
     Trading212Error,
+    Trading212ExportSchemaError,
     Trading212RateLimiter,
     Trading212ReconciliationError,
     broker_snapshot_reconciliation,
@@ -141,6 +144,30 @@ class Trading212BrokerSync:
         )
 
     @staticmethod
+    def _reconcile_exports(
+        export_paths: Sequence[Path],
+        positions: Sequence[BrokerPosition],
+        *,
+        coverage: Literal[
+            "complete",
+            "incomplete",
+            "unsupported_corporate_action",
+        ],
+        coverage_note: str,
+    ) -> ReconciliationResult:
+        try:
+            return reconcile_csv_files(
+                export_paths,
+                positions,
+                coverage=coverage,
+                coverage_note=coverage_note,
+            )
+        except Trading212ExportSchemaError:
+            if not positions:
+                validate_cash_only_csv_currencies(export_paths)
+            raise
+
+    @staticmethod
     def _existing_export(
         store: ManagedAccountStore,
         request: BrokerSyncRequest,
@@ -254,6 +281,7 @@ class Trading212BrokerSync:
 
             cash_reader = getattr(client, "cash_transactions", None)
             cash_transactions: list[dict] | None = None
+            observed_cash_currencies: Mapping[str, Iterable[str]] | None = None
             if callable(cash_reader):
                 cached_cash_transactions = store.read_cash_transactions()
                 known_references = frozenset(
@@ -264,6 +292,9 @@ class Trading212BrokerSync:
                 new_cash_transactions = cash_reader(
                     stop_references=known_references,
                 )
+                raw_observed = getattr(client, "last_cash_transaction_currencies", None)
+                if isinstance(raw_observed, Mapping):
+                    observed_cash_currencies = raw_observed
                 cash_transactions = [*new_cash_transactions, *cached_cash_transactions]
 
             existing_path, existing_start, component_report_ids = self._existing_export(
@@ -282,7 +313,7 @@ class Trading212BrokerSync:
             oldest_start = min(
                 start for start in (existing_start, request.export_start) if start is not None
             )
-            reconciliation = reconcile_csv_files(
+            reconciliation = self._reconcile_exports(
                 export_paths,
                 snapshot.positions,
                 coverage=request.coverage,
@@ -311,7 +342,7 @@ class Trading212BrokerSync:
                 oldest_start = older_start
                 if inspect_export_csv(older_path)["row_count"] == 0:
                     break
-                reconciliation = reconcile_csv_files(
+                reconciliation = self._reconcile_exports(
                     export_paths,
                     snapshot.positions,
                     coverage=request.coverage,
@@ -327,14 +358,25 @@ class Trading212BrokerSync:
 
             snapshot_path = store.write_snapshot(raw_snapshot)
             if cash_transactions is not None:
-                store.write_cash_transactions(cash_transactions)
+                if not snapshot.positions:
+                    store.write_cash_transactions(
+                        cash_transactions,
+                        observed_currencies=observed_cash_currencies or {},
+                    )
+                else:
+                    store.write_cash_transactions(cash_transactions)
 
             destination = store.consolidated_export_destination(
                 report_id=report_id,
                 start=oldest_start,
                 end=request.export_end,
             )
-            merge_export_csv_files(export_paths, destination)
+            try:
+                merge_export_csv_files(export_paths, destination)
+            except Trading212ExportSchemaError:
+                if not snapshot.positions:
+                    validate_cash_only_csv_currencies(export_paths)
+                raise
             aggregate_report = {
                 **report,
                 "componentReportIds": list(dict.fromkeys(component_report_ids)),

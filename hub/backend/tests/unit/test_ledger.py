@@ -287,3 +287,40 @@ def test_open_campaign_follows_isin_across_ticker_rename(tmp_path: Path) -> None
     assert recovery[0]["DistributionsGBP"] == 3
     assert checks[0]["check"] == "open_security_set"
     assert all(check["status"] == "OK" for check in checks)
+
+
+def test_load_transactions_accepts_cash_only_schema_and_rejects_incomplete_headers(
+    tmp_path: Path,
+) -> None:
+    cash_only = tmp_path / "cash-only.csv"
+    cash_only.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Deposit,2026-11-02 10:00:00,17.00,GBP,DEP-1\n"
+        "Deposit,2026-11-03 10:00:00,23.00,GBP,DEP-2\n",
+        encoding="utf-8",
+    )
+    frame = load_transactions([cash_only])
+    assert len(frame) == 2
+    assert frame["Ticker"].isna().all()
+    assert frame["Shares"].isna().all()
+    assert list(frame["TotalN"]) == [17.0, 23.0]
+    closed, opened = reconstruct_campaigns(frame)
+    assert closed == []
+    assert opened == {}
+
+    missing_currency = tmp_path / "missing-currency.csv"
+    missing_currency.write_text(
+        "Action,Time (UTC),Total,ID\nDeposit,2026-11-02 10:00:00,17.00,DEP-1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="missing columns"):
+        load_transactions([missing_currency])
+
+    trade_without_security_columns = tmp_path / "trade-bad.csv"
+    trade_without_security_columns.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n"
+        "Market buy,2026-11-02 10:00:00,17.00,GBP,BUY-1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="missing columns"):
+        load_transactions([trade_without_security_columns])

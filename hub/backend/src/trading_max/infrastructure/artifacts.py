@@ -19,6 +19,7 @@ from typing import Any
 from trading_max.domain import ArtifactQuality, ArtifactRef
 
 from . import compressed_json
+from .durable_files import durable_directory
 from .history_chunks import HISTORY_KEYS, HistoryChunks, atomic_bytes, canonical, read_descriptor
 from .json_chunks import FORMAT as JSON_CHUNKS_FORMAT
 from .json_chunks import JsonChunks
@@ -157,7 +158,7 @@ class ContentAddressedArtifactStore:
         dependency_artifact_ids: list[str] | None = None,
         quality: ArtifactQuality | None = None,
     ) -> StoredArtifact:
-        self.content_root.mkdir(parents=True, exist_ok=True)
+        durable_directory(self.content_root)
         safe_key = _safe_key(key)
         dependencies = list(dependency_artifact_ids or [])
         artifact_quality = quality or ArtifactQuality()
@@ -362,7 +363,7 @@ class ContentAddressedArtifactStore:
     ) -> StoredBytes:
         """Store a non-JSON artifact with a signed sidecar envelope."""
 
-        self.content_root.mkdir(parents=True, exist_ok=True)
+        durable_directory(self.content_root)
         safe_key = _safe_key(key)
         dependencies = list(dependency_artifact_ids or [])
         artifact_quality = quality or ArtifactQuality()

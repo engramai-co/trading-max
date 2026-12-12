@@ -26,7 +26,7 @@ from trading_max.domain import ArtifactRef, JobScope, SnapshotManifest
 
 from . import compressed_json
 from .artifacts import ContentAddressedArtifactStore, StoredArtifact, StoredBytes
-from .history_chunks import atomic_bytes
+from .durable_files import commit_bytes, durable_directory
 
 _PROCESS_LOCKS_GUARD = threading.Lock()
 _PROCESS_LOCKS: WeakValueDictionary[Path, threading.RLock] = WeakValueDictionary()
@@ -56,7 +56,7 @@ def _canonical_json(value: Mapping[str, object]) -> bytes:
 
 
 def _atomic_write(path: Path, content: bytes) -> None:
-    atomic_bytes(path, content)
+    commit_bytes(path, content)
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +84,7 @@ class SnapshotStore:
     @contextmanager
     def publication_lock(self):
         """Order pointer replacements and commits that require the pointer to stay current."""
-        self.root.mkdir(parents=True, exist_ok=True)
+        durable_directory(self.root)
         depths = getattr(_LOCK_STATE, "depths", None)
         if depths is None:
             depths = {}
@@ -129,7 +129,7 @@ class SnapshotStore:
         ]
         if not refs:
             raise ValueError("cannot publish an empty snapshot")
-        self.snapshots_root.mkdir(parents=True, exist_ok=True)
+        durable_directory(self.snapshots_root)
         now = created_at or datetime.now(UTC)
         run_id = now.strftime("%Y%m%dT%H%M%S") + f"-{now.microsecond:06d}Z-{uuid.uuid4().hex[:8]}"
         manifest = SnapshotManifest(

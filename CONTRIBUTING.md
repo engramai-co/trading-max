@@ -144,7 +144,7 @@ uv run --no-sync --project admin ruff format --check admin
 uv run --no-sync --project admin pytest admin/tests
 ```
 
-Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. It temporarily allows dev-only [GHSA-fc5q-39xc-vjpf](https://github.com/advisories/GHSA-fc5q-39xc-vjpf) (`picomatch`, no patched release) until `2026-12-18T00:00:00Z`; production dependencies and all other high/critical advisories still fail. Lint regression tests also verify the pinned [braces depth-limit patch](https://github.com/micromatch/braces/pull/72).
+Frontend dependency audit: `npm --prefix apps/web run audit:dependencies`. The daily Security workflow audits the Hub, admin and web locks and opens one issue per advisory. Only exact development paths with a matching advisory, range and unexpired UTC deadline may be exempted. No exceptions are currently active. Lint regression tests also verify the pinned [braces depth-limit patch](https://github.com/micromatch/braces/pull/72).
 
 ## Pull requests and hygiene
 

@@ -271,7 +271,7 @@ def test_store_survives_a_fresh_process_and_prunes_on_delete(tmp_path):
 
         await fresh.delete("c1", scope="workspace")
         assert await fresh.read_record("c1") is None
-        with fresh._database.read() as connection:  # noqa: SLF001 - verifying erasure
+        with fresh._database.read() as connection:  # noqa: SLF001
             assert (
                 connection.execute(
                     "SELECT COUNT(*) FROM assistant_conversation_entries"
@@ -711,7 +711,7 @@ def test_upstream_error_text_never_reaches_the_client(tmp_path):
         raise ModelHTTPError(
             status_code=401, model_name="m", body={"error": "key sk-SECRET at https://x"}
         )
-        yield ""  # pragma: no cover - makes this an async generator
+        yield ""  # pragma: no cover
 
     app, _ = make_app(tmp_path, failing)
     response = TestClient(app).post("/v1/assistant/chat", json=user_turn("chat3", "u1", "hi"))
@@ -1043,7 +1043,7 @@ def test_one_run_per_conversation_and_a_global_cap(tmp_path):
     stream, seen = answer_after_tool("lookup_total")
     app, service = make_app(tmp_path, stream)
     client = TestClient(app)
-    service._active["chat9"] = time.monotonic()  # noqa: SLF001 - a run in progress
+    service._active["chat9"] = time.monotonic()  # noqa: SLF001
     busy = client.post("/v1/assistant/chat", json=user_turn("chat9", "u1", "hi"))
     assert (busy.status_code, busy.json()) == (409, {"detail": {"code": "assistant_busy"}})
     service._active["other"] = time.monotonic()  # noqa: SLF001
@@ -1053,7 +1053,7 @@ def test_one_run_per_conversation_and_a_global_cap(tmp_path):
     abandoned = time.monotonic() - service_module.RUN_TIMEOUT_SECONDS - 60
     service._active["chat9"] = service._active["other"] = abandoned  # noqa: SLF001
     assert client.post("/v1/assistant/chat", json=user_turn("chat9", "u1", "hi")).status_code == 200
-    assert service._active == {}  # noqa: SLF001 - released when the stream ended
+    assert service._active == {}  # noqa: SLF001
 
 
 def test_a_looping_model_stops_at_the_run_limit(tmp_path, monkeypatch, caplog):
@@ -1373,13 +1373,13 @@ def test_delete_all_conversations_clears_the_workspace_beyond_the_recent_list(
     app.state.settings.api_token = "synthetic-token"
     assert client.delete(path).status_code == 401
     headers = {"Authorization": "Bearer synthetic-token"}
-    service._active["ongoing"] = time.monotonic()  # noqa: SLF001 - synthetic active turn
+    service._active["ongoing"] = time.monotonic()  # noqa: SLF001
     assert client.delete(path, headers=headers).status_code == 409
     service._active.clear()  # noqa: SLF001
     assert client.delete(path, headers=headers).status_code == 204
     assert client.delete(path, headers=headers).status_code == 204
     assert client.get(path).json() == []
-    with service.store._database.read() as connection:  # noqa: SLF001 - check stored messages
+    with service.store._database.read() as connection:  # noqa: SLF001
         assert (
             connection.execute("SELECT COUNT(*) FROM assistant_conversation_entries").fetchone()[0]
             == 0

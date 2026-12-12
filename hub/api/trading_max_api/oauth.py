@@ -108,7 +108,7 @@ def _credential_lock(path: Path, stop: threading.Event | None = None, *, wait: b
 async def _async_credential_lock(path: Path):
     with _credential_lock_file(path) as handle:
         with anyio.fail_after(60):
-            while not _try_credential_lock(handle):  # noqa: ASYNC110 - another process owns the lock
+            while not _try_credential_lock(handle):  # noqa: ASYNC110
                 await anyio.sleep(0.05)
         yield
 

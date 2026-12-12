@@ -1,18 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
 import semver from "semver";
 
-const exceptions = [
-  {
-    package: "picomatch",
-    url: "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
-    range: "<=4.0.7",
-    reason: "Lint and test tooling depend on picomatch. No patched release is available.",
-    expiresAt: "2026-12-18T00:00:00Z",
-  },
-];
+const exceptions = [];
 
 const severities = ["info", "low", "moderate", "high", "critical"];
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -78,10 +70,10 @@ function lockedDependency(packages, from, name) {
   }
 }
 
-export function auditFindings(report, lock, status, now = Date.now()) {
+export function auditFindings(report, lock, status, now = Date.now(), policy = exceptions) {
   validateReport(report, status);
   const findings = report.vulnerabilities;
-  const active = exceptions.filter(entry => now < Date.parse(entry.expiresAt));
+  const active = policy.filter(entry => now < Date.parse(entry.expiresAt));
 
   function covered(name, seen = new Set()) {
     if (seen.has(name) || !Object.hasOwn(findings, name)) return false;
@@ -95,7 +87,8 @@ export function auditFindings(report, lock, status, now = Date.now()) {
         if (!finding.nodes.every(path => affected.includes(lockedDependency(lock.packages, path, via)))) return false;
         ranges.add(finding.range);
       } else {
-        const exception = active.find(entry => entry.package === name && entry.url === via.url);
+        const exception = active.find(entry => entry.package === name && entry.url === via.url &&
+          finding.nodes.every(path => entry.paths?.includes(path)));
         if (!exception || via.name !== name || via.dependency !== name || via.range !== exception.range) return false;
         ranges.add(exception.range);
       }
@@ -124,6 +117,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const lock = JSON.parse(readFileSync(new URL("../package-lock.json", import.meta.url), "utf8"));
     const result = auditFindings(report, lock, audit.status);
     console.log(JSON.stringify({ ...result, exceptions, metadata: report.metadata }, null, 2));
+    if (process.env.AUDIT_REPORT) writeFileSync(process.env.AUDIT_REPORT, JSON.stringify(report));
     if (result.blocked.length) process.exitCode = 1;
   } catch (error) {
     console.error(error.message);

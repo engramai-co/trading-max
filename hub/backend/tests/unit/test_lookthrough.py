@@ -788,3 +788,241 @@ def test_lookthrough_stage_reads_account_artifacts_and_publishes_dependencies(
         isa.ref.artifact_id,
     ]
     assert stored.payload["lookthroughCoveragePct"] == 1.0
+
+
+def test_lookthrough_allows_cash_only_funded_account_and_keeps_holding_paths_intact() -> None:
+    published_etfs = []
+    cash_only = LookthroughService(_FixtureProvider(), _master_with_funds()).run(
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 40.0,
+                "cash_gbp": 40.0,
+                "investments_value_gbp": 0.0,
+                "positions": [],
+            }
+        },
+        publish_etfs=lambda exposure, as_of: published_etfs.append((exposure, as_of)),
+    )
+    assert cash_only["available"] is True
+    assert cash_only["investedValueGbp"] == 0.0
+    assert cash_only["cashValueGbp"] == 40.0
+    assert cash_only["positions"] == []
+    assert cash_only["underlyingCount"] == 0
+    assert cash_only["lookthroughCoveragePct"] == 0.0
+    assert cash_only["gicsPortfolioCoveragePct"] == 0.0
+    assert len(published_etfs) == 1
+
+    positive_holding_negative_cash = LookthroughService(
+        _FixtureProvider(), _master_with_funds()
+    ).run(
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 99.99,
+                "cash_gbp": -0.01,
+                "investments_value_gbp": 100.0,
+                "positions": [
+                    {
+                        "ticker": "BE",
+                        "name": "Bloom Energy",
+                        "isin": "US0937121079",
+                        "current_value_gbp": 100.0,
+                    }
+                ],
+            }
+        }
+    )
+    assert positive_holding_negative_cash["investedValueGbp"] == 100.0
+    assert positive_holding_negative_cash["cashValueGbp"] == -0.01
+    assert positive_holding_negative_cash["lookthroughCoveragePct"] == 1.0
+
+    from decimal import Decimal
+
+    import pytest
+
+    for zero_value in ("0", "0.00", Decimal("0"), Decimal("-0.00")):
+        ok_result = LookthroughService(_FixtureProvider(), _master_with_funds()).run(
+            {
+                "invest": {
+                    "fetched_at": "2026-11-05T16:00:00Z",
+                    "total_value_gbp": 40.0,
+                    "cash_gbp": 40.0,
+                    "investments_value_gbp": zero_value,
+                    "positions": [],
+                }
+            }
+        )
+        assert ok_result["available"] is True
+        assert ok_result["investedValueGbp"] == 0.0
+        assert ok_result["cashValueGbp"] == 40.0
+
+    for rejected_accounts in (
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 0.0,
+                "cash_gbp": 0.0,
+                "investments_value_gbp": 0.0,
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": None,
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "N/A",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": False,
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "NaN",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "Infinity",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 99.99,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": -0.01,
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "-1e-400",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": "1e-400",
+                "positions": [],
+            }
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": 0,
+                "positions": [],
+            },
+            "isa": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 0.0,
+                "cash_gbp": 0.0,
+                "positions": [],
+            },
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.0,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": 0,
+                "positions": [],
+            },
+            "isa": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 0.0,
+                "cash_gbp": 0.0,
+                "investments_value_gbp": "-1e-400",
+                "positions": [],
+            },
+        },
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 100.01,
+                "cash_gbp": 100.0,
+                "investments_value_gbp": 0.01,
+                "positions": [],
+            },
+            "isa": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": -0.01,
+                "cash_gbp": 0.0,
+                "investments_value_gbp": -0.01,
+                "positions": [],
+            },
+        },
+    ):
+        with pytest.raises(ValueError, match="look-through requires positive invested value"):
+            LookthroughService(_FixtureProvider(), _master_with_funds()).run(rejected_accounts)
+
+    fallback_positions = LookthroughService(_FixtureProvider(), _master_with_funds()).run(
+        {
+            "invest": {
+                "fetched_at": "2026-11-05T16:00:00Z",
+                "total_value_gbp": 99.99,
+                "cash_gbp": 0.0,
+                "investments_value_gbp": -0.01,
+                "positions": [
+                    {
+                        "ticker": "BE",
+                        "name": "Bloom Energy",
+                        "isin": "US0937121079",
+                        "current_value_gbp": 100.0,
+                    }
+                ],
+            }
+        }
+    )
+    assert fallback_positions["investedValueGbp"] == 100.0

@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
+from .durable_files import durable_directory
 from .paths import backend_package_root
 
 
@@ -90,7 +91,7 @@ class SqliteDatabase:
         )
         if not _has_sql_migrations(self.migrations_dir):
             raise FileNotFoundError(f"database migrations are unavailable: {self.migrations_dir}")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        durable_directory(self.path.parent)
         self._lock = threading.RLock()
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("database open budget exceeded")
@@ -112,6 +113,8 @@ class SqliteDatabase:
                         delay = min(delay, max(0.0, deadline - time.monotonic()))
                     time.sleep(delay)
             self.connection.execute(f"PRAGMA synchronous={synchronous}")
+            if synchronous == "FULL":
+                self.connection.execute("PRAGMA fullfsync=ON")
             self.connection.execute("PRAGMA foreign_keys=ON")
             self._migrate(deadline=deadline)
             self.connection.execute("PRAGMA busy_timeout=5000")
@@ -134,10 +137,13 @@ class SqliteDatabase:
             yield
             return
         previous = int(self.connection.execute("PRAGMA synchronous").fetchone()[0])
+        fullfsync = int(self.connection.execute("PRAGMA fullfsync").fetchone()[0])
         self.connection.execute("PRAGMA synchronous=FULL")
         try:
+            self.connection.execute("PRAGMA fullfsync=ON")
             yield
         finally:
+            self.connection.execute(f"PRAGMA fullfsync={fullfsync}")
             self.connection.execute(f"PRAGMA synchronous={previous}")
 
     @contextmanager

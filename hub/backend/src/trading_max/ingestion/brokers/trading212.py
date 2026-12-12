@@ -15,7 +15,6 @@ import os
 import random
 import re
 import subprocess
-import tempfile
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
@@ -204,12 +203,12 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
             api_secret = str(payload.get("api_secret", "")).strip()
             if api_key and api_secret:
                 return api_key, api_secret
-    except Exception:  # noqa: S110 -- credential-store exceptions may contain secrets
+    except Exception:  # noqa: S110
         pass
 
     for service, account in keyring_locations:
         try:
-            result = subprocess.run(  # noqa: S603 - fixed macOS executable and validated arguments
+            result = subprocess.run(  # noqa: S603
                 [
                     KEYCHAIN_EXECUTABLE,
                     "find-generic-password",
@@ -558,6 +557,7 @@ class Trading212Client:
         self._jitter = jitter
         self._rate_limiter = rate_limiter or Trading212RateLimiter()
         self._origin = self.base_url.removesuffix("/api/v0")
+        self.last_cash_transaction_currencies: dict[str, list[str]] = {}
 
     def __enter__(self) -> Self:
         return self
@@ -755,6 +755,8 @@ class Trading212Client:
 
         path = "/equity/history/transactions?limit=50"
         items: list[dict[str, Any]] = []
+        observed: dict[str, set[str]] = {}
+        self.last_cash_transaction_currencies = {}
         visited_paths: set[str] = set()
         for _ in range(500):
             if path in visited_paths:
@@ -764,6 +766,10 @@ class Trading212Client:
             if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
                 raise Trading212Error("cash transactions response was not a paginated object")
             page_items = [item for item in payload["items"] if isinstance(item, dict)]
+            for item in page_items:
+                reference = str(item.get("reference") or "").strip()
+                if reference:
+                    observed.setdefault(reference, set()).add(_raw_cash_currency(item))
             overlap = any(
                 str(item.get("reference") or "") in stop_references for item in page_items
             )
@@ -774,6 +780,9 @@ class Trading212Client:
             )
             next_path = payload.get("nextPagePath")
             if overlap or not next_path:
+                self.last_cash_transaction_currencies = {
+                    ref: sorted(values) for ref, values in observed.items()
+                }
                 return items
             text = str(next_path)
             path = (
@@ -859,11 +868,13 @@ class Trading212Client:
             self._sleep(poll_seconds)
 
     def download_export(self, download_link: str, destination: Path) -> Path:
+        from trading_max.infrastructure.durable_files import durable_directory
+
         parsed = urlparse(download_link)
         if parsed.scheme != "https" or not parsed.netloc:
             raise Trading212ExportError("export downloadLink must be an HTTPS URL")
         destination = destination.resolve()
-        destination.parent.mkdir(parents=True, exist_ok=True)
+        durable_directory(destination.parent)
         temporary = destination.with_suffix(destination.suffix + ".part")
         try:
             with self._http.stream(
@@ -877,10 +888,7 @@ class Trading212Client:
             if not temporary.read_bytes().strip():
                 with temporary.open("w", newline="", encoding="utf-8") as handle:
                     csv.writer(handle).writerow(sorted(REQUIRED_EXPORT_COLUMNS))
-            inspect_export_csv(temporary)
-            temporary.replace(destination)
-            with suppress(OSError):
-                destination.chmod(0o600)
+            _publish_export(temporary, destination)
             return destination
         finally:
             if temporary.exists():
@@ -962,25 +970,35 @@ def inspect_export_csv(path: Path) -> dict[str, Any]:
     }
 
 
+def _publish_export(temporary: Path, destination: Path) -> None:
+    from trading_max.infrastructure.durable_files import sync_directory
+
+    inspect_export_csv(temporary)
+    temporary.chmod(0o600)
+    with temporary.open("rb+") as verified:
+        os.fsync(verified.fileno())
+    temporary.replace(destination)
+    sync_directory(destination.parent, barrier=True)
+
+
+def _raw_cash_currency(item: Mapping[str, Any]) -> str:
+    value = item.get("currency")
+    return "" if value is None else (value if isinstance(value, str) else repr(value))
+
+
 def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from trading_max.infrastructure.durable_files import commit_bytes
+
     content = json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n"
-    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-    temporary = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-        with suppress(OSError):
-            temporary.chmod(0o600)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    commit_bytes(path, content.encode())
 
 
 class ManagedAccountStore:
     """Private state store for one broker profile."""
 
     def __init__(self, profile: str, *, data_root: Path | None = None) -> None:
+        from trading_max.infrastructure.durable_files import durable_directory
+
         self.profile = _profile_token(profile)
         self.data_root = (data_root or default_data_root()).expanduser().resolve()
         self.root = self.data_root / self.profile
@@ -991,7 +1009,7 @@ class ManagedAccountStore:
         self.cash_transactions_path = self.root / "cash_transactions.json"
         self.live_cash_transactions_path = self.root / "live_cash_transactions.json"
         for path in (self.root, self.exports_dir, self.snapshots_dir):
-            path.mkdir(parents=True, exist_ok=True)
+            durable_directory(path)
             with suppress(OSError):
                 path.chmod(0o700)
 
@@ -1083,24 +1101,40 @@ class ManagedAccountStore:
             raise Trading212ExportError("cached cash transaction history has invalid items")
         return items
 
-    def write_cash_transactions(self, items: list[dict[str, Any]]) -> Path:
+    def write_cash_transactions(
+        self,
+        items: list[dict[str, Any]],
+        *,
+        observed_currencies: Mapping[str, Iterable[str]] | None = None,
+    ) -> Path:
         """Persist a deduplicated, newest-first cash-movement feed."""
 
+        observed: dict[str, set[str]] = {}
+        if observed_currencies is not None:
+            for reference, currencies in observed_currencies.items():
+                observed.setdefault(reference, set()).update(currencies)
         deduplicated: dict[str, dict[str, Any]] = {}
         for item in items:
             reference = str(item.get("reference") or "").strip()
             if not reference:
                 raise Trading212ExportError("cash transaction is missing its reference")
+            if observed_currencies is not None:
+                observed.setdefault(reference, set()).add(_raw_cash_currency(item))
             deduplicated[reference] = item
         ordered = sorted(
             deduplicated.values(),
             key=lambda item: str(item.get("dateTime") or ""),
             reverse=True,
         )
-        _write_private_json(
-            self.cash_transactions_path,
-            {"schema_version": 1, "profile": self.profile, "items": ordered},
-        )
+        ref_currencies = {
+            ref: sorted(observed[ref])
+            for ref, item in deduplicated.items()
+            if ref in observed and observed[ref] != {_raw_cash_currency(item)}
+        }
+        payload: dict[str, Any] = {"schema_version": 1, "profile": self.profile, "items": ordered}
+        if ref_currencies:
+            payload["reference_currencies"] = ref_currencies
+        _write_private_json(self.cash_transactions_path, payload)
         return self.cash_transactions_path
 
     def write_live_cash_transactions(
@@ -1635,8 +1669,10 @@ def merge_export_csv_files(
                     )
                 rows_by_key[key] = normalized
 
+    from trading_max.infrastructure.durable_files import durable_directory
+
     destination = destination.expanduser().resolve()
-    destination.parent.mkdir(parents=True, exist_ok=True)
+    durable_directory(destination.parent)
     temporary = destination.with_suffix(destination.suffix + ".tmp")
     ordered_rows = sorted(
         rows_by_key.values(),
@@ -1647,10 +1683,7 @@ def merge_export_csv_files(
             writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(ordered_rows)
-        inspect_export_csv(temporary)
-        with suppress(OSError):
-            temporary.chmod(0o600)
-        temporary.replace(destination)
+        _publish_export(temporary, destination)
     finally:
         if temporary.exists():
             temporary.unlink()

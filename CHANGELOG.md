@@ -4,6 +4,42 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.65] - 2026-12-12
+
+### Changed
+
+- Generate web and native color assets from the same light and dark palette and check them for drift.
+
+## [1.97.64] - 2026-12-12
+
+### Changed
+
+- Show funded GBP accounts before their first purchase and replay cash history when previously missing activity arrives.
+
+## [1.97.63] - 2026-12-12
+
+### Changed
+
+- Match CFD cash transactions without broker IDs across overlapping exports while preserving genuine repeated transactions.
+
+## [1.97.62] - 2026-12-12
+
+### Changed
+
+- Flush broker originals, database commits and local upgrade recovery copies before publishing their replacement. Report an interrupted disk flush as a failure.
+
+## [1.97.61] - 2026-12-12
+
+### Changed
+
+- Run daily dependency checks with time-limited development exceptions and consolidate new advisories into tracked issues.
+
+## [1.97.60] - 2026-12-12
+
+### Changed
+
+- Kept existing lint and type-check directives in place while moving their rationale into the engineering decision log. No change to portfolio calculations.
+
 ## [1.97.59] - 2026-12-12
 
 ### Changed

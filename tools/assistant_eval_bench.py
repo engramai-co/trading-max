@@ -1507,7 +1507,7 @@ def _node_version() -> str:
     if node is None:
         return "unavailable"
     try:
-        res = subprocess.run(  # noqa: S603 - trusted resolved node executable
+        res = subprocess.run(  # noqa: S603
             [node, "-v"],
             capture_output=True,
             text=True,
@@ -1524,7 +1524,7 @@ def _git_short_revision() -> str:
     if git is None:
         return "unknown"
     try:
-        res = subprocess.run(  # noqa: S603 - trusted resolved git executable
+        res = subprocess.run(  # noqa: S603
             [git, "rev-parse", "--short=12", "HEAD"],
             cwd=ROOT,
             capture_output=True,
@@ -2081,7 +2081,7 @@ def export_human_review_pack(
             }
         )
 
-    rng = random.Random(seed)  # noqa: S311 - deterministic review order shuffle, non-crypto
+    rng = random.Random(seed)  # noqa: S311
     rng.shuffle(items)
     pack_digest = canonical_sha256(sorted(it["submission_digest"] for it in items))
     return {
@@ -2792,7 +2792,7 @@ def export_arbitration_pack(
                     "disagreement_record": dict(rec),
                 }
             )
-    rng = random.Random(seed)  # noqa: S311 - deterministic shuffle, non-crypto
+    rng = random.Random(seed)  # noqa: S311
     rng.shuffle(entries)
     pack_digest = canonical_sha256(sorted(e["arbitration_digest"] for e in entries))
     return {
