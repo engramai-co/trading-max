@@ -29,6 +29,7 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212ExportError,
     Trading212ExportSchemaError,
     Trading212HTTPError,
+    Trading212RateLimitError,
     broker_snapshot_reconciliation,
     default_data_root,
     export_window,
@@ -1606,10 +1607,201 @@ def test_broker_sync_complete_history_crosses_inception_even_after_reconciliatio
     )
 
     assert result.reconciliation.status == "verified"
-    assert len(fake.requested_windows) == 2
+    assert len(fake.requested_windows) == 7
+    assert fake.requested_windows[-1][0].date() == date(2020, 1, 1)
+    for current, previous in zip(fake.requested_windows, fake.requested_windows[1:], strict=False):
+        assert current[0].date() == previous[1].date() + timedelta(days=1)
     manifest = json.loads((tmp_path / "invest" / "latest_export.json").read_text())
-    assert manifest["report"]["time_from"].startswith("2024-08-07")
+    assert manifest["report"]["time_from"].startswith("2020-01-01")
     assert manifest["csv"]["row_count"] == 1
+
+
+def test_throttled_history_resumes_across_empty_year_and_preserves_prior_export(
+    tmp_path: Path,
+) -> None:
+    class Throttled(_CompleteHistoryClient):
+        limited = True
+
+        def wait_for_export(self, report_id: int) -> dict[str, object]:
+            if report_id == 23 and self.limited:
+                self.limited = False
+                raise Trading212RateLimitError("history/exports", 30)
+            return super().wait_for_export(report_id)
+
+    fake = Throttled(_snapshot_payload())
+    store = ManagedAccountStore("invest", data_root=tmp_path)
+    service = Trading212BrokerSync(
+        credentials_factory=lambda _: _credentials(),
+        client_factory=lambda _credentials, _environment: fake,
+        store_factory=lambda _: store,
+    )
+    request = BrokerSyncRequest(
+        profile="invest",
+        export_start=date(2025, 8, 7),
+        export_end=date(2026, 8, 7),
+        history_floor=date(2024, 8, 7),
+    )
+    service.sync(request)
+    previous = store.manifest_path.read_bytes()
+    request = request.model_copy(update={"history_floor": date(2023, 8, 8)})
+    with pytest.raises(Trading212RateLimitError):
+        service.sync(request)
+    assert store.manifest_path.read_bytes() == previous
+    assert json.loads(store.partial_history_path.read_text())["coverage"] == "partial"
+    assert service.sync(request).reconciliation.status == "verified"
+    assert not store.partial_history_path.exists()
+    assert json.loads(store.manifest_path.read_text())["report"]["time_from"].startswith(
+        "2023-08-08"
+    )
+    service.sync(request)
+    assert len(fake.requested_windows) == 3
+
+
+def test_today_refresh_does_not_displace_a_pending_history_report(tmp_path: Path) -> None:
+    class Throttled(_CompleteHistoryClient):
+        def __init__(self, payload):
+            super().__init__(payload)
+            self.waited: list[int] = []
+
+        def wait_for_export(self, report_id: int) -> dict[str, object]:
+            self.waited.append(report_id)
+            if self.waited == [21, 22]:
+                raise Trading212RateLimitError("history/exports", 30)
+            return super().wait_for_export(report_id)
+
+        def download_export(self, download_link, destination):
+            if destination.name.endswith("_23.csv"):
+                destination.write_bytes(next(destination.parent.glob("*_21.csv")).read_bytes())
+                return destination
+            return super().download_export(download_link, destination)
+
+    fake = Throttled(_snapshot_payload())
+    store = ManagedAccountStore("invest", data_root=tmp_path)
+    service = Trading212BrokerSync(
+        credentials_factory=lambda _: _credentials(),
+        client_factory=lambda _credentials, _environment: fake,
+        store_factory=lambda _: store,
+    )
+    today = datetime.now(UTC).date()
+    request = BrokerSyncRequest(
+        profile="invest",
+        export_start=today,
+        export_end=today,
+        history_floor=today - timedelta(days=90),
+    )
+    with pytest.raises(Trading212RateLimitError):
+        service.sync(request)
+    assert service.sync(request).reconciliation.status == "verified"
+    assert fake.waited == [21, 22, 23, 22]
+    assert not list(store.root.glob("pending_history_*.json"))
+
+
+@pytest.mark.parametrize("cutoff", ["23:59:59", "10:00:00"])
+def test_verified_old_ledger_does_not_hide_a_gap_before_new_export(
+    tmp_path: Path, cutoff: str
+) -> None:
+    class Gap(_CompleteHistoryClient):
+        def wait_for_export(self, report_id):
+            report = super().wait_for_export(report_id)
+            if report_id == 21:
+                report["timeTo"] = f"2024-12-31T{cutoff}Z"
+            return report
+
+        def download_export(self, download_link, destination):
+            if len(self.requested_windows) == 3:
+                destination.write_text(
+                    "Action,Time (UTC),ID,Total,Currency (Total)\n"
+                    "Deposit,2025-03-01 10:00:00,missing-deposit,100,GBP\n"
+                )
+                return destination
+            return super().download_export(download_link, destination)
+
+    fake = Gap(_snapshot_payload())
+    service = Trading212BrokerSync(
+        credentials_factory=lambda _: _credentials(),
+        client_factory=lambda _credentials, _environment: fake,
+        store_factory=lambda profile: ManagedAccountStore(profile, data_root=tmp_path),
+    )
+    request = BrokerSyncRequest(
+        profile="invest",
+        export_start=date(2024, 1, 1),
+        export_end=date(2024, 12, 31),
+        history_floor=date(2024, 1, 1),
+    )
+    service.sync(request)
+    result = service.sync(
+        request.model_copy(
+            update={
+                "export_start": date(2026, 1, 1),
+                "export_end": date(2026, 6, 1),
+            }
+        )
+    )
+    assert "missing-deposit" in Path(result.export_path).read_text()
+    assert fake.requested_windows[2] == export_window(date(2025, 1, 1), date(2025, 12, 31))
+    if cutoff == "10:00:00":
+        assert fake.requested_windows[3] == export_window(date(2024, 12, 31), date(2024, 12, 31))
+
+
+@pytest.mark.parametrize("limit_poll", [False, True])
+def test_partial_backfill_closes_rolling_window_gap_and_reuses_empty_slice(
+    tmp_path: Path, limit_poll: bool
+) -> None:
+    class Limited(_CompleteHistoryClient):
+        limited = True
+
+        def request_export(self, time_from, time_to):
+            if not limit_poll and len(self.requested_windows) == 2 and self.limited:
+                self.limited = False
+                raise Trading212RateLimitError("history/exports", 30)
+            return super().request_export(time_from, time_to)
+
+        def wait_for_export(self, report_id):
+            if limit_poll and report_id == 23 and self.limited:
+                self.limited = False
+                raise Trading212RateLimitError("history/exports", 30)
+            return super().wait_for_export(report_id)
+
+        def download_export(self, download_link, destination):
+            if "from_2025-08-08" in destination.name:
+                destination.write_bytes(
+                    next(destination.parent.glob("from_2025-08-07*.csv")).read_bytes()
+                )
+                return destination
+            return super().download_export(download_link, destination)
+
+    fake = Limited(_snapshot_payload())
+    store = ManagedAccountStore("invest", data_root=tmp_path)
+    service = Trading212BrokerSync(
+        credentials_factory=lambda _: _credentials(),
+        client_factory=lambda _credentials, _environment: fake,
+        store_factory=lambda _: store,
+    )
+    request = BrokerSyncRequest(
+        profile="invest",
+        export_start=date(2025, 8, 7),
+        export_end=date(2026, 8, 7),
+        history_floor=date(2023, 8, 8),
+    )
+    with pytest.raises(Trading212RateLimitError):
+        service.sync(request)
+    assert not store.manifest_path.exists()
+    result = service.sync(
+        request.model_copy(
+            update={
+                "export_start": date(2025, 8, 8),
+                "export_end": date(2026, 8, 8),
+            }
+        )
+    )
+    assert result.reconciliation.status == "verified"
+    assert sorted(pair[0].date() for pair in fake.requested_windows[2:]) == [
+        date(2023, 8, 8),
+        date(2025, 8, 7),
+        date(2025, 8, 8),
+    ]
+    assert not list(store.root.glob("pending_history_*.json"))
+    assert not store.partial_history_path.exists()
 
 
 def test_first_sync_keeps_cash_only_year_before_first_trade(tmp_path: Path) -> None:
@@ -1639,7 +1831,7 @@ def test_first_sync_keeps_cash_only_year_before_first_trade(tmp_path: Path) -> N
         )
     )
     assert result.reconciliation.status == "verified"
-    assert len(fake.requested_windows) == 3
+    assert len(fake.requested_windows) == 7
     assert inspect_export_csv(Path(result.export_path))["row_count"] == 2
     assert "cash-before-trades" in Path(result.export_path).read_text()
 

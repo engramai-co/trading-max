@@ -283,14 +283,6 @@ def test_same_day_deposit_and_trade_first_sync(
         assert close_decimal(nav2[-1].get("investTwr"), expected_day2.twr, tol=Decimal("1e-9"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.2: broker sync stops backfill at the first empty annual window, omitting older "
-        "closed campaigns and cash flows"
-    ),
-)
 def test_empty_year_preserves_prior_closed_campaign_and_cash_history(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -403,24 +395,15 @@ def test_empty_year_preserves_prior_closed_campaign_and_cash_history(
         assert hist_resp.status_code == 200, hist_resp.text
         hist = hist_resp.json()
 
-    with expect_defect("AUD-4.2"):
-        assert expected.external_flow_gbp is not None
-        assert dash["accountReport"]["policy"]["a_campaign"]["closed_campaigns"] == len(
-            expected.closed_campaigns
-        )
-        acct = dash["accounts"][0]
-        assert close_decimal(acct["netExternalFlowsGbp"], expected.external_flow_gbp)
-        assert hist["nav"][0]["date"] == expected.daily[0].date.isoformat()
+    assert expected.external_flow_gbp is not None
+    assert dash["accountReport"]["policy"]["a_campaign"]["closed_campaigns"] == len(
+        expected.closed_campaigns
+    )
+    acct = dash["accounts"][0]
+    assert close_decimal(acct["netExternalFlowsGbp"], expected.external_flow_gbp)
+    assert hist["nav"][0]["date"] == expected.daily[0].date.isoformat()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.2: broker sync stops at empty annual window before finding older buy of open "
-        "position"
-    ),
-)
 def test_empty_year_before_open_position_does_not_abort_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -496,11 +479,7 @@ def test_empty_year_before_open_position_does_not_abort_sync(
     finally:
         manager.close()
 
-    assert_job_succeeded_or_known_defect(
-        completed,
-        defect_id="AUD-4.2",
-        expected_stage_errors={"broker.sync": ("invest:", "strict broker reconciliation failed")},
-    )
+    assert completed.status.value == "succeeded", completed.error
     with api_client(tmp_path) as api:
         dash = api.get("/v1/dashboard")
         assert dash.status_code == 200, dash.text
@@ -509,16 +488,15 @@ def test_empty_year_before_open_position_does_not_abort_sync(
         assert hist_resp.status_code == 200, hist_resp.text
         hist = hist_resp.json()
 
-    with expect_defect("AUD-4.2"):
-        assert expected.cash_gbp is not None
-        assert expected.market_value_gbp is not None
-        assert expected.nav_gbp is not None
-        assert expected.external_flow_gbp is not None
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
-        assert close_decimal(acct["netExternalFlowsGbp"], expected.external_flow_gbp)
-        assert hist["nav"][0]["date"] == expected.daily[0].date.isoformat()
+    assert expected.cash_gbp is not None
+    assert expected.market_value_gbp is not None
+    assert expected.nav_gbp is not None
+    assert expected.external_flow_gbp is not None
+    assert close_decimal(acct["cashGbp"], expected.cash_gbp)
+    assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
+    assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
+    assert close_decimal(acct["netExternalFlowsGbp"], expected.external_flow_gbp)
+    assert hist["nav"][0]["date"] == expected.daily[0].date.isoformat()
 
 
 def test_deposit_only_unrelated_stage_error_fails_loudly_not_xfail(
