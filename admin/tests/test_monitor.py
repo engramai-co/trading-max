@@ -219,3 +219,29 @@ def test_new_epoch_retains_unresolved_evidence_without_blocking_recovery(connect
         tmp_path / "ops.db", datetime.fromtimestamp(NOW + 120, dashboard.ZONE)
     ).decode()
     assert "无法确认是否恢复" in html and "披露文件缓存" in html
+
+
+def test_partial_evaluation_reports_confirmed_issues_and_no_all_clear(connection, tmp_path):
+    failure = dict(
+        ISSUE,
+        eventId="evt_" + "1" * 24,
+        issueCode="diagnostics_rule_failed",
+        subject="rule:data_freshness",
+    )
+    state = dict(STATE, evaluationStatus="degraded", activeIssues=[failure, ISSUE])
+    page = dict(PAGE, issues=[failure, ISSUE])
+    assert probe.observe(connection, NOW, Mock(side_effect=[state, page])) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    assert "数据新鲜度检查未完成" in html and "披露文件缓存超过 64 MB" in html
+    assert "部分看不见" in html and "运行正常" not in html
+    assert store.latest(connection)["cursor"] == BASE + "1"
+    with connection:
+        connection.execute("UPDATE rounds SET evaluated=?", (NOW - 350,))
+    expired = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW + 20, dashboard.ZONE)
+    ).decode()
+    assert "Hub 诊断数据过期" in expired and "部分看不见" not in expired

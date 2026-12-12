@@ -37,6 +37,7 @@ FAULTS = {
     "network": "无法连接 Mac mini",
     "service": "Mac mini 可达，Hub 无响应",
     "auth": "Hub 拒绝了探针凭据",
+    "partial": "有检查未完成，已列出能够确认的问题",
     "stale": "Hub 诊断数据过期",
     "evaluation": "Hub 尚未完成诊断",
     "inconsistent": "两路诊断数据无法核对",
@@ -57,7 +58,9 @@ def entry(item):
     else:
         title = NAMES.get(item["code"], item["code"])
         if item["subject"] == "storage:filings" and item["code"] == "disk_space_low":
-            title = "披露文件缓存超过 64 MiB"
+            title = "披露文件缓存超过 64 MB"
+        if item["subject"] == "rule:data_freshness" and item["code"] == "diagnostics_rule_failed":
+            title = "数据新鲜度检查未完成"
         label = IMPACT[item["impact"]]
         detail = f"{item['subject']} · 最后确认 {fmt(item['confirmed'])} · {item['id']}"
     badge = "失去跟踪" if dict(item).get("lost") else "已恢复" if end else label
@@ -82,7 +85,9 @@ def render(path, now):
         fault = "silent"
     elif not last["visible"]:
         fault = "readback"
-    elif not fault and (not evaluated or not -60 <= now.timestamp() - evaluated <= FRESH):
+    elif fault in (None, "partial") and (
+        not evaluated or not -60 <= now.timestamp() - evaluated <= FRESH
+    ):
         fault = "stale"
     active = [row for row in issues if row["ended"] is None and not row["lost"]]
     unknown = [row for row in issues if row["lost"]]
@@ -92,7 +97,10 @@ def render(path, now):
     note = ""
     if unknown and not active:
         status, tone = "旧记录待确认", "unknown"
-    if fault:
+    if fault == "partial":
+        status, tone = "部分看不见", "unknown"
+        note = f"<p>{FAULTS[fault]}。</p>"
+    elif fault:
         status, tone = "看不见", "unknown"
         note = f"<p>{FAULTS[fault]}。以下保留上次确认的记录。</p>"
     boundary = int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
@@ -106,7 +114,7 @@ def render(path, now):
     <title>{status} · Trading Max 运维</title><style>{STYLE}</style></head>
     <body><main><header><b>Trading Max <span>/ 运维</span></b><a href="/">刷新</a></header>
     <div class="state {tone}"><h1>{status}</h1><small>台北时间 · {fmt(int(now.timestamp()))}</small></div>{note}
-    {section("上次仍在影响" if fault else "仍在影响", active, evaluated, "当前无法确认" if fault else "没有未解决的问题")}
+    {section("上次仍在影响" if fault and fault != "partial" else "仍在影响", active, evaluated, "当前无法确认" if fault else "没有未解决的问题")}
     {section("历史缺口 · 无法确认是否恢复", unknown, evaluated, "") if unknown else ""}
     {section("今天已恢复", today, evaluated, "今天没有恢复记录")}
     {section("近 30 天 · 今天以前", older, evaluated, "没有更早的恢复记录")}

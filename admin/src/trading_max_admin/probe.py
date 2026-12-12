@@ -24,6 +24,7 @@ class Batch:
     evaluated: int
     active: set[str]
     updates: dict[str, tuple]
+    degraded: bool
 
 
 def stamp(value):
@@ -60,7 +61,7 @@ def issue(raw, now):
 
 def read_batch(fetch: Callable, cursor, now: int) -> Batch:
     state = fetch(STATE)
-    if state["schemaVersion"] != 1 or state["evaluationStatus"] != "ok":
+    if state["schemaVersion"] != 1 or state["evaluationStatus"] not in ("ok", "degraded"):
         raise Unavailable("evaluation")
     moment = stamp(state["evaluatedAt"])
     if not -60 <= now - moment <= FRESH:
@@ -97,7 +98,13 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 or any(key in updates and updates[key] != row for key, row in active.items())
             ):
                 raise ValueError
-            return Batch(after, moment, set(active), updates | active)
+            return Batch(
+                after,
+                moment,
+                set(active),
+                updates | active,
+                state["evaluationStatus"] == "degraded",
+            )
         if not page["issues"] or after == cursor:
             raise ValueError
         cursor = after
@@ -111,7 +118,8 @@ def observe(db, now: int, fetch=read_hub):
     for _ in range(2):
         try:
             batch = read_batch(fetch, cursor, now)
-            return record(db, now, batch=batch, resync=resync), True
+            fault = "partial" if batch.degraded else None
+            return record(db, now, batch=batch, resync=resync, fault=fault), True
         except Unavailable as exc:
             fault = str(exc)
             break
