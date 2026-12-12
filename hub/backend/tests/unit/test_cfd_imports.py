@@ -159,3 +159,38 @@ def test_store_rejects_nonfinite_amounts_before_persistence(tmp_path: Path, amou
         store.import_bytes("invalid.csv", content)
 
     assert not store.root.exists()
+
+
+def test_replay_retains_multiplicity_and_separates_cash_kinds(tmp_path):
+    store = CfdImportStore(tmp_path)
+    stamp = "2025-01-01T00:00:00Z"
+    a = _transaction_csv([("", "Deposit", "10", stamp), ("", "Deposit", "10.00", stamp)])
+    b = _transaction_csv([("", "Deposit", "10.0", stamp), ("", "Transfer", "10", stamp)])
+    store.import_bytes("a.csv", a)
+    store.import_bytes("b.csv", b)
+    ledger = store.build_ledger()
+    assert len(ledger.events) == 3
+    assert ledger.duplicate_event_count == 1
+    assert ledger.warnings
+    assert len({e.event_id for e in ledger.events}) == 3
+    assert sorted(e.transaction_type for e in ledger.events) == ["Deposit", "Deposit", "Transfer"]
+    assert sorted(len(e.provenance) for e in ledger.events) == [1, 1, 2]
+
+
+def test_legacy_status_replays_verified_originals_without_writes(tmp_path):
+    store = CfdImportStore(tmp_path)
+    for amount in ("10", "10.00"):
+        raw = _transaction_csv([("", "Deposit", amount, "2025-01-01T00:00:00Z")])
+        store.import_bytes(f"{amount}.csv", raw)
+    old = json.loads(store.manifest_path.read_bytes())
+    old["parser_version"] = "trading212-cfd-csv-v3"
+    old["summary"].update(unique_events=2, duplicate_events=0)
+    original = json.dumps(old).encode()
+    store.manifest_path.write_bytes(original)
+    assert store.status()["unique_events"] == len(store.build_ledger().events) == 1
+    assert store.status()["duplicate_events"] == 1
+    assert store.manifest_path.read_bytes() == original
+    old["summary"]["unique_events"] = 3
+    store.manifest_path.write_text(json.dumps(old))
+    with pytest.raises(RuntimeError, match="previous ledger count"):
+        store.build_ledger()

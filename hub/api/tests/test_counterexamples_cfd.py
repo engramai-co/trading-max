@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -12,11 +11,9 @@ import pytest
 
 from .counterexample_harness import (
     CFD_COLUMNS,
-    KnownDefectFailure,
     api_client,
     cfd_tx_csv,
     close_decimal,
-    expect_defect,
     format_csv,
     run_job_via_sqlite,
     seed_baseline_invest_and_isa_for_cfd,
@@ -81,8 +78,6 @@ def _twin_row_acceptance_satisfied(
         and close_decimal(dash_cfd.get("endingValueGbp"), expected.realised_cash_equity_proxy_gbp)
         and close_decimal(dash_cfd.get("netExternalFlowsGbp"), expected.household_external_flow_gbp)
     )
-    if counted_both:
-        return True
 
     twins_file_warnings = [
         str(warning)
@@ -100,28 +95,10 @@ def _twin_row_acceptance_satisfied(
     return bool(
         status.get("totalRawRows") == 2
         and (file_acknowledged or global_acknowledged)
-        and (
-            (
-                status.get("uniqueEvents") == 2
-                and close_decimal(dash_cfd.get("endingValueGbp"), Decimal("100.00"))
-            )
-            or (
-                status.get("uniqueEvents") == 1
-                and status.get("duplicateEvents") == 1
-                and close_decimal(dash_cfd.get("endingValueGbp"), Decimal("50.00"))
-            )
-        )
+        and counted_both
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-3.10: CFD re-import of ID-less row with reformatted decimal (10 vs 10.00) "
-        "double-counts cash flow"
-    ),
-)
 def test_cfd_idless_reimport_reformatted_decimal_no_double_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -160,26 +137,13 @@ def test_cfd_idless_reimport_reformatted_decimal_no_double_count(
         assert hist["nav"], "expected CFD history points"
         assert "cfd" in hist["nav"][-1], hist["nav"][-1]
 
-    with expect_defect("AUD-3.10"):
-        assert status["uniqueEvents"] == expected.unique_events
-        assert close_decimal(dash["cfd"]["endingValueGbp"], expected.realised_cash_equity_proxy_gbp)
-        assert close_decimal(
-            dash["cfd"]["netExternalFlowsGbp"], expected.household_external_flow_gbp
-        )
-        assert close_decimal(hist["nav"][-1]["cfd"], expected.realised_cash_equity_proxy_gbp)
-        assert close_decimal(
-            hist["nav"][-1]["cfdNetContributionsGbp"], expected.account_cash_flow_gbp
-        )
+    assert status["uniqueEvents"] == expected.unique_events
+    assert close_decimal(dash["cfd"]["endingValueGbp"], expected.realised_cash_equity_proxy_gbp)
+    assert close_decimal(dash["cfd"]["netExternalFlowsGbp"], expected.household_external_flow_gbp)
+    assert close_decimal(hist["nav"][-1]["cfd"], expected.realised_cash_equity_proxy_gbp)
+    assert close_decimal(hist["nav"][-1]["cfdNetContributionsGbp"], expected.account_cash_flow_gbp)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-3.10: indistinguishable ID-less rows in the same CFD file are silently merged "
-        "without warning"
-    ),
-)
 def test_cfd_idless_same_file_twin_rows_not_silently_merged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -217,10 +181,9 @@ def test_cfd_idless_same_file_twin_rows_not_silently_merged(
                     },
                 )
                 assert control_resp.status_code == 200, control_resp.text
-                with expect_defect("AUD-3.10"):
-                    assert _is_same_file_twin_rejection(detail, filename="twins.csv"), detail
-                    assert status_after_reject.json()["importedFiles"] == 0
-                    assert status_after_reject.json()["uniqueEvents"] == 0
+                assert _is_same_file_twin_rejection(detail, filename="twins.csv"), detail
+                assert status_after_reject.json()["importedFiles"] == 0
+                assert status_after_reject.json()["uniqueEvents"] == 0
                 return
 
         completed = run_job_via_sqlite(manager, scope="cfd", skip_sync=True)
@@ -236,12 +199,11 @@ def test_cfd_idless_same_file_twin_rows_not_silently_merged(
         assert dash_resp.status_code == 200, dash_resp.text
         dash = dash_resp.json()
 
-    with expect_defect("AUD-3.10"):
-        assert _twin_row_acceptance_satisfied(
-            status, dash["cfd"], expected=expected, filename="twins.csv"
-        ), (
-            f"silent merge of twin rows without count or row-level ambiguity flag: status={status}, cfd={dash['cfd']}"
-        )
+    assert _twin_row_acceptance_satisfied(
+        status, dash["cfd"], expected=expected, filename="twins.csv"
+    ), (
+        f"silent merge of twin rows without count or row-level ambiguity flag: status={status}, cfd={dash['cfd']}"
+    )
 
 
 def test_cfd_unrelated_warning_does_not_satisfy_twin_row_acceptance(
