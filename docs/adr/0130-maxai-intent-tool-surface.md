@@ -27,3 +27,8 @@ to the operation by call ID. Its sealed rubrics and quotas retain their existing
 identities. Recorded preparation calls are translated only when constructing
 scripted model replies. Toolbench exercises the same validation and dispatch
 as chat, without a model.
+
+For follow-ups the model sees earlier slotted reads as operation, arguments,
+status and snapshot only. The conversation retains the original evidence.
+New slots start above previously issued IDs, so repeating a prior reference
+cannot accidentally resolve to a value for another account or period.

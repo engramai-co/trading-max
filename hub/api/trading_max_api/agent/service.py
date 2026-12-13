@@ -298,6 +298,7 @@ class _TurnCommitter:
     _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
     _tool_gaps: set[tuple[str, ToolReadKey | None]] = field(default_factory=set)
     _has_tool_data: bool = False
+    has_previous_read: bool = False
     _retried: bool = False
     _locale: Literal["en", "zh"] = "en"
     saved_entries: list[ConversationEntry] = field(default_factory=list)
@@ -324,6 +325,15 @@ class _TurnCommitter:
         if dtr := persisted.deferred_tool_requests:
             self._resumed_calls = {part.tool_call_id for part in (*dtr.calls, *dtr.approvals)}
         self.persisted = persisted
+        for message in persisted.messages:
+            for part in message.parts:
+                if not isinstance(part, ToolReturnPart) or not isinstance(part.content, dict):
+                    continue
+                self.has_previous_read = True
+                for slot in part.content.get("fact_slots") or ():
+                    key = slot.get("id") if isinstance(slot, dict) else None
+                    if isinstance(key, str) and re.fullmatch(r"f[0-9]{1,12}", key):
+                        self.table.next_id = max(self.table.next_id, int(key[1:]) + 1)
         body = next(
             (
                 part.content
@@ -614,7 +624,16 @@ class _IntentTurn(AbstractCapability[Any]):
         tail = request_context.messages[-1]
         if not isinstance(tail, ModelRequest):
             return request_context
-        summary = SystemPromptPart(self.summary, scope="request")
+        text = self.summary
+        if self.committer.has_previous_read:
+            text += (
+                "\nPage defaults may still refer to an earlier selection. "
+                "When the user changes only a filter, repeat the previous read and view "
+                "with that change. Keep unchanged filters and the requested metric. "
+                "Read again this turn with the requested account, instrument and period "
+                "explicitly supplied. Prior results are not evidence for this turn."
+            )
+        summary = SystemPromptPart(text, scope="request")
         return replace(
             request_context,
             messages=[*request_context.messages[:-1], replace(tail, parts=[*tail.parts, summary])],

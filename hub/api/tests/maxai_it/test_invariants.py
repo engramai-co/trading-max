@@ -1085,7 +1085,8 @@ def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
                 if isinstance(part, ToolReturnPart)
             }
             assert "fact_slots" not in tool_returns["call_slot_turn1"]
-            assert tool_returns["call_slot_turn1"]["data"]["total_value_gbp"] > 0
+            assert "scope=invest" in tool_returns["call_slot_turn1"]
+            assert "total_value_gbp" not in tool_returns["call_slot_turn1"]
             assert tool_returns["call_slot_turn2"]["fact_slots"]
 
             outbound_text_responses = [
@@ -1102,6 +1103,7 @@ def test_followup_outbound_history_strips_prior_fact_slots_and_merges_v2_blocks(
                 p for p in reloaded_parts if p.get("toolCallId") == "call_slot_turn1"
             )
             assert persisted_turn1_tool["output"]["fact_slots"]
+            assert persisted_turn1_tool["output"]["data"]["total_value_gbp"] > 0
 
     asyncio.run(scenario())
 

@@ -1188,7 +1188,7 @@ def _full_quota_transcript(q: sa.SuiteAQuestion) -> chat.OfflineTranscript:
         ),
         "sa-switch-05-zh": chat.OfflineTranscript(
             (chat.ToolCallSpec("position_detail", {"scope": "invest", "ticker": "TEST"}),),
-            "你在 Invest 账户里持有 [[f2]] 股 TEST。",
+            "你在 Invest 账户里持有 {0:quantity} 股 TEST。",
         ),
     }
     return specs.get(q.id, chat.OfflineTranscript((), "Clear answer."))

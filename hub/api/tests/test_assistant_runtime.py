@@ -2743,7 +2743,8 @@ def test_trim_older_tool_results_strips_prior_turn_fact_slots_and_keeps_current_
     trimmed_two = trim_older_tool_results(two_turns)
     assert trim_older_tool_results(trimmed_two) == trimmed_two
     assert "fact_slots" not in trimmed_two[2].parts[0].content
-    assert trimmed_two[2].parts[0].content["data"] == {"total_value_gbp": 100.0}
+    assert "scope=invest" in trimmed_two[2].parts[0].content
+    assert "total_value_gbp" not in trimmed_two[2].parts[0].content
     assert trimmed_two[6].parts[0].content["fact_slots"] == [
         {"id": "f1", "field": "total_value_gbp", "value": 200.0}
     ]
@@ -2755,7 +2756,8 @@ def test_trim_older_tool_results_strips_prior_turn_fact_slots_and_keeps_current_
     trimmed_three = trim_older_tool_results(three_turns)
     assert isinstance(trimmed_three[2].parts[0].content, str)
     assert "fact_slots" not in trimmed_three[6].parts[0].content
-    assert trimmed_three[6].parts[0].content["data"] == {"total_value_gbp": 200.0}
+    assert "scope=invest" in trimmed_three[6].parts[0].content
+    assert "total_value_gbp" not in trimmed_three[6].parts[0].content
     assert trimmed_three[10].parts[0].content["fact_slots"] == [
         {"id": "f1", "field": "total_value_gbp", "value": 300.0}
     ]
@@ -2821,7 +2823,8 @@ def test_followup_agent_request_strips_prior_fact_slots_only_on_outbound_copy(tm
             if isinstance(part, ToolReturnPart)
         ]
         assert len(tool_returns) == 2
-        assert tool_returns[0].content["data"]["label"] == "turn1"
+        assert "call this tool again" in tool_returns[0].content
+        assert "label=turn1" in tool_returns[0].content
         assert "fact_slots" not in tool_returns[0].content
         assert tool_returns[1].content["data"]["label"] == "turn2"
         assert tool_returns[1].content["fact_slots"][0]["id"] == "f1"
@@ -3070,7 +3073,7 @@ def test_outbound_pipeline_stacks_v2_trim_foreign_strip_and_compaction():
                         "snapshot_id": "s4",
                         "scope": "invest",
                         "bound_arguments": {"scope": "invest"},
-                        "data": {"total_value_gbp": 400.0},
+                        "data": {"total_value_gbp": 400.0, "blob": "组合" * 4_500},
                         "evidence_id": "ev_t4",
                         "fact_slots": [{"id": "f1", "field": "total_value_gbp", "value": 400.0}],
                     },

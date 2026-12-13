@@ -264,10 +264,55 @@ def test_layer2_followup_reads_new_scope_on_unchanged_page(tmp_path: Path) -> No
             first, second = (stub.requests[i] for i in (1, 3))
             assert _latest_tool_message_payload(first)["scope"] == "invest"
             assert _latest_tool_message_payload(second)["scope"] == "isa"
+            tools = [item["function"] for item in stub.requests[2].json_body["tools"]]
+            schema = next(t["parameters"] for t in tools if t["name"] == "read_portfolio")
+            assert "scope" in schema["required"]
+            assert "null" not in str(schema["properties"]["scope"])
             messages = second.json_body["messages"]
             prior, current = [msg for msg in messages if msg["role"] == "tool"]
             assert "fact_slots" not in str(prior["content"])
             assert "fact_slots" in str(current["content"])
+            assert "total_value_gbp" not in str(prior["content"])
+            assert {f["id"] for f in _latest_tool_message_payload(first)["fact_slots"]}.isdisjoint(
+                f["id"] for f in _latest_tool_message_payload(second)["fact_slots"]
+            )
+
+    asyncio.run(scenario())
+
+
+def test_followup_reads_new_period_on_unchanged_page(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        def answer(request: CapturedStubRequest) -> StubTextStream:
+            payload = _latest_tool_message_payload(request)
+            slot = _slot_id(payload, "period_pnl_gbp")
+            return StubTextStream(chunks=(f"Change: [[{slot}]].",))
+
+        responses = []
+        for period in ("1M", "1W"):
+            call = StubToolCall(
+                "read_performance",
+                {"view": "period", "scope": "invest", "range": period},
+                tool_call_id=f"read_{period}",
+            )
+            responses.extend([StubToolCallsStream(calls=(call,)), StubDynamicResponse(answer)])
+        stub = LocalOpenAIStub(responses)
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            for period in ("1M", "1W"):
+                turn = await harness.chat(
+                    "switch-period",
+                    f"Show Invest P&L for {period}",
+                    message_id=period,
+                    context={
+                        "page": "overview",
+                        "scope": "invest",
+                        "range": "1M",
+                        "timezone": "UTC",
+                    },
+                )
+                assert turn.saw_done and not turn.errors() and turn.text().startswith("Change:")
+                payload = _latest_tool_message_payload(stub.requests[-1])
+                assert payload["data"]["range"] == period
+            assert "Page defaults may still refer" in str(stub.requests[2].json_body)
 
     asyncio.run(scenario())
 
