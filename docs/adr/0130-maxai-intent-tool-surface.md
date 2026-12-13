@@ -40,3 +40,7 @@ In ordinary chat, follow-up timing and habit reads require a review horizon.
 A habit read also names the habit or explicitly requests all habits with
 `null`. This keeps the review page's previous filters and selected trade from
 changing the question when switching accounts. Card bindings stay fixed.
+
+Only the incoming follow-up asks for a fresh read. Repeating that instruction
+after a tool returns can cause the model to request the same data until its
+token budget runs out. The verified page context remains available throughout.

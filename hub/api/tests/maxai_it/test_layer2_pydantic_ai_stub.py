@@ -313,6 +313,8 @@ def test_followup_reads_new_period_on_unchanged_page(tmp_path: Path) -> None:
                 payload = _latest_tool_message_payload(stub.requests[-1])
                 assert payload["data"]["range"] == period
             assert "Page defaults may still refer" in str(stub.requests[2].json_body)
+            assert "Read again this turn" not in str(stub.requests[3].json_body)
+            assert "Verified turn context" in str(stub.requests[3].json_body)
 
     asyncio.run(scenario())
 
