@@ -49,6 +49,7 @@ import { useOptionalAssistant } from "./assistant/context";
 import { PageInspection } from "./assistant/inspection-entry";
 import { useSearchParams } from "next/navigation";
 import { collapseRoutineRuns } from "./job-history";
+import { downloadDiagnostics } from "@/lib/diagnostic-export";
 import { HealthRuntimePanel } from "./health-runtime";
 import { JobOutcomeSummary } from "./job-outcomes";
 import { SelectPicker } from "./picker";
@@ -649,6 +650,19 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
           {(versions.components.length > 0 || data.health || data.readiness) && (
             <HealthRuntimePanel details={data} versions={versions} />
           )}
+          <div className="flex justify-end">
+            <Button
+              variant="outline"
+              onClick={() => {
+                if (window.confirm(t(
+                  "下载脱敏诊断包？文件仅包含导出时间、组件版本、服务状态、队列计数和检查状态码，保存在本机。",
+                  "Download diagnostics to this device? The file contains only the export time, versions, service status, queue counts and check status codes.",
+                ))) downloadDiagnostics(data, versions);
+              }}
+            >
+              {t("下载脱敏诊断包", "Download diagnostics")}
+            </Button>
+          </div>
         </>
       )}
       <WorkspaceSheet
