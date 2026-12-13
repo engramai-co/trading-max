@@ -38,8 +38,18 @@ function overview(integrations: IntegrationSummary[]): IntegrationOverview {
 async function open(page: Page, settings: () => IntegrationOverview, publishedBuild?: string, cfdRecords = 0, locale = "en") {
   const unexpected: string[] = [];
   await page.route("**/*", (route) => {
-    if (route.request().method() === "GET") return route.fallback();
-    unexpected.push(route.request().method() + " " + new URL(route.request().url()).pathname);
+    const request = route.request();
+    if (request.method() === "GET") return route.fallback();
+    if (request.method() === "POST" && request.url() === new URL("/api/browser-events", page.url()).href) {
+      expect(request.postDataJSON()).toEqual({
+        code: expect.stringMatching(/^(LCP|INP|CLS)$/),
+        route: "/settings",
+        value: expect.any(Number),
+        version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
+      });
+      return route.fulfill({ status: 204 });
+    }
+    unexpected.push(request.method() + " " + new URL(request.url()).pathname);
     return route.abort();
   });
   await page.route("**/api/backend/**", (route) => {
