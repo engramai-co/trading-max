@@ -809,11 +809,21 @@ def test_new_runs_prewarm_both_dashboard_projections(
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
     typed_fixture(research_root, store)
+    checking = threading.Event()
+    release_check = threading.Event()
+    research_warmed = threading.Event()
     warmed = threading.Event()
     builds: list[bool] = []
     history_reads: list[tuple[str, str]] = []
     real_dashboard = app_module.build_dashboard_data
     real_read = app_module.HistoryReader.read
+
+    def initial_check(*args, **kwargs):
+        checking.set()
+        release_check.wait(10)
+
+    monkeypatch.setattr(app_module.DiagnosticsMonitor, "evaluate_once", initial_check)
+    monkeypatch.setattr(ResearchLedger, "prewarm_history", lambda self: research_warmed.set())
 
     def counted_dashboard(*args, **kwargs):
         builds.append(kwargs["include_history"])
@@ -837,6 +847,14 @@ def test_new_runs_prewarm_both_dashboard_projections(
     )
 
     with TestClient(app) as client:
+        try:
+            assert checking.wait(5)
+            assert client.get("/health").status_code == 200
+            assert not research_warmed.is_set()
+            assert not builds
+        finally:
+            release_check.set()
+        assert research_warmed.wait(5)
         assert warmed.wait(10)
         assert client.get("/v1/dashboard/lens/review").status_code == 200
         assert client.get("/v1/dashboard/lens/overview?detail=summary").status_code == 200

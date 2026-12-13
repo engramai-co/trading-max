@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.78] - 2026-12-13
+
+### Changed
+
+- Start the first diagnostic scan before cache warmers compete for resources. HTTP requests and later checks continue on their normal schedules.
+
 ## [1.97.77] - 2026-12-13
 
 ### Changed
