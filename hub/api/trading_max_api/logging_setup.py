@@ -715,6 +715,8 @@ def configure_logging(
 
     for name in ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
         logger = logging.getLogger(name)
+        if name == "uvicorn.access" and not logger.propagate and not logger.handlers:
+            continue
         logger.handlers.clear()
         logger.propagate = True
 
