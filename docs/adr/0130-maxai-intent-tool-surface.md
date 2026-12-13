@@ -32,3 +32,6 @@ For follow-ups the model sees earlier slotted reads as operation, arguments,
 status and snapshot only. The conversation retains the original evidence.
 New slots start above previously issued IDs, so repeating a prior reference
 cannot accidentally resolve to a value for another account or period.
+Follow-up daily returns and benchmark comparisons require an explicit benchmark
+so the page cannot override a previous choice. One-day TWR uses the last two
+published daily endpoints. With only one endpoint the return is unavailable.

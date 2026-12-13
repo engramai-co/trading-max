@@ -623,7 +623,12 @@ async def test_followup_cannot_silently_reapply_a_stale_page_window_or_security(
 ):
     ctx = _ctx(workspace, "research")
     page = service.ChatContext(
-        page="research", ticker="FICT", lens="technical", scope="invest", range="1M"
+        page="research",
+        ticker="FICT",
+        lens="technical",
+        scope="invest",
+        range="1M",
+        benchmark="VOO",
     )
     defaults, meta = service._page_context_bindings(page)
     ctx = replace(
@@ -640,12 +645,16 @@ async def test_followup_cannot_silently_reapply_a_stale_page_window_or_security(
     )
     all_tools = await registry.get_tools(ctx)
     daily = all_tools["read_performance"].args_validator.validate_python
+    for view in ("daily", "benchmarks"):
+        query = {"view": view, "scope": "isa", "range": "1W"}
+        with pytest.raises((ModelRetry, ValidationError), match="benchmark"):
+            daily(query)
+        assert daily(query | {"benchmark": "QQQ"})["args"].benchmark == "QQQ"
+    params = {"view": "daily", "scope": "isa", "benchmark": "QQQ"}
     with pytest.raises(ModelRetry):
-        daily({"view": "daily", "scope": "isa"})
-    assert daily({"view": "daily", "scope": "isa", "range": "1W"})["args"].range == "1W"
-    assert daily({"view": "daily", "scope": "isa", "start": "2026-01-01", "end": "2026-01-08"})[
-        "args"
-    ].start
+        daily(params)
+    assert daily(params | {"range": "1W"})["args"].range == "1W"
+    assert daily(params | {"start": "2026-01-01", "end": "2026-01-08"})["args"].start
     decisions = all_tools["read_decisions"].args_validator.validate_python
     assert decisions({"view": "recent", "scope": "isa"})["args"].range is None
     research = all_tools["read_security_research"].args_validator.validate_python

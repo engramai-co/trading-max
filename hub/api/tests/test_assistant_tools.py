@@ -361,6 +361,40 @@ def test_market_history_and_calendar_parity(publication):
     assert result["end"] == expected["points"][-1]["date"]
 
 
+def test_one_day_twr_ignores_calendar_days_from_another_ledger(publication, monkeypatch):
+    store, manifest, deps = publication
+    original = store.read_text
+
+    def extra_day(run_id, key):
+        text = original(run_id, key)
+        if run_id == manifest.run_id and key == tools.HISTORY_KEYS[0]:
+            return text + "2026-02-04,1100,0,1.12\n"
+        return text
+
+    monkeypatch.setattr(store, "read_text", extra_day)
+    args = tools.PeriodArgs(scope="isa", range="1D")
+    day = _call(deps, tools.period_performance, args)["data"]["twr"]
+    assert day["fraction"] == pytest.approx(-0.16)
+    assert (day["start"], day["end"]) == ("2026-02-02", "2026-02-03")
+    comparison = tools.BenchmarkArgs(scope="broker_total", range="1D", benchmark="VOO")
+    assert _call(deps, tools.compare_benchmarks, comparison)["status"] == "unavailable"
+
+
+def test_switch_to_one_day_twr_uses_the_previous_published_valuation():
+    daily = [
+        {"date": "2026-01-08", "isa": 100, "isaTwr": 0},
+        {"date": "2026-01-09", "isa": 120, "isaTwr": 0.2},
+        {"date": "2026-01-12", "isa": 132, "isaTwr": 0.32},
+    ]
+    assert tools._period_twr(daily, "isa", "1W")["fraction"] == pytest.approx(0.32)
+    day = tools._period_twr(daily, "isa", "1D")
+    assert day["fraction"] == pytest.approx(0.1)
+    assert (day["start"], day["end"]) == ("2026-01-09", "2026-01-12")
+    assert tools._period_twr(daily[-1:], "isa", "1D")["status"] == "unavailable"
+    daily[1].pop("isaTwr")
+    assert tools._period_twr(daily, "isa", "1D")["status"] == "unavailable"
+
+
 @pytest.mark.parametrize("window", ["1D", "1W", "1M", "ALL"])
 @pytest.mark.parametrize("scope", ["invest", "isa", "total", "household", "cfd"])
 def test_intraday_transport_matches_web_index(publication, window, scope):

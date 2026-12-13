@@ -59,6 +59,7 @@ from ..history_projection import HistoryRange, portfolio_day, scope_points, wind
 from ..history_reader import load_history
 from ..models import ArtifactInfo
 from ..projections.broker import overlay_live_broker_snapshot, positions_observed_at
+from ..projections.values import csv_rows
 from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
@@ -1502,10 +1503,24 @@ def _history_input(
     }, keys
 
 
+def _published_day_pair(
+    read: _Read, daily: list[WireNavPoint], keys: list[str]
+) -> list[WireNavPoint]:
+    dates = {
+        row["Date"]
+        for key in HISTORY_KEYS[:2]
+        if key in keys
+        for row in csv_rows(read.read_text(key) or "")
+        if row.get("Date")
+    }
+    return [point for point in daily if point["date"] in dates][-2:]
+
+
 def _period_twr(daily: list[WireNavPoint], scope: Scope, range_name: Range) -> Json:
     if scope in {"household", "cfd"}:
         return {"status": "not_applicable", "reason_code": "cfd_proxy_has_no_twr", "fraction": None}
-    rows = [point for point in in_range(daily, range_name) if nav_number(point, scope) is not None]
+    window = daily[-2:] if range_name == "1D" else in_range(daily, range_name)
+    rows = [point for point in window if nav_number(point, scope) is not None]
     value = (
         period_return(nav_number(rows[0], scope, "Twr"), nav_number(rows[-1], scope, "Twr"))
         if len(rows) > 1
@@ -1544,7 +1559,12 @@ def period_performance(ctx: Context, args: PeriodArgs) -> Json:
     prepared = prepare_history(source, {"range": args.range, "scope": scope})
     history, money = prepared["history"], prepared["money"]
     points = history["points"]
-    twr = _period_twr(daily, scope, args.range)
+    endpoints = (
+        _published_day_pair(read, daily, keys)
+        if args.range == "1D" and scope not in {"cfd", "household"}
+        else daily
+    )
+    twr = _period_twr(endpoints, scope, args.range)
     if not points and twr["status"] != "ok":
         return read.missing("period_observations_missing", keys=keys)
     issues = []
@@ -1625,8 +1645,11 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     raw = read.read(TECHNICAL)
     if not raw:
         return read.missing("benchmark_series_unavailable", keys=keys)
-    published = [point for point in source.get("nav", []) if nav_number(point, scope) is not None]
-    daily = published[-2:] if args.range == "1D" else in_range(published, args.range)
+    daily = source.get("nav", [])
+    if args.range == "1D":
+        daily = _published_day_pair(read, daily, keys)
+    published = [point for point in daily if nav_number(point, scope) is not None]
+    daily = published if args.range == "1D" else in_range(published, args.range)
     names = ["VOO", "QQQ", "VT"] if args.benchmark == "ALL" else [args.benchmark]
     comparison = benchmark_comparison(daily, scope, benchmark_series(raw), names)
     keys.append(TECHNICAL)
