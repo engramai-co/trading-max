@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.75] - 2026-12-13
+
+### Changed
+
+- Require explicit periods for daily follow-ups and explicit research instruments and sections after a prior read. Initial page defaults and selected-card bindings are unchanged.
+
 ## [1.97.74] - 2026-12-13
 
 ### Changed

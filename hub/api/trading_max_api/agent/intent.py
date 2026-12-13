@@ -298,7 +298,7 @@ class _IntentValidator:
                     allowed={"include_benchmark": [False], "on_or_before": [None]},
                 )
             return "benchmark"
-        if self.name == "read_security_research" and choice is None:
+        if self.name == "read_security_research" and choice is None and not self.followup:
             choice = (self.deps.page_bindings or {}).get("read_research_lens", {}).get(
                 "lens"
             ) or "coverage"
@@ -372,8 +372,15 @@ class _IntentValidator:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
             if self.followup:
-                for key in branch.required & {"scope", "range"}:
+                for key in ("scope", "range", "ticker", "listing", "start", "end"):
                     defaults.pop(key, None)
+                if operation == "daily_returns" and not (
+                    "range" in supplied or {"start", "end"} <= supplied.keys()
+                ):
+                    raise _arg_retry(
+                        "Specify the requested range or both dates for this follow-up.",
+                        invalid=["range", "start", "end"],
+                    )
             if operation == "recent_decisions" and "decision_date" in supplied:
                 defaults.pop("range", None)
             supplied, _ = bind_page_defaults(
@@ -495,7 +502,9 @@ def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
         if name == "read_events":
             required.discard("scope")
         elif not selected:
-            required -= _PAGE_DEFAULT_FIELDS - ({"scope", "range"} if followup else set())
+            required -= _PAGE_DEFAULT_FIELDS - (
+                {"scope", "range", "ticker", "listing"} if followup else set()
+            )
         props = {
             key: _alternatives(
                 [branch.properties[key] for branch in branches.values() if key in branch.properties]
@@ -507,7 +516,9 @@ def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
         }
         if spec.selector:
             props = {spec.selector: _enum(validator.choices), **props}
-            if name != "read_security_research" and (not selected or len(branches) > 1):
+            if (name != "read_security_research" or followup) and (
+                not selected or len(branches) > 1
+            ):
                 required.add(spec.selector)
             else:
                 props[spec.selector] = _alternatives([props[spec.selector], {"type": "null"}])
