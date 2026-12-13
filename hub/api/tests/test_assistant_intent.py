@@ -458,8 +458,11 @@ async def test_original_deadline_applies_in_agent_loop(workspace, registry):
     assert calls == 3
 
 
-def test_suite_a_service_selects_intent_and_applies_page_defaults():
+@pytest.mark.parametrize("followup", [False, True])
+def test_suite_a_defaults_apply_only_before_the_first_read(followup):
     q = next(q for q in suite.load_dataset().questions if q.id == "sa-switch-01-en")
+    if not followup:
+        q = q.model_copy(update={"pre_turns": (), "question": "Show cash on this page."})
     transcript = suite.chat.OfflineTranscript(
         (suite.chat.ToolCallSpec("read_portfolio", {"view": "overview"}),), "Cash is [[f1]]."
     )
@@ -468,7 +471,10 @@ def test_suite_a_service_selects_intent_and_applies_page_defaults():
         model_for=lambda _q, ws: suite.chat.scripted_model_from_transcript(transcript, ws),
     )
     calls = suite._scan_sse(turn.sse_events)[0]
-    assert turn.http_status == 200 and turn.saw_done and turn.expected_turns == 2
+    assert turn.http_status == 200 and turn.saw_done and turn.expected_turns == 1 + followup
+    if followup:
+        assert calls and all(call.output is None for call in calls)
+        return
     assert calls[0].output["evidence_kind"] == "portfolio_overview"
     assert calls[0].output["bound_arguments"]["scope"] == "invest"
 
