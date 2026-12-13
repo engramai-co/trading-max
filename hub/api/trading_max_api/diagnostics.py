@@ -769,6 +769,7 @@ class DiagnosticsMonitor:
         self._eval_lock = threading.Lock()
         self._start_lock = threading.Lock()
         self._stop = threading.Event()
+        self._initial_round = threading.Event()
         self._cond = threading.Condition()
         self._inflight_lock = threading.Lock()
         self._inflight_rules: dict[str, threading.Thread] = {}
@@ -1390,15 +1391,22 @@ class DiagnosticsMonitor:
                         "error_type": type(exc).__name__,
                     },
                 )
+            finally:
+                self._initial_round.set()
             after_mono = self._monotonic()
             next_run += self.interval_seconds
             if next_run <= after_mono:
                 next_run = after_mono + min(1.0, self.interval_seconds)
 
+    def wait_for_initial_round(self) -> None:
+        if self.enabled:
+            self._initial_round.wait(self.round_timeout_seconds)
+
     def start(self) -> None:
         if not self.enabled or (self._thread is not None and self._thread.is_alive()):
             return
         self._stop.clear()
+        self._initial_round.clear()
         self._thread = threading.Thread(
             target=self._loop, name="trading-max-diagnostics", daemon=True
         )
@@ -1407,6 +1415,7 @@ class DiagnosticsMonitor:
     def close(self, *, timeout: float = 5.0) -> bool:
         deadline = self._monotonic() + max(0.0, float(timeout))
         self._stop.set()
+        self._initial_round.set()
         with self._cond:
             self._cond.notify_all()
         with self._start_lock:

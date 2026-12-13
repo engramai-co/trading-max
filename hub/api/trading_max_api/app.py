@@ -306,6 +306,10 @@ def create_app(
         history index of the new revision to be rebuilt.
         """
 
+        diagnostics_monitor.wait_for_initial_round()
+        if dashboard_prewarm_stop.is_set():
+            return
+
         warmed: str | None = None
         while True:
             manifest = store.latest_manifest()
@@ -441,6 +445,10 @@ def create_app(
 
     def prewarm_research() -> None:
         """Populate the current user-facing projections outside request latency."""
+
+        diagnostics_monitor.wait_for_initial_round()
+        if dashboard_prewarm_stop.is_set():
+            return
 
         manifest = store.latest_manifest()
         if manifest is None:
