@@ -604,6 +604,7 @@ test.describe("workspace overlays", () => {
     await expect(trigger).toBeFocused();
     await expect(page.locator(".mx-overview-portfolio")).toBeVisible();
     await expect(page.getByText("This page could not be displayed")).toHaveCount(0);
+    await page.unrouteAll({ behavior: "wait" });
   });
 
   for (const action of ["Escape", "outside tap", "navigation", "release"] as const) {
