@@ -652,6 +652,7 @@ test.describe("workspace overlays", () => {
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
         await expect(help.getByRole("button", { name: "Close explanation" })).toBeFocused();
       }
+      await page.unrouteAll({ behavior: "wait" });
     });
   }
 
