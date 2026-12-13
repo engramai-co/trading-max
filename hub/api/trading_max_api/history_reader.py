@@ -90,6 +90,11 @@ def daily_nav(
     elif scope is None:
         with suppress(FileNotFoundError):
             c_text = store.read_text(run, _KEYS[2])
+    statuses = (
+        store.read_json(run, "account/nav/status.json")
+        if any(ref.key == "account/nav/status.json" for ref in manifest.artifacts)
+        else {}
+    )
     daily = nav_series(
         store.read_text(run, _KEYS[0]) if "A" in accounts and scope not in ("isa", "cfd") else "",
         store.read_text(run, _KEYS[1])
@@ -97,7 +102,12 @@ def daily_nav(
         else "",
         c_text,
         calendar_dates=calendar_dates,
+        statuses=statuses if scope not in ("invest", "isa", "cfd") else None,
     )
+    target = {"invest": "A", "isa": "B"}.get(scope or "")
+    if target and statuses.get(target, {}).get("status") == "retained":
+        end = statuses[target]["asOf"][:10]
+        daily = [point for point in daily if point["date"] <= end]
     return [NavPoint.model_validate(p) for p in daily]
 
 

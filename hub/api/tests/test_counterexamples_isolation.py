@@ -135,14 +135,6 @@ def _assert_account_failure_attributed(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.1: one account failing NAV reconstruction prevents healthy account from "
-        "publishing and stalls recovery"
-    ),
-)
 def test_one_account_nav_failure_still_publishes_healthy_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -560,11 +552,6 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
         assert close_decimal(jan7_tot["totalNetContributionsGbp"], exp_jan7.total_net_contributions)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason="AUD-4.1: first-sync failure on ISA prevents healthy Invest from publishing",
-)
 def test_one_account_first_sync_failure_still_publishes_healthy_account(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -789,14 +776,6 @@ def test_one_account_first_sync_failure_still_publishes_healthy_account(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.1: first-sync NAV failure on ISA with verified same-timestamp broker snapshot "
-        "prevents healthy Invest from publishing or omits verified baseline"
-    ),
-)
 def test_one_account_first_sync_nav_failure_verified_broker_baseline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1015,11 +994,6 @@ def test_one_account_first_sync_nav_failure_verified_broker_baseline(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason="AUD-4.1: combined nav_series mixes fresh Invest and stale ISA across mismatched dates",
-)
 def test_stale_isa_does_not_corrupt_combined_nav_or_net_contributions(
     tmp_path: Path,
 ) -> None:
@@ -1244,3 +1218,81 @@ def test_isolation_guard_allows_published_new_error_and_rejects_unrelated_failur
                 "accounts.nav": ("account b:", "zzz:", "no usable market history")
             },
         )
+
+
+def test_repeated_partial_publication_keeps_last_aligned_total_and_filters_live(
+    tmp_path: Path,
+) -> None:
+    from trading_max.application.research_stages import TypedPublishSnapshotStage
+
+    store = ArtifactStore(tmp_path)
+    stage = TypedPublishSnapshotStage(store.immutable_artifacts, store.immutable_snapshots)
+    key = "account/broker_snapshot_metrics.json"
+    live = "account/intraday/broker_values.json"
+
+    def put(name, payload):
+        return stage.artifacts.put_json(
+            key=name,
+            kind="account",
+            payload=payload,
+            producer_version="test",
+            quality=ArtifactQuality(status="verified"),
+        ).ref
+
+    def broker(n):
+        return {
+            "accounts": {
+                code: {
+                    "total_value_gbp": n,
+                    "cash_gbp": 0,
+                    "investments_value_gbp": n,
+                    "fetched_at": f"2026-01-0{n}T12:00:00Z",
+                }
+                for code in "AB"
+            }
+        }
+
+    prior = {key: put(key, broker(1)), live: put(live, broker(1))}
+    status = put(
+        "account/nav/status.json", {"A": {"status": "current"}, "B": {"status": "retained"}}
+    )
+    for n in (2, 3):
+        incoming = [put(key, broker(n)), put(live, broker(n))]
+        if n == 2:
+            incoming.append(status)
+        prior.update({ref.key: ref for ref in stage._isolate_nav(incoming, prior)})
+        published = stage.artifacts.get_json(prior[key].artifact_id).payload
+        assert published["accounts"]["A"]["total_value_gbp"] == n
+        assert published["accounts"]["B"]["total_value_gbp"] == 1
+        assert published["aligned_totals"]["total_value_gbp"] == 2
+        assert set(stage.artifacts.get_json(prior[live].artifact_id).payload["accounts"]) == {"A"}
+
+
+def test_both_broker_failures_leave_publication_alone(tmp_path: Path) -> None:
+    from trading_max.application.errors import StageExecutionError
+    from trading_max.application.stages import StageContext
+
+    attempted = []
+
+    class Unavailable:
+        def sync(self, request):
+            attempted.append(request.profile)
+            raise TimeoutError
+
+    store = ArtifactStore(tmp_path)
+    stage = BrokerSyncStage(tmp_path, store.immutable_artifacts, sync=Unavailable())
+    with pytest.raises(StageExecutionError):
+        stage.run(StageContext(job_id="test", scope="accounts"))
+    assert attempted == ["invest", "isa"]
+    assert store.immutable_snapshots.latest() is None
+
+
+def test_retained_same_day_does_not_count_as_current() -> None:
+    from trading_max_api.projections.nav import nav_series
+
+    rows = "Date,SyntheticNAVGBP,ObservedAt\n2026-01-01,10,2026-01-01T12:00:00Z\n"
+    point = nav_series(rows, rows, statuses={"B": {"status": "retained"}})[0]
+    assert point["total"] is None
+    assert point["totalNetContributionsGbp"] is None
+    assert point["invest"] == 10
+    assert nav_series(rows, "", statuses={"B": {"status": "unavailable"}})[0]["total"] is None

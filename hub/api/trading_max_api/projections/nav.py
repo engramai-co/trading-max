@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from datetime import datetime
 from typing import Literal
 
 from trading_max.portfolio_math import period_return
@@ -22,6 +23,7 @@ def nav_series(
     *,
     include_daily_returns: bool = False,
     calendar_dates: Iterable[str] = (),
+    statuses: JsonObject | None = None,
 ) -> list[JsonObject]:
     account_rows = {
         "invest": {row["Date"]: row for row in csv_rows(a_text)},
@@ -64,6 +66,22 @@ def nav_series(
     household_pnl_peak = 0.0
     result: list[JsonObject] = []
 
+    latest = {name: max(rows) for name, rows in account_rows.items() if rows}
+    unaligned_after = None
+    incomplete = any(row["status"] == "unavailable" for row in (statuses or {}).values())
+    retained = any(row["status"] == "retained" for row in (statuses or {}).values())
+    if len(latest) == 2:
+        if len(set(latest.values())) == 2:
+            unaligned_after = min(latest.values())
+        else:
+            last = latest["isa"]
+            stamps = [rows[last].get("ObservedAt") for rows in account_rows.values()]
+            if retained:
+                unaligned_after = last
+            elif all(stamps):
+                times = [datetime.fromisoformat(t.replace("Z", "+00:00")) for t in stamps if t]
+                if abs((times[1] - times[0]).total_seconds()) > 600:
+                    unaligned_after = last
     for date in dates:
         daily_returns = {}
         daily_external_flow = 0.0
@@ -141,7 +159,14 @@ def nav_series(
             for state in states.values()
             if state["started"] and state["nav"] is not None
         ]
-        total = sum(active_navs) if active_navs else None
+        stale = incomplete or (
+            unaligned_after is not None
+            and (
+                date > unaligned_after
+                or (date == unaligned_after and latest["isa"] == latest["invest"])
+            )
+        )
+        total = sum(active_navs) if active_navs and not stale else None
         total_net_contributions += daily_external_flow
         total_net_pnl = None if total is None else total - total_net_contributions
         if total_net_pnl is not None:
@@ -149,7 +174,7 @@ def nav_series(
         total_pnl_drawdown = None if total_net_pnl is None else total_net_pnl - total_pnl_peak
 
         combined_return: float | None = None
-        total_performance_valid = all(performance_valid.values())
+        total_performance_valid = not stale and all(performance_valid.values())
         if total_performance_valid and previous_total_nav is not None and total is not None:
             if abs(daily_external_flow) <= 1e-9:
                 daily_weighted_flow = 0.0
@@ -171,7 +196,7 @@ def nav_series(
         )
         household = (
             None
-            if not cfd_value_available or (total is None and cfd is None)
+            if stale or not cfd_value_available or (total is None and cfd is None)
             else float(total or 0.0) + float(cfd or 0.0)
         )
         household_net_contributions = (
@@ -212,11 +237,15 @@ def nav_series(
                 ),
                 "cfdNetContributionsGbp": cfd_state["accountContributionsGbp"],
                 "householdNetContributionsGbp": household_net_contributions,
-                "householdInternalTransferCounterflowGbp": cfd_state[
-                    "internalTransferCounterflowGbp"
-                ],
-                "householdUnmatchedInternalTransferGbp": cfd_state["unmatchedInternalTransferGbp"],
-                "householdTransferMatchStatus": cfd_state["householdTransferMatchStatus"],
+                "householdInternalTransferCounterflowGbp": None
+                if stale
+                else cfd_state["internalTransferCounterflowGbp"],
+                "householdUnmatchedInternalTransferGbp": None
+                if stale
+                else cfd_state["unmatchedInternalTransferGbp"],
+                "householdTransferMatchStatus": None
+                if stale
+                else cfd_state["householdTransferMatchStatus"],
                 "investNetPnlGbp": invest_state["netPnlGbp"],
                 "isaNetPnlGbp": isa_state["netPnlGbp"],
                 "totalNetPnlGbp": total_net_pnl,

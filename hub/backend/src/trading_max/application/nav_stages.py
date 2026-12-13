@@ -71,7 +71,7 @@ from trading_max.ingestion.brokers.trading212 import (
     latest_export_path,
 )
 
-from .account_selection import selected_accounts
+from .account_selection import ACCOUNT_PROFILES, SELECTION_KEY, selected_accounts
 from .errors import PublicationCancelled, StageExecutionError, WorkerShutdown
 from .live_cash_flows import ledger_digest, live_cash_flow_refs
 from .stages import StageContext, StageResult
@@ -495,9 +495,13 @@ class AccountNavStage:
             if previous_snapshot is not None
             else {}
         )
+        prior_status = previous_refs.get("account/nav/status.json")
+        known = self.artifacts.get_json(prior_status.artifact_id).payload if prior_status else {}
         nav_keys = {f"account/nav/daily_nav_{code.lower()}.csv" for code in ("A", "B")}
         has_existing_nav_ledger = any(key in previous_refs for key in nav_keys)
         accounts_to_run = selected_accounts(self.artifacts, context)
+        selection = _upstream_json(self.artifacts, context, SELECTION_KEY)
+        sync_errors = selection.payload.get("sync_errors", {}) if selection else {}
         observation_lookup = _HistoricalObservationLookup(
             artifacts=self.artifacts,
             snapshots=self.snapshots,
@@ -532,11 +536,21 @@ class AccountNavStage:
                     f"trusted NAV artifact is missing for account {code}",
                 ) from exc
             if previous is None and has_existing_nav_ledger:
-                raise StageExecutionError(
-                    "account.nav_missing",
-                    f"trusted NAV ledger is incomplete for account {code}",
+                selection_ref = previous_refs.get(SELECTION_KEY)
+                was_selected = (
+                    not selection_ref
+                    or profile
+                    in self.artifacts.get_json(selection_ref.artifact_id).payload["profiles"]
                 )
+                if was_selected and known.get(code, {}).get("status") != "unavailable":
+                    raise StageExecutionError(
+                        "account.nav_missing",
+                        f"trusted NAV ledger is incomplete for account {code}",
+                    )
 
+            if profile in sync_errors and previous is not None:
+                failures.append((sync_errors[profile], code, "broker synchronization failed"))
+                continue
             in_reconstruction = False
             needs_reconstruction = False
             try:
@@ -713,7 +727,8 @@ class AccountNavStage:
                     "state_digest": state_digest,
                 }
             )
-        if failures:
+        broker = _upstream_json(self.artifacts, context, "account/broker_snapshot_metrics.json")
+        if failures and (not pending_writes or broker is None):
             error_code = (
                 "account.nav_reconstruction_failed"
                 if any(item[0] == "account.nav_reconstruction_failed" for item in failures)
@@ -723,6 +738,94 @@ class AccountNavStage:
             raise StageExecutionError(error_code, message)
 
         refs = []
+        if broker is not None:
+            codes = {code: err for err, code, _ in failures}
+            statuses = {
+                code: {"status": "unavailable", "asOf": None, "errorCode": sync_errors[profile]}
+                for code, profile in ACCOUNT_PROFILES
+                if profile in sync_errors and (code, profile) not in accounts_to_run
+            }
+            for code, profile in accounts_to_run:
+                payload = broker.payload["accounts"][code]
+                status = "current"
+                if code in codes:
+                    key = f"account/nav/daily_nav_{code.lower()}.csv"
+                    if key in previous_refs:
+                        old = previous_refs.get(f"account/{profile}.json")
+                        if old is None:
+                            raise StageExecutionError(
+                                "account.nav_missing", "missing retained account"
+                            )
+                        payload = self.artifacts.get_json(old.artifact_id).payload
+                        refs.append(previous_refs[key])
+                        old_flow = previous_refs.get(f"account/nav/cash_flows_{code.lower()}.json")
+                        if old_flow:
+                            refs.append(old_flow)
+                        status = "retained"
+                    else:
+                        source = _upstream_json(self.artifacts, context, f"account/{profile}.json")
+                        if source is None or source.ref.quality.status != "verified":
+                            raise StageExecutionError(
+                                "account.nav_invalid", "unverified broker baseline"
+                            )
+                        stamp = datetime.fromisoformat(
+                            payload["fetched_at"].replace("Z", "+00:00")
+                        ).astimezone(UTC)
+                        content = append_valuation(
+                            "ValuationSource,PerformanceStatus\n",
+                            date=stamp.date().isoformat(),
+                            value=payload["total_value_gbp"],
+                            cash=payload["cash_gbp"],
+                            invested=payload["investments_value_gbp"],
+                            observed_at=stamp.isoformat(),
+                            validate_components=True,
+                        )
+                        refs.append(
+                            self.artifacts.put_bytes(
+                                key=key,
+                                content=content,
+                                kind="nav_series",
+                                media_type="text/csv",
+                                as_of=stamp.date().isoformat(),
+                                producer_version=self.version,
+                                dependency_artifact_ids=[source.ref.artifact_id],
+                                quality=ArtifactQuality(
+                                    status="warning", coverage="Broker baseline only"
+                                ),
+                            ).ref
+                        )
+                        status = "baseline"
+                    reason = (
+                        "broker unavailable"
+                        if profile in sync_errors
+                        else "market history missing"
+                        if any(
+                            c == code and "no usable market history" in msg
+                            for _, c, msg in failures
+                        )
+                        else "history unavailable"
+                    )
+                    warnings.append(
+                        f"account {code} NAV failed: {codes[code]} ({reason}), {status}"
+                    )
+                statuses[code] = {
+                    "status": status,
+                    "asOf": payload["fetched_at"],
+                    "errorCode": codes.get(code),
+                    "baselineOnly": status == "baseline"
+                    or (status == "retained" and known.get(code, {}).get("baselineOnly", False)),
+                }
+            refs.append(
+                self.artifacts.put_json(
+                    key="account/nav/status.json",
+                    payload=statuses,
+                    kind="nav_status",
+                    producer_version=self.version,
+                    quality=ArtifactQuality(
+                        status="warning" if failures else "verified", warnings=warnings
+                    ),
+                ).ref
+            )
         for item in pending_writes:
             reconstruction = item["reconstruction"]
             fetched_at = item["fetched_at"]
@@ -823,6 +926,11 @@ class AccountIntradayNavStage:
         self.history_loader_factory = history_loader_factory
 
     def run(self, context: StageContext) -> StageResult:
+        status = _upstream_json(self.artifacts, context, "account/nav/status.json")
+        if status and any(row["status"] != "current" for row in status.payload.values()):
+            return StageResult(
+                artifacts=(), warnings=("Intraday anchor deferred until accounts align",)
+            )
         accounts: dict[str, dict] = {}
         dependencies: list[str] = []
         for _, profile in selected_accounts(self.artifacts, context):

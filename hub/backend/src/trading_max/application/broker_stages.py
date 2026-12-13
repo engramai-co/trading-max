@@ -13,7 +13,11 @@ from trading_max.application.broker_sync import (
     Trading212BrokerSync,
 )
 from trading_max.domain import ArtifactQuality
-from trading_max.infrastructure import ContentAddressedArtifactStore, format_task_diagnostic
+from trading_max.infrastructure import (
+    ContentAddressedArtifactStore,
+    SnapshotStore,
+    format_task_diagnostic,
+)
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
     Trading212HTTPError,
@@ -120,6 +124,7 @@ class BrokerSyncStage:
         fingerprints_complete = collect_fingerprints
         refs = []
         warnings: list[str] = []
+        failures: dict[str, StageExecutionError] = {}
         for profile in profiles:
             request = BrokerSyncRequest(
                 profile=profile,
@@ -159,11 +164,20 @@ class BrokerSyncStage:
                     if isinstance(exc, Trading212RateLimitError)
                     else "broker.sync_failed"
                 )
-                raise StageExecutionError(
+                if not isinstance(
+                    exc, (Trading212Error, TimeoutError, ConnectionError, ValueError)
+                ):
+                    raise StageExecutionError(
+                        stage_code,
+                        _safe_broker_stage_message(profile, stage_code, exc),
+                        retryable=retryable,
+                    ) from exc
+                failures[profile] = StageExecutionError(
                     stage_code,
                     _safe_broker_stage_message(profile, stage_code, exc),
                     retryable=retryable,
-                ) from exc
+                )
+                continue
             if collect_fingerprints:
                 actual_secret_fp = getattr(result, "credential_fingerprint", None)
                 if isinstance(actual_secret_fp, str) and actual_secret_fp.strip():
@@ -193,16 +207,42 @@ class BrokerSyncStage:
             )
             refs.append(artifact.ref)
 
+        if failures:
+            if not refs:
+                raise next(iter(failures.values()))
+            previous = SnapshotStore(self.state_root, artifacts=self.artifacts).latest()
+            keys = {ref.key: ref for ref in previous.manifest.artifacts} if previous else {}
+            for profile, failure in failures.items():
+                prior = keys.get(broker_snapshot_key(profile, intraday=False))
+                if prior is None:
+                    profiles = tuple(p for p in profiles if p != profile)
+                else:
+                    refs.append(prior)
+                warnings.append(f"{profile} failed: {failure.code}")
         recorded_fingerprints = (
             synced_fingerprints
             if fingerprints_complete and set(synced_fingerprints) == set(profiles)
             else None
         )
-        refs.append(self._selection(profiles, account_fingerprints=recorded_fingerprints))
+        refs.append(
+            self._selection(
+                profiles,
+                account_fingerprints=recorded_fingerprints,
+                errors={p: err.code for p, err in failures.items()},
+            )
+        )
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
-    def _selection(self, profiles, *, account_fingerprints: dict[str, str] | None = None):
+    def _selection(
+        self,
+        profiles,
+        *,
+        account_fingerprints: dict[str, str] | None = None,
+        errors: dict[str, str] | None = None,
+    ):
         payload: dict[str, object] = {"profiles": list(profiles)}
+        if errors:
+            payload["sync_errors"] = errors
         if account_fingerprints:
             payload["account_fingerprints"] = dict(sorted(account_fingerprints.items()))
         return self.artifacts.put_json(
