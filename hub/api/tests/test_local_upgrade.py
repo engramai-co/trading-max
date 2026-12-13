@@ -25,12 +25,16 @@ from pathlib import Path
 
 import pytest
 from trading_max.cli import setup as cli_setup
+from trading_max.infrastructure.migration_lock import HUB
 
 from tools.build_broker_preview import create_broker_inputs, prepare_destination
 
 from .conftest import seed_typed_snapshot_from_fixture
 
 ROOT = Path(__file__).resolve().parents[3]
+PROBE_NUMBER = f"{len(HUB) + 1:04d}"
+LEGACY_PROBE = f"{PROBE_NUMBER}_upgrade_probe.sql"
+HUB_PROBE = f"{PROBE_NUMBER}_hub_upgrade_probe.sql"
 GIT = shutil.which("git")
 PS = shutil.which("ps") or "/bin/ps"
 MACOS_SERVICE_MODE = pytest.mark.skipif(
@@ -796,6 +800,16 @@ def _copy_legacy_checkout_sources(checkout: Path) -> None:
     package.write_text(json.dumps(metadata))
 
 
+def _stage_probe(checkout: Path, migration: Path) -> None:
+    lock = migration.parent.parent / "src/trading_max/infrastructure/migration_lock.py"
+    last = f"  {next(reversed(HUB))}\n"
+    entry = f"{hashlib.sha256(migration.read_bytes()).hexdigest()}  {migration.name}\n"
+    source = lock.read_text(encoding="utf-8")
+    assert source.count(last) == 1
+    lock.write_text(source.replace(last, last + entry), encoding="utf-8")
+    _git("add", str(lock.relative_to(checkout)), str(migration.relative_to(checkout)), cwd=checkout)
+
+
 def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with spaces") -> Path:
     checkout = tmp_path / dir_name
     checkout.mkdir()
@@ -841,10 +855,12 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.20\n", encoding="utf-8")
-    (checkout / "backend/migrations/0031_upgrade_probe.sql").write_text(
+    probe = checkout / "backend/migrations" / LEGACY_PROBE
+    probe.write_text(
         "CREATE TABLE IF NOT EXISTS upgrade_schema_probe (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n",
         encoding="utf-8",
     )
+    _stage_probe(checkout, probe)
     system_py.write_text(
         system_py.read_text(encoding="utf-8").replace(
             'status="ready" if ready else "not_ready"',
@@ -855,7 +871,6 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
     _git(
         "add",
         "VERSION",
-        "backend/migrations/0031_upgrade_probe.sql",
         "services/api/trading_max_api/routes/system.py",
         cwd=checkout,
     )
@@ -1555,7 +1570,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         sqlite3.connect(f"{(state_root / 'trading_max.db').as_uri()}?mode=ro", uri=True)
     ) as cur_conn:
         migs = {r[0] for r in cur_conn.execute("SELECT version FROM schema_migrations").fetchall()}
-        assert "0031_upgrade_probe.sql" in migs
+        assert LEGACY_PROBE in migs
     backups_v20 = sorted((home / "Backups" / "Trading Max").glob("upgrade-*-to-v1.97.20"))
     assert len(backups_v20) == 1
     with closing(
@@ -1567,7 +1582,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         bak_migs = {
             r[0] for r in bak_conn.execute("SELECT version FROM schema_migrations").fetchall()
         }
-        assert "0031_upgrade_probe.sql" not in bak_migs
+        assert LEGACY_PROBE not in bak_migs
 
     blocked = subprocess.run(
         ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
@@ -1665,7 +1680,7 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         restored_migs = {
             r[0] for r in restored_conn.execute("SELECT version FROM schema_migrations").fetchall()
         }
-        assert "0031_upgrade_probe.sql" not in restored_migs
+        assert LEGACY_PROBE not in restored_migs
 
     state_journal = json.loads(
         (state_root / "runtime/upgrade-journal.json").read_text(encoding="utf-8")
@@ -3774,12 +3789,13 @@ def _make_incompatible_migration_tag(
         ),
         encoding="utf-8",
     )
-    mig = checkout / f"backend/migrations/0099_r3_{version.replace('.', '_')}.sql"
+    mig = checkout / f"backend/migrations/{PROBE_NUMBER}_r3_{version.replace('.', '_')}.sql"
     mig.write_text(
         f"CREATE TABLE IF NOT EXISTS r3_probe_{version.replace('.', '_')} (id INTEGER PRIMARY KEY);\n",
         encoding="utf-8",
     )
-    to_add = ["VERSION", "backend/src/trading_max/__init__.py", str(mig.relative_to(checkout))]
+    _stage_probe(checkout, mig)
+    to_add = ["VERSION", "backend/src/trading_max/__init__.py"]
     if fail_start:
         marker = checkout / "FORCE_START_FAIL_R3"
         marker.write_text("1\n", encoding="utf-8")
@@ -4318,7 +4334,7 @@ def test_r3_p1_3_restore_rename_interruption_retry_and_cross_checkout_lock(
     assert state_a.is_dir()
     with closing(sqlite3.connect(state_a / "trading_max.db")) as conn:
         migs = {r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
-        assert "0099_r3_1_97_42.sql" not in migs
+        assert f"{PROBE_NUMBER}_r3_1_97_42.sql" not in migs
     assert (
         json.loads((state_a / "runtime/upgrade-journal.json").read_text(encoding="utf-8"))["phase"]
         == "restored"
@@ -5627,10 +5643,12 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
     _git("checkout", "--detach", "refs/tags/v1.97.22", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
     _set_package_version(checkout, "1.97.24")
-    (checkout / "hub/backend/migrations/0031_hub_upgrade_probe.sql").write_text(
+    probe = checkout / "hub/backend/migrations" / HUB_PROBE
+    probe.write_text(
         "CREATE TABLE IF NOT EXISTS hub_upgrade_probe (id INTEGER PRIMARY KEY, note TEXT NOT NULL);\n",
         encoding="utf-8",
     )
+    _stage_probe(checkout, probe)
     hub_system_py.write_text(
         hub_system_py.read_text(encoding="utf-8").replace(
             'status="ready" if ready else "not_ready"',
@@ -5642,7 +5660,6 @@ def _create_hub_layout_tags(checkout: Path, bin_dir: Path, env: dict[str, str]) 
         "add",
         "VERSION",
         "hub/backend/src/trading_max/__init__.py",
-        "hub/backend/migrations/0031_hub_upgrade_probe.sql",
         "hub/api/trading_max_api/routes/system.py",
         cwd=checkout,
     )
@@ -5902,7 +5919,7 @@ def test_bridge_cross_layout_service_rollback_and_restore_backup(upgrade_env: di
     assert backup_dir and Path(backup_dir).is_dir()
 
     _git("checkout", "--detach", tags["v1.97.24"], cwd=checkout)
-    assert (checkout / "hub/backend/migrations/0031_hub_upgrade_probe.sql").is_file()
+    assert (checkout / "hub/backend/migrations" / HUB_PROBE).is_file()
     restore_res = subprocess.run(
         ["/bin/bash", upgrade, "--state-root", str(state_root), "--restore-backup", backup_dir],
         cwd=checkout,
@@ -5923,7 +5940,7 @@ def test_bridge_cross_layout_service_rollback_and_restore_backup(upgrade_env: di
 
     with closing(sqlite3.connect(state_root / "trading_max.db")) as conn:
         migs = {r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()}
-    assert "0031_hub_upgrade_probe.sql" not in migs
+    assert HUB_PROBE not in migs
     journal3 = json.loads(
         (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
     )
@@ -6352,7 +6369,7 @@ def test_bridge_restore_backup_verifies_runtime_when_head_already_on_old_commit(
             migs_still = {
                 r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
             }
-        assert "0031_hub_upgrade_probe.sql" in migs_still
+        assert HUB_PROBE in migs_still
 
         locked_manifest.chmod(0o600)
         locked_manifest = None
@@ -6417,7 +6434,7 @@ def test_bridge_restore_backup_verifies_runtime_when_head_already_on_old_commit(
             migs_restored = {
                 r[0] for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
             }
-        assert "0031_hub_upgrade_probe.sql" not in migs_restored
+        assert HUB_PROBE not in migs_restored
         journal_restored = json.loads(
             (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
         )

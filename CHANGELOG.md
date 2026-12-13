@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.71] - 2026-12-13
+
+### Changed
+
+- Check migration histories before upgrading and verify older readers against a resumable synthetic upgrade.
+
 ## [1.97.70] - 2026-12-13
 
 ### Changed

@@ -146,7 +146,7 @@ def test_route_policy_rejects_assistant_routes_without_changing_the_policy(tmp_p
 
 
 def test_migration_preserves_all_integration_columns_and_route_policy(tmp_path: Path) -> None:
-    migrations = tmp_path / "migrations"
+    migrations = tmp_path / "old-migrations"
     migrations.mkdir()
     for migration in MIGRATIONS.glob("*.sql"):
         if migration.name < "0023":
@@ -594,7 +594,7 @@ def test_synthesis_connection_uses_the_same_native_check(assistant_client) -> No
 
 
 def test_migrate_consent_and_preserve_model_choice(tmp_path: Path) -> None:
-    migrations = tmp_path / "migrations"
+    migrations = tmp_path / "old-migrations"
     migrations.mkdir()
     for migration in MIGRATIONS.glob("*.sql"):
         if migration.name < "0025":
@@ -671,7 +671,7 @@ def test_assistant_interface_starts_hidden_and_one_switch_shows_it(assistant_cli
 
 
 def test_upgrade_hides_an_enabled_assistant(tmp_path: Path) -> None:
-    migrations = tmp_path / "migrations"
+    migrations = tmp_path / "old-migrations"
     migrations.mkdir()
     for migration in MIGRATIONS.glob("*.sql"):
         if migration.name < "0032":

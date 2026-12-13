@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 import time
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from .durable_files import durable_directory
+from .migration_lock import verified_scripts
 from .paths import backend_package_root
 
 
@@ -116,7 +118,27 @@ class SqliteDatabase:
             if synchronous == "FULL":
                 self.connection.execute("PRAGMA fullfsync=ON")
             self.connection.execute("PRAGMA foreign_keys=ON")
-            self._migrate(deadline=deadline)
+            verify = (
+                self.path.name == "trading_max.db"
+                and os.environ.get("TRADING_MAX_VERIFY_MIGRATIONS") == "1"
+            )
+            scripts = verified_scripts(
+                self.migrations_dir,
+                require_complete=verify
+                or migrations_dir is None
+                or self.migrations_dir.name == "migrations",
+            )
+            if verify:
+                applied = {
+                    row[0]
+                    for row in self.connection.execute("SELECT version FROM schema_migrations")
+                }
+                if not scripts.keys() <= applied:
+                    raise RuntimeError(
+                        "Run the deployment migration step before starting the service"
+                    )
+            else:
+                self._migrate(scripts, deadline=deadline)
             self.connection.execute("PRAGMA busy_timeout=5000")
         except BaseException:
             self.connection.close()
@@ -213,7 +235,7 @@ class SqliteDatabase:
         with self._lock:
             yield self.connection
 
-    def _migrate(self, *, deadline: float | None = None) -> None:
+    def _migrate(self, scripts: dict[str, str], *, deadline: float | None = None) -> None:
         with self._lock:
             self._apply_busy_timeout(deadline)
             try:
@@ -221,26 +243,23 @@ class SqliteDatabase:
                     "CREATE TABLE IF NOT EXISTS schema_migrations "
                     "(version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
                 )
-                for migration in sorted(self.migrations_dir.glob("*.sql")):
+                for migration, sql in scripts.items():
                     self._apply_busy_timeout(deadline)
                     with self.transaction(immediate=True) as connection:
                         already_applied = connection.execute(
                             "SELECT 1 FROM schema_migrations WHERE version = ?",
-                            (migration.name,),
+                            (migration,),
                         ).fetchone()
                         if already_applied is not None:
                             continue
-                        statements = (
-                            statement.strip()
-                            for statement in migration.read_text(encoding="utf-8").split(";")
-                        )
+                        statements = (statement.strip() for statement in sql.split(";"))
                         for statement in statements:
                             if statement:
                                 connection.execute(statement)
                         connection.execute(
                             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) "
                             "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-                            (migration.name,),
+                            (migration,),
                         )
             except sqlite3.OperationalError as exc:
                 if deadline is not None and (

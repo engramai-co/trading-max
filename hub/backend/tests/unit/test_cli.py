@@ -11,6 +11,7 @@ import trading_max.cli as cli
 from trading_max.cli import main
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
 from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
+from trading_max.infrastructure.migration_lock import HUB
 from trading_max.onboarding import OnboardingOptions
 from trading_max.source_checkout import SourceCheckout
 
@@ -638,11 +639,13 @@ def test_doctor_app_root_compares_against_target_checkout_migrations(
     older_state = tmp_path / "older-state"
     assert main(["setup", "--state-root", str(older_state)]) == 0
     (older_state / "trading_max.db").unlink()
-    older_db = SqliteDatabase(
-        older_state / "trading_max.db",
-        migrations_dir=older_checkout / "backend" / "migrations",
-    )
-    older_db.close()
+    with monkeypatch.context() as legacy:
+        legacy.delitem(HUB, current_latest)
+        older_db = SqliteDatabase(
+            older_state / "trading_max.db",
+            migrations_dir=older_checkout / "backend" / "migrations",
+        )
+        older_db.close()
     capsys.readouterr()
 
     assert (
