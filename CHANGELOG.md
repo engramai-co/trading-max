@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.70] - 2026-12-13
+
+### Changed
+
+- Separate fact references across turns and re-query changed account and period selections.
+
 ## [1.97.69] - 2026-12-13
 
 ### Changed
