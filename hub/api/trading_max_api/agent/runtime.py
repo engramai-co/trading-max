@@ -248,16 +248,6 @@ def _merge_v2_blocks(messages: list[_messages.ModelMessage]) -> list[_messages.M
     return merged
 
 
-def _strip_fact_slots(part: Any) -> Any:
-    if (
-        isinstance(part, _messages.ToolReturnPart)
-        and isinstance(part.content, dict)
-        and "fact_slots" in part.content
-    ):
-        return replace(part, content={k: v for k, v in part.content.items() if k != "fact_slots"})
-    return part
-
-
 def trim_older_tool_results(
     messages: Sequence[_messages.ModelMessage], *, keep_recent_turns: int = RECENT_HISTORY_TURNS
 ) -> list[_messages.ModelMessage]:
@@ -295,7 +285,15 @@ def trim_older_tool_results(
                 for p in msg.parts
             ]
         elif idx < current_turn:
-            parts = [_strip_fact_slots(p) for p in msg.parts]
+            parts = [
+                _summarize_tool_part(p, calls.get(p.tool_call_id))
+                if isinstance(p, _messages.ToolReturnPart)
+                and not isinstance(p, _messages.LoadCapabilityReturnPart)
+                and isinstance(p.content, dict)
+                and "fact_slots" in p.content
+                else p
+                for p in msg.parts
+            ]
         else:
             return msg
         changed = any(new is not old for new, old in zip(parts, msg.parts, strict=True))
