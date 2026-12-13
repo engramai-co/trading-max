@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.73] - 2026-12-13
+
+### Changed
+
+- Correlate refresh requests with worker outcomes, accept bounded browser signals and sample successful polling.
+
 ## [1.97.72] - 2026-12-13
 
 ### Changed
