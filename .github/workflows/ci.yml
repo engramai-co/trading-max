@@ -135,10 +135,21 @@ jobs:
                 fi
               fi
             fi
+            git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- hub/backend/migrations/ hub/backend/src/trading_max/diagnostics/migrations/
             uv run python tools/check_comments.py --base-ref "$BASE_SHA"
           else
             uv run python tools/check_comments.py
           fi
+
+      - name: Test database compatibility with the two preceding releases
+        run: |
+          export TRADING_MAX_PREVIOUS_RELEASES="$RUNNER_TEMP/compatibility"
+          for version in 1.97.69 1.97.70; do
+            git fetch --depth=1 --no-tags origin "refs/tags/v$version"
+            mkdir -p "$TRADING_MAX_PREVIOUS_RELEASES/$version"
+            git archive FETCH_HEAD hub/backend | tar -x -C "$TRADING_MAX_PREVIOUS_RELEASES/$version"
+          done
+          uv run pytest -q hub/backend/tests/integration/test_migration_lock.py
 
       - name: Backend package tests
         run: >-
