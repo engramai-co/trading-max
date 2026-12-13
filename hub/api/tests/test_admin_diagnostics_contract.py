@@ -3728,3 +3728,20 @@ def test_freshness_uses_parallel_budget_and_reserves_restart_time(tmp_path: Path
     assert results is not None
     assert results["data_freshness"][0] == end - monitor.rule_timeout_seconds
     assert results["backup"][0] < results["data_freshness"][0]
+
+
+def test_only_first_scheduled_diagnostics_round_can_use_cold_budget(tmp_path, monkeypatch):
+    monitor = _make_app(tmp_path).state.diagnostics
+    limits = []
+    start = monitor._monotonic()
+    monkeypatch.setattr(monitor, "_monotonic", lambda: start)
+
+    def capture(tasks, *, round_deadline, respect_stop):
+        limits.append(round(round_deadline - start, 2))
+
+    monkeypatch.setattr(monitor, "_run_batch_bounded", capture)
+    monitor.evaluate_once(respect_stop=False)
+    monitor.evaluate_once(respect_stop=True)
+    monitor._initial_round.set()
+    monitor.evaluate_once(respect_stop=True)
+    assert limits == [24, 45, 24]

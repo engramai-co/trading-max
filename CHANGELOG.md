@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.79] - 2026-12-13
+
+### Changed
+
+- Allow up to 45 seconds for the first scheduled diagnostic round under default settings. Keep subsequent rounds at 24 seconds.
+
 ## [1.97.78] - 2026-12-13
 
 ### Changed

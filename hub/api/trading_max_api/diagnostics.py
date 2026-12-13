@@ -749,6 +749,13 @@ class DiagnosticsMonitor:
             else min(max(0.2, self.interval_seconds * 0.8), MAX_ROUND_TIMEOUT_SECONDS)
         )
         self._use_default_timeouts = rule_timeout_seconds is None
+        self._startup_timeout_seconds = (
+            MAX_ROUND_TIMEOUT_SECONDS
+            if self.interval_seconds == DEFAULT_DIAGNOSTICS_INTERVAL_SECONDS
+            and round_timeout_seconds is None
+            and self._use_default_timeouts
+            else self.round_timeout_seconds
+        )
         self.rule_timeout_seconds = (
             max(0.0, float(rule_timeout_seconds))
             if rule_timeout_seconds is not None
@@ -1225,7 +1232,9 @@ class DiagnosticsMonitor:
 
         with self._eval_lock:
             now_utc = _as_utc(now or self._clock())
-            round_deadline = self._monotonic() + self.round_timeout_seconds
+            cold_start = respect_stop and not self._initial_round.is_set()
+            budget = self._startup_timeout_seconds if cold_start else self.round_timeout_seconds
+            round_deadline = self._monotonic() + budget
             if respect_stop and self._stop.is_set():
                 return None
 
@@ -1400,7 +1409,7 @@ class DiagnosticsMonitor:
 
     def wait_for_initial_round(self) -> None:
         if self.enabled:
-            self._initial_round.wait(self.round_timeout_seconds)
+            self._initial_round.wait(self._startup_timeout_seconds)
 
     def start(self) -> None:
         if not self.enabled or (self._thread is not None and self._thread.is_alive()):
