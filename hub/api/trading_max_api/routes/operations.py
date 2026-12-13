@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..job_errors import JobConflict
 from ..models import (
@@ -150,13 +152,65 @@ def refresh_attention(request: Request) -> RefreshAttention:
 )
 def refresh(request_body: RefreshRequest, request: Request) -> JobRecord:
     try:
-        return app_service(request, "jobs").submit(
+        job = app_service(request, "jobs").submit(
             request_body.scope,
             skip_sync=request_body.skip_sync,
             tickers=request_body.tickers,
             trigger="on_demand",
         )
+        request.state.request_id = job.job_id
+        return job
     except JobConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class BrowserEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    route: Literal[
+        "/",
+        "/account-analysis",
+        "/analytics",
+        "/holdings",
+        "/health",
+        "/research",
+        "/review",
+        "/sectors",
+        "/settings",
+        "/other",
+    ]
+    version: str = Field(pattern=r"^[0-9]{1,3}[.][0-9]{1,3}[.][0-9]{1,4}$")
+    code: Literal["script_error", "promise_error", "LCP", "INP", "CLS"]
+    value: int = Field(ge=0, le=600000)
+
+
+@router.post(
+    "/v1/browser-events", dependencies=[Depends(require_write_auth)], include_in_schema=False
+)
+async def browser_event(request: Request) -> Response:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > 512:
+            return Response(status_code=413)
+        raw.extend(chunk)
+    try:
+        event = BrowserEvent.model_validate_json(raw)
+    except ValidationError:
+        return Response(status_code=400)
+    logging.getLogger("trading-max-api").info(
+        "browser event",
+        extra={
+            "caller": "browser",
+            "request_id": request.state.request_id,
+            "web_route": event.route,
+            "app_version": event.version,
+            "error_code": event.code,
+            **(
+                {"layout_shift_milli": event.value}
+                if event.code == "CLS"
+                else {"duration_ms": event.value}
+            ),
+        },
+    )
+    return Response(status_code=204)

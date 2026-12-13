@@ -1105,9 +1105,24 @@ def _install_request_guards(
                 return candidate_path
         return UNMATCHED_ROUTE
 
+    poll_samples: dict[tuple[str, str], float] = {}
+    poll_routes = frozenset(
+        {
+            "/health",
+            "/ready",
+            "/admin/v1/issues",
+            "/admin/v1/state",
+            "/v1/refresh-state",
+            "/v1/dashboard/history",
+            "/v1/jobs/{job_id}",
+            "/v1/research/status",
+        }
+    )
+
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
-        request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
+        request.state.request_id = uuid.uuid4().hex
+        caller = "web" if request.headers.get("x-trading-max-caller") == "web" else "direct"
         started = time.perf_counter()
         try:
             response = await call_next(request)
@@ -1115,7 +1130,8 @@ def _install_request_guards(
             logger.exception(
                 "request failed",
                 extra={
-                    "request_id": request_id,
+                    "request_id": request.state.request_id,
+                    "caller": caller,
                     "method": request.method,
                     "route": request_route_template(request),
                     "duration_ms": round(
@@ -1130,23 +1146,32 @@ def _install_request_guards(
             2,
         )
         route = request_route_template(request)
-        level = logging.DEBUG if route == "/health" else logging.INFO
+        level = logging.INFO
         if response.status_code >= 500:
             level = logging.ERROR
         elif response.status_code >= 400:
             level = logging.WARNING
+        elif route == "/v1/browser-events":
+            level = logging.DEBUG
+        elif route in poll_routes and duration_ms < 1000:
+            key = (route, caller)
+            if started < poll_samples.get(key, 0):
+                level = logging.DEBUG
+            else:
+                poll_samples[key] = started + 900
         logger.log(
             level,
             "request completed",
             extra={
-                "request_id": request_id,
+                "request_id": request.state.request_id,
+                "caller": caller,
                 "method": request.method,
                 "route": route,
                 "status": response.status_code,
                 "duration_ms": duration_ms,
             },
         )
-        response.headers["x-request-id"] = request_id
+        response.headers["x-request-id"] = request.state.request_id
         return response
 
 

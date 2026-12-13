@@ -387,3 +387,13 @@ describe("write request origin and content-type guard", () => {
     expect(backendFetch).toHaveBeenCalledOnce();
   });
 });
+
+it("relays opaque Hub identifiers without forwarding arbitrary upstream text", () => {
+  const id = "a".repeat(32);
+  for (const candidate of [id, "synthetic-private", id + "b"]) {
+    const result = proxyBackendResponse(new Response(null, {
+      headers: { "x-request-id": candidate },
+    }));
+    expect(result.headers.get("x-request-id")).toBe(candidate === id ? id : null);
+  }
+});

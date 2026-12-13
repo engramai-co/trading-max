@@ -988,6 +988,22 @@ class TypedJobManager:
                 DomainJobStatus.INTERRUPTED,
             }:
                 return
+            record = claimed.record
+            LOGGER.log(
+                logging.INFO if status == DomainJobStatus.SUCCEEDED else logging.WARNING,
+                "refresh finished",
+                extra={
+                    "request_id": record.job_id,
+                    "caller": record.trigger,
+                    "status": status.value,
+                    "duration_ms": round(
+                        (
+                            datetime.now(UTC) - (record.started_at or record.created_at)
+                        ).total_seconds()
+                        * 1000
+                    ),
+                },
+            )
             try:
                 reconcile_watchlist_after_job(
                     status, claimed.record, store=self.store, watchlist=self.watchlist

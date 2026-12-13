@@ -235,14 +235,14 @@ export function proxyBackendResponse(
   contentType = "application/json",
   durationMs?: number,
 ) {
-  return new Response(response.body, {
-    status: response.status,
-    headers: withServerTiming(
-      privateHeaders(contentType),
-      durationMs,
-      response.headers.get("server-timing"),
-    ),
-  });
+  const headers = withServerTiming(
+    privateHeaders(contentType),
+    durationMs,
+    response.headers.get("server-timing"),
+  );
+  const id = response.headers.get("x-request-id");
+  if (id && /^[a-f0-9]{32}$/.test(id)) headers.set("x-request-id", id);
+  return new Response(response.body, { status: response.status, headers });
 }
 
 export function privateJsonResponse(payload: unknown, init: ResponseInit = {}) {
