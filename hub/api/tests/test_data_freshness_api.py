@@ -5244,3 +5244,27 @@ def test_barrier_pair_terminates_first_worker_when_second_spawn_fails(
     assert spawned[0].poll() is not None
     assert spawned[0].stdin is None or spawned[0].stdin.closed
     assert spawned[0].stdout is None or spawned[0].stdout.closed
+
+
+def test_freshness_reuses_intact_json_only_across_snapshots(tmp_path: Path) -> None:
+    from trading_max_api.freshness import _read_cached_json
+
+    now = datetime(2026, 12, 13, 12, tzinfo=UTC)
+    store = ArtifactStore(tmp_path)
+    ref = _put_json(store, key="data.json", payload={"ok": True}, generated_at=now)
+    values = []
+    for offset in range(2):
+        store.immutable_snapshots.publish(
+            scope="all",
+            source="synthetic",
+            artifacts=[ref],
+            created_at=now + timedelta(minutes=offset),
+        )
+        manifest = store.latest_manifest()
+        assert manifest is not None
+        value, bad = _read_cached_json(store, manifest, manifest.artifacts[0])
+        assert value == {"ok": True} and not bad
+        values.append(value)
+    assert values[0] is values[1]
+    store.immutable_artifacts.path_for(ref.artifact_id).unlink()
+    assert _read_cached_json(store, manifest, manifest.artifacts[0]) == (None, False)

@@ -153,6 +153,15 @@ def _artifact_physical_stamp(store: Any, ref: ArtifactInfo) -> tuple[Any, ...] |
     return None
 
 
+def _artifact_cache_key(
+    store: Any, manifest: SnapshotManifest, ref: ArtifactInfo
+) -> tuple[str, str, str, str]:
+    identity = manifest.run_id
+    if ref.media_type == "application/json" and ref.source_path.startswith("artifacts/sha256/"):
+        identity = ref.source_path
+    return _store_cache_id(store), identity, ref.key, ref.sha256
+
+
 def _evict_artifact_cache(cache_key: tuple[str, str, str, str]) -> None:
     _ARTIFACT_CACHE.pop(cache_key, None)
     _VERIFIED_ARTIFACTS.pop(cache_key, None)
@@ -170,7 +179,7 @@ def _read_cached_json(
 
     if ref is None:
         return None, False
-    cache_key = (_store_cache_id(store), manifest.run_id, ref.key, ref.sha256)
+    cache_key = _artifact_cache_key(store, manifest, ref)
     stamp_before = _artifact_physical_stamp(store, ref) if ref.sha256 else None
     if ref.sha256:
         with _ARTIFACT_CACHE_LOCK:
@@ -219,7 +228,7 @@ def _verify_cached_json_readable(
 
     if ref is None:
         return False, False
-    cache_key = (_store_cache_id(store), manifest.run_id, ref.key, ref.sha256)
+    cache_key = _artifact_cache_key(store, manifest, ref)
     stamp_before = _artifact_physical_stamp(store, ref) if ref.sha256 else None
     if ref.sha256:
         with _ARTIFACT_CACHE_LOCK:
