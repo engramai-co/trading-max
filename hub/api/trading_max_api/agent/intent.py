@@ -374,6 +374,18 @@ class _IntentValidator:
             if self.followup:
                 for key in ("scope", "range", "ticker", "listing", "start", "end", "benchmark"):
                     defaults.pop(key, None)
+                if operation in ("review_patterns", "decision_timing_and_habits"):
+                    defaults.clear()
+                    if "horizon" not in supplied:
+                        raise _arg_retry(
+                            "Repeat or change the review horizon for this follow-up.",
+                            invalid=["horizon"],
+                            allowed={"horizon": _schema_choices(branch.properties["horizon"])},
+                        )
+                    if operation == "review_patterns" and "habit" not in raw:
+                        raise _arg_retry(
+                            "Specify the habit, or pass null for all habits.", invalid=["habit"]
+                        )
                 if operation == "daily_returns" and not (
                     "range" in supplied or {"start", "end"} <= supplied.keys()
                 ):

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.80] - 2026-12-13
+
+### Changed
+
+- Require a review horizon and a deliberate habit selection for follow-up reads, preserving fixed card bindings. Ask for a fresh read only on the incoming follow-up, never again after a tool has replied.
+
 ## [1.97.79] - 2026-12-13
 
 ### Changed

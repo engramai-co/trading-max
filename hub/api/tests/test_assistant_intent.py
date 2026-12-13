@@ -663,3 +663,42 @@ async def test_followup_cannot_silently_reapply_a_stale_page_window_or_security(
     with pytest.raises(ValidationError, match="ticker"):
         research({"section": "valuation"})
     assert research({"section": "valuation", "ticker": "TEST"})["args"].ticker == "TEST"
+
+
+@pytest.mark.anyio
+async def test_review_followup_cannot_revert_to_page_horizon_or_habit(workspace, registry):
+    ctx = _ctx(workspace, "review")
+    page = service.ChatContext(
+        page="review", scope="invest", horizon="20_sessions", habit="before_earnings"
+    )
+    defaults, meta = service._page_context_bindings(page)
+    ctx = replace(ctx, deps=replace(ctx.deps, page_bindings=defaults, page_binding_meta=meta))
+    tool = (await registry.get_tools(ctx))["read_decisions"]
+    initial = tool.args_validator.validate_python({"view": "habits"})["args"]
+    assert (initial.scope, initial.horizon, initial.habit) == (
+        "invest",
+        "20_sessions",
+        "before_earnings",
+    )
+    first = {"view": "habits", "scope": "invest", "horizon": "to_date", "habit": "basket_buy"}
+    result = await registry.call_tool(
+        "read_decisions", tool.args_validator.validate_python(first), ctx, tool
+    )
+    ctx = replace(
+        ctx,
+        messages=[
+            ModelResponse(parts=[ToolCallPart("read_decisions", first, "read")]),
+            ModelRequest(parts=[ToolReturnPart("read_decisions", result, "read")]),
+            ModelRequest(parts=[UserPromptPart("ISA 呢？")]),
+        ],
+    )
+    follow = (await registry.get_tools(ctx))["read_decisions"].args_validator.validate_python
+    for view in ("habits", "timing"):
+        with pytest.raises(ModelRetry, match="horizon"):
+            follow({"view": view, "scope": "isa"})
+    with pytest.raises(ModelRetry, match="habit"):
+        follow({"view": "habits", "scope": "isa", "horizon": "to_date"})
+    query = first | {"scope": "isa"}
+    final = follow(query)["args"]
+    assert (final.scope, final.horizon, final.habit) == ("isa", "to_date", "basket_buy")
+    assert follow(query | {"habit": None})["args"].habit is None

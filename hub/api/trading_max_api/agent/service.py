@@ -625,7 +625,9 @@ class _IntentTurn(AbstractCapability[Any]):
         if not isinstance(tail, ModelRequest):
             return request_context
         text = self.summary
-        if self.committer.has_previous_read:
+        if self.committer.has_previous_read and any(
+            isinstance(part, UserPromptPart) for part in tail.parts
+        ):
             text += (
                 "\nPage defaults may still refer to an earlier selection. "
                 "When the user changes only a filter, repeat the previous read and view "
