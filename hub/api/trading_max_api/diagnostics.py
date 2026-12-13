@@ -748,6 +748,7 @@ class DiagnosticsMonitor:
             if round_timeout_seconds is not None
             else min(max(0.2, self.interval_seconds * 0.8), MAX_ROUND_TIMEOUT_SECONDS)
         )
+        self._use_default_timeouts = rule_timeout_seconds is None
         self.rule_timeout_seconds = (
             max(0.0, float(rule_timeout_seconds))
             if rule_timeout_seconds is not None
@@ -1128,7 +1129,10 @@ class DiagnosticsMonitor:
                     continue
                 self._inflight_rules.pop(rule_name, None)
 
-            state: dict[str, Any] = {"done": False, "value": None, "error": None}
+            limit = deadline
+            if rule_name == "data_freshness" and self._use_default_timeouts:
+                limit = max(limit, round_deadline - self.rule_timeout_seconds)
+            state: dict[str, Any] = {"done": False, "value": None, "error": None, "limit": limit}
             pending[rule_name] = state
 
             def runner(
@@ -1137,7 +1141,7 @@ class DiagnosticsMonitor:
                 box: dict[str, Any] = state,
             ) -> None:
                 try:
-                    box["value"] = target(deadline)
+                    box["value"] = target(box["limit"])
                 except BaseException as exc:
                     box["error"] = exc
                 finally:
@@ -1146,6 +1150,7 @@ class DiagnosticsMonitor:
                             self._inflight_rules.pop(name, None)
                     with self._cond:
                         box["done"] = True
+                        box["late"] = self._monotonic() > box["limit"]
                         self._cond.notify_all()
 
             thread = threading.Thread(
@@ -1159,12 +1164,13 @@ class DiagnosticsMonitor:
             while any(not box["done"] for box in pending.values()):
                 if respect_stop and self._stop.is_set():
                     return None
-                if (remaining := deadline - self._monotonic()) <= 0:
+                last_limit = max(box["limit"] for box in pending.values() if not box["done"])
+                if (remaining := last_limit - self._monotonic()) <= 0:
                     break
                 self._cond.wait(timeout=remaining)
 
         for rule_name, box in pending.items():
-            if not box["done"]:
+            if box.get("late", True):
                 outcomes[rule_name] = (None, TimeoutError("diagnostic rule timed out"), True)
             else:
                 outcomes[rule_name] = (

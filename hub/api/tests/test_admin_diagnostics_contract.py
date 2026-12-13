@@ -3716,3 +3716,15 @@ def test_cache_monitor_only_reports_and_keeps_confirmed_issue_on_unsafe_path(tmp
     entry.write_text("small")
     assert key not in observed(2)
     assert entry.read_text() == "small"
+
+
+def test_freshness_uses_parallel_budget_and_reserves_restart_time(tmp_path: Path) -> None:
+    monitor = _make_app(tmp_path, diagnostics_enabled=False).state.diagnostics
+    start = monitor._monotonic()
+    end = start + monitor.round_timeout_seconds
+    results = monitor._run_batch_bounded(
+        {"data_freshness": float, "backup": float}, round_deadline=end, respect_stop=False
+    )
+    assert results is not None
+    assert results["data_freshness"][0] == end - monitor.rule_timeout_seconds
+    assert results["backup"][0] < results["data_freshness"][0]

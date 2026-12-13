@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.69] - 2026-12-13
+
+### Changed
+
+- Keep freshness checks within the monitoring round across cold starts and snapshot changes.
+
 ## [1.97.68] - 2026-12-12
 
 ### Changed
