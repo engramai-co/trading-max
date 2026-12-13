@@ -38,7 +38,17 @@ def test_unrecoverable_migration_blocked_even_with_new_checksum(tmp_path, monkey
         verified_scripts(directory, require_complete=True)
 
 
-@pytest.mark.parametrize("previous", ["1.97.69", "1.97.70"])
+def _readers():
+    root = os.environ.get("TRADING_MAX_PREVIOUS_RELEASES")
+    if not root:
+        return ["local"]
+    versions = sorted(p.name for p in Path(root).iterdir() if p.is_dir())
+    if len(versions) != 2:
+        raise ValueError("Expected two previous releases")
+    return versions
+
+
+@pytest.mark.parametrize("previous", _readers())
 def test_release_compatibility_and_interrupted_backfill(tmp_path: Path, monkeypatch, previous):
     original = default_migrations_dir()
     database = tmp_path / "trading_max.db"

@@ -144,11 +144,17 @@ jobs:
       - name: Test database compatibility with the two preceding releases
         run: |
           export TRADING_MAX_PREVIOUS_RELEASES="$RUNNER_TEMP/compatibility"
-          for version in 1.97.69 1.97.70; do
+          current=$(cat VERSION)
+          { echo "$current"; git ls-remote --tags --refs origin 'refs/tags/v*'; } |
+            sed -nE 's|^.*refs/tags/v||; /^[0-9]+[.][0-9]+[.][0-9]+$/p' |
+            sort -Vu | awk -v current="$current" '$0 == current {skip=1} !skip' |
+            tail -2 > "$RUNNER_TEMP/readers"
+          test "$(wc -l < "$RUNNER_TEMP/readers")" -eq 2
+          while read -r version; do
             git fetch --depth=1 --no-tags origin "refs/tags/v$version"
             mkdir -p "$TRADING_MAX_PREVIOUS_RELEASES/$version"
             git archive FETCH_HEAD hub/backend | tar -x -C "$TRADING_MAX_PREVIOUS_RELEASES/$version"
-          done
+          done < "$RUNNER_TEMP/readers"
           uv run pytest -q hub/backend/tests/integration/test_migration_lock.py
 
       - name: Backend package tests
