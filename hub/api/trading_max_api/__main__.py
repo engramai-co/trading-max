@@ -33,6 +33,7 @@ def main() -> None:
                 port=settings.api_port,
                 reload=False,
                 workers=1,
+                access_log=False,
                 log_config=None,
                 use_colors=False,
             )

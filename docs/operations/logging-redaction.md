@@ -30,7 +30,7 @@ Every JSONL line carries: `timestamp`, `level`, `logger`, `service` (`trading-ma
 
 | Group | Allowed field names |
 |---|---|
-| HTTP and access | `request_id`, `method`, `route`, `status`, `duration_ms`, `caller` |
+| HTTP and access | `request_id`, `method`, `route`, `status`, `duration_ms`, `caller`, `web_route`, `layout_shift_milli` |
 | Errors and exceptions | `error_code`, `error_type`, `error_detail`, `provider_error_code`, `return_code`, `kind` |
 | Build and runtime | `app_version`, `git_commit`, `build_time`, `lease_seconds`, `directory` |
 | SQLite runtime | `sqlite_version`, `sqlite_source_id`, `sqlite_status`, `sqlite_allowed`, `sqlite_reason` |
@@ -78,3 +78,19 @@ Excluded by design: raw `path`, `url`, `query`, `params`, `headers`, credentials
 - `configure_logging()` creates missing log directories at mode `0700`; `PrivateRotatingFileHandler` opens JSONL files with `O_CREAT | O_NOFOLLOW` at `0600`, tightens active files via `os.fchmod`, and keeps `0600` across rotations (`backupCount=5`).
 - LaunchAgent plists set `Umask` `63` (`0077`); launcher scripts set `umask 077`. `deploy/macos/release-manager.py` (`ensure_private_log_file`, `Deployment.tighten_product_logs`) and `deploy/local/install-macos-service.py` (`_ensure_private_log_file`) pre-create missing stdout/stderr logs at `0600` and tighten active single-link (`st_nlink == 1`) owned regular product logs to `<= 0600` without altering symlinks, foreign files or multi-link inodes.
 - Pre-existing rotated archives (`.1`–`.5` JSONL and `.1`–`.N` LaunchAgent logs) are not retroactively re-chmodded; JSONL archives age out via rotation.
+
+
+## Correlating a refresh or browser error
+
+The refresh POST response carries the server-issued job ID as `X-Request-ID`.
+Match that value against `request_id` in the API and worker JSONL files.
+Successful polling under one second is sampled once per caller and route
+every 15 minutes. Slow requests and errors are always logged. The managed API
+disables duplicate Uvicorn access lines. Check daily bytes against the 80 MiB
+of closed segments per service to estimate retention.
+
+Browser reports use the same-origin `/api/browser-events` route.
+Filter the API log for `message=browser event`, `app_version` and `web_route`.
+The event code identifies script or promise failures, LCP, INP, or CLS.
+Durations are milliseconds, CLS is in thousandths. No URLs, exception details,
+stack traces or account values are collected. Delivery is best effort.

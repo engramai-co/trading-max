@@ -40,6 +40,8 @@ ALLOWED_LOG_EXTRA_FIELDS: frozenset[str] = frozenset(
         "route",
         "status",
         "duration_ms",
+        "layout_shift_milli",
+        "web_route",
         "caller",
         "error_code",
         "error_type",

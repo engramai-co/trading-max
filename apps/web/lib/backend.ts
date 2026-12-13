@@ -10,6 +10,7 @@ export async function backendFetch(pathname: string, init?: RequestInit) {
     throw new Error("PORTFOLIO_BACKEND_URL is not configured");
   }
   const headers = new Headers(init?.headers);
+  headers.set("X-Trading-Max-Caller", "web");
   const token = process.env.PORTFOLIO_BACKEND_TOKEN;
   if (token) headers.set("Authorization", `Bearer ${token}`);
   return fetch(`${baseUrl}${pathname}`, {
