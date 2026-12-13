@@ -35,3 +35,8 @@ cannot accidentally resolve to a value for another account or period.
 Follow-up daily returns and benchmark comparisons require an explicit benchmark
 so the page cannot override a previous choice. One-day TWR uses the last two
 published daily endpoints. With only one endpoint the return is unavailable.
+
+In ordinary chat, follow-up timing and habit reads require a review horizon.
+A habit read also names the habit or explicitly requests all habits with
+`null`. This keeps the review page's previous filters and selected trade from
+changing the question when switching accounts. Card bindings stay fixed.
