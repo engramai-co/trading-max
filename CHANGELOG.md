@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.77] - 2026-12-13
+
+### Changed
+
+- Use explicit benchmark selections in MaxAI follow-ups and compare only the latest two published daily valuations. Keep unaligned returns unavailable.
+
 ## [1.97.76] - 2026-12-13
 
 ### Changed
