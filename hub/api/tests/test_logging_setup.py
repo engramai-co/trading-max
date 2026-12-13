@@ -5,6 +5,8 @@ import logging
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+import pytest
+import uvicorn
 from trading_max_api.logging_setup import (
     JsonFormatter,
     configure_logging,
@@ -60,6 +62,18 @@ def test_configure_logging_writes_rotating_jsonl(tmp_path: Path) -> None:
     payload = json.loads(lines[-1])
     assert payload["message"] == "hello"
     assert payload["request_id"] == "r-1"
+
+
+def test_logging_preserves_uvicorn_access_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    access = logging.getLogger("uvicorn.access")
+    monkeypatch.setattr(access, "handlers", [])
+    monkeypatch.setattr(access, "propagate", True)
+    uvicorn.Config("trading_max_api.app:app", log_config=None, access_log=False)
+    app_logger = configure_logging(log_directory=tmp_path)
+    assert not access.hasHandlers()
+    assert app_logger.hasHandlers()
 
 
 def test_configure_logging_is_idempotent(tmp_path: Path) -> None:
