@@ -298,6 +298,7 @@ class _TurnCommitter:
     _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
     _tool_gaps: set[tuple[str, ToolReadKey | None]] = field(default_factory=set)
     _has_tool_data: bool = False
+    has_previous_read: bool = False
     _retried: bool = False
     _locale: Literal["en", "zh"] = "en"
     saved_entries: list[ConversationEntry] = field(default_factory=list)
@@ -328,6 +329,7 @@ class _TurnCommitter:
             for part in message.parts:
                 if not isinstance(part, ToolReturnPart) or not isinstance(part.content, dict):
                     continue
+                self.has_previous_read = True
                 for slot in part.content.get("fact_slots") or ():
                     key = slot.get("id") if isinstance(slot, dict) else None
                     if isinstance(key, str) and re.fullmatch(r"f[0-9]{1,12}", key):
@@ -623,10 +625,11 @@ class _IntentTurn(AbstractCapability[Any]):
         if not isinstance(tail, ModelRequest):
             return request_context
         text = self.summary
-        if self.committer.table.next_id > 1:
+        if self.committer.has_previous_read:
             text += (
                 "\nPage defaults may still refer to an earlier selection. "
-                "For follow-up data requests, carry forward only unchanged dimensions. "
+                "When the user changes only a filter, repeat the previous read and view "
+                "with that change. Keep unchanged filters and the requested metric. "
                 "Read again this turn with the requested account, instrument and period "
                 "explicitly supplied. Prior results are not evidence for this turn."
             )

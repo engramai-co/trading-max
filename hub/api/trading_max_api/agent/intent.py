@@ -5,6 +5,7 @@ from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic_ai.messages import ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.toolsets.function import FunctionToolsetTool
@@ -262,6 +263,7 @@ class _IntentValidator:
     branches: dict[str, PreparedBranch]
     deps: AssistantDeps
     selected: bool
+    followup: bool = False
 
     @property
     def choices(self) -> list[str]:
@@ -369,6 +371,9 @@ class _IntentValidator:
         else:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
+            if self.followup:
+                for key in branch.required & {"scope", "range"}:
+                    defaults.pop(key, None)
             if operation == "recent_decisions" and "decision_date" in supplied:
                 defaults.pop("range", None)
             supplied, _ = bind_page_defaults(
@@ -460,6 +465,13 @@ _PAGE_DEFAULT_FIELDS = {
 
 def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
     bindings = ctx.deps.role_bindings
+    seen_read = followup = False
+    for message in getattr(ctx, "messages", ()):
+        for part in message.parts:
+            if isinstance(part, ToolReturnPart):
+                seen_read = True
+            elif isinstance(part, UserPromptPart) and seen_read:
+                followup = True
     intents = dict(_INTENTS)
     if bindings:
         intents[SELECTED_CARD] = Intent(
@@ -478,12 +490,12 @@ def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
             )
             for view, branch in spec.branches.items()
         }
-        validator = _IntentValidator(name, spec, branches, ctx.deps, selected)
+        validator = _IntentValidator(name, spec, branches, ctx.deps, selected, followup)
         required = set.intersection(*(branch.required for branch in branches.values()))
         if name == "read_events":
             required.discard("scope")
         elif not selected:
-            required -= _PAGE_DEFAULT_FIELDS
+            required -= _PAGE_DEFAULT_FIELDS - ({"scope", "range"} if followup else set())
         props = {
             key: _alternatives(
                 [branch.properties[key] for branch in branches.values() if key in branch.properties]

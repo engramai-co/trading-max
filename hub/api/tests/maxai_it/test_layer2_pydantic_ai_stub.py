@@ -264,6 +264,10 @@ def test_layer2_followup_reads_new_scope_on_unchanged_page(tmp_path: Path) -> No
             first, second = (stub.requests[i] for i in (1, 3))
             assert _latest_tool_message_payload(first)["scope"] == "invest"
             assert _latest_tool_message_payload(second)["scope"] == "isa"
+            tools = [item["function"] for item in stub.requests[2].json_body["tools"]]
+            schema = next(t["parameters"] for t in tools if t["name"] == "read_portfolio")
+            assert "scope" in schema["required"]
+            assert "null" not in str(schema["properties"]["scope"])
             messages = second.json_body["messages"]
             prior, current = [msg for msg in messages if msg["role"] == "tool"]
             assert "fact_slots" not in str(prior["content"])
