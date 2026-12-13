@@ -301,6 +301,11 @@ def build_dashboard_data(
         raise FileNotFoundError("no snapshot has been published")
     run_id = manifest.run_id
     broker = published_broker(store, run_id)
+    status = (
+        store.read_json(run_id, "account/nav/status.json")
+        if any(ref.key == "account/nav/status.json" for ref in manifest.artifacts)
+        else {}
+    )
     account_codes = tuple(code for code in ("A", "B") if code in broker["accounts"])
     synthetic = store.read_json(run_id, "account/synthetic_nav_metrics.json")
     policy_raw = store.read_json(run_id, "account/policy_metrics.json")
@@ -379,6 +384,11 @@ def build_dashboard_data(
     total_cash = sum(
         number_value(broker["accounts"][account].get("cash_gbp")) for account in account_codes
     )
+    aligned = broker.get("aligned_totals")
+    if aligned:
+        total_value = aligned["total_value_gbp"]
+        total_cash = aligned["cash_gbp"]
+        total_invested = aligned["investments_value_gbp"]
     try:
         lookthrough = published_lookthrough(store, run_id)
     except FileNotFoundError:
@@ -399,7 +409,12 @@ def build_dashboard_data(
         raw = broker["accounts"][code]
         risk = synthetic[code]
         total = number_value(raw.get("total_value_gbp"))
-        flows = number_value(risk.get("net_external_flows_gbp"))
+        state = status.get(code, {}).get("status")
+        flows = (
+            None
+            if status.get(code, {}).get("baselineOnly")
+            else number_value(risk.get("net_external_flows_gbp"))
+        )
         accounts.append(
             {
                 "code": code,
@@ -413,12 +428,14 @@ def build_dashboard_data(
                 "realizedPnlGbp": number_value(raw.get("realized_profit_loss_gbp")),
                 "unrealizedPnlGbp": number_value(raw.get("unrealized_profit_loss_gbp")),
                 "netExternalFlowsGbp": flows,
-                "capitalDeltaGbp": total - flows,
+                "capitalDeltaGbp": total - flows if flows is not None else None,
                 "twr": cumulative_returns[code],
                 "dailyReturn": daily_returns[code],
                 "accountType": "investable",
                 "isInvestable": True,
-                "navQuality": "synthetic_market_nav",
+                "navQuality": state
+                if state in ("retained", "baseline")
+                else "synthetic_market_nav",
             }
         )
 
@@ -506,6 +523,7 @@ def build_dashboard_data(
             }
         )
 
+    series = nav_series(nav_a, nav_b, nav_c, statuses=status)
     latest_model_return = (
         sum(
             (account["dailyReturn"] or 0.0) * account["totalValueGbp"]
@@ -545,7 +563,10 @@ def build_dashboard_data(
         "totalCashGbp": total_cash,
         "totalInvestedGbp": total_invested,
         "totalUnrealizedPnlGbp": sum(account["unrealizedPnlGbp"] for account in accounts),
-        "latestModelDayReturn": latest_model_return,
+        "latestModelDayReturn": None
+        if (series and series[-1]["total"] is None)
+        or any(v["status"] != "current" for v in status.values())
+        else latest_model_return,
         "accounts": accounts,
         "accountAnalysis": account_analysis_accounts,
         "accountReviews": account_reviews_raw.get("accounts", {}),
@@ -559,7 +580,7 @@ def build_dashboard_data(
         "cfd": cfd_summary,
         "cfdReview": cfd_analysis_raw,
         "holdings": holdings,
-        "nav": nav_series(nav_a, nav_b, nav_c),
+        "nav": series,
         "intradayNav": intraday_nav_points(intraday_nav, cash_flows),
         "risk": {code: risk_metrics(synthetic[code]) for code in account_codes},
         "benchmarkSeries": benchmark_series(technical_raw),

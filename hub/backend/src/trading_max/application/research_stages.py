@@ -1510,6 +1510,95 @@ class TypedPublishSnapshotStage:
                 reconciled.append(ref)
         return reconciled
 
+    def _isolate_nav(
+        self, new_refs: list[ArtifactRef], prior: dict[str, ArtifactRef]
+    ) -> list[ArtifactRef]:
+        incoming = {ref.key: ref for ref in new_refs}
+        key = "account/nav/status.json"
+        state = incoming.get(key) or prior.get(key)
+        if not state:
+            return new_refs
+        statuses = self.artifacts.get_json(state.artifact_id).payload
+        failed = {code for code, row in statuses.items() if row["status"] != "current"}
+        if not failed:
+            return new_refs
+        for name in (
+            DAY_ATTRIBUTION_KEY,
+            DAY_BASELINE_KEY,
+            WINDOW_BASELINES_KEY,
+            WINDOW_ATTRIBUTION_KEY,
+            VALUATION_HISTORY_KEY,
+            "account/nav/market_data.json",
+        ):
+            incoming.pop(name, None)
+        broker_key = "account/broker_snapshot_metrics.json"
+        live_key = "account/intraday/broker_values.json"
+        retained = {code for code in failed if statuses[code]["status"] == "retained"}
+        if key not in incoming:
+            retained = failed
+            incoming.pop(SELECTION_KEY, None)
+        for code, profile in ACCOUNT_PROFILES:
+            if code in failed:
+                for name in (
+                    broker_snapshot_key(profile, intraday=True),
+                    f"account/intraday/{profile}.json",
+                ):
+                    prior.pop(name, None)
+                    incoming.pop(name, None)
+            if code in retained:
+                for name in (
+                    broker_snapshot_key(profile, intraday=False),
+                    f"account/{profile}.json",
+                ):
+                    incoming.pop(name, None)
+        if retained and broker_key in incoming:
+            original = self.artifacts.get_json(prior[broker_key].artifact_id).payload
+            broker = self.artifacts.get_json(incoming[broker_key].artifact_id).payload
+            for code in retained:
+                if code in original["accounts"]:
+                    broker["accounts"][code] = original["accounts"][code]
+                else:
+                    broker["accounts"].pop(code, None)
+            if not broker["accounts"]:
+                raise StageExecutionError("account.nav_missing", "No fresh account valuation")
+            broker["generated_at_utc"] = max(a["fetched_at"] for a in broker["accounts"].values())
+            broker["aligned_totals"] = original.get("aligned_totals") or {
+                field: sum(float(a[field]) for a in original["accounts"].values())
+                for field in ("total_value_gbp", "cash_gbp", "investments_value_gbp")
+            }
+            incoming[broker_key] = self.artifacts.put_json(
+                key=broker_key,
+                kind="account",
+                payload=broker,
+                producer_version=self.version,
+                dependency_artifact_ids=[
+                    prior[broker_key].artifact_id,
+                    incoming[broker_key].artifact_id,
+                ],
+                quality=ArtifactQuality(
+                    status="warning", warnings=["Retained previous verified account"]
+                ),
+            ).ref
+        live = incoming.pop(live_key, None) or prior.get(live_key)
+        prior.pop(live_key, None)
+        if live:
+            values = self.artifacts.get_json(live.artifact_id).payload
+            current = {
+                code: account for code, account in values["accounts"].items() if code not in failed
+            }
+            if current:
+                values["accounts"] = current
+                values["generated_at_utc"] = max(a["fetched_at"] for a in current.values())
+                incoming[live_key] = self.artifacts.put_json(
+                    key=live_key,
+                    kind=live.kind,
+                    payload=values,
+                    producer_version=self.version,
+                    dependency_artifact_ids=[live.artifact_id],
+                    quality=live.quality,
+                ).ref
+        return list(incoming.values())
+
     def run(self, context: StageContext) -> StageResult:
         if not context.upstream_artifact_ids:
             raise StageExecutionError(
@@ -1542,6 +1631,7 @@ class TypedPublishSnapshotStage:
                 previous=previous,
                 context=context,
             )
+            new_refs = self._isolate_nav(new_refs, refs_by_key)
             current_etf = next((ref for ref in new_refs if ref.key == ETF_SUMMARY_KEY), None)
             if current_etf:
                 old_summary = refs_by_key.get(ETF_SUMMARY_KEY)

@@ -136,6 +136,8 @@ def append_valuation(
                     or previous.get("PerformanceStatus", "")
                 }
                 if "PerformanceStatus" in fieldnames and previous is not None
+                else {"PerformanceStatus": "missing_dated_cash_events"}
+                if "PerformanceStatus" in fieldnames
                 else {}
             ),
         }
