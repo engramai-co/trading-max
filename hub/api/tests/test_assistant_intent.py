@@ -3,12 +3,15 @@ from dataclasses import replace
 from typing import get_args
 
 import pytest
+from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.messages import (
+    ModelRequest,
     ModelResponse,
     TextPart,
     ToolCallPart,
     ToolReturnPart,
+    UserPromptPart,
 )
 from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.test import TestModel
@@ -612,3 +615,42 @@ async def test_news_identity_is_independent_of_prior_kind_reads(workspace, regis
     await read(ctx, "timeline", "filing", query)
     assert await read(ctx, "timeline", "news", query) == direct
     assert any(row["reference"] == "article-outlook" for row in direct)
+
+
+@pytest.mark.anyio
+async def test_followup_cannot_silently_reapply_a_stale_page_window_or_security(
+    workspace, registry
+):
+    ctx = _ctx(workspace, "research")
+    page = service.ChatContext(
+        page="research", ticker="FICT", lens="technical", scope="invest", range="1M"
+    )
+    defaults, meta = service._page_context_bindings(page)
+    ctx = replace(
+        ctx,
+        deps=replace(ctx.deps, page_bindings=defaults, page_binding_meta=meta),
+        messages=[
+            ModelRequest(
+                parts=[
+                    ToolReturnPart("read_performance", {"status": "ok"}),
+                    UserPromptPart("And in ISA?"),
+                ]
+            )
+        ],
+    )
+    all_tools = await registry.get_tools(ctx)
+    daily = all_tools["read_performance"].args_validator.validate_python
+    with pytest.raises(ModelRetry):
+        daily({"view": "daily", "scope": "isa"})
+    assert daily({"view": "daily", "scope": "isa", "range": "1W"})["args"].range == "1W"
+    assert daily({"view": "daily", "scope": "isa", "start": "2026-01-01", "end": "2026-01-08"})[
+        "args"
+    ].start
+    decisions = all_tools["read_decisions"].args_validator.validate_python
+    assert decisions({"view": "recent", "scope": "isa"})["args"].range is None
+    research = all_tools["read_security_research"].args_validator.validate_python
+    with pytest.raises(ModelRetry):
+        research({"ticker": "TEST"})
+    with pytest.raises(ValidationError, match="ticker"):
+        research({"section": "valuation"})
+    assert research({"section": "valuation", "ticker": "TEST"})["args"].ticker == "TEST"
