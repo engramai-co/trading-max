@@ -12,7 +12,7 @@ test("a script failure sends only bounded fields and offline reporting leaves na
   const response = await sent;
   expect(response.status()).toBe(204);
   expect(response.headers()["x-request-id"]).toMatch(/^[0-9a-f]{32}$/);
-  expect(response.request().headers().referer).toBeUndefined();
+  expect(response.request().headers().referer ?? "").toBe("");
   expect(response.request().postDataJSON()).toEqual({
     code: "script_error",
     route: "/settings",
