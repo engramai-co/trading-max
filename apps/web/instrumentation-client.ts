@@ -13,7 +13,7 @@ let remaining = 8;
 function report(code: string, value: number, route: string) {
   if (!version || remaining <= 0 || !Number.isFinite(value)) return;
   remaining--;
-  void fetch("/api/backend/browser-events", {
+  void fetch("/api/browser-events", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code, route, version, value: Math.min(600000, Math.max(0, Math.round(value))) }),

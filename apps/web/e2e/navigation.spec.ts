@@ -632,7 +632,7 @@ test.describe("workspace navigation refinements", () => {
     page.on("request", (request) => {
       if (request.url().endsWith("/api/backend/research/shell")) directories++;
       const url = new URL(request.url());
-      if (url.pathname === "/api/backend/browser-events" && request.method() === "POST") {
+      if (url.pathname === "/api/browser-events" && request.method() === "POST") {
         expect(["LCP", "INP", "CLS"]).toContain(request.postDataJSON().code);
         return;
       }

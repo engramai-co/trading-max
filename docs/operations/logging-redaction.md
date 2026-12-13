@@ -89,7 +89,7 @@ every 15 minutes. Slow requests and errors are always logged. The managed API
 disables duplicate Uvicorn access lines. Check daily bytes against the 80 MiB
 of closed segments per service to estimate retention.
 
-Browser reports use the same-origin `/api/backend/browser-events` route.
+Browser reports use the same-origin `/api/browser-events` route.
 Filter the API log for `message=browser event`, `app_version` and `web_route`.
 The event code identifies script or promise failures, LCP, INP, or CLS.
 Durations are milliseconds, CLS is in thousandths. No URLs, exception details,
