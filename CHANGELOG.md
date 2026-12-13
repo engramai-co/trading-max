@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.72] - 2026-12-13
+
+### Changed
+
+- Publish healthy accounts independently and withhold combined returns when valuation times diverge.
+
 ## [1.97.71] - 2026-12-13
 
 ### Changed
