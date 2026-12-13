@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.74] - 2026-12-13
+
+### Changed
+
+- Download a local diagnostic summary from Data status after explicit confirmation.
+
 ## [1.97.73] - 2026-12-13
 
 ### Changed
