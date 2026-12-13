@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.76] - 2026-12-13
+
+### Changed
+
+- Preserve the managed server's access-log opt-out during application startup. Keep structured request timings and failures.
+
 ## [1.97.75] - 2026-12-13
 
 ### Changed
