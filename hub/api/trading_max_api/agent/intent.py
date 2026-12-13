@@ -84,7 +84,7 @@ _INTENTS = {
         flag="include_benchmark",
     ),
     "read_performance": Intent(
-        "Use period for money and TWR, benchmarks for index comparison, daily for returns, or fx_split for holding currency effects.",
+        "period: P&L and TWR. fx_split: FX. For benchmarks and daily returns, repeat the benchmark on follow-ups.",
         {
             "period": Branch("period_performance"),
             "benchmarks": Branch("compare_benchmarks"),
@@ -372,7 +372,7 @@ class _IntentValidator:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
             if self.followup:
-                for key in ("scope", "range", "ticker", "listing", "start", "end"):
+                for key in ("scope", "range", "ticker", "listing", "start", "end", "benchmark"):
                     defaults.pop(key, None)
                 if operation == "daily_returns" and not (
                     "range" in supplied or {"start", "end"} <= supplied.keys()
@@ -380,6 +380,10 @@ class _IntentValidator:
                     raise _arg_retry(
                         "Specify the requested range or both dates for this follow-up.",
                         invalid=["range", "start", "end"],
+                    )
+                if operation == "daily_returns" and "benchmark" not in supplied:
+                    raise _arg_retry(
+                        "Specify the benchmark for this follow-up.", invalid=["benchmark"]
                     )
             if operation == "recent_decisions" and "decision_date" in supplied:
                 defaults.pop("range", None)
