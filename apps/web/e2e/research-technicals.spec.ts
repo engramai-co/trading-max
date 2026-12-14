@@ -134,7 +134,7 @@ async function holdSpyBenchmark(page: Page) {
   await page.route("**/api/backend/research/SPY/prices?**", async (route) => {
     requests++;
     await paused;
-    await route.continue();
+    await route.fallback();
   });
   const requested = page.waitForRequest("**/api/backend/research/SPY/prices?**");
   return { requested, release, requests: () => requests };
@@ -157,6 +157,11 @@ test("leaving Price & technicals aborts the pending seasonality benchmark", asyn
 
 test("the price chart keeps the pending benchmark when seasonality releases it", async ({ page, isMobile }) => {
   test.skip(!isMobile, "Cold phone view.");
+  await page.route("**/api/backend/research/{NVDA,SPY,QQQ}/prices?**", (route) => {
+    const ticker = new URL(route.request().url()).pathname.split("/").at(-2);
+    const points = ["2026-11-09", "2026-11-10", "2026-11-11"].map((date, i) => ({ date, close: 100 + i }));
+    return route.fulfill({ json: { ticker, currency: "USD", actualInterval: "1d", points } });
+  });
   const benchmark = await holdSpyBenchmark(page);
   try {
     await page.goto(technical + "&seasonBenchmark=SPY");
