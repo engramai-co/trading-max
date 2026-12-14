@@ -2,15 +2,14 @@
 
 ## Status
 
-Proposed for SEC-5. Owner decisions below.
+Accepted. SEC-5 provides the Hub contract. SEC-6 and IOS-1 adopt it separately.
 
 ## Context
 
 [Hub configuration](../../hub/api/trading_max_api/config.py) requires
 `TRADING_MAX_API_TOKEN` in production. [Write authorization](../../hub/api/trading_max_api/routes/dependencies.py)
-checks that bearer when configured and otherwise permits writes. It does
-not cover every read. [Next.js](../../apps/web/lib/backend.ts) injects
-`PORTFOLIO_BACKEND_TOKEN` on every backend fetch. Revoking it affects everyone.
+checks that bearer when configured. [Next.js](../../apps/web/lib/backend.ts)
+injects `PORTFOLIO_BACKEND_TOKEN` on every backend fetch. Revoking it affects everyone.
 
 Tailscale sharing controls remote admission. Keep the Hub on loopback,
 [Hub guards](../../hub/api/trading_max_api/app.py), [proxy checks](../../apps/web/lib/backend-proxy.ts)
@@ -20,60 +19,44 @@ credentials independent. No user directory or roles.
 
 ## Decision
 
-- On first use, send JSON `POST /v1/device-sessions` with `client` (web or
-  ios) and a display label through the existing private entry point or
-  local installation. Require no shared secret. Reject cross-site browser
-  enrollment. Require a matching Origin on browser writes and keep Fetch
-  Metadata checks. Native requests use the private HTTPS entry point.
-- Return 201 with public session ID, expiry and a fresh opaque 256-bit
-  token once. Add product SQLite table `device_sessions` per
-  [ADR-0138](0138-migration-window.md) with random `id` primary key,
-  `client`, `label`, unique `token_sha256`, `generation`, UTC `created_at`,
-  `expires_at` and nullable `revoked_at`. Never log tokens or put them in URLs.
-- Next consumes the token server-side and returns only metadata plus a
-  host-only HttpOnly SameSite=Strict cookie, Path=/, Secure over HTTPS
-  (allow HTTP only for local loopback). iOS uses device-only Keychain.
-  Both forward `Authorization: Bearer <token>` to the Hub. Use private,
-  no-store responses. Never share credentials or data caches across requests.
-- Require a fresh committed lookup by digest and current generation for
-  every product read and write, including stream opening. Missing, unknown,
-  expired or revoked credentials return 401 with a Bearer challenge.
-  Exempt enrollment and retain existing health, readiness and admin paths.
-  `GET /v1/device-sessions` lists active metadata and identifies this session.
-  `DELETE /v1/device-sessions/{id}` commits revocation before 204. The next
-  request fails even on another connection. Already admitted work may finish.
-- Keep a random generation outside the database and all backup sets.
-  Preserve it across restarts and code-only rollbacks. With services stopped,
-  rotate it durably **before** any backup restore or database rollback,
-  including [local recovery](../../deploy/local/upgrade.sh) and manual swaps.
-  Block startup on incomplete rotation. A lost generation requires a fresh
-  one. Restored rows cannot authenticate. An out-of-band copy bypassing
-  rotation can revive sessions and is unsupported.
+- On first open, enroll silently through the existing private entry point or
+  local installation. [POST /v1/device-sessions](../../hub/api/trading_max_api/routes/device_sessions.py)
+  takes JSON `client` (web or ios) and a display label. Reject cross-site
+  browser requests. The label and client type confer no privileges.
+  A future passkey may simplify login and is always optional.
+- Return 201 with metadata and a fresh opaque 256-bit token once.
+  [Product SQLite](../../hub/backend/migrations/0033_device_sessions.sql)
+  stores random `id`, `client`, `label`, unique `token_sha256` and UTC
+  timestamps `created_at`, `expires_at` (90 days later), nullable `revoked_at`.
+  Never log tokens or put them in URLs.
+- Use `Authorization: Bearer <token>` to the Hub. Each protected request
+  makes one short WAL read by indexed digest. No authorization cache,
+  activity writes or migrations on the request path. Missing, forged,
+  expired and revoked credentials return 401. Storage failures return 503.
+  On 401 prompt for sign-in. Never silently re-enroll or replay writes.
+- `GET /v1/device-sessions` lists active metadata and identifies this session.
+  `DELETE /v1/device-sessions/{session_id}` commits revocation before 204.
+  The next protected request fails. In-flight work may finish. A lost
+  device can enroll again while admitted. Revoke its session and remove
+  the device from Tailscale.
+- While stopped, verify the restored database, then clear all sessions
+  in one transaction before reopening. [Local restore](../../deploy/local/upgrade.sh)
+  records this step in the existing swap intent so retry can repeat the
+  deletion after the database fingerprint changes. [Manual restores and
+  database rollbacks](../../deploy/local/README.md) require the same deletion.
+  Normal restarts and code-only rollbacks preserve sessions.
 
 ## Consequences
 
-Ship additive migration, OpenAPI and synthetic Hub tests first. After
-acceptance, SEC-6 and IOS-1 can proceed in parallel. Stage session enforcement
-until Next forwards the per-request cookie on all paths, including server
-renders and streams. At cutover remove shared secrets from the web process,
-rotate the old bearer, enforce sessions on all product paths and remove
-anonymous and shared-token fallback there. Preserve Hub-internal secret uses.
-SEC-6 must enforce passkey verification at issuance on the Hub, closing any
-open bootstrap path that could bypass login.
+Session listing and revocation always require a session. Product enforcement
+defaults off. SEC-6 will use a per-browser HttpOnly SameSite=Strict host-only
+cookie (Secure over HTTPS, HTTP only on loopback), forward each request's
+token including server renders and streams, remove shared secrets from Next,
+rotate the old bearer and enable session checks on product reads and writes.
+Health, readiness and admin keep their own policies. IOS-1 will use device-only
+Keychain and the private HTTPS entry point.
 
-**Owner decisions.** Recommend silent first enrollment, a fixed 90-day
-lifetime and explicit sign-in after 401 with no automatic retry. Revocation
-kills a session. A device still admitted by Tailscale can clear storage
-and enroll again during open enrollment. For a lost device remove network
-access too. If revocation alone must bar re-entry, require independent
-approval for new enrollments. Confirm mandatory generation rotation in
-every restore procedure, including managed operations.
-
-**Synthetic acceptance.** Enroll both clients, exercise reads, settings,
-chat and ChatGPT login. Reject cross-site enrollment and writes, absent,
-forged, expired and legacy tokens after cutover. Verify cookie flags and
-secret-free lists and logs. Revoke A, immediately deny its read, write and
-stream reopen while B works. Restart normally, then restore a pre-revocation
-backup and separately roll back SQLite. Deny both old tokens each time,
-including A, and accept fresh enrollment. Check interrupted recovery,
-health, readiness and admin isolation.
+[Synthetic acceptance](../../hub/api/tests/test_device_sessions.py) covers
+both clients, cross-site refusal, legacy cutover, expiry, missing and forged
+tokens, immediate denial after revocation with a working second device,
+busy storage, restart and recovery from a backup predating revocation.

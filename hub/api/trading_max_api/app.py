@@ -16,7 +16,7 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -100,6 +100,8 @@ from .routes.admin import has_browser_session_headers
 from .routes.admin import router as admin_router
 from .routes.analysis import router as analysis_router
 from .routes.assistant import router as assistant_router
+from .routes.device_sessions import require_product_session
+from .routes.device_sessions import router as device_sessions_router
 from .routes.events import router as events_router
 from .routes.imports import router as imports_router
 from .routes.indices import router as indices_router
@@ -899,8 +901,11 @@ def create_app(
     app.add_middleware(_SafeLifespanMiddleware)
 
     _install_request_guards(app, settings, logger)
-    app.include_router(system_router)
     app.include_router(admin_router)
+    app.include_router(device_sessions_router)
+    if settings.require_device_sessions:
+        app.router.dependencies.append(Depends(require_product_session))
+    app.include_router(system_router)
     app.include_router(settings_router)
     app.include_router(local_workspace_router)
     app.include_router(events_router)

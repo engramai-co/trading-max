@@ -92,6 +92,7 @@ class Settings:
     opencode_api_key: str | None = None
     deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
+    require_device_sessions: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:

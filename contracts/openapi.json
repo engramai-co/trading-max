@@ -1029,6 +1029,27 @@
         "title": "AccountSummary",
         "type": "object"
       },
+      "ActiveSessions": {
+        "properties": {
+          "currentId": {
+            "title": "Currentid",
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "currentId",
+          "sessions"
+        ],
+        "title": "ActiveSessions",
+        "type": "object"
+      },
       "AdminErrorDetail": {
         "additionalProperties": false,
         "description": "Structured error payload for admin API failures.",
@@ -7957,6 +7978,71 @@
           "upside"
         ],
         "title": "DeskReading",
+        "type": "object"
+      },
+      "DeviceRegistration": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label"
+        ],
+        "title": "DeviceRegistration",
+        "type": "object"
+      },
+      "DeviceSession": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label",
+          "id",
+          "createdAt",
+          "expiresAt"
+        ],
+        "title": "DeviceSession",
         "type": "object"
       },
       "DiagnosticIssue": {
@@ -15941,6 +16027,52 @@
           "compliance"
         ],
         "title": "IsaBucket",
+        "type": "object"
+      },
+      "IssuedSession": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label",
+          "id",
+          "createdAt",
+          "expiresAt",
+          "token"
+        ],
+        "title": "IssuedSession",
         "type": "object"
       },
       "JobFailureCause": {
@@ -32167,6 +32299,10 @@
         "description": "Hub-local read-only admin bearer credential for OVH monitoring.",
         "scheme": "bearer",
         "type": "http"
+      },
+      "DeviceSession": {
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -33581,6 +33717,120 @@
           }
         },
         "summary": "Dashboard Lens"
+      }
+    },
+    "/v1/device-sessions": {
+      "get": {
+        "operationId": "active_sessions_v1_device_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveSessions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceSession": []
+          }
+        ],
+        "summary": "Active Sessions"
+      },
+      "post": {
+        "operationId": "enroll_device_v1_device_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Enroll Device"
+      }
+    },
+    "/v1/device-sessions/{session_id}": {
+      "delete": {
+        "operationId": "revoke_session_v1_device_sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceSession": []
+          }
+        ],
+        "summary": "Revoke Session"
       }
     },
     "/v1/imports/trading212/cfd": {

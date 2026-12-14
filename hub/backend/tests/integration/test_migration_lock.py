@@ -31,7 +31,7 @@ def test_checksums_are_verified_before_any_sql(tmp_path, directory):
 
 def test_unrecoverable_migration_blocked_even_with_new_checksum(tmp_path, monkeypatch):
     directory = shutil.copytree(default_migrations_dir(), tmp_path / "migrations")
-    extra = directory / "0033_drop.sql"
+    extra = directory / f"{len(HUB) + 1:04d}_drop.sql"
     extra.write_text("CREATE INDEX x ON jobs(status); DROP TABLE jobs;")
     monkeypatch.setitem(HUB, extra.name, hashlib.sha256(extra.read_bytes()).hexdigest())
     with pytest.raises(ValueError, match="recovery plan"):
@@ -80,7 +80,7 @@ def test_release_compatibility_and_interrupted_backfill(tmp_path: Path, monkeypa
     old.close()
 
     expanded = shutil.copytree(original, tmp_path / "expanded")
-    extra = expanded / "0033_external_ref.sql"
+    extra = expanded / f"{len(HUB) + 1:04d}_external_ref.sql"
     extra.write_text("ALTER TABLE jobs ADD COLUMN external_ref TEXT;")
     monkeypatch.setitem(HUB, extra.name, hashlib.sha256(extra.read_bytes()).hexdigest())
     with monkeypatch.context() as env:
