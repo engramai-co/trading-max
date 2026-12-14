@@ -1,6 +1,8 @@
 import csv
 import json
 import runpy
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +11,7 @@ import pytest
 from trading_max.cli import _bootstrap_defaults, _write_env
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
 from trading_max_api.artifacts import ArtifactStore
-from trading_max_api.credentials import CredentialStoreError
+from trading_max_api.credentials import CredentialStoreError, KeyringCredentialStore
 
 workspace = runpy.run_path(str(Path(__file__).resolve().parents[3] / "deploy/local/workspace.py"))
 
@@ -66,7 +68,8 @@ def test_export_only_published_account_fields(tmp_path):
     assert all("synthetic-secret" not in path.read_text() for path in output.iterdir())
 
 
-def test_erase_preview_failure_retry_and_isolation(tmp_path, monkeypatch, capsys):
+@pytest.fixture
+def state(tmp_path, monkeypatch):
     root = tmp_path / "state"
     monkeypatch.setattr("trading_max.cli.default_state_root", lambda: root)
     _write_env(
@@ -76,6 +79,76 @@ def test_erase_preview_failure_retry_and_isolation(tmp_path, monkeypatch, capsys
         ),
     )
     (root / "trading_max.db").touch()
+    monkeypatch.setattr("builtins.input", lambda _: "DELETE")
+    monkeypatch.setitem(
+        sys.modules,
+        "keyring",
+        SimpleNamespace(get_password=lambda *slot: None, delete_password=lambda *slot: None),
+    )
+    monkeypatch.setattr(
+        KeyringCredentialStore,
+        "_security",
+        lambda self, *args: subprocess.CompletedProcess(args, 44, "", "item not found"),
+    )
+    return root
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        ".git",
+        "other/.git",
+        "other/secrets/trading_max.env",
+        "other/trading-max-workspace.json",
+        "other/DESKTOP_PREVIEW_ONLY",
+    ],
+)
+def test_erase_refuses_checkout_or_nested_workspace(state, marker, monkeypatch):
+    path = state / marker
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.touch()
+    monkeypatch.setattr(
+        KeyringCredentialStore, "delete", lambda *args: pytest.fail("credential deletion started")
+    )
+    with pytest.raises(ValueError):
+        workspace["erase"](state)
+    assert path.exists()
+
+
+def test_native_legacy_slot_survives_empty_keyring(state, monkeypatch):
+    def security(self, *args):
+        exists = self.service == "portfolio-research-trading212-api" and "invest" in args
+        return subprocess.CompletedProcess(
+            args, 0 if exists else 44, "", "" if exists else "item not found"
+        )
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(KeyringCredentialStore, "_security", security)
+    with pytest.raises(CredentialStoreError):
+        workspace["erase"](state)
+    assert (state / "trading_max.db").exists()
+
+
+def test_erase_retries_interrupted_tree_removal(state, monkeypatch):
+    marker = state / "secrets/trading_max.env"
+    (state / "artifacts").mkdir()
+
+    def interrupt(path):
+        if path == state:
+            marker.unlink()
+        raise OSError("interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", interrupt)
+        with pytest.raises(OSError, match="interrupted"):
+            workspace["erase"](state)
+    assert marker.exists()
+    workspace["erase"](state)
+    assert not state.exists()
+
+
+def test_erase_preview_failure_retry_and_isolation(state, monkeypatch, capsys):
+    root = state
     other = ("com.engram.trading-max.credentials.other", "deepseek:default")
     entries = {
         other,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import sys
 import threading
 from collections.abc import MutableMapping
 from pathlib import Path
@@ -151,6 +152,10 @@ class KeyringCredentialStore:
                 ) from exc
         if self.get(reference) is not None:
             raise CredentialStoreError("credential deletion failed")
+        if sys.platform == "darwin":
+            result = self._security("find-generic-password", "-a", reference, "-s", self.service)
+            if result.returncode == 0 or not self._not_found(result):
+                raise CredentialStoreError("cannot confirm Keychain deletion")
 
 
 class LegacyAwareCredentialStore:

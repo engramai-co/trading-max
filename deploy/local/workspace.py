@@ -137,6 +137,37 @@ def services(root: Path) -> list[str]:
     return result
 
 
+DESKTOP_MARKERS = {"trading-max-workspace.json", "DESKTOP_PREVIEW_ONLY"}
+
+
+def check_tree(root: Path) -> None:
+    def fail(error: OSError) -> None:
+        raise error
+
+    for directory, dirs, files in root.walk(on_error=fail):
+        if ".git" in dirs or ".git" in files:
+            raise ValueError("Workspace contains a Git checkout")
+        if directory != root and (
+            DESKTOP_MARKERS.intersection(files)
+            or (
+                directory.name == "secrets"
+                and directory.parent != root
+                and "trading_max.env" in files
+            )
+        ):
+            raise ValueError("Nested workspace")
+
+
+def remove_contents(directory: Path, keep: set[str]) -> None:
+    for path in directory.iterdir():
+        if path.name in keep:
+            continue
+        if not path.is_symlink() and path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+
+
 def erase(root: Path) -> None:
     if root.is_symlink() or not root.is_absolute():
         raise ValueError("Use an absolute workspace path without a symlink")
@@ -160,6 +191,7 @@ def erase(root: Path) -> None:
             if service == DEFAULT_CREDENTIAL_SERVICE:
                 slots.extend(legacy_slots(reference))
             slots.append((service, reference))
+    check_tree(root)
     print(f"Delete the entire workspace and all contents: {root}")
     for service, reference in slots:
         print(f"  {service} / {reference}")
@@ -168,7 +200,15 @@ def erase(root: Path) -> None:
         return
     for service, reference in slots:
         KeyringCredentialStore(service=service).delete(reference)
-    shutil.rmtree(root)
+    remove_contents(root, DESKTOP_MARKERS | {"secrets"})
+    secrets = root / "secrets"
+    if secrets.is_dir():
+        remove_contents(secrets, {"trading_max.env"})
+        (secrets / "trading_max.env").unlink(missing_ok=True)
+        secrets.rmdir()
+    for marker in DESKTOP_MARKERS:
+        (root / marker).unlink(missing_ok=True)
+    root.rmdir()
     print(f"Deleted {root}")
 
 
