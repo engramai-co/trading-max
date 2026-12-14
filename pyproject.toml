@@ -98,3 +98,4 @@ ignore = [
 # Host configuration also prints the exact values an operator needs to review.
 "deploy/macos/configure-host.py" = ["T20"]
 "deploy/local/install-macos-service.py" = ["T20"]
+"deploy/local/workspace.py" = ["T20"]

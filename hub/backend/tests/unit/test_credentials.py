@@ -91,3 +91,36 @@ def test_default_installation_can_still_query_legacy_fake_keyring(monkeypatch) -
         (DEFAULT_CREDENTIAL_SERVICE, "deepseek:default"),
         ("com.engram.trading-max.deepseek", "trading-max-api"),
     ]
+
+
+@pytest.mark.parametrize("reference", ["deepseek:default", "trading212:invest"])
+def test_disconnect_clears_legacy_slots_across_restarts(monkeypatch, reference):
+    secret = json.dumps({"api_key": "synthetic", "api_secret": "synthetic-secret"})
+    entries = {(DEFAULT_CREDENTIAL_SERVICE, reference): secret}
+    if reference == "deepseek:default":
+        entries["com.engram.trading-max.deepseek", "trading-max-api"] = secret
+    else:
+        entries[trading212.KEYCHAIN_SERVICE, "invest"] = secret
+        entries[trading212.LEGACY_KEYCHAIN_SERVICE, "invest"] = secret
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
+    monkeypatch.setitem(
+        sys.modules,
+        "keyring",
+        SimpleNamespace(
+            get_password=lambda *slot: entries.get(slot),
+            delete_password=lambda *slot: entries.pop(slot, None),
+        ),
+    )
+    monkeypatch.setattr(
+        trading212.subprocess,
+        "run",
+        lambda args, **kw: subprocess.CompletedProcess(args, 44, "", "item not found"),
+    )
+    for _ in range(2):
+        api_credentials.default_credential_store().delete(reference)
+        if reference == "deepseek:default":
+            assert api_credentials.default_credential_store().get(reference) is None
+        else:
+            assert trading212._keychain_credentials("invest") is None
+        assert not entries
