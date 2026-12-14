@@ -112,11 +112,16 @@ def test_restore_and_interrupted_retry_clear_sessions(tmp_path):
     ):
         code = script.split(anchor, 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
         (tmp_path / name).write_text(code)
-    for _ in range(2):
-        subprocess.run(
+    swap = (tmp_path / "swap.py").read_text()
+    probe = """name='device_sessions'").fetchone():"""
+    (tmp_path / "interrupt.py").write_text(
+        swap.replace(probe, probe + "\n            os._exit(77)")
+    )
+    for program in ("interrupt.py", "swap.py"):
+        result = subprocess.run(
             [
                 sys.executable,
-                tmp_path / "swap.py",
+                tmp_path / program,
                 tmp_path,
                 root,
                 backup,
@@ -133,9 +138,15 @@ def test_restore_and_interrupted_retry_clear_sessions(tmp_path):
                 "",
                 "",
             ],
-            check=True,
+            check=False,
             timeout=15,
         )
+        if program == "interrupt.py":
+            assert result.returncode == 77
+            assert (root / "trading_max.db-wal").is_file()
+            assert (root / "trading_max.db-shm").is_file()
+            continue
+        result.check_returncode()
         with closing(sqlite3.connect(root / "trading_max.db")) as db:
             assert db.execute("SELECT COUNT(*) FROM device_sessions").fetchone() == (0,)
     with hub(root) as client:

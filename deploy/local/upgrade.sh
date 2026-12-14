@@ -8601,10 +8601,10 @@ def _build_preseeded_state_journal(intent: dict) -> dict:
 
 
 def clear_device_sessions(intent: dict) -> None:
+    _atomic_write_json(swap_file, {**intent, "clearing_device_sessions": True})
     db = state_root / "trading_max.db"
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=rw", uri=True)) as conn:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_sessions'").fetchone():
-            _atomic_write_json(swap_file, {**intent, "clearing_device_sessions": True})
             conn.execute("PRAGMA synchronous=FULL")
             with conn:
                 conn.execute("DELETE FROM device_sessions")
