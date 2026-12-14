@@ -441,7 +441,7 @@ def _fx(row: _Row, *, account: bool = False) -> _Details | None:
         return None
     name = row.data.get("period")
     period = _dates(coverage.get("since"), coverage.get("as_of"))
-    if name not in {"1D", "5D"} or not period:
+    if name not in {"1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "ALL"} or not period:
         return None
     start, end = period
     return _Details(

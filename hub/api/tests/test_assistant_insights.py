@@ -25,6 +25,7 @@ from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 from trading_max_api.agent import insights as ins
 from trading_max_api.agent import tools
 from trading_max_api.agent.deps import AssistantDepsFactory
+from trading_max_api.agent.facts import mint_slots
 from trading_max_api.app import create_app
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.config import Settings
@@ -2153,3 +2154,100 @@ def test_news_diagnostics_cannot_overwrite_the_feeds_listing(bound, upcoming):
     )
     assert "listing_calendar_unavailable" in result["quality"]["issues"]
     assert not any(row.get("ticker") == ticker for row in result["data"]["items"])
+
+
+def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_path, monkeypatch):
+    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
+    store = app.state.store
+    snapshots = store.immutable_snapshots
+    key = "account/attribution/day.json"
+
+    def move(day, amount):
+        return {
+            "day": day,
+            "accounts": {
+                "A": {
+                    "since": day + "T08:00:00Z",
+                    "as_of": day + "T16:00:00Z",
+                    "contributions": [
+                        {
+                            "ticker": "TEST",
+                            "name": "Synthetic",
+                            "instrument": "TEST_US",
+                            "contribution_gbp": amount,
+                            "local_price_effect_gbp": amount - 1,
+                            "fx_effect_gbp": 1,
+                        }
+                    ],
+                }
+            },
+        }
+
+    def publish(day, hour, amount):
+        artifact = store.immutable_artifacts.put_json(key=key, payload=move(day, amount), as_of=day)
+        return snapshots.publish(
+            scope="accounts",
+            source="synthetic",
+            artifacts=[artifact],
+            created_at=datetime.fromisoformat(day).replace(hour=hour, tzinfo=UTC),
+        ).manifest.run_id
+
+    publish("2026-10-30", 16, 500)
+    early = publish("2026-11-02", 12, 100)
+    last = publish("2026-11-02", 16, 10)
+    publish("2026-11-04", 16, 300)
+    window = move("2026-11-10", 20)
+    window["start_day"] = "2026-11-04"
+    window["accounts"]["A"]["since"] = "2026-11-04T08:00:00Z"
+    manifest = publication(
+        store,
+        created_at=datetime(2026, 11, 10, 17, tzinfo=UTC),
+        extra_artifacts={"account/attribution/window.json": window},
+    )
+    deps = AssistantDepsFactory(store).for_run()
+    with monkeypatch.context() as patch:
+        loaded = []
+        load = snapshots.load
+
+        def track(run, **kwargs):
+            loaded.append(run)
+            return load(run, **kwargs)
+
+        patch.setattr(snapshots, "load", track)
+        archived = store.attribution_days(date(2026, 10, 30), date(2026, 11, 4))
+        assert loaded == [last]
+    assert archived == {
+        date(2026, 10, 30): None,
+        date(2026, 11, 2): store.read_json(last, key),
+        date(2026, 11, 3): None,
+    }
+    assert store.prune_snapshots(keep_recent=1, keep_monthly=0) == [early]
+    assert store.attribution_days(date(2026, 10, 30), date(2026, 11, 4)) == archived
+    reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
+    assert reading["status"] == "partial"
+    assert reading["data"]["unavailable_days"] == ["2026-10-30", "2026-11-03"]
+    mint_slots(deps, "holding_fx_split", reading)
+    assert any(
+        slot.range == "ALL" and slot.ticker == "TEST" and slot.value == 30
+        for slot in deps.turn_state.facts.slots.values()
+    )
+    assert reading["data"]["items"][0]["contribution_gbp"] == 30
+    assert reading["data"]["accounts"]["invest"]["fx_effect_gbp"] == 2
+    assert (
+        ins.fx_data(deps, ins.FXArgs(scope="invest", period="5D"))["data"]["items"][0][
+            "contribution_gbp"
+        ]
+        == 20
+    )
+    client = TestClient(app)
+    history = client.get(
+        "/v1/dashboard/history",
+        params={"scope": "invest", "range": "ALL", "run_id": manifest.run_id},
+    ).json()
+    assert history["unavailableDays"] == ["2026-10-30", "2026-11-03"]
+    assert history["rangeAttribution"]["accounts"]["A"]["contributions"][0]["contributionGbp"] == 30
+    result = client.get(
+        f"/v1/snapshots/{manifest.run_id}/insights/holding-fx",
+        params={"scope": "invest", "period": "ALL"},
+    )
+    assert result.json()["data"] == reading["data"]

@@ -5133,6 +5133,8 @@ export interface components {
             period: string;
             /** Total Items */
             total_items: number;
+            /** Unavailable Days */
+            unavailable_days?: string[] | null;
         };
         /** FigureChange */
         FigureChange: {
@@ -6128,8 +6130,11 @@ export interface components {
             intradayNav: components["schemas"]["NavPoint"][];
             /** Nav */
             nav: components["schemas"]["NavPoint"][];
+            rangeAttribution?: components["schemas"]["WindowAttribution"] | null;
             /** Runid */
             runId: string;
+            /** Unavailabledays */
+            unavailableDays?: string[];
         };
         /** Holding */
         Holding: {
@@ -16271,7 +16276,7 @@ export interface operations {
                 cursor?: number;
                 /** @description invest, isa, Trading 212 investment accounts combined (broker_total), imported CFD (cfd), or household including the CFD cash-equity proxy. */
                 scope: "invest" | "isa" | "broker_total" | "household" | "cfd";
-                period: "1D" | "5D" | "open_position";
+                period: "1D" | "5D" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "2Y" | "ALL" | "open_position";
             };
             header?: never;
             path: {

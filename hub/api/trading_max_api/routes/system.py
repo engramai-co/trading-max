@@ -72,6 +72,7 @@ from ..models import (
 )
 from ..projections.broker import positions_observed_at
 from ..projections.day_change import within_trading_days
+from ..projections.range_attribution import range_attribution
 from ..projections.values import number_value
 from .dependencies import app_service, latest_or_503
 
@@ -681,10 +682,28 @@ def dashboard_history(
         response.headers["X-History-Retained"] = "1"
     reader = "retained_history_reader" if retained else "history_reader"
     try:
-        return app_service(request, reader).read(manifest, range, scope)
+        history = app_service(request, reader).read(manifest, range, scope)
     except FileNotFoundError:
         detail = "Cited account history unavailable" if retained else "Account history unavailable"
         raise HTTPException(404, detail) from None
+
+    if range not in ("1D", "1W") and scope in ("invest", "isa", "total"):
+        store = request.app.state.store
+        codes = {"invest": {"A"}, "isa": {"B"}, "total": {"A", "B"}}[scope]
+        try:
+            window = store.read_json(manifest.run_id, "account/attribution/window.json")
+            payload, missing = range_attribution(window, range, codes, store.attribution_days)
+            history.range_attribution = WindowAttribution.model_validate(payload)
+            history.unavailable_days = missing
+        except (
+            FileNotFoundError,
+            ArtifactIntegrityError,
+            SnapshotIntegrityError,
+            ValueError,
+            TypeError,
+        ):
+            pass
+    return history
 
 
 @router.get(

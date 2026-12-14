@@ -84,7 +84,7 @@ _INTENTS = {
         flag="include_benchmark",
     ),
     "read_performance": Intent(
-        "period: P&L and TWR. fx_split: FX. For benchmarks and daily returns, repeat the benchmark on follow-ups.",
+        "period: P&L/TWR. fx_split: holdings/FX. Repeat benchmark for daily/benchmark follow-ups.",
         {
             "period": Branch("period_performance"),
             "benchmarks": Branch("compare_benchmarks"),

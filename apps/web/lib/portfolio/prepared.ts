@@ -1,11 +1,12 @@
-import type { NavPoint } from "@/lib/types";
+import type { DashboardLens, NavPoint } from "@/lib/types";
 import { navNumber, type Range, type Scope } from "@/lib/portfolio/nav";
 import { historySeries } from "@/lib/portfolio/series";
 import { selectPortfolioHistory, type CalendarTimeline, type PortfolioHistory } from "@/lib/portfolio/history";
 import { portfolioMoney } from "@/lib/portfolio/money";
 
 export type HistorySelection = { runId: string; range: Range; scope: Scope };
-export type HistoryInput = { runId: string; brokerAsOf: string; dataRevision: string; nav?: NavPoint[]; intradayNav?: NavPoint[] };
+type Attribution = { rangeAttribution?: DashboardLens["windowAttribution"]; unavailableDays?: string[] };
+export type HistoryInput = Attribution & { runId: string; brokerAsOf: string; dataRevision: string; nav?: NavPoint[]; intradayNav?: NavPoint[] };
 export type Money = ReturnType<typeof portfolioMoney>;
 const arrays = ["pnls", "pnlPercents", "drawdown", "drawdownPercents", "periodFlows", "valueChanges", "valueChangePercents"] as const;
 export const SYNC_MS = 5 * 60_000;
@@ -61,7 +62,7 @@ export function decodeTimeline(compact: CompactTimeline): CalendarTimeline {
   return { categories, rowIndexes, anchors, displayIntervalMinutes: compact.displayIntervalMinutes };
 }
 
-export type PreparedHistory = {
+export type PreparedHistory = Attribution & {
   brokerAsOf?: string;
   runId: string;
   dataRevision: string;
@@ -106,6 +107,7 @@ export function prepareHistory(input: HistoryInput, selection: Pick<HistorySelec
     runId: input.runId, brokerAsOf:input.brokerAsOf, dataRevision: input.dataRevision, sourceCount: dates.length,
     history: { ...history, points: indexes.map((index) => history.points[index]), timeline: encodeTimeline(history.timeline, mapping) },
     money: sliceMoney(money, indexes),
+    rangeAttribution: input.rangeAttribution, unavailableDays: input.unavailableDays,
   };
   return { chart, history, money };
 }

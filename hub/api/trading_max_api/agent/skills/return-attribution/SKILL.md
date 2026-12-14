@@ -9,4 +9,6 @@ description: "TRIGGER for explaining what drove a return or breaking it down by 
 
 例如，用户问「为什么这周持仓涨了，英镑计价的组合却跌？」时，先对齐账户和区间，再分别报告可核实的本币表现、汇率影响及组合收益。
 
+长区间用 read_performance 的 fx_split 查看逐持仓贡献。最近五个交易日以前只计已记录的日内变动，说明未覆盖的隔夜变动和 unavailable_days 中的缺失日期。
+
 分拆未发布、覆盖不完整或时间不匹配时，报告已核实的部分，指出尚无法归因的部分。

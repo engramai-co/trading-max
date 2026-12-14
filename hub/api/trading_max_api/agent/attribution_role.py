@@ -156,11 +156,16 @@ def selected_fx(ctx: tools.Context, args: AttributionContext):
             or any(row.get(account) is None for row in (rows[0], rows[-1]) for account in expected)
         ):
             return read.missing("chart_account_coverage_unavailable")
-    for period in ("1D", "5D"):
+    periods = ["1D", "5D"]
+    if args.range not in ("1D", "1W"):
+        periods.append(args.range)
+    for period in periods:
         split_scope = next(iter(expected)) if len(expected) == 1 else args.scope
         split = insights.holding_fx_split(
             ctx, insights.FXArgs(scope=split_scope, period=period, limit=1)
         )
+        if "attribution_days_unavailable" in split["quality"]["issues"]:
+            continue
         accounts = (split.get("data") or {}).get("accounts", {})
         if set(accounts) != expected or not all(
             matches(row.get("since"), row.get("as_of"), args)
