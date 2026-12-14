@@ -374,7 +374,7 @@ test("tracking names the family and unknown basis when the index catalogue fails
   await expect(page.getByRole("link", { name: "synthetic-second · Basis unavailable" })).toHaveAttribute("href", "/research?type=index&index=synthetic-second");
 });
 
-test("index reading questions keep the selected series and typed chat uses page context", async ({ page, baseURL, isMobile }) => {
+test("index reading questions and typed chat keep the selected series with separate role bindings", async ({ page, baseURL, isMobile }) => {
   await indexFixture(page, baseURL!);
   await page.route("**/api/backend/profile",route => route.fulfill({json:{accountLabels:{},assistantVisible:true,assistantEnabled:true}}));
   const date = points[10].at.slice(0, 10);
@@ -416,12 +416,16 @@ test("index reading questions keep the selected series and typed chat uses page 
     scope:"broker_total", snapshotId:shell.status.runId, object:readingContext,
   });
   await expect(page.getByRole("button", {name:"重试", exact:true})).toBeVisible();
-  await expect(page.locator(".mx-assistant-scope")).toHaveText("研究");
+  await expect(page.locator(".mx-assistant-scope")).toHaveText("^SYN · 概览 · 3M");
   const composer = page.getByRole("textbox", {name:"消息"});
-  await composer.fill("How has the market changed?");
+  await composer.fill("这个指数最近表现如何？");
   const typed = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/assistant/chat"));
   await composer.press("Enter");
-  expect((await typed).postDataJSON().context).toEqual({page:"research", timezone:expect.any(String)});
+  expect((await typed).postDataJSON().context).toEqual({
+    page: "research", timezone: expect.any(String), ticker: index.symbol, indexId: index.id,
+    lens: "overview", snapshotId: shell.status.runId, publishedSeriesId, range: "3M",
+    start: points[0].at.slice(0, 10), end: points.at(-1)!.at.slice(0, 10),
+  });
   await page.goto(path + "&view=price");
   const track = page.locator(".mx-track-moment");
   await expect(track.locator("time")).toHaveAttribute("datetime", date);

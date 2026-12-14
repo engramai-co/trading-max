@@ -3,7 +3,7 @@
 import { formHelpClass, textLinkClass } from "@/ui/workspace-primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { WorkspaceSheet } from "./overlay";
-import { useAssistant } from "./assistant/context";
+import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { ChevronDown, Ellipsis, Trash } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -87,15 +87,24 @@ export function IndexResearchWorkspace() {
       navigatingFrom.current = null;
     }
   }, [id, index, listOpen]);
+  const assistantReady = assistant.ready || assistant.chatReady;
   const shell = useQuery({
     queryKey: researchShellKey,
     queryFn: ({ signal }) => readApi<ResearchShell>("/research/shell", signal),
-    enabled: listOpen || assistant.ready,
+    enabled: listOpen || assistantReady,
     retry: 0,
   });
   const instruments = shell.data?.instruments ?? [];
   const universe = useResearchUniverse(instruments);
   const view = views.find((value) => value === params.get("view")) ?? "overview";
+  const snapshotId = assistantReady ? shell.data?.status.runId ?? undefined : undefined;
+  useAssistantPageContext({
+    page: "research",
+    indexId: index?.id,
+    ticker: index?.symbol || undefined,
+    lens: view === "price" ? "technical" : view,
+    snapshotId,
+  }, Boolean(index));
   const overview = useQuery({
     queryKey: ["index-research", id, "overview"],
     queryFn: ({ signal }) => api<IndexResearch>(`/indices/${id}/research?view=overview`, { signal }),
@@ -185,9 +194,9 @@ export function IndexResearchWorkspace() {
                 failed={overview.isError} ready={!!overview.data && !overview.isError} error={overview.error} />}
               {view !== "overview" && view !== "price" && <QueryReadStatus key={id + view} label={name}
                 failed={selected.isError} ready={!!selected.data && !selected.isError} error={selected.error} />}
-              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} />
+              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={snapshotId} />
                 : view === "overview" ? <>
-                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} preview />
+                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={snapshotId} preview />
                   {overview.isError ? <QueryError retry={overview.refetch} /> : overview.data
                     ? <IndexOverview index={index} data={overview.data} /> : null}
                 </> : selected.isPending ? <Pending shape="research" quiet />

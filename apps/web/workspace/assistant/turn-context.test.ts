@@ -241,6 +241,32 @@ describe("per-turn assistant context resolution and formatting", () => {
       .toBe("SYNT · Estimates · Earnings · 6 Jan – 20 Jan");
   });
 
+  it("binds typed index questions only to the selected index, lens and snapshot", () => {
+    const page = {
+      page: "research", indexId: "synthetic-index", ticker: "^SYN", lens: "technical", snapshotId: "snap-A",
+    };
+    const window = {
+      range: "1Y", publishedSeriesId: "a".repeat(20), start: "2025-11-10", end: "2026-11-10",
+    };
+    const technical = { identity: page.indexId, snapshotId: page.snapshotId, ...window };
+    const selection = mergeResearchChartWindow(page, { technical });
+    const resolved = resolveTurnTarget(null, "research", "", "Europe/London", selection);
+    expect(resolved.requestContext).toEqual({ ...page, ...window, timezone: "Europe/London" });
+    expect(formatTurnContext(resolved.turnContext, "zh", "Europe/London", NOW)).toBe("^SYN · 价格 · 1Y");
+
+    for (const change of [
+      { indexId: "synthetic-second" },
+      { lens: "overview" },
+      { lens: "tracking" },
+      { snapshotId: "snap-B" },
+      { snapshotId: undefined },
+    ]) {
+      const next = { ...page, ...change };
+      expect(mergeResearchChartWindow(next, { technical })).toEqual(next);
+    }
+    expect(mergeResearchChartWindow(page, { technical: { ...technical, snapshotId: undefined } })).toEqual(page);
+  });
+
   it("pins the displayed chart snapshot atomically without mixing page and chart snapshots across refresh orders", () => {
     const seriesA = "aaaaaaaaaaaaaaaaaaaa";
     const seriesB = "bbbbbbbbbbbbbbbbbbbb";

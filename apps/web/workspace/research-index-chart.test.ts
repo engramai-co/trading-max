@@ -1,10 +1,16 @@
 import { describe, expect, test } from "vitest";
-import { alignResearchIndices, indexLogDomain, rollingIndexRisk } from "./research-index-chart";
+import { alignResearchIndices, indexHistoryQuery, indexLogDomain, rollingIndexRisk } from "./research-index-chart";
 import type { IndexHistory } from "./market-indices-data";
 
 const history = (values: [string, number][], gaps: string[] = []): IndexHistory => ({
   points: values.map(([at, value]) => ({ at, value })), gaps,
 } as IndexHistory);
+
+test("index research does not reuse a previous snapshot's chart for typed questions", () => {
+  const key = (snapshot?: string) => indexHistoryQuery("synthetic-index", "1Y", true, snapshot).queryKey;
+  expect(key("snap-B")).not.toEqual(key("snap-A"));
+  expect(key("snap-B")).not.toEqual(key());
+});
 
 describe("index research chart arithmetic", () => {
   test("three series use their first common date and never fill a gap", () => {
