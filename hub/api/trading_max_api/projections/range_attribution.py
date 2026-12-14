@@ -15,6 +15,10 @@ from ..history_projection import portfolio_day
 from .day_change import within_trading_days
 
 
+class IncompleteWindowError(ValueError):
+    pass
+
+
 def first_valuation(scope: str, daily: list[NavPoint], intraday: list[NavPoint]) -> date | None:
     return min(
         (
@@ -38,7 +42,7 @@ def range_attribution(
     first = history_window(period, live.day.isoformat()).get("startDay")
     start = date.fromisoformat(first) if first else nav_start
     if start is None or start > live.start_day:
-        raise ValueError("The live window starts before the requested range")
+        raise IncompleteWindowError("The live window starts before the requested range")
     days = history(start, live.start_day)
     missing = []
     segments = []

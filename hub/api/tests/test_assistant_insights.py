@@ -2239,6 +2239,19 @@ def test_all_coverage_starts_at_scoped_nav_before_first_publication(tmp_path):
     assert reading["data"]["unavailable_days"] == history["unavailableDays"]
 
 
+def test_ytd_shorter_than_live_chain_is_unavailable(tmp_path):
+    store = ArtifactStore(tmp_path)
+    window = _move("2027-01-05", 20)
+    window["start_day"] = "2026-12-30"
+    window["accounts"]["A"]["since"] = "2026-12-30T08:00:00Z"
+    publication(store, extra_artifacts={"account/attribution/window.json": window})
+    reading = ins.fx_data(
+        AssistantDepsFactory(store).for_run(), ins.FXArgs(scope="invest", period="YTD")
+    )
+    assert reading["status"] == "unavailable"
+    assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
+
+
 def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_path, monkeypatch):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     store = app.state.store
@@ -2272,6 +2285,9 @@ def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_pa
 
         patch.setattr(snapshots, "load", track)
         archived = store.attribution_days(date(2026, 10, 30), date(2026, 11, 4))
+        assert loaded == [last]
+        patch.setattr(store.immutable_artifacts, "get_json", lambda _: pytest.fail("day reread"))
+        assert store.attribution_days(date(2026, 10, 30), date(2026, 11, 4)) == archived
         assert loaded == [last]
     assert archived == {
         date(2026, 10, 30): None,

@@ -66,6 +66,7 @@ class ArtifactStore:
         self.jobs_root = self.data_root / "jobs"
         self.logs_root = self.data_root / "logs"
         self._manifest_lock = threading.RLock()
+        self._attribution_cache: OrderedDict[str, dict | None] = OrderedDict()
         self._snapshot_names: tuple[int, list[str]] = (0, [])
         self._latest_signature: tuple[int, int, int] | None = None
         self._latest_cache: SnapshotManifest | None = None
@@ -242,6 +243,11 @@ class ArtifactStore:
                 if day >= date(2026, 11, 2):
                     after = day + timedelta(days=3 if day.weekday() == 4 else 1)
                     for run in reversed(names[index(day) : index(after)]):
+                        with self._manifest_lock:
+                            if run in self._attribution_cache:
+                                days[day] = self._attribution_cache[run]
+                                self._attribution_cache.move_to_end(run)
+                                break
                         try:
                             snapshot = self.immutable_snapshots.load(run, verify_artifacts=False)
                         except FileNotFoundError:
@@ -251,6 +257,10 @@ class ArtifactStore:
                         )
                         if ref and (not ref.as_of or ref.as_of[:10] == day.isoformat()):
                             days[day] = self.immutable_artifacts.get_json(ref.artifact_id).payload
+                        with self._manifest_lock:
+                            self._attribution_cache[run] = days[day]
+                            if len(self._attribution_cache) > 1_024:
+                                self._attribution_cache.popitem(last=False)
                         break
             day += timedelta(days=1)
         return days

@@ -26,7 +26,11 @@ from ..dashboard_models import ResearchPriceSeries
 from ..history_reader import load_history
 from ..projections.day_change import measures_broker_observation, within_trading_days
 from ..projections.nav import nav_series
-from ..projections.range_attribution import first_valuation, range_attribution
+from ..projections.range_attribution import (
+    IncompleteWindowError,
+    first_valuation,
+    range_attribution,
+)
 from ..projections.values import csv_rows
 from ..research import published_price_series_id
 from ..research_listing import PinnedListing
@@ -302,6 +306,8 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                 if attribution["start_day"] < live_start:
                     issues.append("overnight_moves_unavailable")
                     incomplete_scopes.update(CODE_SCOPE[code] for code in codes)
+            except (FileNotFoundError, IncompleteWindowError):
+                return read.missing("position_attribution_unavailable", keys=keys)
             except (
                 ArtifactIntegrityError,
                 SnapshotIntegrityError,
@@ -310,8 +316,6 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                 ValueError,
             ):
                 return read.integrity(keys=keys)
-            except FileNotFoundError:
-                return read.missing("position_attribution_unavailable", keys=keys)
             if missing:
                 issues.append("attribution_days_unavailable")
         accounts = _mapped(within_trading_days(attribution).get("accounts"))
