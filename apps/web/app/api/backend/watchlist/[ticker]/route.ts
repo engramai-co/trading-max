@@ -1,4 +1,4 @@
-import { JSON_MEDIA_TYPES, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
+import { boundedBody, JSON_MEDIA_TYPES, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +11,9 @@ export async function POST(
   const rejected = validateWriteRequest(request, { allowedMediaTypes: JSON_MEDIA_TYPES });
   if (rejected) return rejected;
   const { ticker } = await context.params;
-  const payload: unknown = await request.json().catch(() => null);
+  const body = await boundedBody(request);
+  if (body instanceof Response) return body;
+  const payload: unknown = await new Response(body).json().catch(() => null);
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     return Response.json({ detail: "A JSON object is required" }, { status: 400 });
   }

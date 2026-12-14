@@ -189,11 +189,7 @@ class BrowserEvent(BaseModel):
     "/v1/browser-events", dependencies=[Depends(require_write_auth)], include_in_schema=False
 )
 async def browser_event(request: Request) -> Response:
-    raw = bytearray()
-    async for chunk in request.stream():
-        if len(raw) + len(chunk) > 512:
-            return Response(status_code=413)
-        raw.extend(chunk)
+    raw = await request.body()
     try:
         event = BrowserEvent.model_validate_json(raw)
     except ValidationError:

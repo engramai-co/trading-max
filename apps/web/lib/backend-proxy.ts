@@ -7,6 +7,7 @@ export const PRIVATE_JSON_HEADERS = {
   "Content-Type": "application/json",
 } as const;
 
+export const MAX_REQUEST_BYTES = 1_000_000;
 export const JSON_MEDIA_TYPES = ["application/json"] as const;
 
 const ALLOWED_FETCH_SITES = new Set(["same-origin", "none"]);
@@ -282,13 +283,9 @@ export async function proxyJsonRequest(
   request: Request,
   method: "POST" | "PUT" | "PATCH",
 ): Promise<Response> {
-  const rejected = validateWriteRequest(request, { allowedMediaTypes: JSON_MEDIA_TYPES });
-  if (rejected) return rejected;
-  return proxyToBackend(pathname, {
-    method,
-    body: await request.text(),
-    headers: { "Content-Type": "application/json" },
-  });
+  return proxyRawRequest(
+    pathname, request, method, { "Content-Type": "application/json" }, MAX_REQUEST_BYTES, JSON_MEDIA_TYPES,
+  );
 }
 
 export async function proxyDeleteRequest(
@@ -297,41 +294,44 @@ export async function proxyDeleteRequest(
 ): Promise<Response> {
   const rejected = validateWriteRequest(request);
   if (rejected) return rejected;
+  const body = await boundedBody(request);
+  if (body instanceof Response) return body;
   return proxyToBackend(pathname, { method: "DELETE" });
 }
 
 export async function proxyRawRequest(
   pathname: string,
   request: Request,
-  method: "POST" | "PUT",
+  method: "POST" | "PUT" | "PATCH",
   headers: Record<string, string>,
-  maxBytes = 1_000_000,
+  maxBytes = MAX_REQUEST_BYTES,
   allowedMediaTypes?: readonly string[],
 ): Promise<Response> {
   const rejected = validateWriteRequest(request, { allowedMediaTypes });
   if (rejected) return rejected;
+  const body = await boundedBody(request, maxBytes);
+  if (body instanceof Response) return body;
+  return proxyToBackend(pathname, { method, body, headers });
+}
+
+export async function boundedBody(request: Request, maxBytes = MAX_REQUEST_BYTES) {
+  const tooLarge = () => privateJsonResponse(
+    { detail: { code: "request_too_large", message: `The upload exceeds the ${maxBytes.toLocaleString()} byte limit` } },
+    { status: 413 },
+  );
+  if (Number(request.headers.get("content-length")) > maxBytes) return tooLarge();
   const reader = request.body?.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  if (reader) {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel();
-        return Response.json(
-          {
-            detail: {
-              code: "request_too_large",
-              message: `The upload exceeds the ${maxBytes.toLocaleString()} byte limit`,
-            },
-          },
-          { status: 413, headers: PRIVATE_JSON_HEADERS },
-        );
-      }
-      chunks.push(value);
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      void reader.cancel().catch(() => {});
+      return tooLarge();
     }
+    chunks.push(value);
   }
   const body = new Uint8Array(total);
   let offset = 0;
@@ -339,9 +339,5 @@ export async function proxyRawRequest(
     body.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return proxyToBackend(pathname, {
-    method,
-    body,
-    headers,
-  });
+  return body;
 }

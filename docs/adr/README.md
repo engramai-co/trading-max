@@ -180,3 +180,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Accepted |
 | [ADR-0137](0137-cash-only-first-sync.md) | Publish funded GBP accounts before their first purchase | Accepted |
 | [ADR-0138](0138-migration-window.md) | Migration checksums and rollback window | Accepted |
+| [ADR-0143](0143-request-body-limits.md) | Limit write bodies before parsing | Accepted |

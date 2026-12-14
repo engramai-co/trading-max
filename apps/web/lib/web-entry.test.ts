@@ -362,6 +362,33 @@ describe("Next.js proxy and standalone HTTP guard", () => {
     expect(await forgedHead.text()).toBe("");
   });
 
+  it("limits writes before Next clones the stream and replays accepted chunks", async () => {
+    const downstream = vi.fn();
+    const server = http.createServer(wrapRequestListener((req, res) => {
+      downstream();
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk: Buffer) => chunks.push(chunk));
+      req.on("end", () => res.end(Buffer.concat(chunks)));
+    }));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as AddressInfo).port;
+    const head = "POST /api/browser-events HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n";
+    try {
+      expect(await sendRawSocketRequest(port, head + "Content-Length: 513\r\n\r\n")).toContain("413");
+      const chunked = head + "Transfer-Encoding: chunked\r\n\r\n200\r\n" + "x".repeat(512) + "\r\n";
+      expect(await sendRawSocketRequest(port, chunked + "1\r\ny\r\n")).toContain("413");
+      expect(downstream).not.toHaveBeenCalled();
+      expect(await sendRawSocketRequest(port, chunked + "0\r\n\r\n")).toContain("x".repeat(512));
+      const large = "a".repeat(1_000_000);
+      const settings = head.replace("browser-events", "backend/settings/assistant");
+      const upload = settings + "Transfer-Encoding: chunked\r\n\r\nf4240\r\n" + large + "\r\n0\r\n\r\n";
+      expect((await sendRawSocketRequest(port, upload)).endsWith(large)).toBe(true);
+      expect(downstream).toHaveBeenCalledTimes(2);
+    } finally {
+      server.close();
+    }
+  });
+
   it("blocks forged Host, duplicate Host headers, and disallowed absolute-URI authorities at the raw HTTP boundary", async () => {
     vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "personal_tailnet");
     vi.stubEnv("TRADING_MAX_TAILNET_HOSTS", `${TAILNET_DNS}.,${TAILNET_IPV4},${TAILNET_IPV6}`);
