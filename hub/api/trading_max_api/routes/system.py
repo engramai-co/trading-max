@@ -72,7 +72,7 @@ from ..models import (
 )
 from ..projections.broker import positions_observed_at
 from ..projections.day_change import within_trading_days
-from ..projections.range_attribution import range_attribution
+from ..projections.range_attribution import first_valuation, range_attribution
 from ..projections.values import number_value
 from .dependencies import app_service, latest_or_503
 
@@ -692,7 +692,14 @@ def dashboard_history(
         codes = {"invest": {"A"}, "isa": {"B"}, "total": {"A", "B"}}[scope]
         try:
             window = store.read_json(manifest.run_id, "account/attribution/window.json")
-            payload, missing = range_attribution(window, range, codes, store.attribution_days)
+            nav_start = (
+                first_valuation(scope, history.nav, history.intraday_nav)
+                if range == "ALL"
+                else None
+            )
+            payload, missing = range_attribution(
+                window, range, codes, store.attribution_days, nav_start
+            )
             history.range_attribution = WindowAttribution.model_validate(payload)
             history.unavailable_days = missing
         except (

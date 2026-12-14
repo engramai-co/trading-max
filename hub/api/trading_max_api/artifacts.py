@@ -219,7 +219,7 @@ class ArtifactStore:
         self.load_manifest(latest.run_id)
         return latest
 
-    def attribution_days(self, start: date | None, stop: date) -> dict[date, dict | None]:
+    def attribution_days(self, start: date, stop: date) -> dict[date, dict | None]:
         root = self.immutable_snapshots.snapshots_root
         with self._manifest_lock:
             stamp = root.stat().st_mtime_ns
@@ -234,7 +234,7 @@ class ArtifactStore:
             midnight = datetime.combine(day, time.min, LONDON).astimezone(UTC)
             return bisect_left(names, midnight.strftime("%Y%m%dT%H%M%S"))
 
-        day = start or (date.fromisoformat(names[0][:8]) if names else stop)
+        day = start
         days = {}
         while day < stop:
             if day.weekday() < 5:

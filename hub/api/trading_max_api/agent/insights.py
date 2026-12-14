@@ -23,9 +23,10 @@ from trading_max.research.venues import VenueConflict
 
 from ..dashboard import benchmark_series
 from ..dashboard_models import ResearchPriceSeries
+from ..history_reader import load_history
 from ..projections.day_change import measures_broker_observation, within_trading_days
 from ..projections.nav import nav_series
-from ..projections.range_attribution import range_attribution
+from ..projections.range_attribution import first_valuation, range_attribution
 from ..projections.values import csv_rows
 from ..research import published_price_series_id
 from ..research_listing import PinnedListing
@@ -286,10 +287,28 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
         attribution = read.read(key) or {}
         if args.period not in ("1D", "5D") and attribution:
             try:
+                nav_start = None
+                if args.period == "ALL":
+                    scope = _math_scope(args.scope)
+                    nav_start = first_valuation(
+                        scope, *load_history(deps.store, deps.manifest, scope=scope)
+                    )
+                    if nav_start is None:
+                        return read.missing("history_unavailable")
+                live_start = attribution.get("start_day")
                 attribution, missing = range_attribution(
-                    attribution, args.period, codes, deps.store.attribution_days
+                    attribution, args.period, codes, deps.store.attribution_days, nav_start
                 )
-            except (ArtifactIntegrityError, SnapshotIntegrityError, TypeError, ValueError):
+                if attribution["start_day"] < live_start:
+                    issues.append("overnight_moves_unavailable")
+                    incomplete_scopes.update(CODE_SCOPE[code] for code in codes)
+            except (
+                ArtifactIntegrityError,
+                SnapshotIntegrityError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
                 return read.integrity(keys=keys)
             except FileNotFoundError:
                 return read.missing("position_attribution_unavailable", keys=keys)
@@ -325,7 +344,9 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                     "ticker": _text(row.get("ticker"), 64),
                     "instrument": _text(row.get("instrument"), 64),
                     **{
-                        k: _number(row.get(k))
+                        k: None
+                        if k != "contribution_gbp" and "overnight_moves_unavailable" in issues
+                        else _number(row.get(k))
                         for k in ("contribution_gbp", "fx_effect_gbp", "local_price_effect_gbp")
                     },
                 }
@@ -827,8 +848,8 @@ def daily_returns(ctx: Context, args: DailyArgs) -> Json:
 
 
 def holding_fx_split(ctx: Context, args: FXArgs) -> Json:
-    """Read GBP local price and FX effects per holding and account. Long periods combine recorded daily moves with the live 5D window. Disclose gaps and exclude overnight moves outside 5D;
-    open_position covers unrealised P&L since acquisition, as in Holdings."""
+    """Read GBP holding effects. Beyond 5D, report only observed contributions and disclose
+    missing overnight moves. Open positions cover unrealised P&L since acquisition."""
     return fx_data(ctx.deps, args)
 
 

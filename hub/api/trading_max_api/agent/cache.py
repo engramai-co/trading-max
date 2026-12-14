@@ -371,7 +371,7 @@ class TurnSnapshotCache:
             count_physical=False,
         )
 
-    def attribution_days(self, start: date | None, stop: date) -> dict[date, dict | None]:
+    def attribution_days(self, start: date, stop: date) -> dict[date, dict | None]:
         return self.derived(
             ("attribution_days", start, stop), lambda: self._store.attribution_days(start, stop)
         )

@@ -141,7 +141,7 @@ def test_historical_day_preserves_the_live_calculation(tmp_path):
             }
         },
     }
-    totals, missing = range_attribution(window, "ALL", {"A"}, store.attribution_days)
+    totals, missing = range_attribution(window, "ALL", {"A"}, store.attribution_days, live.day)
     assert not missing
     (row,) = totals["accounts"]["A"]["contributions"]
     assert (

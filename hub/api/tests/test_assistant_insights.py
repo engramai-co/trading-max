@@ -2156,35 +2156,99 @@ def test_news_diagnostics_cannot_overwrite_the_feeds_listing(bound, upcoming):
     assert not any(row.get("ticker") == ticker for row in result["data"]["items"])
 
 
+def _move(day, amount):
+    return {
+        "day": day,
+        "accounts": {
+            "A": {
+                "since": day + "T08:00:00Z",
+                "as_of": day + "T16:00:00Z",
+                "contributions": [
+                    {
+                        "ticker": "TEST",
+                        "name": "Synthetic",
+                        "instrument": "TEST_US",
+                        "contribution_gbp": amount,
+                        "local_price_effect_gbp": amount - 1,
+                        "fx_effect_gbp": 1,
+                    }
+                ],
+            }
+        },
+    }
+
+
+def _with_window(store, first_day):
+    window = _move("2026-11-10", 20)
+    window["start_day"] = "2026-11-04"
+    window["accounts"]["A"]["since"] = "2026-11-04T08:00:00Z"
+    return publication(
+        store,
+        created_at=datetime(2026, 11, 10, 17, tzinfo=UTC),
+        extra_files={
+            tools.HISTORY_KEYS[0]: "Date,SyntheticNAVGBP,ExternalFlowGBP,TWRWealth\n"
+            f"{first_day},100,0,1\n2026-11-10,170,0,1.7\n"
+        },
+        extra_artifacts={
+            "account/attribution/window.json": window,
+            tools.HISTORY_KEYS[3]: {"points": []},
+        },
+    )
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["overnight", "missing_instrument"])
+def test_historical_contribution_is_observed_only(tmp_path, legacy):
+    store = ArtifactStore(tmp_path)
+    day = _move("2026-11-03", 10)
+    if legacy:
+        del day["accounts"]["A"]["contributions"][0]["instrument"]
+    ref = store.immutable_artifacts.put_json(
+        key="account/attribution/day.json", payload=day, as_of=day["day"]
+    )
+    store.immutable_snapshots.publish(
+        scope="accounts",
+        source="synthetic",
+        artifacts=[ref],
+        created_at=datetime(2026, 11, 3, 16, tzinfo=UTC),
+    )
+    _with_window(store, day["day"])
+    deps = AssistantDepsFactory(store).for_run()
+    reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
+    assert [r["contribution_gbp"] for r in reading["data"]["items"]] == [30]
+    assert reading["status"] == "partial"
+    assert "overnight_moves_unavailable" in reading["quality"]["issues"]
+    assert reading["data"]["accounts"]["invest"]["local_price_effect_gbp"] is None
+    mint_slots(deps, "holding_fx_split", reading)
+    assert [(slot.ticker, slot.value) for slot in deps.turn_state.facts.slots.values()] == [
+        ("TEST", 30)
+    ]
+
+
+def test_all_coverage_starts_at_scoped_nav_before_first_publication(tmp_path):
+    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
+    _with_window(app.state.store, "2026-10-30")
+    history = (
+        TestClient(app)
+        .get("/v1/dashboard/history", params={"scope": "invest", "range": "ALL"})
+        .json()
+    )
+    assert history["unavailableDays"] == ["2026-10-30", "2026-11-02", "2026-11-03"]
+    reading = ins.fx_data(
+        AssistantDepsFactory(app.state.store).for_run(), ins.FXArgs(scope="invest", period="ALL")
+    )
+    assert reading["data"]["unavailable_days"] == history["unavailableDays"]
+
+
 def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_path, monkeypatch):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     store = app.state.store
     snapshots = store.immutable_snapshots
     key = "account/attribution/day.json"
 
-    def move(day, amount):
-        return {
-            "day": day,
-            "accounts": {
-                "A": {
-                    "since": day + "T08:00:00Z",
-                    "as_of": day + "T16:00:00Z",
-                    "contributions": [
-                        {
-                            "ticker": "TEST",
-                            "name": "Synthetic",
-                            "instrument": "TEST_US",
-                            "contribution_gbp": amount,
-                            "local_price_effect_gbp": amount - 1,
-                            "fx_effect_gbp": 1,
-                        }
-                    ],
-                }
-            },
-        }
-
     def publish(day, hour, amount):
-        artifact = store.immutable_artifacts.put_json(key=key, payload=move(day, amount), as_of=day)
+        artifact = store.immutable_artifacts.put_json(
+            key=key, payload=_move(day, amount), as_of=day
+        )
         return snapshots.publish(
             scope="accounts",
             source="synthetic",
@@ -2196,14 +2260,7 @@ def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_pa
     early = publish("2026-11-02", 12, 100)
     last = publish("2026-11-02", 16, 10)
     publish("2026-11-04", 16, 300)
-    window = move("2026-11-10", 20)
-    window["start_day"] = "2026-11-04"
-    window["accounts"]["A"]["since"] = "2026-11-04T08:00:00Z"
-    manifest = publication(
-        store,
-        created_at=datetime(2026, 11, 10, 17, tzinfo=UTC),
-        extra_artifacts={"account/attribution/window.json": window},
-    )
+    manifest = _with_window(store, "2026-10-30")
     deps = AssistantDepsFactory(store).for_run()
     with monkeypatch.context() as patch:
         loaded = []
@@ -2232,7 +2289,7 @@ def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_pa
         for slot in deps.turn_state.facts.slots.values()
     )
     assert reading["data"]["items"][0]["contribution_gbp"] == 30
-    assert reading["data"]["accounts"]["invest"]["fx_effect_gbp"] == 2
+    assert reading["data"]["accounts"]["invest"]["fx_effect_gbp"] is None
     assert (
         ins.fx_data(deps, ins.FXArgs(scope="invest", period="5D"))["data"]["items"][0][
             "contribution_gbp"
