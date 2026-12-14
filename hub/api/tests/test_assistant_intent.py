@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 from pydantic_ai import ModelRetry, RunContext
 from pydantic_ai.messages import (
+    LoadCapabilityReturnPart,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -702,3 +703,71 @@ async def test_review_followup_cannot_revert_to_page_horizon_or_habit(workspace,
     final = follow(query)["args"]
     assert (final.scope, final.horizon, final.habit) == ("isa", "to_date", "basket_buy")
     assert follow(query | {"habit": None})["args"].habit is None
+
+
+@pytest.mark.anyio
+async def test_followup_retry_guidance_keeps_other_filters_and_ignores_manual_only_turns(
+    workspace, registry
+):
+    ctx = _ctx(workspace, "sectors")
+    page = service.ChatContext(page="sectors", market="us", scope="invest", range="1M")
+    defaults, meta = service._page_context_bindings(page)
+    base_deps = replace(ctx.deps, page_bindings=defaults, page_binding_meta=meta)
+
+    manual_only = replace(
+        ctx,
+        deps=base_deps,
+        messages=[
+            ModelRequest(
+                parts=[
+                    LoadCapabilityReturnPart(
+                        "cap_1", content={"capability_id": "decision-review", "status": "loaded"}
+                    ),
+                    UserPromptPart("Check Invest balance."),
+                ]
+            )
+        ],
+    )
+    portfolio = (await registry.get_tools(manual_only))["read_portfolio"]
+    assert portfolio.args_validator.validate_python({"view": "overview"})["args"].scope == "invest"
+
+    followup_ctx = replace(
+        ctx,
+        deps=base_deps,
+        messages=[
+            ModelRequest(
+                parts=[
+                    ToolReturnPart("read_performance", {"status": "ok"}, "read_1"),
+                    UserPromptPart("And in ISA?"),
+                ]
+            )
+        ],
+    )
+    all_tools = await registry.get_tools(followup_ctx)
+    perf_tool = all_tools["read_performance"]
+    assert "repeat the benchmark" not in perf_tool.tool_def.description
+    assert "benchmarks:" in perf_tool.tool_def.description
+
+    with pytest.raises(ModelRetry) as range_err:
+        perf_tool.args_validator.validate_python(
+            {"view": "daily", "scope": "isa", "benchmark": "VOO"}
+        )
+    range_payload = json.loads(range_err.value.message)
+    assert "keeping other filters" in range_payload["message"]
+    assert "1W" in range_payload["allowed"]["range"]
+
+    with pytest.raises(ModelRetry) as bench_err:
+        perf_tool.args_validator.validate_python({"view": "daily", "scope": "isa", "range": "1W"})
+    bench_payload = json.loads(bench_err.value.message)
+    assert "keeping other filters" in bench_payload["message"]
+    assert "VOO" in bench_payload["allowed"]["benchmark"]
+
+    decisions = all_tools["read_decisions"].args_validator.validate_python
+    with pytest.raises(ModelRetry) as habit_err:
+        decisions({"view": "habits", "scope": "isa", "horizon": "to_date"})
+    habit_payload = json.loads(habit_err.value.message)
+    assert None in habit_payload["allowed"]["habit"]
+
+    board = all_tools["read_market_board"].args_validator.validate_python
+    regions = board({"view": "regions", "observed": OBSERVED})["args"]
+    assert regions.market is None

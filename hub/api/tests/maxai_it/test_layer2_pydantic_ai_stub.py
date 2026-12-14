@@ -315,6 +315,135 @@ def test_followup_reads_new_period_on_unchanged_page(tmp_path: Path) -> None:
             assert "Page defaults may still refer" in str(stub.requests[2].json_body)
             assert "Read again this turn" not in str(stub.requests[3].json_body)
             assert "Verified turn context" in str(stub.requests[3].json_body)
+            assert "Answer from this turn's tool results without re-reading" in str(
+                stub.requests[3].json_body
+            )
+
+    asyncio.run(scenario())
+
+
+def test_followup_guards_across_retry_scope_mismatch_and_prior_tool_failure(
+    tmp_path: Path,
+) -> None:
+    async def scenario() -> None:
+        def answer_scope_switch(request: CapturedStubRequest) -> StubTextStream:
+            payload = _latest_tool_message_payload(request)
+            slot = _slot_id(payload, "total_value_gbp", "isa")
+            return StubTextStream(chunks=(f"Switched from Invest to ISA: [[{slot}]].",))
+
+        def rewrite_isa_only(request: CapturedStubRequest) -> StubTextStream:
+            tool_msgs = [m for m in request.json_body["messages"] if m.get("role") == "tool"]
+            payload = json.loads(tool_msgs[-1]["content"])
+            slot = _slot_id(payload, "total_value_gbp", "isa")
+            return StubTextStream(chunks=(f"ISA total is [[{slot}]].",))
+
+        stub = LocalOpenAIStub(
+            [
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview", "scope": "invest"},
+                            tool_call_id="t1_inv",
+                        ),
+                    )
+                ),
+                StubDynamicResponse(
+                    lambda req: StubTextStream(
+                        chunks=(
+                            f"Invest total is [[{_slot_id(_latest_tool_message_payload(req), 'total_value_gbp', 'invest')}]].",
+                        )
+                    )
+                ),
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview"},
+                            tool_call_id="t2_bad",
+                        ),
+                    )
+                ),
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview", "scope": "isa"},
+                            tool_call_id="t2_isa",
+                        ),
+                    )
+                ),
+                StubDynamicResponse(answer_scope_switch),
+                StubDynamicResponse(rewrite_isa_only),
+            ]
+        )
+        async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
+            ctx = {"page": "overview", "scope": "invest", "timezone": "UTC"}
+            first = await harness.chat("mx41-guards", "Invest total?", message_id="m1", context=ctx)
+            assert first.saw_done and not first.errors()
+            second = await harness.chat("mx41-guards", "And ISA?", message_id="m2", context=ctx)
+            assert second.saw_done and not second.errors()
+            assert second.text() == "ISA total is £420.00 (ISA)."
+
+            t2_step1 = str(stub.requests[2].json_body)
+            assert "do not reuse for this turn" in t2_step1
+            assert "call this tool again only with this turn's requested arguments" in t2_step1
+            assert "read only the newly requested selection" in t2_step1
+
+            t2_after_validation_retry = str(stub.requests[3].json_body)
+            assert "Page defaults may still refer" in t2_after_validation_retry
+            assert "Answer from this turn's tool results without re-reading" not in (
+                t2_after_validation_retry
+            )
+
+            t2_after_data_return = str(stub.requests[4].json_body)
+            assert "Answer from this turn's tool results without re-reading" in t2_after_data_return
+            assert "Read again this turn" not in t2_after_data_return
+
+            t2_after_scope_mismatch = str(stub.requests[5].json_body)
+            assert "without re-reading another account" in t2_after_scope_mismatch
+
+        fail_stub = LocalOpenAIStub(
+            [
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview", "scope": "bad_scope"},
+                            tool_call_id="f1",
+                        ),
+                    )
+                ),
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview", "scope": "bad_scope"},
+                            tool_call_id="f2",
+                        ),
+                    )
+                ),
+                StubTextStream(chunks=("Unable to check that account.",)),
+                StubToolCallsStream(
+                    calls=(
+                        StubToolCall(
+                            "read_portfolio",
+                            {"view": "overview", "scope": "isa"},
+                            tool_call_id="f3",
+                        ),
+                    )
+                ),
+                StubDynamicResponse(rewrite_isa_only),
+            ]
+        )
+        async with fail_stub, MaxAIHarness(tmp_path / "failed_prior", local_stub=fail_stub) as h2:
+            ctx = {"page": "overview", "scope": "invest", "timezone": "UTC"}
+            t1 = await h2.chat("mx41-fail", "Check bad account.", message_id="m1", context=ctx)
+            assert t1.saw_done and not t1.errors()
+            t2 = await h2.chat("mx41-fail", "What about ISA?", message_id="m2", context=ctx)
+            assert t2.saw_done and not t2.errors()
+            assert "Page defaults may still refer" in str(fail_stub.requests[3].json_body)
+            assert "Read again this turn" in str(fail_stub.requests[3].json_body)
 
     asyncio.run(scenario())
 
