@@ -33,7 +33,7 @@ credentials independent. No user directory or roles.
   makes one short WAL read by indexed digest. No authorization cache,
   activity writes or migrations on the request path. Missing, forged,
   expired and revoked credentials return 401. Storage failures return 503.
-  On 401 prompt for sign-in. Never silently re-enroll or replay writes.
+  On 401, silently re-enroll once and retry only reads. Never replay writes.
 - `GET /v1/device-sessions` lists active metadata and identifies this session.
   `DELETE /v1/device-sessions/{session_id}` commits revocation before 204.
   The next protected request fails. In-flight work may finish. A lost
