@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+import os
 import shutil
 from dataclasses import fields
 from pathlib import Path
@@ -159,6 +160,8 @@ def check_tree(root: Path) -> None:
 
 
 def remove_contents(directory: Path, keep: set[str]) -> None:
+    if directory.is_symlink():
+        raise ValueError("Refusing to traverse a directory link")
     for path in directory.iterdir():
         if path.name in keep:
             continue
@@ -177,6 +180,7 @@ def erase(root: Path) -> None:
         return
     if Path.home().is_relative_to(root) or Path(__file__).resolve().is_relative_to(root):
         raise ValueError("Refusing to delete home or checkout")
+    identity = root.lstat()
     references = [
         "trading212:invest",
         "trading212:isa",
@@ -198,11 +202,15 @@ def erase(root: Path) -> None:
     if input("With all services stopped, type DELETE to confirm: ") != "DELETE":
         print("Cancelled")
         return
+    if not os.path.samestat(identity, root.lstat()):
+        raise ValueError("Workspace changed during confirmation")
     for service, reference in slots:
         KeyringCredentialStore(service=service).delete(reference)
     remove_contents(root, DESKTOP_MARKERS | {"secrets"})
     secrets = root / "secrets"
-    if secrets.is_dir():
+    if secrets.is_symlink():
+        secrets.unlink()
+    elif secrets.is_dir():
         remove_contents(secrets, {"trading_max.env"})
         (secrets / "trading_max.env").unlink(missing_ok=True)
         secrets.rmdir()

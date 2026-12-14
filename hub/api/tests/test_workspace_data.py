@@ -196,3 +196,24 @@ def test_workspace_namespaces(tmp_path):
         custom,
         f"com.engram.trading-max.workspace.{desktop_id}",
     ]
+
+
+@pytest.mark.parametrize("part", [".", "secrets"])
+def test_erase_does_not_follow_links_swapped_at_confirmation(state, part, monkeypatch):
+    outside = state.parent / "outside"
+    outside.mkdir()
+    (outside / "keep").touch()
+
+    def swap(_):
+        target = state / part
+        target.rename(state.parent / "original")
+        target.symlink_to(outside)
+        return "DELETE"
+
+    monkeypatch.setattr("builtins.input", swap)
+    if part == ".":
+        with pytest.raises(ValueError):
+            workspace["erase"](state)
+    else:
+        workspace["erase"](state)
+    assert (outside / "keep").exists()
