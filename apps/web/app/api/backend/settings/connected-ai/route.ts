@@ -1,5 +1,5 @@
 import { backendUrl } from "@/lib/backend";
-import { JSON_MEDIA_TYPES, privateJsonResponse, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
+import { boundedBody, JSON_MEDIA_TYPES, privateJsonResponse, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
 import { connectedAIActions, isConfirmationId } from "@/lib/connected-ai";
 import { isLocalWorkstationMode, isLoopbackHost } from "@/lib/local-workstation";
 import { parseAuthority } from "@/lib/web-entry-policy.mjs";
@@ -71,7 +71,9 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   const rejected = guard(request);
   if (rejected) return rejected;
-  const body = await request.json().catch(() => null);
+  const bytes = await boundedBody(request);
+  if (bytes instanceof Response) return bytes;
+  const body = await new Response(bytes).json().catch(() => null);
   const confirmed = body?.action === "connect" && isConfirmationId(body.confirmationId);
   if (!body || !connectedAIActions.includes(body.action) || Object.keys(body).length !== (confirmed ? 2 : 1)) {
     return privateJsonResponse({ detail: { code: "invalid_action", message: "Invalid Connected AI action" } }, { status: 400 });

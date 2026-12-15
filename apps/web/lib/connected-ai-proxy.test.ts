@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/backend/settings/connected-ai/route";
+import { MAX_REQUEST_BYTES } from "./backend-proxy";
 import { connectedAIActions } from "./connected-ai";
 
 vi.mock("server-only", () => ({}));
@@ -145,6 +146,18 @@ it("allows a local status read without Origin but requires Origin and JSON for a
   expect((await POST(incoming)).status).toBe(403);
   expect((await POST(request("POST", { "content-type": "text/plain" }))).status).toBe(415);
   expect(upstream).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [MAX_REQUEST_BYTES + 1, 0, 413],
+  [null, MAX_REQUEST_BYTES + 1, 413],
+  [1, MAX_REQUEST_BYTES + 1, 413],
+  [null, MAX_REQUEST_BYTES, 200],
+])("bounds actions with declared length %s and padding to %i bytes", async (declared, size, status) => {
+  const incoming = request("POST", {}, '{"action":"pause"}'.padEnd(size));
+  if (declared !== null) incoming.headers.set("content-length", String(declared));
+  expect((await POST(incoming)).status).toBe(status);
+  expect(upstream).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
 });
 
 it.each(connectedAIActions)("forwards the %s action", async (action) => {

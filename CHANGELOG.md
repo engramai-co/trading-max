@@ -10,6 +10,12 @@ All notable public Trading Max releases are recorded here.
 
 - Connect a confirmed local workspace to Max Connect in Settings. Authorize agents to read portfolio percentages, verify a figure, pause access or disconnect without sharing broker credentials.
 
+## [1.97.81] - 2026-12-14
+
+### Changed
+
+- Reject oversized request bodies with 413 at the web entry and the API before buffering them, with or without Content-Length.
+
 ## [1.97.80] - 2026-12-13
 
 ### Changed
