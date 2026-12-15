@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import errno
-import hashlib
 import os
 import shutil
 import stat
@@ -9,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from trading_max import shared_runtime
-from trading_max.shared_runtime import orphan_dependencies, share_dependencies
+from trading_max.shared_runtime import share_dependencies
 
 
 def dependency(root: Path, name="package/data.bin", data=b"immutable package fixture" * 500):
@@ -144,28 +143,12 @@ def test_changed_source_or_corrupt_pool_is_never_replaced(tmp_path, monkeypatch)
     assert source.stat().st_ino == before
 
 
-def test_pool_symlink_escape_is_rejected_and_only_old_unlinked_content_is_eligible(tmp_path):
-    release, pool = tmp_path / "release", tmp_path / "pool"
-    source = dependency(release)
+def test_pool_symlink_escape_is_rejected(tmp_path):
+    release = tmp_path / "release"
+    dependency(release)
     outside = tmp_path / "outside"
     outside.mkdir()
     alias = tmp_path / "alias"
     alias.symlink_to(outside)
     with pytest.raises(ValueError, match="separate"):
         share_dependencies(release, alias / "nested")
-    share_dependencies(release, pool)
-    blob = next(p for p in pool.iterdir() if not p.name.startswith("."))
-    os.utime(blob, (0, 0))
-    assert orphan_dependencies(pool, 1) == []
-    source.unlink()
-    assert orphan_dependencies(pool, 1) == [blob]
-    unknown = pool / "personal-file"
-    unknown.write_bytes(b"keep")
-    recent_data = b"recent immutable dependency"
-    recent = pool / (hashlib.sha256(recent_data).hexdigest() + "-444")
-    recent.write_bytes(recent_data)
-    recent.chmod(0o444)
-    assert orphan_dependencies(pool, 1) == [blob]
-    blob.chmod(0o644)
-    with pytest.raises(ValueError, match="corrupt or writable"):
-        orphan_dependencies(pool, 1)

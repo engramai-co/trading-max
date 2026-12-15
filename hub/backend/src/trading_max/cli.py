@@ -29,6 +29,7 @@ from .source_checkout import (
     canonical_main_sha,
     inspect_source_checkout,
 )
+from .storage_budget import budget_status
 
 MAX_DIAGNOSTIC_COPY_BYTES = 64 * 1024 * 1024
 
@@ -400,7 +401,7 @@ def doctor(
                 f"installation storage: {used / 1e9:.2f} / {limit / 1e9:.2f} GB ({capacity['status']})"
             )
             print(f"storage census: {capacity['measuredAt']}")
-            if used >= limit:
+            if budget_status(used, limit) == "over-budget":
                 failures.append(
                     "installation exceeds its storage budget; inspect the capacity report"
                 )
