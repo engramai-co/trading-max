@@ -24,6 +24,22 @@ test.describe("settings data updates and scheduled runs", () => {
     await expect(page.getByText(/calculate returns, drawdowns and risk from reconciled account history/)).toHaveCount(0);
   });
 
+  test("an empty local workspace keeps the first-sync setup gate in Update data", async ({ page }) => {
+    await mockHealth(page, () => ({
+      checkedAt: "2026-11-18T08:00:00Z",
+      health: { service: "trading_max-api", status: "degraded", latestRunId: null, queue: { queued: 0, running: 0 } },
+      refresh: {},
+      jobs: [],
+      errors: [],
+    }));
+    await page.goto("/settings?tab=accounts");
+    const setupLink = page.getByRole("link", { name: "Continue account setup", exact: true });
+    await expect(setupLink).toBeVisible();
+    await expect(setupLink).toHaveAttribute("href", "/settings?tab=accounts&onboarding=1");
+    await expect(page.getByRole("button", { name: "Start update", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Update history starts after setup")).toBeVisible();
+  });
+
   test("a delayed or timed-out research directory still names the requested listing", async ({ page, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));

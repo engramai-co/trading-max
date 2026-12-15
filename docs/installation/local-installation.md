@@ -69,7 +69,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 
 Operational monitoring and issue history live in the standalone Admin Dashboard (`admin/`, [ADR-0146](../adr/0146-decouple-operational-status-from-product-ui.md)) rather than the product workspace. For local installation checks:
 
-1. Open **Settings → Accounts & data** (`/settings?tab=accounts`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty). Keep services running until the job finishes.
+1. Open **Settings → Accounts & data** (`/settings?tab=accounts`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Update data** shows **Continue account setup**, which opens the setup view in **Settings → Accounts & data**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
    ```bash
    # Offline check:

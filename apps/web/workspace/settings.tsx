@@ -319,7 +319,11 @@ export function SettingsWorkspace({
               </Panel>
               {params.get("onboarding") !== "1" && (
                 <>
-                  <DataUpdates active={view === "accounts"} externalJob={startedJob} />
+                  <DataUpdates
+                    active={view === "accounts"}
+                    externalJob={startedJob}
+                    localWorkspace={showLocalOnboarding}
+                  />
                   <Panel title={t("公开市场数据", "Public market data")}>
                     <div className={settingsRowClass}>
                       <div className="min-w-0">

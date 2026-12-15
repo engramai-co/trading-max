@@ -81,9 +81,11 @@ function parseScope(value: string | null | undefined): RefreshJob["scope"] {
 export function DataUpdates({
   active = true,
   externalJob = null,
+  localWorkspace = false,
 }: {
   active?: boolean;
   externalJob?: RefreshJob | null;
+  localWorkspace?: boolean;
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -189,6 +191,18 @@ export function DataUpdates({
     activeJob?.stages.filter(
       (stage) => stage.status === "succeeded" || stage.status === "skipped",
     ).length ?? 0;
+  const awaitingFirstSync = Boolean(
+    localWorkspace &&
+      data &&
+      errors.length === 0 &&
+      data.health?.status === "degraded" &&
+      data.health.latestRunId === null &&
+      !hasActiveJob &&
+      jobs.length === 0 &&
+      !data.refresh?.latestJob &&
+      !data.refresh?.latestFullJob &&
+      !data.latestTerminalJobs?.length,
+  );
 
   const listedJob =
     jobs.find((j) => j.jobId === selected) ??
@@ -332,85 +346,107 @@ export function DataUpdates({
           <div className="mx-health-grid grid grid-cols-2 gap-5 tablet-viewport:grid-cols-[minmax(0,1fr)] phone-viewport:gap-(--mx-space-section)">
             <Panel title={sectionTitle}>
               <div className="flex flex-col gap-mx-md">
-                <SelectPicker
-                  label={t("更新范围", "Update scope")}
-                  value={scope}
-                  onChange={(v) => setScope(v as RefreshJob["scope"])}
-                  options={scopes}
-                  disabled={start.isPending || hasActiveJob}
-                />
-                {activeJob && (
-                  <div className="flex flex-col gap-mx-sm">
-                    <div className={toolbarClass}>
-                      <span className="text-xs font-medium text-foreground">
-                        {scopeLabel(activeJob.scope)}
-                        {activeJob.stages.length > 0
-                          ? ` · ${activeCompletedStages} / ${activeJob.stages.length}`
-                          : ""}
-                      </span>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        onClick={(event) => openJob(activeJob.jobId, event.currentTarget)}
+                {awaitingFirstSync ? (
+                  <>
+                    <Notice>
+                      {t(
+                        "从账户连接开始；首次同步完成后再核对金额。",
+                        "Start by connecting an account, then check balances after the first sync.",
+                      )}
+                    </Notice>
+                    <div className="flex flex-wrap items-center gap-mx-md">
+                      <Link
+                        href="/settings?tab=accounts&onboarding=1"
+                        data-slot="button"
+                        className={buttonVariants()}
                       >
-                        {t("查看进度", "View progress")}
-                      </Button>
+                        {t("继续设置账户", "Continue account setup")}
+                      </Link>
                     </div>
-                    {activeJob.stages.length > 0 && (
-                      <Progress
-                        value={activeCompletedStages}
-                        max={activeJob.stages.length}
-                        aria-label={t("当前更新进度", "Current update progress")}
-                      />
-                    )}
-                  </div>
-                )}
-                {start.isError && (
-                  <Notice tone="bad">
-                    {start.error instanceof ApiError && start.error.status === 409
-                      ? t(
-                          "已有相关更新在排队或执行。请在更新记录中查看进度。",
-                          "A related update is already queued or running. Open its task history to see progress.",
-                        )
-                      : t(
-                          "任务未能提交。请检查账户连接后重试。",
-                          "The task could not be submitted. Check your account connections and retry.",
+                  </>
+                ) : (
+                  <>
+                    <SelectPicker
+                      label={t("更新范围", "Update scope")}
+                      value={scope}
+                      onChange={(v) => setScope(v as RefreshJob["scope"])}
+                      options={scopes}
+                      disabled={start.isPending || hasActiveJob}
+                    />
+                    {activeJob && (
+                      <div className="flex flex-col gap-mx-sm">
+                        <div className={toolbarClass}>
+                          <span className="text-xs font-medium text-foreground">
+                            {scopeLabel(activeJob.scope)}
+                            {activeJob.stages.length > 0
+                              ? ` · ${activeCompletedStages} / ${activeJob.stages.length}`
+                              : ""}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={(event) => openJob(activeJob.jobId, event.currentTarget)}
+                          >
+                            {t("查看进度", "View progress")}
+                          </Button>
+                        </div>
+                        {activeJob.stages.length > 0 && (
+                          <Progress
+                            value={activeCompletedStages}
+                            max={activeJob.stages.length}
+                            aria-label={t("当前更新进度", "Current update progress")}
+                          />
                         )}
-                  </Notice>
-                )}
-                {start.isSuccess && (
-                  <Notice tone="good">
-                    {t(
-                      "任务已加入队列，可在更新记录中查看进度。",
-                      "Task queued. Follow its progress in update history.",
+                      </div>
                     )}
-                  </Notice>
+                    {start.isError && (
+                      <Notice tone="bad">
+                        {start.error instanceof ApiError && start.error.status === 409
+                          ? t(
+                              "已有相关更新在排队或执行。请在更新记录中查看进度。",
+                              "A related update is already queued or running. Open its task history to see progress.",
+                            )
+                          : t(
+                              "任务未能提交。请检查账户连接后重试。",
+                              "The task could not be submitted. Check your account connections and retry.",
+                            )}
+                      </Notice>
+                    )}
+                    {start.isSuccess && (
+                      <Notice tone="good">
+                        {t(
+                          "任务已加入队列，可在更新记录中查看进度。",
+                          "Task queued. Follow its progress in update history.",
+                        )}
+                      </Notice>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        ref={startTrigger}
+                        loading={start.isPending}
+                        loadingLabel={t("正在开始…", "Starting…")}
+                        disabled={backendUnavailable || hasActiveJob}
+                        onClick={(event) => {
+                          jobTrigger.current = event.currentTarget;
+                          start.mutate();
+                        }}
+                      >
+                        <RotateCw size={16} aria-hidden="true" />
+                        {hasActiveJob
+                          ? t("更新进行中", "Update in progress")
+                          : t("开始更新", "Start update")}
+                      </Button>
+                      <Link
+                        href="/settings?tab=automation"
+                        data-slot="button"
+                        className={buttonVariants({ variant: "ghost" })}
+                      >
+                        {t("管理更新计划", "Manage schedule")}
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    ref={startTrigger}
-                    loading={start.isPending}
-                    loadingLabel={t("正在开始…", "Starting…")}
-                    disabled={backendUnavailable || hasActiveJob}
-                    onClick={(event) => {
-                      jobTrigger.current = event.currentTarget;
-                      start.mutate();
-                    }}
-                  >
-                    <RotateCw size={16} aria-hidden="true" />
-                    {hasActiveJob
-                      ? t("更新进行中", "Update in progress")
-                      : t("开始更新", "Start update")}
-                  </Button>
-                  <Link
-                    href="/settings?tab=automation"
-                    data-slot="button"
-                    className={buttonVariants({ variant: "ghost" })}
-                  >
-                    {t("管理更新计划", "Manage schedule")}
-                    <ArrowRight size={16} aria-hidden="true" />
-                  </Link>
-                </div>
               </div>
             </Panel>
             <Panel title={t("下一次自动更新", "Next scheduled updates")}>
@@ -578,7 +614,9 @@ export function DataUpdates({
                 title={
                   jobs.length
                     ? t("没有符合筛选的任务", "No matching tasks")
-                    : t("暂无更新任务记录", "No update jobs recorded")
+                    : awaitingFirstSync
+                      ? t("完成设置后才会有记录", "Update history starts after setup")
+                      : t("暂无更新任务记录", "No update jobs recorded")
                 }
               />
             )}
