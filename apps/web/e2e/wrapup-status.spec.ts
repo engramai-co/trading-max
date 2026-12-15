@@ -1,29 +1,43 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-test.describe("data status and scheduled updates", () => {
+test.describe("settings data updates and scheduled runs", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
 
-  test("a dated published snapshot can coexist with an empty job log", async ({ page, isMobile }) => {
+  test("an empty job log coexists with schedules and links to update schedule preferences", async ({ page, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-    const queue = { queued: 0, running: 0, succeeded: 0, failed: 0, interrupted: 0 };
-    const worker = { healthy: true };
+    const queue = { queued: 0, running: 0 };
     await page.route("**/api/backend/health/details", (route) => route.fulfill({ json: {
       checkedAt: "2026-11-15T00:00:00Z",
-      health: { status: "ok", latestRunId: "synthetic-existing-snapshot", worker, queue, artifactAgeSeconds: 432_000 },
-      readiness: { status: "ready", latestRunId: "synthetic-existing-snapshot", worker, queue },
+      health: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-existing-snapshot", queue },
       refresh: {}, jobs: [], errors: [],
     } }));
-    await page.goto("/health");
-    await expect(page.getByRole("heading", { name: "Your data service is ready" })).toBeVisible();
+    await page.goto("/settings?tab=accounts");
+    await expect(page.getByRole("heading", { name: "Update data" })).toBeVisible();
     await expect(page.getByText("No update jobs recorded")).toBeVisible();
-    await expect(page.getByText("Your first update starts here")).toHaveCount(0);
+    await expect(page.getByText("Your data service is ready")).toHaveCount(0);
     await page.getByText("What each schedule updates", { exact: true }).click();
     await expect(page.getByText(/calculate returns, drawdowns and risk from reconciled account history/)).toBeVisible();
     await page.getByRole("link", { name: "Manage schedule" }).click();
     await expect(page.getByRole("link", { name: "See the schedule and update history" })).toBeVisible();
     await expect(page.getByText(/calculate returns, drawdowns and risk from reconciled account history/)).toHaveCount(0);
+  });
+
+  test("an empty local workspace keeps the first-sync setup gate in Update data", async ({ page }) => {
+    await mockHealth(page, () => ({
+      checkedAt: "2026-11-18T08:00:00Z",
+      health: { service: "trading_max-api", status: "degraded", latestRunId: null, queue: { queued: 0, running: 0 } },
+      refresh: {},
+      jobs: [],
+      errors: [],
+    }));
+    await page.goto("/settings?tab=accounts");
+    const setupLink = page.getByRole("link", { name: "Continue account setup", exact: true });
+    await expect(setupLink).toBeVisible();
+    await expect(setupLink).toHaveAttribute("href", "/settings?tab=accounts&onboarding=1");
+    await expect(page.getByRole("button", { name: "Start update", exact: true })).toHaveCount(0);
+    await expect(page.getByText("Update history starts after setup")).toBeVisible();
   });
 
   test("a delayed or timed-out research directory still names the requested listing", async ({ page, isMobile }) => {
@@ -41,20 +55,22 @@ test.describe("data status and scheduled updates", () => {
     await expect(page.getByRole("heading", { name: "SYNTH", exact: true })).toBeVisible();
   });
 
-  test("the first Data Status failure is announced without moving focus", async ({ page }) => {
+  test("the first update-data read failure is announced without moving focus", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     await page.route(healthRoute, async (route) => {
       await gate;
       await route.fulfill({ status: 503, json: {} });
     });
-    await page.goto("/health");
-    const checkNow = page.getByRole("button", { name: "Check now" });
-    await checkNow.focus();
+    await page.goto("/settings?tab=accounts");
+    const tab = page.getByRole("tab", { name: "Accounts & data", exact: true });
+    await expect(tab).toBeVisible();
+    await tab.focus();
     release();
-    await expect(page.getByRole("heading", { name: "Data is temporarily unavailable" })).toBeVisible();
-    await expect(page.getByRole("status").filter({ hasText: "Data is temporarily unavailable" })).toHaveCount(1);
-    await expect(checkNow).toBeFocused();
+    const updates = page.locator("#data-updates");
+    await expect(updates.getByRole("heading", { name: "Data is temporarily unavailable" })).toBeVisible();
+    await expect(updates.getByRole("status").filter({ hasText: "Data is temporarily unavailable" })).toHaveCount(1);
+    await expect(tab).toBeFocused();
   });
 
   test("a failed CFD review outside the history list stays visible until its retry succeeds", async ({ page }) => {
@@ -65,9 +81,8 @@ test.describe("data status and scheduled updates", () => {
     }));
     let latestTerminalJobs = [failed, jobs[0]];
     await mockHealth(page, () => ({ ...healthFixture({ jobs }), latestTerminalJobs }));
-    await page.goto("/health");
+    await page.goto("/settings?tab=accounts");
 
-    await expect(page.getByRole("heading", { name: "The data service needs attention" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Next scheduled updates" })).toBeVisible();
     await expect(page.getByText("Account data service")).toHaveCount(0);
     await expect(page.getByText("Scopes needing attention: CFD review", { exact: true })).toBeVisible();
@@ -82,19 +97,16 @@ test.describe("data status and scheduled updates", () => {
     await expect(page.getByRole("button", { name: "View issue", exact: true })).toBeFocused();
 
     latestTerminalJobs = [completed, jobs[0]];
-    await page.getByRole("button", { name: "Check now", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Your data service is ready" })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await expect(page.getByRole("button", { name: "View issue", exact: true })).toHaveCount(0);
   });
 
-  test("missing schedule and history show unavailable notices and recover on Check now", async ({ page }) => {
+  test("missing schedule and history show unavailable notices and recover on refetch", async ({ page }) => {
     let probesDown = true;
     await mockHealth(page, () => {
       const payload = healthFixture();
-      const queue = { ...payload.health.queue, queued: 2 };
       return {
         ...payload,
-        health: { ...payload.health, artifactAgeSeconds: 432_000, queue, worker: { healthy: false } },
         refresh: probesDown ? null : { performance: { enabled: false, nextRunAt: null } },
         errors: probesDown ? [
           { scope: "refresh", status: 503, detail: "refresh probe unavailable" },
@@ -103,8 +115,7 @@ test.describe("data status and scheduled updates", () => {
       };
     });
 
-    await page.goto("/health");
-    await expect(page.getByRole("heading", { name: "The data service needs attention" })).toBeVisible();
+    await page.goto("/settings?tab=accounts");
     const schedule = page.locator("section.mx-panel").filter({
       has: page.getByRole("heading", { name: "Next scheduled updates" }),
     });
@@ -115,79 +126,39 @@ test.describe("data status and scheduled updates", () => {
     await expect(history.getByText("Update history is temporarily unavailable.", { exact: true })).toBeVisible();
     await expect(history.getByText("No update jobs recorded")).toHaveCount(0);
     await expect(history.getByLabel("Filter task status")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /Recheck (schedule|history|status)/ })).toHaveCount(0);
 
     probesDown = false;
-    const checkNow = page.getByRole("button", { name: "Check now", exact: true });
-    await checkNow.press("Enter");
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await expect(history.getByText("No update jobs recorded")).toBeVisible();
-    await expect(checkNow).toBeFocused();
     const performance = schedule.locator("dl > div").filter({ has: page.getByText("Performance", { exact: true }) });
     await expect(performance.locator("dd")).toHaveText("Disabled");
   });
 
-  test("polling and a keyboard check preserve focus on /health", async ({ page }) => {
+  test("background polling preserves focus without operational banners", async ({ page }) => {
     await page.clock.install();
     let requests = 0;
-    let failed = false;
-    let gate: Promise<void> | undefined;
+    const auto = Promise.withResolvers<void>();
     await mockHealth(page, async () => {
-      const poll = requests++;
-      await gate;
-      const payload = healthFixture({ jobs: failed ? [failedJob] : [] });
-      return {
-        ...payload,
-        health: {
-          ...payload.health,
-          artifactAgeSeconds: 60 + poll * 5,
-        },
-      };
+      requests++;
+      if (requests > 1) await auto.promise;
+      return healthFixture();
     });
-    await page.goto("/health");
-      await expect(page.getByRole("heading", { name: "Your data service is ready" })).toBeVisible();
+    await page.goto("/settings?tab=accounts");
+    const startUpdate = page.getByRole("button", { name: "Start update", exact: true });
+    await expect(startUpdate).toBeVisible();
+    await startUpdate.focus();
 
-      const announcer = page.locator(".sr-only[role=status][aria-live=polite]");
-      const checkNow = page.getByRole("button", { name: "Check now", exact: true });
-      await expect(announcer).toHaveText("");
-      await checkNow.focus();
-      const auto = Promise.withResolvers<void>();
-      gate = auto.promise;
-      const beforePoll = requests;
-      const response = page.waitForResponse(healthRoute);
-      await page.clock.fastForward(5_100);
-      expect(requests).toBe(beforePoll);
-      await page.clock.fastForward(25_000);
-      await expect.poll(() => requests).toBe(beforePoll + 1);
-      await expect(checkNow).toBeEnabled();
-      await expect(checkNow).not.toHaveAttribute("aria-busy");
-      await expect(checkNow).toBeFocused();
-      auto.resolve();
-      await response;
-      await expect(announcer).toHaveText("");
-
-      failed = true;
-      await page.clock.fastForward(30_100);
-      await expect(announcer).toContainText("The data service needs attention");
-      await expect(announcer).toContainText("Performance");
-      await expect(checkNow).toBeFocused();
-
-      const manual = Promise.withResolvers<void>();
-      gate = manual.promise;
-      const beforeManual = requests;
-      await page.keyboard.press("Enter");
-      await expect.poll(() => requests).toBe(beforeManual + 1);
-      const checking = page.getByRole("button", { name: "Checking…", exact: true });
-      await expect(checking).toHaveAttribute("aria-disabled", "true");
-      await expect(checking).toHaveAttribute("aria-busy", "true");
-      await expect(checking).toBeFocused();
-      await page.keyboard.press("Enter");
-      expect(requests).toBe(beforeManual + 1);
-
-      manual.resolve();
-      await expect(checkNow).toBeEnabled();
-      await expect(checkNow).not.toHaveAttribute("aria-busy");
-      await expect(announcer).toContainText("Check complete:");
-      await expect(checkNow).toBeFocused();
+    const beforePoll = requests;
+    const response = page.waitForResponse(healthRoute);
+    await page.clock.fastForward(5_100);
+    expect(requests).toBe(beforePoll);
+    await page.clock.fastForward(25_000);
+    await expect.poll(() => requests).toBe(beforePoll + 1);
+    await expect(startUpdate).toBeEnabled();
+    await expect(startUpdate).toBeFocused();
+    auto.resolve();
+    await response;
+    await expect(startUpdate).toBeFocused();
   });
 
   test("long job and stage diagnostics wrap at 320 px and double in size with text scaling", async ({ page }) => {
@@ -208,7 +179,7 @@ test.describe("data status and scheduled updates", () => {
       }],
     }));
 
-    await page.goto("/health");
+    await page.goto("/settings?tab=accounts");
     await page.getByRole("button", { name: "View issue", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Update task details" });
     const disclosures = dialog.locator("summary").filter({ hasText: "Technical details" });
@@ -246,15 +217,16 @@ test.describe("data status and scheduled updates", () => {
     });
 
     await page.goto("/health?job=old-performance");
+    await expect(page).toHaveURL(/\/settings\?tab=accounts&job=old-performance$/);
     const dialog = page.getByRole("dialog", { name: "Update task details" });
     await expect(dialog.locator(".mx-loading-message")).toHaveText("Loading data…");
     release();
     await expect(dialog.getByRole("heading", { name: "Performance" })).toBeVisible();
     await expect(dialog.getByText("No stage details were recorded.", { exact: false })).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("button", { name: "Check now" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Start update", exact: true })).toBeFocused();
 
-    await page.goto("/health?job=missing-performance");
+    await page.goto("/settings?tab=accounts&job=missing-performance");
     await expect(dialog.locator("[data-cited-missing]")).toHaveText("Cited update task unavailable");
     await expect(dialog.getByRole("heading", { name: "Performance" })).toHaveCount(0);
   });
@@ -267,7 +239,7 @@ test.describe("data status and scheduled updates", () => {
       await route.fulfill({ status: 404, json: {} });
     });
 
-    await page.goto("/health?job=missing-performance");
+    await page.goto("/settings?tab=accounts&job=missing-performance");
     const dialog = page.getByRole("dialog", { name: "Update task details" });
     const status = dialog.locator('[role="status"][aria-atomic="true"]');
     const close = dialog.getByRole("button", { name: "Close task details" });
@@ -305,7 +277,7 @@ test.describe("data status and scheduled updates", () => {
       await route.fulfill({ status: 202, json: queued });
     });
 
-    await page.goto("/health");
+    await page.goto("/settings?tab=accounts");
     const rows = page.locator(".mx-job-row");
     await expect(rows).toHaveCount(2);
     const expand = page.getByRole("button", { name: "Show every update" });
@@ -342,28 +314,24 @@ test.describe("data status and scheduled updates", () => {
 });
 
 const healthRoute = "**/api/backend/health/details";
-test("a failed health poll discloses interruption beside retained task stages", async ({ page }) => {
+test("a failed background poll retains task stages without showing operational poll banners", async ({ page }) => {
   await page.clock.install();
   let failing = false;
   const job = { ...failedJob, stages: [{ name: "publish", status: "failed", error: "Synthetic failure" }] };
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.route(healthRoute, (route) => route.fulfill(failing
     ? { status: 503, json: {} } : { json: healthFixture({ jobs: [job] }) }));
-  await page.goto("/health?job=perf-fail");
+  await page.goto("/settings?tab=accounts&job=perf-fail");
   const dialog = page.getByRole("dialog", { name: "Update task details" });
   await expect(dialog.locator(".mx-stage-list > li")).toHaveCount(1);
-  await expect(dialog.getByRole("note").filter({ hasText: "Data is temporarily unavailable" })).toHaveCount(0);
   failing = true;
   await page.clock.runFor(32_000);
-  await expect(dialog.getByRole("note").filter({ hasText: "Data is temporarily unavailable" })).toBeVisible();
   await expect(dialog.locator(".mx-stage-list > li")).toHaveCount(1);
+  await expect(dialog.getByText("Data is temporarily unavailable")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "Update history" })).toBeVisible();
-  await expect(page.getByText("Last successful check", { exact: false })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Check now" })).toBeFocused();
-  failing = false;
-  await page.keyboard.press("Enter");
   await expect(page.getByText("Last successful check", { exact: false })).toHaveCount(0);
+  await expect(page.getByText("Data is temporarily unavailable")).toHaveCount(0);
 });
 
 const failedJob = {
@@ -381,14 +349,11 @@ const failedJob = {
 };
 
 function healthFixture(overrides: { jobs?: object[] } = {}) {
-  const queue = { queued: 0, running: 0, succeeded: 2, failed: 0, interrupted: 0, last_success_at: "2026-11-18T07:55:00Z" };
-  const worker = { healthy: true };
+  const queue = { queued: 0, running: 0 };
   return {
     checkedAt: "2026-11-18T08:00:00Z",
-    health: { status: "ok", latestRunId: "synthetic-run", worker, queue, artifactAgeSeconds: 60 },
-    readiness: { status: "ready", latestRunId: "synthetic-run", worker, queue },
+    health: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-run", queue },
     refresh: {},
-    outcomes: null,
     jobs: [],
     errors: [],
     ...overrides,

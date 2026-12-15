@@ -1087,6 +1087,48 @@ test.describe("Settings review", () => {
     }
     await expect(ledger.getByRole("button", { name: "Choose CFD activity CSV file" })).toBeVisible();
     await expect(ledger.getByText(/File imported/)).toBeVisible();
+    await expect(ledger.getByRole("button", { name: "Update CFD review" })).toBeVisible();
+  });
+
+  test("CFD import triggers a CFD review refresh directly and opens its task receipt", async ({ page }) => {
+    await open(page, () => overview([]));
+    const queued = {
+      jobId: "synthetic-cfd-job",
+      scope: "cfd",
+      skipSync: false,
+      trigger: "on_demand",
+      scheduledFor: null,
+      status: "queued",
+      createdAt: "2026-11-18T08:00:00Z",
+      startedAt: null,
+      finishedAt: null,
+      snapshotRunId: null,
+      returnCode: null,
+      error: null,
+      tickers: [],
+      stages: [],
+    };
+    await page.route("**/api/backend/imports/trading212/cfd", (route) =>
+      route.request().method() === "POST" ? route.fulfill({ json: { status: "imported" } }) : route.fallback(),
+    );
+    await page.route("**/api/backend/health/task?job=synthetic-cfd-job", (route) =>
+      route.fulfill({ json: queued }),
+    );
+    await page.route("**/api/backend/refresh", async (route) => {
+      expect(route.request().postDataJSON()).toEqual({ scope: "cfd", skipSync: false, tickers: [] });
+      await route.fulfill({ status: 202, json: queued });
+    });
+    const ledger = page.locator("section").filter({ has: page.getByRole("heading", { name: "CFD history ledger", exact: true }) });
+    await ledger.locator("input[type=file]").setInputFiles({
+      name: "synthetic-cfd-refresh.csv", mimeType: "text/csv", buffer: Buffer.from("Action,Time\n"),
+    });
+    await ledger.getByRole("button", { name: "Import ledger", exact: true }).click();
+    const updateCfd = ledger.getByRole("button", { name: "Update CFD review", exact: true });
+    await expect(updateCfd).toBeVisible();
+    await updateCfd.click();
+    const dialog = page.getByRole("dialog", { name: "Update task details" });
+    await expect(dialog.getByRole("heading", { name: "CFD review" })).toBeVisible();
+    await expect(dialog.getByText("The task is queued.", { exact: false })).toBeVisible();
   });
 
   test("CFD import keeps the same file after a 503 and can retry", async ({ page }) => {
@@ -1233,7 +1275,7 @@ test.describe("Trading 212 account cards", () => {
 
   for (const locale of ["en", "zh"] as const) {
     const copy = <T>(zh: T, en: T): T => (locale === "zh" ? zh : en);
-    const hint = copy("连接后，前往数据状态开始更新。", "Once connected, start an update in Data status.");
+    const hint = copy("连接后，在下方开始更新。", "Once connected, start an update below.");
 
     test(`a connected account names no next step, and an unconnected one does (${locale})`, async ({ page }) => {
       const { unexpected } = await open(page, () => overview([trading212("invest")]), undefined, 0, locale);
@@ -1271,7 +1313,7 @@ test.describe("Trading 212 account cards", () => {
     const { unexpected } = await open(page, () => overview([trading212("invest", { needsSecret: true })]));
     const invest = page.getByRole("heading", { level: 3, name: "Invest", exact: true }).locator("xpath=../..");
     await expect(invest).toContainText("Reconnect needed");
-    await expect(invest).toContainText("Once connected, start an update in Data status.");
+    await expect(invest).toContainText("Once connected, start an update below.");
     await expect(invest.getByRole("button", { name: /^Connect account/ })).toBeVisible();
     expect(unexpected).toEqual([]);
   });

@@ -42,8 +42,13 @@ describe("workspace command search", () => {
     ["TWR", "/analytics?view=returns"],
     ["收益对比", "/analytics?view=returns"],
     ["risk", "/analytics?view=risk"],
+    ["更新", "/settings?tab=accounts#data-updates"],
+    ["sync", "/settings?tab=accounts#data-updates"],
   ])("exposes the nested page for %s", (query, href) => {
     expect(search(query).some((item) => item.href === href)).toBe(true);
+  });
+  it("retires /health from page aliases", () => {
+    expect(pageAliases["/health"]).toBeUndefined();
   });
   it("matches both languages regardless of current locale", () => {
     expect(search("research")[0]?.href).toBe("/research");

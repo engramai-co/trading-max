@@ -89,14 +89,6 @@ export const scenarios: Scenario[] = [
     figure: [viewport(".mx-review-verdicts .mx-number", "£[0-9]")],
     charts: [],
   },
-  {
-    name: "Health", url: "/health",
-    first: viewport(".mx-health-page .mx-page-heading h1"),
-    toolbar: [viewport(".mx-health-page .mx-page-heading h1"), viewport(".mx-health-page .mx-page-actions button")],
-    placeholder: [signal(".mx-health-page .mx-loading-generic")],
-    figure: [viewport(".mx-health-hero h2", "^Your data service is ready$")],
-    charts: [],
-  },
 ];
 
 export const moments = ["firstContent", "structure", "figure", "charts"] as const;

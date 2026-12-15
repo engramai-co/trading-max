@@ -9,7 +9,7 @@ import { TextField, useRequiredFields } from "@/components/ui/form-field";
 
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { Switch } from "@/components/ui/switch";
-import { CircleCheck, Upload } from "lucide-react";
+import { CircleCheck, RotateCw, Upload } from "lucide-react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "./link";
@@ -19,6 +19,7 @@ import type {
   AutomationSettings,
   CfdImportStatus,
   IntegrationOverview,
+  RefreshJob,
   UserProfile,
 } from "@/lib/types";
 import { api, ApiError, jsonRequest, number } from "@/workspace/data";
@@ -194,7 +195,10 @@ export function AutomationPreferences({ active }: { active: boolean }) {
               />
             </div>
           ))}
-          <Link className={textLinkClass + " whitespace-normal"} href="/health">
+          <Link
+            className={textLinkClass + " whitespace-normal"}
+            href="/settings?tab=accounts#data-updates"
+          >
             {t("查看运行时间与更新记录", "See the schedule and update history")}
           </Link>
           <div className="text-xs leading-[1.9] text-muted-foreground" role="status">
@@ -279,10 +283,12 @@ export function CfdImports({
   active = true,
   file: controlledFile,
   onFileChange,
+  onRefreshStarted,
 }: {
   active?: boolean;
   file?: File | null;
   onFileChange?: Dispatch<SetStateAction<File | null>>;
+  onRefreshStarted?: (job: RefreshJob) => void;
 }) {
   const t = useCopy();
   const client = useQueryClient();
@@ -324,6 +330,16 @@ export function CfdImports({
     mutationFn: (accountStatus: string) =>
       api("/settings/cfd", jsonRequest("PUT", { accountStatus })),
     onSuccess: () => void query.refetch(),
+  });
+  const refreshCfd = useMutation({
+    mutationFn: () =>
+      api<RefreshJob>(
+        "/refresh",
+        jsonRequest("POST", { scope: "cfd", skipSync: false, tickers: [] }),
+      ),
+    onSuccess: (job) => {
+      onRefreshStarted?.(job);
+    },
   });
   const data = query.data;
   if (!active && !data) return null;
@@ -392,6 +408,7 @@ export function CfdImports({
                       setFile(value);
                       setImported(null);
                       upload.reset();
+                      refreshCfd.reset();
                     }}
                     disabled={importing}
                   />
@@ -419,14 +436,38 @@ export function CfdImports({
                 )}
                 {imported && (
                   <Notice tone="good">
-                    {imported === "duplicate"
+                    {imported === "duplicate" ? (
+                      t(
+                        "这个文件已导入，无需重复添加。",
+                        "This file was already imported; no duplicate was added.",
+                      )
+                    ) : (
+                      <div className={toolbarClass}>
+                        <span>{t("文件已导入。", "File imported.")}</span>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          loading={refreshCfd.isPending}
+                          loadingLabel={t("正在开始…", "Starting…")}
+                          onClick={() => refreshCfd.mutate()}
+                        >
+                          <RotateCw size={16} aria-hidden="true" />
+                          {t("更新 CFD 复盘", "Update CFD review")}
+                        </Button>
+                      </div>
+                    )}
+                  </Notice>
+                )}
+                {refreshCfd.isError && (
+                  <Notice tone="bad">
+                    {refreshCfd.error instanceof ApiError && refreshCfd.error.status === 409
                       ? t(
-                          "这个文件已导入，无需重复添加。",
-                          "This file was already imported; no duplicate was added.",
+                          "已有相关更新在排队或执行。请在更新记录中查看进度。",
+                          "A related update is already queued or running. Open its task history to see progress.",
                         )
                       : t(
-                          "文件已导入。可前往数据状态更新 CFD 复盘快照。",
-                          "File imported. Update the CFD review snapshot from Data status.",
+                          "任务未能提交，请重试。",
+                          "The task could not be submitted. Please retry.",
                         )}
                   </Notice>
                 )}

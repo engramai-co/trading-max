@@ -895,10 +895,12 @@ def test_local_installation_first_sync_guide_matches_empty_workspace_actions() -
     onboarding_panel = (
         ROOT / "apps" / "web" / "workspace" / "local-onboarding-panel.tsx"
     ).read_text(encoding="utf-8")
-    health_view = (ROOT / "apps" / "web" / "workspace" / "health.tsx").read_text(encoding="utf-8")
+    updates_view = (ROOT / "apps" / "web" / "workspace" / "settings-updates.tsx").read_text(
+        encoding="utf-8"
+    )
 
     assert "Start first sync" in onboarding_panel
-    assert "Continue account setup" in health_view
+    assert "Continue account setup" in updates_view
     assert "Settings → Accounts & data → Start first sync" in section
     assert "Continue account setup" in section
     assert "Data status** (**Start update**)" not in section

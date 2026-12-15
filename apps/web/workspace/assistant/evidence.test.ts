@@ -618,7 +618,7 @@ it("reopens each verified citation only at an exact record or a validated publis
     ["sector_headline", {url:"https://example.org/article"}, "https://example.org/article", {}],
     ["market_sector", {market:"us",sector:"energy",observed:"2026-01-20T16:00:00Z"}, null, {}],
     ["global_map", {market:"jp",observed:"2026-01-20T16:00:00Z"}, null, {}],
-    ["update_issue", {job:"update-1"}, "/health", {job:"update-1"}],
+    ["update_issue", {job:"update-1"}, "/settings", {tab:"accounts", job:"update-1"}],
     ["update_issue", {issue:"stale"}, null, {}],
     ["data_freshness", selection, null, {}],
     ["news_and_events", {...selection,...event,rowCitation:"1",...window}, "/research", {evidenceId:"ev_saved"}],
@@ -639,7 +639,7 @@ it("reopens each verified citation only at an exact record or a validated publis
     }
     const unbound = verifiedCitationLine({text:"Verified observation", evidence:{tool,source,evidenceId:"ev_saved",
       arguments:{...args,snapshotId:"unverified-input"}}}, {status:"ok"}, pointer);
-    const standalone = path?.startsWith("https:") || path === "/health";
+    const standalone = path?.startsWith("https:") || path === "/settings";
     expect.soft(Boolean(citationPreview(unbound.evidence, "en", "Europe/London")?.href), `${tool} without a publication ID`)
       .toBe(Boolean(standalone));
   }

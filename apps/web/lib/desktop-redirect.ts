@@ -26,7 +26,8 @@ export function desktopRedirectTarget(
   } else if (DIRECT_PAGES.has(page)) {
     target = "/" + page;
   } else if (page === "activity") {
-    target = "/health";
+    target = "/settings";
+    query.set("tab", "accounts");
   } else if (page === "imports") {
     target = "/settings";
     if (!query.has("tab")) query.set("tab", "accounts");

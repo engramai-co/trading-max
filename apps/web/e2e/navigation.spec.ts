@@ -91,14 +91,6 @@ test.describe("workspace shell styling", () => {
       "align-items", /^(flex|flow)-start$/, { timeout: 1500 },
     );
   });
-
-  test("phone status headings keep row flex direction", async ({ page, isMobile }) => {
-    test.skip(!isMobile);
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("/health");
-    const heading = page.locator(".mx-health-page > .mx-page-heading");
-    await expect(heading).toHaveCSS("flex-direction", "row");
-  });
 });
 
 test.describe("workspace navigation refinements", () => {
@@ -677,51 +669,41 @@ test.describe("workspace navigation refinements", () => {
     await page.goto("/");
     const more = page.getByRole("button", { name: /^(更多|More)$/ });
     const menu = page.getByRole("menu");
-    const statusItem = menu.getByRole("menuitem", { name: /^(数据状态|Data status)$/ });
     const settingsItem = menu.getByRole("menuitem", { name: /^(设置|Settings)$/ });
+    const localeItem = menu.getByRole("menuitem", { name: /^(Switch to English|切换到中文)$/ });
 
-    const expectMoreSelection = async (activeName: RegExp, inactiveName: RegExp) => {
-      const activeItem = menu.getByRole("menuitem", { name: activeName });
-      const inactiveItem = menu.getByRole("menuitem", { name: inactiveName });
-      await expect(activeItem).toHaveAttribute("aria-current", "page");
-      await expect(inactiveItem).not.toHaveAttribute("aria-current");
-      await expect(activeItem.locator("svg.lucide-check")).toHaveCount(1);
-      await expect(activeItem.locator("svg.lucide-check")).toBeVisible();
-      await expect(inactiveItem.locator("svg.lucide-check")).toHaveCount(0);
-      for (const item of [activeItem, inactiveItem]) {
-        await expect(item.locator("svg:not(.lucide-check)")).toHaveCSS("width", "18px");
-      }
-      await expect(activeItem.locator("svg.lucide-check")).toHaveCSS("width", "16px");
-      await expect(activeItem).toHaveCSS("font-weight", "600");
-      await expect(inactiveItem).not.toHaveCSS("font-weight", "600");
-      for (const item of [activeItem, inactiveItem]) await expect(item).toHaveCSS("text-decoration-line", "none");
+    const expectSettingsActive = async () => {
+      await expect(settingsItem).toHaveAttribute("aria-current", "page");
+      await expect(settingsItem.locator("svg.lucide-check")).toHaveCount(1);
+      await expect(settingsItem.locator("svg.lucide-check")).toBeVisible();
+      await expect(settingsItem.locator("svg:not(.lucide-check)")).toHaveCSS("width", "18px");
+      await expect(settingsItem.locator("svg.lucide-check")).toHaveCSS("width", "16px");
+      await expect(settingsItem).toHaveCSS("font-weight", "600");
+      await expect(settingsItem).toHaveCSS("text-decoration-line", "none");
       await expect.poll(async () => {
         const [menuBg, activeBg] = await Promise.all([
           menu.evaluate((el) => getComputedStyle(el).backgroundColor),
-          activeItem.evaluate((el) => getComputedStyle(el).backgroundColor),
+          settingsItem.evaluate((el) => getComputedStyle(el).backgroundColor),
         ]);
         return activeBg !== "rgba(0, 0, 0, 0)" && activeBg !== menuBg;
       }).toBe(true);
-      for (const item of [activeItem, inactiveItem]) {
-        for (const svg of await item.locator("svg").all()) {
-          await expect(svg).toHaveCSS("stroke-width", "2px");
-        }
-        expect(await item.locator("svg").evaluateAll((icons) => icons.reduce((count, icon) => count + icon.getAnimations().length, 0))).toBe(0);
+      for (const svg of await settingsItem.locator("svg").all()) {
+        await expect(svg).toHaveCSS("stroke-width", "2px");
       }
+      expect(await settingsItem.locator("svg").evaluateAll((icons) => icons.reduce((count, icon) => count + icon.getAnimations().length, 0))).toBe(0);
     };
 
     await more.tap();
     await expect(menu).toHaveCSS("opacity", "1");
-    await expect(statusItem).not.toHaveAttribute("aria-current");
+    await expect(menu.getByRole("menuitem", { name: /^(数据状态|Data status)$/ })).toHaveCount(0);
     await expect(settingsItem).not.toHaveAttribute("aria-current");
-    await expect(statusItem.locator("svg")).toHaveCSS("stroke-width", "2px");
     await expect(settingsItem.locator("svg")).toHaveCSS("stroke-width", "2px");
 
     await settingsItem.tap();
     await expect(page).toHaveURL(/\/settings$/);
     await more.tap();
     await expect(menu).toHaveCSS("opacity", "1");
-    await expectMoreSelection(/^(设置|Settings)$/, /^(数据状态|Data status)$/);
+    await expectSettingsActive();
     expect((await new AxeBuilder({ page }).include('[role="menu"]').analyze()).violations).toEqual([]);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
@@ -729,25 +711,18 @@ test.describe("workspace navigation refinements", () => {
     await more.focus();
     await more.press("Enter");
     await expect(menu).toHaveCSS("opacity", "1");
-    await expectMoreSelection(/^(设置|Settings)$/, /^(数据状态|Data status)$/);
-    await expect(statusItem).toBeFocused();
-    await page.keyboard.press("ArrowDown");
+    await expectSettingsActive();
     await expect(settingsItem).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(localeItem).toBeFocused();
     await page.keyboard.press("ArrowUp");
-    await expect(statusItem).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/health$/);
-
-    await more.focus();
-    await more.press("Enter");
-    await expect(menu).toHaveCSS("opacity", "1");
-    await expectMoreSelection(/^(数据状态|Data status)$/, /^(设置|Settings)$/);
+    await expect(settingsItem).toBeFocused();
 
     await menu.getByRole("menuitemradio", { name: /^(浅色|Light)$/ }).tap();
     await expect(menu).toHaveCount(0);
     await more.tap();
     await expect(menu).toHaveCSS("opacity", "1");
-    await expectMoreSelection(/^(数据状态|Data status)$/, /^(设置|Settings)$/);
+    await expectSettingsActive();
   });
 
   for (const size of [{ width: 320, height: 640 }, { width: 844, height: 390 }]) {
@@ -794,7 +769,7 @@ test.describe("workspace navigation refinements", () => {
       await page.getByRole("button", { name: "More", exact: true }).tap();
       const menu = page.getByRole("menu");
       await expect(menu).toHaveCSS("opacity", "1");
-      await expect(menu.getByRole("menuitem")).toHaveText(["Data status", "Settings", "中文"]);
+      await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "中文"]);
       await expect(menu.getByRole("menuitemradio")).toHaveText(["Light", "Dark", "System · Light"]);
       const box = (await menu.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
@@ -849,7 +824,7 @@ test.describe("workspace navigation refinements", () => {
     await trigger.focus();
     await trigger.press("ArrowDown");
     await expect(menu).toBeVisible();
-    await expect(isMobile ? menu.getByRole("menuitem", { name: "Data status" }) : light).toBeFocused();
+    await expect(isMobile ? menu.getByRole("menuitem", { name: "Settings" }) : light).toBeFocused();
     await expect(dark).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("End");
     await expect(system).toBeFocused();
@@ -1100,7 +1075,7 @@ test.describe("workspace navigation refinements", () => {
         const group = el.closest(".mx-nav-group")!;
         const indicator = group.querySelector(".mx-nav-indicator")!;
         const sidebar = el.closest(".mx-sidebar")!;
-        const inactive = Array.from(group.querySelectorAll("a")).find((a) => a !== el)!;
+        const inactive = Array.from(sidebar.querySelectorAll("nav a")).find((a) => a !== el)!;
         const a = el.getBoundingClientRect();
         const b = indicator.getBoundingClientRect();
         const indStyle = getComputedStyle(indicator);
@@ -1135,14 +1110,7 @@ test.describe("workspace navigation refinements", () => {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(utilityNav.locator(".mx-nav-group")).toHaveAttribute("data-motion", "pointer");
     await expectRailSelection(utilityNav, /^(设置|Settings)$/);
-
-    const status = utilityNav.getByRole("link", { name: /数据状态|Data status/ });
-    await page.mouse.move(300, 80);
-    await status.focus();
-    await status.press("Enter");
-    await expect(page).toHaveURL(/\/health$/);
-    await expect(utilityNav.locator(".mx-nav-group")).not.toHaveAttribute("data-motion", "pointer");
-    await expectRailSelection(utilityNav, /数据状态|Data status/);
+    await expect(utilityNav.getByRole("link", { name: /数据状态|Data status/ })).toHaveCount(0);
   });
 
   test("reduced-motion and back navigation leave the indicator at the active row", async ({ page }, testInfo) => {

@@ -58,4 +58,4 @@ Constituents and weights come from iShares UK fund holdings. Prices come from Ya
 
 **Review** (`/review`) opens across all investing accounts, showing buy/sell/round-trip outcomes, a decision timeline, top/bottom decisions and daily trades beside unacted moves. Select one account beside the title for its money, **Attribution**, **Trade quality**, **Behaviour**, **Phases & events** and **Ending risk**. Decisions use completed exchange closes and may be restated if a provider revises history ([decision review](data-and-metrics.md#decision-review)).
 
-Start manual refreshes from **Data status → Start update** (`/health`). Failed runs preserve the last valid snapshot; inspect the failed stage before retrying and never delete the state directory to force a refresh.
+Start manual refreshes from **Settings → Accounts & data → Update data** (`/settings?tab=accounts`). Failed runs preserve the last valid snapshot; inspect the failed stage before retrying and never delete the state directory to force a refresh.

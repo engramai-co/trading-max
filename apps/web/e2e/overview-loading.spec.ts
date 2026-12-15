@@ -745,7 +745,7 @@ test.describe("Overview loading and recovery", () => {
     test.skip(isMobile, "The wide ledger layout");
     await mockOverview(page, { holdingCount: () => 40, mixedQuoteDates: true });
     await page.route("**/api/backend/health/details", route => route.fulfill({ json: {
-      checkedAt: saturday, health: null, readiness: null, refresh: null, jobs: [], errors: [],
+      checkedAt: saturday, health: null, refresh: null, jobs: [], errors: [],
     } }));
     await page.goto("/");
     await expect(page.getByRole("link", { name: /SYN39/ })).toBeVisible();
@@ -1165,7 +1165,7 @@ test.describe("Overview loading and recovery", () => {
     }).toMatchObject({ brief: expect.any(Number), briefVisible: true });
     const [layoutKey] = await layoutKeys(page);
 
-    await page.goto("/health");
+    await page.goto("/settings?tab=accounts");
     const other = await context.newPage();
     await other.route("**/legacy-notifier", (route) => route.fulfill({ contentType: "text/html", body: "<title>Legacy</title>" }));
     try {

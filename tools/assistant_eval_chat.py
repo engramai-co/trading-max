@@ -241,9 +241,9 @@ TOOL_DESTINATION_PATH: dict[str, str] = {
     "recent_decisions": "/review",
     "decision_timing_and_habits": "/review",
     "review_patterns": "/review",
-    "update_issue": "/health",
-    "data_freshness": "/health",
-    "upcoming_events": "/health",
+    "update_issue": "/settings",
+    "data_freshness": "/settings",
+    "upcoming_events": "/research",
     "news_and_events": "/research",
 }
 
@@ -2717,7 +2717,11 @@ def _verify_href_and_record_identity(
     status = output.get("status")
 
     for candidate in (href, preview_href):
-        if isinstance(candidate, str) and candidate.startswith("/settings"):
+        if (
+            isinstance(candidate, str)
+            and candidate.startswith("/settings")
+            and tool_name != "update_issue"
+        ):
             return False, f"forbidden /settings citation destination: {candidate}"
 
     if preview_href is not None and preview_href != href:
@@ -2814,7 +2818,7 @@ def _verify_href_and_record_identity(
         params = parse_qs(parsed.query)
         allowed_paths = {expected_path} if expected_path else set()
         if tool_name in {"news_and_events", "upcoming_events", "decision_timing_and_habits"}:
-            allowed_paths |= {"/research", "/review", "/health"}
+            allowed_paths |= {"/research", "/review"}
         if parsed.path not in allowed_paths:
             return False, f"wrong destination path {parsed.path!r} for {tool_name}"
         if params.get("field", [None])[0] != raw_pointer:
@@ -2828,6 +2832,8 @@ def _verify_href_and_record_identity(
         ):
             return False, "href snapshotId mismatch"
         if tool_name == "update_issue" and args.get("issue") == "job":
+            if params.get("tab", [None])[0] != "accounts":
+                return False, "href tab param != 'accounts'"
             if params.get("job", [None])[0] != args.get("job"):
                 return False, "href job id mismatch"
         elif tool_name in {
