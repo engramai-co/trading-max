@@ -573,7 +573,7 @@ def _notional_account_currency(
     return notional / exchange_rate
 
 
-def _legacy_event_id(record_type: CfdRecordType, values: Mapping[str, Any]) -> str:
+def _event_identity(record_type: CfdRecordType, values: Mapping[str, Any]) -> str:
     transaction_id = values.get("transaction_id")
     order_id = values.get("order_id")
     position_id = values.get("position_id")
@@ -842,7 +842,7 @@ def _parse_event(
         raw_columns=raw_columns,
         unknown_columns=unknown_columns,
     )
-    event_id = _legacy_event_id(record_type, values)
+    event_id = _event_identity(record_type, values)
     return CfdEvent(event_id=event_id, provenance=(provenance,), **values), tuple(warnings)
 
 
@@ -916,31 +916,40 @@ _NUMERIC_EXTRAS = {
 }
 
 
+_POSITION_FIELDS = ("position_id", "order_id", "direction", "units")
+_ID_FIELDS = {
+    "Order": (*_POSITION_FIELDS, "order_status", "order_intent", "executed_price"),
+    "Closed position": (
+        *_POSITION_FIELDS,
+        "gross_result",
+        "fx_fee",
+        "result_after_fx_fee",
+        "embedded_overnight_interest",
+        "embedded_dividend_adjustment",
+    ),
+    "Dividend adjustment": ("dividend_gross", "dividend_net", "withholding_tax"),
+}
+
+
 def _cfd_occurrences(parsed: CfdParsedFile, warnings: list[str]) -> Iterable[Occurrence[CfdEvent]]:
     seen = set()
     for event in parsed.events:
         kind = event.record_type
+        key = (kind, event.occurred_at, event.account_currency)
         if kind in {"Order", "Closed position"}:
             identifier = event.event_id
-        elif event.transaction_id:
-            identifier = f"{kind}|{event.transaction_id}"
         else:
-            identifier = ""
-        key = (
-            kind,
-            event.occurred_at,
-            event.account_currency,
-            event.transaction_type,
-            event.amount,
-        )
+            identifier = f"{kind}|{event.transaction_id}" if event.transaction_id else ""
+            if kind == "Transaction":
+                key += (event.transaction_type, event.amount)
+            elif kind == "Overnight interest":
+                key += (event.amount,)
         evidence = {
             column.name: value
             for column in fields(event)
             if column.name not in {"event_id", "provenance"}
             and (value := getattr(event, column.name)) is not None
         }
-        if kind in {"Order", "Closed position"}:
-            key += (frozenset(evidence.items()),)
         if event.provenance:
             source = event.provenance[0]
             for column, text in source.unknown_columns:
@@ -959,7 +968,7 @@ def _cfd_occurrences(parsed: CfdParsedFile, warnings: list[str]) -> Iterable[Occ
             if kind == "Dividend adjustment"
             else frozenset()
         )
-        yield Occurrence(identifier, key, evidence, [event], basis)
+        yield Occurrence(identifier, key, evidence, [event], basis, _ID_FIELDS.get(kind, ()))
 
 
 def _canonical_amount(value: Decimal) -> str:

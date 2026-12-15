@@ -164,9 +164,6 @@ class CfdImportStore:
                 )
             except ValueError as exc:
                 raise RuntimeError(f"CFD original is no longer parseable for {digest}") from exc
-        on_disk = {path.stem for path in self.originals_root.glob("*.csv")}
-        if on_disk - registered - ({incoming.file_sha256} if incoming else set()):
-            raise RuntimeError("CFD import manifest omits retained originals")
         status = self._status(manifest)
         if any(
             raw.get("raw_rows") != file.raw_row_count
@@ -271,23 +268,22 @@ class CfdImportStore:
         }
 
     def status(self) -> dict[str, Any]:
-        return self.ledger_and_status()[1]
+        with self._lock:
+            manifest = self._manifest()
+            if manifest["files"] and manifest.get("parser_version") != PARSER_VERSION:
+                ledger = combine_cfd_ledgers(self._parsed_files(manifest))
+                manifest = self._manifest_with_summary(manifest, ledger)
+            return self._status(manifest)
 
     def set_account_status(self, account_status: str) -> dict[str, Any]:
         if account_status not in {"active", "retired"}:
             raise ValueError("CFD account status must be active or retired")
         with self._lock:
             manifest = self._manifest()
-            parsed = self._parsed_files(manifest)
+            combine_cfd_ledgers(self._parsed_files(manifest))
             candidate = {**manifest, "account_status": account_status}
-            summary = (
-                self._manifest_with_summary(candidate, combine_cfd_ledgers(parsed))
-                if parsed
-                else candidate
-            )
-            status = self._status(summary)
             _atomic_json(self.manifest_path, candidate)
-            return status
+            return self._status(candidate)
 
     @staticmethod
     def _manifest_with_summary(manifest: dict[str, Any], ledger: CfdLedger) -> dict[str, Any]:

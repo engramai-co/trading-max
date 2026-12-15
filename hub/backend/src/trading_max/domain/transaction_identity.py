@@ -20,12 +20,14 @@ class Occurrence[T]:
     evidence: dict[str, object]
     rows: list[T]
     basis: frozenset[str] = frozenset()
+    id_fields: tuple[str, ...] | None = None
     sources: set[int] = field(default_factory=set)
 
     def compatible(self, other: Occurrence[T]) -> bool:
-        return self.key == other.key and all(
-            self.evidence.get(name, value) == value for name, value in other.evidence.items()
-        )
+        shared = self.evidence.keys() & other.evidence.keys()
+        if self.identifier and other.identifier and self.id_fields is not None:
+            shared.intersection_update(self.id_fields)
+        return self.key == other.key and all(self.evidence[k] == other.evidence[k] for k in shared)
 
     def can_overlap(self, other: Occurrence[T]) -> bool:
         return (

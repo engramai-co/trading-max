@@ -4,8 +4,9 @@ Accepted. Supersedes [ADR-0136](0136-cfd-cash-occurrences.md).
 
 The Trading 212 merger, position check, ledger and CFD importer share
 `domain/transaction_identity.py`. Match opaque broker IDs first. Different IDs
-remain separate. Conflicting evidence for one ID stops the import. Identified
-Invest and ISA rows may still receive updated broker display labels.
+remain separate. Identified Invest and ISA rows may receive new display labels.
+For the same CFD ID, compare shared economic fields and allow revised descriptions
+and newly populated optional fields.
 
 Compare remaining cash rows across files by kind, time, currency and exact
 Decimal amounts. Match dividends gross to gross or net to net. A shared ID
@@ -21,7 +22,7 @@ with an ambiguity error. Indistinguishable events observed once each in separate
 files remain indistinguishable from overlap.
 
 Retain the previous CFD sort order for simultaneous distinct events because
-order changes realised drawdown. Check the manifest against retained original
-digests and counts before use, including the old unique count for v3. Rebuild
-the ledger and status together. Reading them writes nothing. An identical
-upload can restore a missing original. No historical publication is migrated.
+order changes realised drawdown. Replay and writes validate registered originals
+by digest and count, including the old unique count for v3. Ignore unregistered
+files left by interrupted uploads. Settings reads the current manifest summary
+until the next import. The CFD stage derives status from the replayed ledger.
