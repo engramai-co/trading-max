@@ -124,15 +124,29 @@ const benchmarkResponses: Record<string, unknown> = {
       },
     },
   },
-  "/health/outcomes": null,
 };
 
 const responses: Record<string, unknown> = {
   "/profile": { displayName: "Synthetic workspace", accountLabels: { A: "Synthetic Invest" } },
   "/health": health,
   "/assistant/status": { ready: false, code: "assistant_disabled", provider: null, model: null },
-  "/health/details": { health, checkedAt: asOf, readiness: { status: "ready" }, jobs: [], errors: [] },
-  "/refresh/attention": { checkedAt: asOf, issues: [] },
+  "/health/details": { health, checkedAt: asOf, refresh: {}, jobs: [], errors: [] },
+  "/settings/integrations": {
+    deploymentMode: "personal_tailnet",
+    profile: {
+      profileId: "synthetic", displayName: "Synthetic workspace", initials: "S", avatarColor: "blue",
+      locale: "en", baseCurrency: "GBP", timezone: "Europe/London", accountLabels: { A: "Synthetic Invest" },
+      revision: 1, updatedAt: asOf,
+    },
+    integrations: [],
+    llmProviders: [],
+    llmRoutePolicy: null,
+  },
+  "/imports/trading212/cfd": {
+    parserVersion: "synthetic", accountStatus: "active", importedFiles: 0, uniqueEvents: 0,
+    duplicateEvents: 0, totalRawRows: 0, isStale: false, warnings: [], files: [],
+    coverageStartDate: null, coverageEndDate: null,
+  },
   "/dashboard/lens/overview": { ...summary, holdings, view: "overview", generatedAt: asOf, researchAsOf: asOf },
   "/dashboard/lens/holdings-positions": { ...summary, holdings },
   "/dashboard/lens/holdings-lookthrough": { runId, lookthrough },

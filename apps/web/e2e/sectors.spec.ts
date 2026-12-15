@@ -243,7 +243,7 @@ test.describe("sector map", () => {
     await expect(page.locator(".mx-sector-map")).toHaveAttribute("aria-label", /港股|Hong Kong/);
   });
 
-  test("a failed refresh keeps the board on screen and says so", async ({ page }, testInfo) => {
+  test("a failed refresh keeps the board on screen without an operational banner", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     let served = 0;
     await page.route("**/api/backend/sectors**", async (route) => {
@@ -259,7 +259,8 @@ test.describe("sector map", () => {
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
     await page.clock.runFor(65_000);
     await page.clock.runFor(5_000);
-    await expect(page.locator(".mx-sectors-clock")).toContainText(/刷新失败|Refresh failed/);
+    await expect.poll(() => served).toBeGreaterThan(1);
+    await expect(page.locator(".mx-sectors-clock")).not.toContainText(/刷新失败|Refresh failed/);
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
   });
 
@@ -1045,7 +1046,6 @@ test.describe("market index layer", () => {
       expect(keyBox!.y + keyBox!.height).toBeLessThan(dockBox!.y);
       expect(caveatBox!.x).toBeGreaterThanOrEqual(figureBox!.x + figureBox!.width);
       expect(await row.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
-      await expect(page.locator("#index-card-msci-em-imi .mx-index-freshness")).toBeVisible();
       await page.locator(".mx-global-proxy summary").click();
       await expect(page.locator("#index-card-ftse-all-world-etf .mx-index-freshness")).toBeVisible();
       await page.locator(".mx-global-proxy summary").click();
@@ -1208,7 +1208,7 @@ test.describe("market index layer", () => {
     await expect(page.locator("#mx-global-inspection-title")).toContainText(/美国|US/);
   });
 
-  test("Global labels retained quotes and distinguishes missing data from pre-open", async ({ page }) => {
+  test("Global distinguishes missing data from pre-open without staleness badges", async ({ page }) => {
     await mockIndices(page, { global: {
       ...globalFixture, pricesStale: true,
       markets: [{ market: "us", move: -0.0035, notOpen: false },
@@ -1220,8 +1220,8 @@ test.describe("market index layer", () => {
     await expect(map.getByRole("link", { name: /瑞士.*无报价|Switzerland.*No quote/ })).toBeVisible();
     await expect(map.getByRole("link", { name: /台湾.*无报价|Taiwan.*No quote/ })).toBeVisible();
     await expect(map.getByRole("link", { name: /英国.*未开盘|UK.*Not open/ })).toBeVisible();
-    await expect(page.locator(".mx-global-caveats")).toContainText(/报价未更新|Quotes haven’t updated/);
-    await expect(page.locator("#index-card-msci-acwi .mx-index-freshness")).toContainText(/未更新|Stale/);
+    await expect(page.locator(".mx-global-caveats")).not.toContainText(/报价未更新|Quotes haven’t updated/);
+    await expect(page.locator("#index-card-msci-acwi .mx-index-freshness")).toHaveCount(0);
   });
 
   test("Markets defaults to Global and the sector switch persists in the URL", async ({ page }, testInfo) => {

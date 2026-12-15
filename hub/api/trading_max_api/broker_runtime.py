@@ -145,7 +145,7 @@ def broker_profiles_loader(
                         if item.enabled and not item.needs_secret
                     )
                 )
-            return ("invest", "isa")
+            return () if preferences.has_broker_settings_history() else ("invest", "isa")
         accounts, _, _ = connected_broker_accounts(
             preferences,
             credential_store,

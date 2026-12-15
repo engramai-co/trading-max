@@ -1,7 +1,6 @@
 "use client";
 
 import { instrumentClass, instrumentNameClass, monogramClass } from "@/ui/workspace-primitives";
-import { freshnessGroupClass } from "./read-styles";
 import { compactTableClass } from "@/components/ui/table-styles";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -16,7 +15,7 @@ import { holdingSignals, SIGNAL_LIMIT, THRESHOLD, type AttentionFact } from "./a
 import { ClosedMarket } from "./closed-market";
 import { useCurrentDay } from "./current-day";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Help, Empty, Instrument, Panel, QueryError, Tag, TextLink, UpdateFailure, useCopy } from "./foundation";
+import { Help, Empty, Instrument, Panel, QueryError, Tag, TextLink, useCopy } from "./foundation";
 import { etfPortfolioQuery, signedPoints, trackingDisplay, type Copy, type EvidenceTime } from "./etf-data";
 import { useEvidenceTime } from "./etf-reading";
 import Link from "./link";
@@ -192,7 +191,7 @@ function LedgerColumns() {
 
 export function OverviewHoldings({
   holdings, technical, valuations, runId, brokerAsOf, account, pendingRows, pendingHeight, pendingWidth,
-  waiting = false, failed = false, error, retry, showDataStatusLink, refreshFailure,
+  waiting = false, failed = false, error, retry,
 }: {
   holdings?: Holding[];
   technical?: DashboardLens["technical"];
@@ -207,8 +206,6 @@ export function OverviewHoldings({
   failed?: boolean;
   error?: unknown;
   retry?: () => unknown;
-  showDataStatusLink?: boolean;
-  refreshFailure?: { updatedAt: number; retry: () => unknown };
 }) {
   const t = useCopy();
   const when = useEvidenceTime();
@@ -258,15 +255,12 @@ export function OverviewHoldings({
       help={locale === "zh"
         ? `占比按已投资市值计算，不含现金。最多标记 ${SIGNAL_LIMIT} 只持仓；每只显示所有触及阈值的读数。红色：浮亏 ≥ ${percent(-THRESHOLD.loss, false, 0)}。黄色：技术评分 ≤ ${THRESHOLD.score}、RSI ≥ ${THRESHOLD.rsiHigh} 或 ≤ ${THRESHOLD.rsiLow}、模型空间 ≤ ${percent(THRESHOLD.upside, true, 0)}。基金的一年跟踪差可比且在有效期内，≤ ${signedPoints(THRESHOLD.trackingPp)} 个百分点时标记。“未更新”标记表示跟踪差已过期或日期未验证。`
         : `Weights exclude cash. Up to ${SIGNAL_LIMIT} holdings are flagged. Each shows every reading that crossed a threshold. Red: a loss of ${percent(-THRESHOLD.loss, false, 0)} or more against cost. Amber: technical score ≤ ${THRESHOLD.score}, RSI ≥ ${THRESHOLD.rsiHigh} or ≤ ${THRESHOLD.rsiLow}, model upside ≤ ${percent(THRESHOLD.upside, true, 0)}. Amber also marks a fresh, comparable 1-year fund tracking difference ≤ ${signedPoints(THRESHOLD.trackingPp)} pp. The Stale badge marks tracking figures with stale or unverified dates.`}
-      action={<div className={freshnessGroupClass}>
-        {(state === "ready" || state === "empty") && refreshFailure && <UpdateFailure {...refreshFailure} />}
-        <TextLink href="/holdings?view=lookthrough" className={state === "pending" ? "invisible" : undefined}>{t("穿透", "Look-through")}</TextLink>
-      </div>}
+      action={<TextLink href="/holdings?view=lookthrough" className={state === "pending" ? "invisible" : undefined}>{t("穿透", "Look-through")}</TextLink>}
     >
       {state === "pending" ? (
         <LedgerPlaceholder rows={pendingRows} savedHeight={pendingHeight} savedWidth={pendingWidth} />
       ) : state === "error" ? (
-        <QueryError error={error} retry={retry} showDataStatusLink={showDataStatusLink} />
+        <QueryError error={error} retry={retry} />
       ) : state === "empty" ? (
         <Empty title={t("还没有持仓", "No holdings yet")} />
       ) : (

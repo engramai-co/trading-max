@@ -22,6 +22,8 @@ def require_write_auth(
     authorization: Annotated[str | None, Header()] = None,
 ) -> None:
     settings = app_service(request, "settings")
+    if hasattr(request.state, "device_session_id") and settings.require_device_sessions:
+        return
     if settings.api_token is None:
         return
     scheme, _, candidate = (authorization or "").partition(" ")

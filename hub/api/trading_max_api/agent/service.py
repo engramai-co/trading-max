@@ -50,12 +50,14 @@ from pydantic_ai.messages import (
     FunctionToolCallEvent,
     FunctionToolResultEvent,
     InstructionDeltaPart,
+    LoadCapabilityReturnPart,
     ModelMessage,
     ModelRequest,
     ModelResponse,
     PartDeltaEvent,
     PartEndEvent,
     PartStartEvent,
+    RetryPromptPart,
     SystemPromptPart,
     TextPart,
     TextPartDelta,
@@ -327,9 +329,13 @@ class _TurnCommitter:
         self.persisted = persisted
         for message in persisted.messages:
             for part in message.parts:
-                if not isinstance(part, ToolReturnPart) or not isinstance(part.content, dict):
+                if not isinstance(part, ToolReturnPart) or isinstance(
+                    part, LoadCapabilityReturnPart
+                ):
                     continue
                 self.has_previous_read = True
+                if not isinstance(part.content, dict):
+                    continue
                 for slot in part.content.get("fact_slots") or ():
                     key = slot.get("id") if isinstance(slot, dict) else None
                     if isinstance(key, str) and re.fullmatch(r"f[0-9]{1,12}", key):
@@ -625,16 +631,42 @@ class _IntentTurn(AbstractCapability[Any]):
         if not isinstance(tail, ModelRequest):
             return request_context
         text = self.summary
-        if self.committer.has_previous_read and any(
-            isinstance(part, UserPromptPart) for part in tail.parts
-        ):
-            text += (
-                "\nPage defaults may still refer to an earlier selection. "
-                "When the user changes only a filter, repeat the previous read and view "
-                "with that change. Keep unchanged filters and the requested metric. "
-                "Read again this turn with the requested account, instrument and period "
-                "explicitly supplied. Prior results are not evidence for this turn."
-            )
+        if self.committer.has_previous_read:
+            if any(isinstance(part, UserPromptPart) for part in tail.parts):
+                text += (
+                    "\nPage defaults may still refer to an earlier selection. "
+                    "When the user changes a filter, repeat the previous read and view with that "
+                    "change, keeping unchanged filters (account, period, benchmark, ticker, "
+                    "horizon, habit) from the prior turn even if the page shows different defaults "
+                    "or the prior read was unavailable. "
+                    "When the user switches the metric, keep the prior turn's filters unless "
+                    "changed. Ask a clarifying question only if the follow-up introduces an "
+                    "ambiguous or unresolved selection. "
+                    "Read again this turn with the requested account, instrument, period and "
+                    "filters explicitly supplied—even if an earlier tool result is still visible "
+                    "in history. Prior results are not evidence for this turn; read only the newly "
+                    "requested selection and do not re-read the prior turn's selection unless the "
+                    "user asks for a comparison."
+                )
+            else:
+                has_data_return = any(
+                    isinstance(part, ToolReturnPart)
+                    and not isinstance(part, LoadCapabilityReturnPart)
+                    and part.outcome == "success"
+                    for part in tail.parts
+                )
+                has_retry = any(
+                    isinstance(part, RetryPromptPart)
+                    or (isinstance(part, ToolReturnPart) and part.outcome == "retried")
+                    for part in tail.parts
+                )
+                text += "\nPage defaults may still refer to an earlier selection."
+                if has_data_return and not has_retry:
+                    text += (
+                        " Answer from this turn's tool results without re-reading the prior turn's "
+                        "selection or trying other accounts, periods, benchmarks, horizons, or "
+                        "habits."
+                    )
         summary = SystemPromptPart(text, scope="request")
         return replace(
             request_context,

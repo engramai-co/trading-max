@@ -250,6 +250,30 @@ def test_trailing_pe_is_published_from_completed_us_closes_and_reused(
         assert "trailingPeHistory" not in first
 
 
+def test_document_evicted_before_read_downloads_again(tmp_path, monkeypatch):
+    import hashlib
+
+    import httpx
+    from trading_max.research.disclosures import ResearchEvidenceProvider
+
+    url = "https://www.sec.gov/example.htm"
+    path = tmp_path / (hashlib.sha256(url.encode()).hexdigest() + ".html")
+    path.write_text("old")
+    provider = ResearchEvidenceProvider(tmp_path)
+
+    def evict_before_read(document):
+        document.unlink()
+        return document.read_text()
+
+    def download(url, **kwargs):
+        return httpx.Response(200, request=httpx.Request("GET", url), text="fresh")
+
+    monkeypatch.setattr(provider, "_read_cache", evict_before_read)
+    monkeypatch.setattr(httpx, "get", download)
+    assert provider._document(url) == "fresh"
+    assert ResearchEvidenceProvider._read_cache(path) == "fresh"
+
+
 def test_edgar_filing_declares_contact_user_agent(tmp_path, monkeypatch):
     import httpx
     from trading_max.research.disclosures import ResearchEvidenceProvider

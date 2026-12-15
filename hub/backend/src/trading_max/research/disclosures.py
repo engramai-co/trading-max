@@ -462,7 +462,8 @@ class ResearchEvidenceProvider:
             if path.is_file():
                 with suppress(OSError):
                     os.utime(path, None)
-                return self._read_cache(path)
+                with suppress(FileNotFoundError):
+                    return self._read_cache(path)
             with self.document_slots:
                 response = httpx.get(
                     url,

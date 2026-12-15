@@ -49,7 +49,6 @@ const lens = (large: boolean) => ({
   dayAttribution: attribution("1D"),
   windowAttribution: { ...attribution("1W"), startDay: days[0] },
 });
-const failing = { checkedAt: brokerAsOf, issues: [{ scope: "accounts", consecutiveFailures: 3, failingSince: "2026-11-03T06:00:00Z" }] };
 const SECTORS: Array<[string, string, number, number]> = [
   ["45", "Information Technology", 0.31, 0.0145],
   ["40", "Financials", 0.13, -0.0059],
@@ -106,7 +105,6 @@ async function prepare(page: Page, locale: "zh" | "en", { estimated = false, lar
     }
     const json = url.pathname.endsWith("/health") ? { service: "trading_max-api", status: "ok", latestRunId: "synthetic-phone" }
       : url.pathname.includes("/dashboard/lens/overview") ? lens(large)
-      : url.pathname.endsWith("/refresh/attention") ? failing
         : url.pathname.endsWith("/sectors") ? sectors
           : url.pathname.endsWith("/profile") ? { accountLabels: {} } : {};
     return route.fulfill({ json });
@@ -119,7 +117,6 @@ async function open(page: Page, locale: "zh" | "en", { estimated = false, large 
   await page.goto("/?scope=invest&range=" + range);
   await expect(page.locator(".mx-overview-history .mx-day-drivers a")).toHaveCount(3);
   await expect(page.locator(".mx-overview-lead .mx-day-drivers a")).toHaveCount(2);
-  await expect(page.locator(".mx-attention a")).toHaveCount(1);
   await expect(page.locator(".mx-overview-holdings .mx-ledger-item")).toHaveCount(1);
   await expect(page.locator(".mx-overview-sector-grid a")).toHaveCount(SECTORS.length);
   await expect(page.locator(".mx-overview-sector-map")).toHaveCount(0);
@@ -291,30 +288,17 @@ test.describe("overview on phones", () => {
         try {
           await page.goto("/");
           const toolbar = page.locator(".mx-summary-top");
-          const freshness = toolbar.locator(".mx-freshness-group:has(.mx-freshness)");
           const account = toolbar.getByRole("combobox", { name: locale === "zh" ? "组合账户" : "Portfolio account" });
           await expect(account).toHaveText(locale === "zh" ? "全部投资账户" : "All investment accounts");
-          await expect(freshness).toBeVisible();
           await page.evaluate(() => document.fonts.ready);
           const first = (await account.boundingBox())!;
-          const time = (await freshness.boundingBox())!;
-          const twoRows = locale === "en" && width <= 400;
-          if (twoRows) {
-            expect(time.y).toBeGreaterThan(first.y + first.height);
-            const value = account.locator(".tm-select-value");
-            expect(await value.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-          } else {
-            expect(first.x + first.width).toBeLessThan(time.x);
-            expect(time.y).toBeLessThan(first.y + first.height);
-            expect((await toolbar.boundingBox())!.height).toBe(isMobile ? 44 : 40);
-          }
+          expect((await toolbar.boundingBox())!.height).toBe(isMobile ? 44 : 40);
           await account.click();
           await page.getByRole("option", { name: "Invest", exact: true }).click();
           await expect(page).toHaveURL(/scope=invest/);
           await expect(account).toHaveText("Invest");
-          await expect(freshness).toBeVisible();
           const before = {
-            account: await account.boundingBox(), toolbar: await toolbar.boundingBox(), time: await freshness.boundingBox(),
+            account: await account.boundingBox(), toolbar: await toolbar.boundingBox(),
           };
           expect(before.account!.width).toBe(first.width);
 
@@ -323,7 +307,6 @@ test.describe("overview on phones", () => {
           await expect(page).toHaveURL(/scope=invest/);
           expect(await account.boundingBox()).toEqual(before.account);
           expect(await toolbar.boundingBox()).toEqual(before.toolbar);
-          expect(await freshness.boundingBox()).toEqual(before.time);
           expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 
           await account.click();
@@ -561,17 +544,13 @@ test("publishes an Overview run only after its history arrives and the chart rea
   const summary = page.locator(".mx-overview-portfolio");
   const chart = page.locator(".mx-overview-history [data-tm-chart-ready=true]");
   await expect(summary).toContainText("£56,160.00");
-  const oldTime = await summary.locator(".mx-freshness").textContent();
   await expect(chart).toBeVisible();
 
   latestRunId = next;
   await page.clock.fastForward(60_000);
   await expect.poll(() => rangeAttempts > 0).toBe(true);
   await expect(summary).toContainText("£56,160.00");
-  await expect(summary.locator(".mx-freshness")).toHaveText(oldTime!);
   await expect(chart).toBeVisible();
-  await page.clock.runFor(1_100);
-  await expect(page.getByRole("button", { name: /Update failed · last success.*Retry/ })).toBeVisible();
 
   failRange = false;
   await chart.evaluate((element) => element.focus({ preventScroll: true }));
@@ -586,7 +565,6 @@ test("publishes an Overview run only after its history arrives and the chart rea
   expect(await page.evaluate(() => scrollY)).toBe(scroll);
   await page.keyboard.press("Escape");
   await expect(summary).toContainText("£12,345,678.90");
-  await expect(summary.locator(".mx-freshness")).not.toHaveText(oldTime!);
   await selectedRange(page.locator(".mx-overview-history .mx-dashboard-ranges"), "5D", isMobile);
   await expect(page).toHaveURL(/scope=invest&range=1W$/);
 

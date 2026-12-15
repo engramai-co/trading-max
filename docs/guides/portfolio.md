@@ -41,6 +41,8 @@ The `GBP/%` toggle switches to **% of opening value** (dividing by positive open
 
 `5D` covers five `Europe/London` weekdays; monthly ranges keep calendar-month boundaries; weekends are folded in the display. P&L and drawdown compute on all stored observations before display sampling. Earlier daily-only data stays daily. Dashed lines mark reconstructed estimates (noted when included in headline metrics); dotted connectors bridge gaps without inventing observations.
 
+Overview shows the largest holding moves below period P&L. Longer ranges combine the latest five weekdays with earlier recorded intraday moves. Dates before 2 November 2026 and days without matching snapshots are unavailable. Overnight moves outside the five-day window remain in Other or Unattributed.
+
 ## Return comparison and risk
 
 - **Return comparison** uses reconciled daily history to compare time-weighted returns (adjusted for external flows) against benchmarks.
@@ -56,4 +58,4 @@ Constituents and weights come from iShares UK fund holdings. Prices come from Ya
 
 **Review** (`/review`) opens across all investing accounts, showing buy/sell/round-trip outcomes, a decision timeline, top/bottom decisions and daily trades beside unacted moves. Select one account beside the title for its money, **Attribution**, **Trade quality**, **Behaviour**, **Phases & events** and **Ending risk**. Decisions use completed exchange closes and may be restated if a provider revises history ([decision review](data-and-metrics.md#decision-review)).
 
-Start manual refreshes from **Data status → Start update** (`/health`). Failed runs preserve the last valid snapshot; inspect the failed stage before retrying and never delete the state directory to force a refresh.
+Start manual refreshes from **Settings → Accounts & data → Update data** (`/settings?tab=accounts`). Failed runs preserve the last valid snapshot; inspect the failed stage before retrying and never delete the state directory to force a refresh.

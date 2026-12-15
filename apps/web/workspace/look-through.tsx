@@ -36,7 +36,6 @@ import { flushSync } from "react-dom";
 import { useLocale } from "@/components/locale-provider";
 import { cn } from "@/lib/utils";
 import { useFinePointer } from "@/ui/pointer";
-import { usePublicationFailure } from "@/ui/publication-provider";
 import { useDashboardLens } from "@/lib/dashboard-lenses";
 import type { LookthroughData, LookthroughPosition } from "@/lib/types";
 import { EvidenceTable } from "./evidence-table";
@@ -47,9 +46,7 @@ import { numeric } from "@/lib/numeric";
 import {
   Empty,
   Facts,
-  Freshness,
   Help,
-  UpdateFailure,
   companyLogoSrc,
   Instrument,
   Metric,
@@ -648,14 +645,11 @@ export function Lookthrough() {
   const params = useSearchParams();
   const cited = params?.get("evidence") && params.get("snapshotId") || undefined;
   const query = useDashboardLens("holdings-lookthrough", undefined, true, cited ? {detail:"summary"} : undefined, cited);
-  const publicationFailure = usePublicationFailure(query.dataUpdatedAt);
   const exposure = query.data?.lookthrough;
-  const failure = query.isRefetchError ? { updatedAt: query.dataUpdatedAt, retry: query.refetch } : publicationFailure;
   useAssistantPageContext({ page: "holdings", scope: "broker_total" }, !exposure || Boolean(cited && query.isError));
   return <>
     <QueryReadStatus key={cited ?? "live"} label={t("穿透持仓", "Look-through holdings")}
       failed={!cited && query.isError && !query.data}
-      refreshFailed={!!exposure?.available && !!failure?.updatedAt && (!cited || !query.isError)}
       ready={query.isSuccess && !!exposure} error={query.error} />
     {query.isPending ? (
     <Pending shape="holdings" label={t("正在读取穿透持仓…", "Loading look-through holdings…")} />
@@ -664,7 +658,7 @@ export function Lookthrough() {
   ) : query.isError && !query.data ? (
     <QueryError retry={query.refetch} />
   ) : query.data && exposure ? (
-    <Exposure key={cited ? params?.toString() : "latest"} data={exposure} snapshot={query.data.runId} failure={failure} />
+    <Exposure key={cited ? params?.toString() : "latest"} data={exposure} snapshot={query.data.runId} />
   ) : (
     <Empty title={t("暂无穿透记录", "No look-through records")} />
   )}</>;
@@ -672,11 +666,9 @@ export function Lookthrough() {
 function Exposure({
   data,
   snapshot,
-  failure,
 }: {
   data: LookthroughData;
   snapshot: string;
-  failure?: { updatedAt: number; retry: () => unknown };
 }) {
   const t = useCopy();
   const { locale } = useLocale();
@@ -891,11 +883,6 @@ function Exposure({
             "完成完整更新后，ETF 成分和分类覆盖将显示在这里。",
             "Run a full update to see ETF constituents and classification coverage.",
           )}
-          action={
-            <Link href="/health" data-slot="button" className={buttonVariants()}>
-              {t("查看数据更新", "Open data status")}
-            </Link>
-          }
         />
       </Panel>
     );
@@ -971,8 +958,6 @@ function Exposure({
             {percent(data.gicsCoveragePct)}
           </Tag>
         )}
-        <Freshness date={data.brokerAsOf || data.generatedAt} />
-        {failure && <UpdateFailure {...failure} />}
       </div>
       <Panel className={tableVariantsClass}>
         <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />

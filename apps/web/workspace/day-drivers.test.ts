@@ -62,6 +62,17 @@ describe("dayDrivers", () => {
     expect(dayDrivers({ attribution, scope: "total", day: "2026-10-30", dates, pnls: [0, 5, -40], openings: opened(5) })).toBeNull();
   });
 
+  it("keeps missing days in the period residual and exposes their dates", () => {
+    const unavailableDays = ["2026-10-30"];
+    const drivers = dayDrivers({
+      attribution, scope: "invest", day, unavailableDays,
+      dates: ["2026-10-30", dates[2]], pnls: [0, -64],
+    })!;
+    expect(drivers.unavailableDays).toEqual(unavailableDays);
+    expect(drivers.named.map(row => row.amount)).toEqual([-74, 9]);
+    expect([drivers.accountChange, drivers.material, drivers.unexplained]).toEqual([-64, true, 1]);
+  });
+
   it("names the scoped openings for the history request", () => {
     expect(driverOpenings(attribution, "total")).toEqual(["2026-11-02T07:10:00Z"]);
     expect(driverOpenings({ day, accounts: { A: { ...attribution.accounts.A, since: "2026-11-02T07:10:20Z" }, B: attribution.accounts.B } }, "total"))

@@ -74,8 +74,8 @@ test("phone dock labels and Overview readings reflow with the root text size", a
   }
 });
 
-for (const { label, path, selector } of [
-  { label: "ETF index family", path: "/research?ticker=EQGB.L&view=tracking", selector: 'a.mx-text-link:has-text("Nasdaq 100")' },
+for (const { label, path, selector, indexFamily } of [
+  { label: "ETF index family", indexFamily: "nasdaq-100", path: "/research?ticker=EQGB.L&view=tracking", selector: 'a.mx-text-link:has-text("Nasdaq 100")' },
   { label: "Review account summary", path: "/review?account=A", selector: ".mx-review-money dd.mx-up" },
   { label: "Settings index connection", path: "/settings?tab=accounts", selector: 'button:has-text("Connect EODHD")' },
   { label: "Settings model assignments", path: "/settings?tab=models", selector: 'button:has-text("Save model assignments")' },
@@ -83,6 +83,12 @@ for (const { label, path, selector } of [
 ]) {
   test(`${label} fits at 200% text on a phone`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    if (indexFamily) {
+      await page.route("**/api/backend/research/EQGB.L/fund?detail=tracking*", (route) => route.fulfill({ json: {
+        ticker: "EQGB.L", state: "available", fetchedAt: "2026-11-11T12:00:00Z",
+        benchmarkRelationship: { relation: "unconfirmed", comparisonId: indexFamily, benchmarkId: "nasdaq-100-nr" },
+      } }));
+    }
     await page.goto(path);
     await expect(page.locator(selector)).toBeVisible();
     await enlargeText(page);

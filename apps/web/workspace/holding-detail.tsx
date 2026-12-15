@@ -11,7 +11,7 @@ import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { currency, number, percent, tone } from "./data";
 import { ClosedMarket } from "./closed-market";
 import { signedPounds } from "./day-drivers";
-import { Facts, Help, Instrument, Metric, Tag, useCopy } from "./foundation";
+import { Facts, Help, Instrument, Metric, useCopy } from "./foundation";
 import { etfDetailQuery, etfPortfolioQuery, fieldEvidence, findETF, overlapDisplay, trackingDisplay } from "./etf-data";
 import { researchLensQuery } from "./research-queries";
 import { EvidenceReading, useEvidenceTime } from "./etf-reading";
@@ -212,7 +212,6 @@ function FundPosition({ holding, runId }: { holding: Holding; runId: string }) {
       {fundRows.length > 0 && <Facts rows={fundRows} />}
       {unavailable.length > 0 && <p className="mx-muted">{t("基金资料未齐：", "Fund data missing: ")}{unavailable.join(t("、", ", "))}</p>}
       <PositionDisclosure label={t("基金底层持仓", "Underlying holdings")}>
-        {reading?.holdingsState === "holdings-stale" && <Tag tone="warn">{t("持仓未更新", "Holdings stale")}</Tag>}
         {top.length ? <>
           <Help label={t("发行商持仓权重", "Issuer holdings weights")}>
             <p>{[reading?.issuer, holdings?.asOf

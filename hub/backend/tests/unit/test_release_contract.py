@@ -80,6 +80,40 @@ def test_public_history_keeps_route_filenames_verbatim(tmp_path, monkeypatch) ->
     ]
 
 
+def test_public_history_checks_the_released_commit_unless_all_refs_are_requested(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(check_public_history, "ROOT", tmp_path)
+    git = check_public_history.git
+
+    def commit(email: str, message: str) -> None:
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            f"user.email={email}",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            message,
+        )
+
+    git("init", "--quiet", "--initial-branch=main")
+    commit("test@users.noreply.github.com", "Release")
+    git("switch", "--quiet", "-c", "contributor")
+    commit("contributor@example.net", "Contributor work")
+    git("switch", "--quiet", "main")
+
+    assert check_public_history.author_violations() == []
+    monkeypatch.setattr(check_public_history, "HISTORY", ("--all",))
+    assert check_public_history.author_violations() == [
+        "history: 1 commit(s) use non-public author domain 'example.net'"
+    ]
+
+
 def test_public_release_baseline_is_exactly_one_zero_zero() -> None:
     validate_initial_version("1.0.0")
     with pytest.raises(ReleaseContractError):
@@ -855,16 +889,18 @@ def test_repository_hygiene_unconditionally_rejects_signing_material_in_asset_di
 
 def test_local_installation_first_sync_guide_matches_empty_workspace_actions() -> None:
     guide = (ROOT / "docs" / "installation" / "local-installation.md").read_text(encoding="utf-8")
-    section = guide.split("## First sync and diagnostics", maxsplit=1)[1].split("## ", maxsplit=1)[
-        0
-    ]
+    section = guide.split("## First sync and local verification", maxsplit=1)[1].split(
+        "## ", maxsplit=1
+    )[0]
     onboarding_panel = (
         ROOT / "apps" / "web" / "workspace" / "local-onboarding-panel.tsx"
     ).read_text(encoding="utf-8")
-    health_view = (ROOT / "apps" / "web" / "workspace" / "health.tsx").read_text(encoding="utf-8")
+    updates_view = (ROOT / "apps" / "web" / "workspace" / "settings-updates.tsx").read_text(
+        encoding="utf-8"
+    )
 
     assert "Start first sync" in onboarding_panel
-    assert "Continue account setup" in health_view
+    assert "Continue account setup" in updates_view
     assert "Settings → Accounts & data → Start first sync" in section
     assert "Continue account setup" in section
     assert "Data status** (**Start update**)" not in section

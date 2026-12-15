@@ -14,6 +14,7 @@ import path from "node:path";
 import { PHASE_PRODUCTION_BUILD } from "next/constants";
 
 import { webComponentRuntimeStatus } from "@/lib/health-server";
+import { resolveHostPolicy } from "@/lib/web-entry-policy.mjs";
 
 const WEB_RUNTIME_FILENAME = "web-runtime.json";
 const HEARTBEAT_INTERVAL_MS = 30_000;
@@ -97,6 +98,7 @@ export function startWebRuntimeTelemetry(): void {
       if (state === "stopped" && !matchesOwnRecord(filePath, pid, status.startedAt)) {
         return;
       }
+      const hostPolicy = resolveHostPolicy(process.env);
       writeWebRuntimeFile(filePath, {
         schema: 1,
         status: state,
@@ -108,6 +110,7 @@ export function startWebRuntimeTelemetry(): void {
         git_commit: status.gitCommit ?? null,
         build_time: status.buildTime ?? null,
         build_id: status.buildId ?? null,
+        host_guard: hostPolicy.enforced ? "ok" : "degraded",
       });
     } catch {}
   };

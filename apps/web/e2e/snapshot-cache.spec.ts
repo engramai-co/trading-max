@@ -41,14 +41,11 @@ async function mockReads(page: Page, wait: () => Promise<void>, current: () => n
 test.describe("persistent snapshot cache", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL?.startsWith("http://127.0.0.1:"), "Use an isolated local build.");
 
-  test("cold reopen shows the old number and source time while revalidating all restored reads", async ({ context, page }) => {
+  test("cold reopen shows the old number while revalidating all restored reads", async ({ context, page }) => {
     await context.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await mockReads(page, async () => {}, () => 456);
     await page.goto("/?range=3M");
     await expect(page.locator(".mx-metric-large")).toContainText("£456.00");
-    const asOf = await page.locator(".mx-summary .mx-freshness").innerText();
-    expect(asOf).toContain("Data as of");
-    expect(asOf).toContain("10 Nov 15:00");
     await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), snapshotCacheStorageKey)).toContain("portfolio-history");
     const raw = await page.evaluate((key) => localStorage.getItem(key), snapshotCacheStorageKey);
     expect(raw).not.toContain("Synthetic profile only");
@@ -62,7 +59,6 @@ test.describe("persistent snapshot cache", () => {
     try {
       await reopened.goto("/?range=3M");
       await expect(reopened.locator(".mx-metric-large")).toContainText("£456.00");
-      await expect(reopened.locator(".mx-summary .mx-freshness")).toHaveText(asOf);
       await expect.poll(() => calls).toEqual({ lens: 1, history: 1 });
     } finally {
       release();

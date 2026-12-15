@@ -10,6 +10,72 @@ All notable public Trading Max releases are recorded here.
 
 - Connect a confirmed local workspace to Max Connect in Settings. Authorize agents to read portfolio percentages, verify a figure, pause access or disconnect without sharing broker credentials.
 
+## [1.97.92] - 2026-12-15
+
+### Changed
+
+- Manual refresh scopes, the update schedule, job receipts and same-scope retries move to Settings, Accounts and data; the data status page redirects there (OBS-6b).
+
+## [1.97.91] - 2026-12-15
+
+### Changed
+
+- The product no longer shows data timestamps, staleness, offline or update-failure notices, the overview attention row or data-status links; operational status lives in the admin dashboard (OBS-6a).
+
+## [1.97.90] - 2026-12-15
+
+### Changed
+
+- The scheduled diagnostics task evicts the least recently used disclosure HTML above the 64 MB budget, storage checks share one over-budget rule, and two unused cleanup functions are removed (FIX-39).
+
+## [1.97.89] - 2026-12-15
+
+### Changed
+
+- Hub model requests reserve against UTC daily and monthly spending limits before dispatch (defaults $3 and $30, editable in Settings); subscription routes count as $0 (SEC-3).
+
+## [1.97.88] - 2026-12-15
+
+### Changed
+
+- The admin dashboard shows Host guard and SQLite runtime safety as normal, degraded or unknown, and the production smoke test decodes and validates responses without printing their contents (OBS-4).
+
+## [1.97.87] - 2026-12-15
+
+### Changed
+
+- Ledger, Trading 212 export merging and CFD imports share one transaction identity rule: raw broker IDs, exact Decimal keys and per-file occurrence counts (AUD-3.12).
+
+## [1.97.86] - 2026-12-15
+
+### Changed
+
+- MaxAI follow-ups that switch account, period, benchmark, listing, horizon or habit now read only the new selection, keep unchanged filters, and stop re-reading earlier selections after a fresh tool reply. MaxAI stays hidden.
+
+## [1.97.85] - 2026-12-15
+
+### Changed
+
+- Long-range holding breakdowns read days older than the five-day live window from each day's last published snapshot, mark days without attribution as unavailable, and keep the last snapshot of every trading day when cleanup runs.
+
+## [1.97.84] - 2026-12-15
+
+### Changed
+
+- Add workspace export to JSON and CSV and a confirmed erase that removes the workspace and every current and legacy keychain slot. Disconnecting DeepSeek or a broker no longer revives old credentials.
+
+## [1.97.83] - 2026-12-15
+
+### Changed
+
+- Add the device session table, silent enrollment, per-device revocation and session clearing after a database restore. Enforcement stays off until browsers and the iOS app switch over.
+
+## [1.97.82] - 2026-12-15
+
+### Changed
+
+- Typed MaxAI questions on an index page now carry the selected index, series and snapshot, and drop them when the selection, view or snapshot changes. End-to-end fixtures no longer depend on the current date.
+
 ## [1.97.81] - 2026-12-14
 
 ### Changed

@@ -1,28 +1,24 @@
 "use client";
 
 import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
-import { dataBodyClass, freshnessGroupClass, loadingShapeClass } from "./read-styles";
-import { ArrowRight, ChartLine } from "lucide-react";
+import { dataBodyClass, loadingShapeClass } from "./read-styles";
+import { ChartLine } from "lucide-react";
 import Link from "./link";
 import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useBrowserOnline } from "@/ui/query-client";
 import { useDashboardLens } from "@/lib/dashboard-lenses";
-import type { DashboardLens, RefreshAttention } from "@/lib/types";
+import type { DashboardLens } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { TimelineChart, timelinePlotHeight } from "./timeline-chart";
 import { readingTone, signedPercent, signedPounds } from "./reading-format";
-import { api, currency, percent, signedCurrency, tone } from "@/workspace/data";
+import { currency, percent, signedCurrency, tone } from "@/workspace/data";
 import { useLocale } from "@/components/locale-provider";
-import { attentionItems, type AttentionItem } from "./attention";
 import { type Range, type Scope } from "@/lib/portfolio/nav";
 import {
   Empty,
-  StatusMessage,
-  Freshness,
   Metric,
   Notice,
   Page,
@@ -31,7 +27,6 @@ import {
   QueryError,
   ReadStatus,
   TextLink,
-  UpdateFailure,
   useCopy,
 } from "./foundation";
 import { useRouteState } from "./route-state";
@@ -45,8 +40,7 @@ import { portfolioPerformanceHref, portfolioRange, selectPortfolioHistory } from
 import { portfolioMoney } from "@/lib/portfolio/money";
 import { usePortfolioHistory } from "@/lib/portfolio-history-query";
 import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
-import { usePublicationFailure, useUnavailablePublicationRetry } from "@/ui/publication-provider";
-import { useCurrentDay } from "./current-day";
+import { useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, parseLocalWorkspaceStatus } from "./local-onboarding-query";
 import { LocalOnboarding } from "./local-onboarding";
 import { OverviewHoldings } from "./overview-holdings";
@@ -55,7 +49,7 @@ import { overviewLedgerRows, overviewScopedHoldings } from "./overview-holdings-
 import { OverviewSectors, retryOverviewMarket } from "./overview-sectors";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
 import { useRetainedResult } from "./retained-result";
-import { DashboardRanges, InlineRetry, WaitingAsOf, rangeName, waitingAsOfClass } from "./dashboard-controls";
+import { DashboardRanges, InlineRetry, rangeName } from "./dashboard-controls";
 import { SelectPicker } from "./picker";
 
 const OverviewBrief = dynamic(() => import("./assistant/overview").then(module => module.OverviewBrief));
@@ -131,8 +125,7 @@ function CitedAccountBalances({ snapshotId, scope }: { snapshotId: string | null
     ? query.data.citedAccount : undefined;
   const title = t("引用的账户记录", "Cited account balances");
   useAssistantPageContext({ page: "overview", scope: balance?.scope, snapshotId: balance ? snapshotId ?? undefined : undefined });
-  return <Panel title={balance ? title + " · " + names[scope] : title}
-    action={balance?.asOf ? <Freshness date={balance.asOf} /> : undefined}>
+  return <Panel title={balance ? title + " · " + names[scope] : title}>
     {enabled && query.isFetching ? <Pending shape="summary" quiet /> : !balance ? (
       <p role="status" data-cited-account="">{t("引用的快照已不可用", "Cited publication unavailable")}</p>
     ) : <div className={metricGridClass + " mx-metric-lead"} data-cited-account="">
@@ -157,18 +150,10 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     isa: accountName(profile, "B"),
   }));
   const { params, update } = useRouteState();
-  const { now } = useCurrentDay();
   const query = useDashboardLens("overview", undefined, true, { detail: "summary" });
   const incoming = query.data;
   const reading = useReadingBoundary();
   const runtime = useChartRuntime();
-  const refresh = useQuery({
-    queryKey: ["refresh-attention"],
-    queryFn: ({ signal }) => api<RefreshAttention>("/refresh/attention", { signal }),
-    staleTime: 30_000,
-    refetchInterval: 60_000,
-    retry: 1,
-  });
   const requestedScope: Scope =
     params.get("scope") === "invest"
       ? "invest"
@@ -201,9 +186,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const initialWaiting = !shown && (
     checkingOnboarding || !query.isError && (!incoming || history.isPending || runtime.status === "loading"));
   const initialError = !initialWaiting && !data && query.isError;
-  const online = useBrowserOnline();
-  const offline = !online || query.fetchStatus === "paused" || history.fetchStatus === "paused";
-  const offlineLabel = t("网络已断开，数据将在重连后更新。", "You’re offline. Data will update when you reconnect.");
   const accountUnavailable = t("账户价值暂不可用", "Account value unavailable");
   const scope = displayed?.selection.scope ?? requestedScope;
   useAssistantPageContext({
@@ -212,16 +194,9 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
     range: displayed?.selection.range ?? range,
     snapshotId: displayed?.history?.runId ?? data?.runId,
   });
-  const publicationFailure = usePublicationFailure(shown?.updatedAt ?? 0);
   const retryWorkspace = useUnavailablePublicationRetry();
   const sharedRecovery = initialError && !!retryWorkspace;
-  const summaryFailure = query.isRefetchError
-    ? { updatedAt: shown?.updatedAt ?? query.dataUpdatedAt, retry: query.refetch }
-    : publicationFailure;
-  const accountReadFailure = initialError ? accountUnavailable : summaryFailure
-    ? t("账户价值更新失败", "Account value update failed") : undefined;
-  const historyFailure = history.isError && shown
-    ? { updatedAt: shown.historyUpdatedAt, retry: history.refetch } : undefined;
+  const accountReadFailure = initialError ? accountUnavailable : undefined;
   const accounts = (data?.accounts ?? []).filter((a) => a.isInvestable);
   const selected = accounts.find(
     (a) => a.code === (scope === "invest" ? "A" : scope === "isa" ? "B" : ""),
@@ -240,11 +215,11 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const savedRows = layout?.rows;
   const matchingRows = !counts || savedRows && counts.stocks === savedRows.stocks && counts.funds === savedRows.funds &&
     counts.dateTagged === savedRows.dateTagged;
-  const reservedLayout = initialWaiting && !offline && savedReading?.range === range ? savedReading : undefined;
+  const reservedLayout = initialWaiting && savedReading?.range === range ? savedReading : undefined;
   const px = (value?: number) => value === undefined ? undefined : value + "px";
-  const sectorsHeight = online ? layout?.sectors : undefined;
+  const sectorsHeight = layout?.sectors;
   const briefAllowed = assistantVisible || booting || layout?.briefVisible === true;
-  const briefHeight = online && (assistantVisible || layout?.briefVisible === true) ? layout?.brief : undefined;
+  const briefHeight = (assistantVisible || layout?.briefVisible === true) ? layout?.brief : undefined;
   const briefWaiting = initialWaiting
     ? assistantReady || (assistantPending && briefAllowed)
     : !!data && assistantVisible && assistantPending;
@@ -290,14 +265,12 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const cash = scope === "total" ? data?.totalCashGbp : selected?.cashGbp;
   const value =
     scope === "total" ? data?.totalValueGbp : selected?.totalValueGbp;
-  const attention = attentionItems({ brokerAsOf: data?.brokerAsOf, refresh: refresh.data, now });
   return (
     <ReadingBoundary.Provider value={reading.report}><div ref={overview} className={cn(layoutBootstrap, "relative grid gap-[inherit]")} style={pendingStyle}
       data-summary-reserved={!!reservedLayout || undefined}
       data-short-range={range === "1D" || range === "1W" || undefined}
       data-sectors-reserved={sectorsHeight !== undefined || undefined}
       data-layout-bootstrap={booting && initialWaiting || undefined}>
-      <StatusMessage message={offline ? offlineLabel : undefined} />
       <Card as="div" className="mx-overview-portfolio p-0 data-waiting:[block-size:var(--mx-overview-summary-size,auto)] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:[--mx-overview-extra-gutter:6px] [@media(max-width:420px)]:has-[.mx-overview-lead-figure>[data-wide-amount]]:mx-[calc(-1*var(--mx-overview-extra-gutter))]" data-waiting={initialWaiting || undefined}>
         <ReadStatus failure={accountReadFailure} ready={!initialWaiting && query.isSuccess && !!data}
           recovered={t("账户价值已恢复。", "Account value is available again.")} />
@@ -305,7 +278,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
           className={summaryPanel}
           aria-label={t("账户价值", "Account value")}
         >
-          <div className="mx-summary-top @container mb-[24px] grid grid-cols-[minmax(0,1fr)_auto] flex-wrap items-center justify-between gap-[14px] phone-viewport:mb-(--mx-space-heading) phone-viewport:gap-(--mx-space-group) [@media(max-width:400px)]:[&:lang(en)]:grid-cols-1">
+          <div className="mx-summary-top mb-[24px] grid grid-cols-[minmax(0,1fr)] items-center phone-viewport:mb-(--mx-space-heading)">
             <SelectPicker
               className="[&_.tm-select-trigger]:[contain:inline-size]"
               aria-label={t("组合账户", "Portfolio account")}
@@ -322,16 +295,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
               value={requestedScope}
               onChange={(v) => update({ scope: v === "total" ? null : v })}
             />
-            {(!initialError || summaryFailure) && (
-              <span className={freshnessGroupClass + " [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]"}>
-                {initialWaiting ? offline ? <span className={waitingAsOfClass}>{offlineLabel}</span>
-                    : <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
-                  : initialError ? null
-                    : <Freshness date={data?.brokerAsOf} />}
-                {summaryFailure && <UpdateFailure {...summaryFailure} />}
-                {offline && !initialWaiting && <span className={waitingAsOfClass}>{offlineLabel}</span>}
-              </span>
-            )}
           </div>
           {initialError ? (
             <div className="mx-overview-summary-failure flex flex-wrap items-center gap-x-mx-md gap-y-[8px]">
@@ -342,7 +305,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
                 }
                 return query.refetch();
               }} />
-              <TextLink href="/health">{t("查看数据状态", "Data status")}</TextLink>
             </div>
           ) : <>
           <OverviewLead
@@ -371,9 +333,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
                 value={currency(cash, "GBP", 2)}
               />
             </div>
-          </div> : <Pending shape="summary" className={summaryPending} quiet />}
-          <Attention items={attention} />
-          {!attention.length && initialWaiting && !reservedLayout && <div className="mx-overview-attention-placeholder [min-block-size:calc(var(--mx-action-size)+24px)] phone-viewport:[min-block-size:82px] [html[data-mx-boot-history]_[data-layout-bootstrap]_&]:hidden" aria-hidden="true" />}
+          </div> : <Pending shape="summary" className={summaryPending} label={t("正在读取账户价值…", "Loading account value…")} />}
           </>}
         </section>
         {!initialWaiting && data && scope !== "total" && !selected && (
@@ -394,17 +354,15 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
           data={displayed?.history}
           failed={history.isError || initialError}
           retry={sharedRecovery ? undefined : initialError ? query.refetch : history.refetch}
-          failure={historyFailure}
           waiting={Boolean(shown && shown !== complete && !reading.active)}
           initialWaiting={initialWaiting}
           reservation={reservedLayout ? reservedLayout.plotTop === undefined ? "empty" : "plot" : undefined}
-          offline={offline}
           runtime={runtime}
           onRange={(value) => update({ range: value })}
           dayAttribution={data?.dayAttribution}
           windowAttribution={data?.windowAttribution}
         />
-        <OverviewSectors online={online} sharedRecovery={sharedRecovery} />
+        <OverviewSectors sharedRecovery={sharedRecovery} />
       </div>
       <OverviewHoldings holdings={holdings} technical={data?.technical} valuations={data?.valuations}
         runId={!initialWaiting && data?.runId === incoming?.runId && scope === requestedScope ? data?.runId : undefined}
@@ -412,9 +370,8 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
         pendingRows={counts ?? savedRows}
         pendingHeight={matchingRows ? layout?.ledger : undefined}
         pendingWidth={matchingRows ? layout?.ledgerWidth : undefined}
-        refreshFailure={summaryFailure}
         waiting={initialWaiting} failed={initialError} error={query.error}
-        retry={sharedRecovery ? undefined : query.refetch} showDataStatusLink={!sharedRecovery} />
+        retry={sharedRecovery ? undefined : query.refetch} />
       {!initialWaiting && data && <Narrative snapshot={data.runId} lens="daily_cio_brief" page="overview" />}
       {!initialWaiting && data && assistantReady
         ? <div className={briefReservation}><OverviewBrief snapshot={data.runId} scope={scope} /></div>
@@ -444,43 +401,6 @@ const overviewStatistics = cn(
   "phone-viewport:[&_.mx-number]:ms-0 phone-viewport:[&_.mx-number]:mt-0 phone-viewport:[&_.mx-number]:text-[length:var(--mx-text-body)]",
 );
 
-function Attention({ items }: { items: AttentionItem[] }) {
-  const t = useCopy();
-  const { locale } = useLocale();
-  const zh = locale === "zh";
-  if (!items.length) return null;
-  const attentionButton = cn(buttonVariants({ variant: "outline" }), "text-[0.8125rem] font-normal [@media(max-width:700px)]:snap-start");
-  const warningDot = <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warning" />;
-  const age = (hours: number) => {
-    const days = Math.floor(hours / 24);
-    if (days >= 2) return zh ? `账户数据 ${days} 天未更新` : `No account update for ${days} days`;
-    return zh ? `账户数据 ${hours} 小时未更新` : `No account update for ${hours} ${hours === 1 ? "hour" : "hours"}`;
-  };
-  return (
-    <nav className="mx-attention mt-mx-lg flex flex-wrap items-center gap-[8px] phone-viewport:mt-(--mx-space-group) phone-viewport:pointer-coarse:mt-[12px] [@media(max-width:700px)]:mx-[-4px] [@media(max-width:700px)]:[margin-block-end:-8px] [@media(max-width:700px)]:flex-nowrap [@media(max-width:700px)]:[scroll-snap-type:x_proximity] [@media(max-width:700px)]:overflow-x-auto [@media(max-width:700px)]:p-[4px] [@media(max-width:700px)]:scroll-px-[4px] [@media(max-width:700px)]:[&::-webkit-scrollbar]:[block-size:4px] [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:rounded-(--radius-control) [@media(max-width:700px)]:[&::-webkit-scrollbar-thumb]:bg-(--scrollbar-thumb) [@media(max-width:700px)]:[scrollbar-width:thin] [@media(max-width:700px)]:[scrollbar-color:var(--scrollbar-thumb)_var(--scrollbar-track)]" aria-label={t("需要关注", "Needs attention")}>
-      {items.map((item) =>
-        item.kind === "refresh" ? (
-          <Link key="refresh" href="/health" data-slot="button" className={attentionButton}>
-            {warningDot}
-            <strong className="font-[650] phone-viewport:font-semibold">{item.scope === "accounts"
-              ? t("账户更新连续失败", "Account updates failing")
-              : t("收益更新连续失败", "Performance updates failing")}</strong>
-            <span className="text-muted-foreground">{item.minutes >= 60
-              ? Math.floor(item.minutes / 60) + t(" 小时", "h")
-              : item.minutes > 0 ? item.minutes + t(" 分钟", "m")
-                : item.failures + (item.failures === 1 ? t(" 次", " attempt") : t(" 次", " attempts"))}</span>
-          </Link>
-        ) : (
-          <Link key="stale" href="/health" data-slot="button" className={attentionButton}>
-            {warningDot}
-            {age(item.hours)}
-            <ArrowRight aria-hidden="true" size={14} className="shrink-0" />
-          </Link>
-        ),
-      )}
-    </nav>
-  );
-}
 function PeriodAmount({ value, lead = false }: { value: number | null; lead?: boolean }) {
   const amount = signedCurrency(value, "GBP", 2);
   const groups = amount.split(/(?<=,)/);
@@ -505,8 +425,8 @@ function OverviewDrivers({ drivers, range, pnl, cutOff }: {
   cutOff: boolean;
 }) {
   const t = useCopy();
-  if (drivers) return <DayDrivers span={range === "1W" ? "5D" : "1D"} drivers={drivers} />;
-  if (cutOff || (range !== "1D" && range !== "1W") || pnl == null || Math.abs(pnl) < 5) return null;
+  if (drivers) return <DayDrivers span={range === "1W" ? "5D" : range === "1D" ? "1D" : "period"} drivers={drivers} />;
+  if (cutOff || pnl == null || Math.abs(pnl) < 5) return null;
   return <p className="mx-overview-drivers-unavailable m-0 mb-(--mx-space-group) text-[length:var(--mx-text-label)] text-muted-foreground [.mx-overview-lead>&]:[margin-block-end:0]">
     {t("持仓归因暂不可用。", "Holding attribution unavailable.")}
   </p>;
@@ -540,7 +460,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
   }
   const { history, money } = data;
   const { points } = history;
-  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : undefined;
+  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : data?.rangeAttribution;
   const drivers = attribution ? dayDrivers({
     attribution,
     scope,
@@ -548,6 +468,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     dates: points.map((point) => point.date),
     pnls: money.pnls,
     openings: data.openings,
+    unavailableDays: data.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
     limit: 2,
   }) : null;
@@ -581,7 +502,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
   );
 }
 function OverviewHistory({
-  range: requestedRange, selection, data, failed, retry, failure, waiting, initialWaiting, reservation, offline, runtime, onRange,
+  range: requestedRange, selection, data, failed, retry, waiting, initialWaiting, reservation, runtime, onRange,
   dayAttribution, windowAttribution,
 }: {
   range: Range;
@@ -589,11 +510,9 @@ function OverviewHistory({
   data?: ReturnType<typeof usePortfolioHistory>["data"];
   failed: boolean;
   retry?: () => unknown;
-  failure?: { updatedAt: number; retry: () => unknown };
   waiting: boolean;
   initialWaiting: boolean;
   reservation?: "empty" | "plot";
-  offline: boolean;
   runtime: ReturnType<typeof useChartRuntime>;
   onRange: (range: Range) => void;
   dayAttribution?: DashboardLens["dayAttribution"];
@@ -611,7 +530,7 @@ function OverviewHistory({
   const chartLabel = t("区间净盈亏曲线", "Period net profit and loss over time") +
     (estimated ? t(" · 含估算", " · Includes estimates") : "");
   const money = useMemo(() => data?.money ?? portfolioMoney([], scope), [data?.money, scope]);
-  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : undefined;
+  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : data?.rangeAttribution;
   const dates = useMemo(() => points.map((point) => point.date), [points]);
   const layers = useMemo(() => {
     const label = t("净盈亏", "Net P&L");
@@ -625,8 +544,8 @@ function OverviewHistory({
     },
   }), [money.pnlPercents, money.pnls, t]);
   const unavailable = t("盈亏记录暂不可用", "P&L history unavailable");
-  const readFailure = !initialWaiting && (failed || runtime.status === "failed")
-    ? data ? t("盈亏记录更新失败", "P&L history update failed") : unavailable : undefined;
+  const readFailure = !initialWaiting && !data && (failed || runtime.status === "failed")
+    ? unavailable : undefined;
   const drivers = attribution ? dayDrivers({
     attribution,
     scope,
@@ -634,6 +553,7 @@ function OverviewHistory({
     dates,
     pnls: money.pnls,
     openings: data?.openings,
+    unavailableDays: data?.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
   }) : null;
   return (
@@ -654,7 +574,6 @@ function OverviewHistory({
       action={
         <div className={periodControlClass + " phone-viewport:contents phone-viewport:[container:none] phone-viewport:[&>.mx-period-span]:col-start-2"}>
           <PeriodSpan points={initialWaiting ? [] : points} reserve />
-          {failure && <UpdateFailure {...failure} showRetry />}
           <DashboardRanges label={t("图表区间", "Chart range")} value={requestedRange} onChange={onRange} />
         </div>
       }
@@ -675,7 +594,7 @@ function OverviewHistory({
             "[html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:absolute [html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:[inset-block-start:var(--mx-overview-plot-top)] [html[data-mx-boot-history=plot]_[data-layout-bootstrap]_&]:[inset-inline:var(--mx-space-panel,23px)]",
             "[html[data-mx-boot-history=empty]_[data-layout-bootstrap]_&]:hidden",
             reservation && "absolute [inset-block-start:var(--mx-overview-plot-top)] [inset-inline:var(--mx-space-panel,23px)]",
-          )} quiet={initialWaiting || offline} label={t("正在读取 ", "Loading ") +
+          )} quiet={initialWaiting} label={t("正在读取 ", "Loading ") +
             rangeName(requestedRange, t("全部", "all")) + t(" 盈亏记录…", " P&L history…")} />}
         </div>
       ) : runtime.status === "failed" ? (

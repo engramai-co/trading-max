@@ -194,3 +194,37 @@ def test_legacy_status_replays_verified_originals_without_writes(tmp_path):
     store.manifest_path.write_text(json.dumps(old))
     with pytest.raises(RuntimeError, match="previous ledger count"):
         store.build_ledger()
+
+
+@pytest.mark.parametrize("damage", ["duplicate", "tampered", "count", "absent_original"])
+def test_manifest_validation_precedes_replay_and_writes(tmp_path, damage):
+    store = CfdImportStore(tmp_path)
+    raw = _transaction_csv([("001", "Deposit", "10", "2026-01-01T00:00:00Z")])
+    store.import_bytes("a.csv", raw)
+    manifest = json.loads(store.manifest_path.read_bytes())
+    original = next(store.originals_root.glob("*.csv"))
+    if damage == "tampered":
+        original.write_bytes(b"tampered")
+    elif damage == "absent_original":
+        original.unlink()
+    else:
+        if damage == "duplicate":
+            manifest["files"] *= 2
+        else:
+            manifest["files"][0]["raw_rows"] += 1
+        store.manifest_path.write_text(json.dumps(manifest))
+    assert store.status()["unique_events"] == 1
+
+    def retained():
+        return {file: file.read_bytes() for file in store.root.rglob("*") if file.is_file()}
+
+    before = retained()
+    new = _transaction_csv([("new", "Deposit", "1", "2026-01-02T00:00:00Z")])
+    for operation in (
+        store.build_ledger,
+        lambda: store.set_account_status("retired"),
+        lambda: store.import_bytes("next.csv", new),
+    ):
+        with pytest.raises(RuntimeError, match="CFD"):
+            operation()
+        assert retained() == before

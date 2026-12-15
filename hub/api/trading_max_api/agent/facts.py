@@ -441,7 +441,7 @@ def _fx(row: _Row, *, account: bool = False) -> _Details | None:
         return None
     name = row.data.get("period")
     period = _dates(coverage.get("since"), coverage.get("as_of"))
-    if name not in {"1D", "5D"} or not period:
+    if name not in {"1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "ALL"} or not period:
         return None
     start, end = period
     return _Details(
@@ -874,13 +874,16 @@ class SentenceVerification:
 
     def retry_feedback(self) -> str:
         if self.unknown_slot:
-            return f"Unknown fact slot {self.unknown_slot}."
+            return (
+                f"Unknown fact slot {self.unknown_slot}. "
+                "Use only fact slots from this turn without re-reading earlier selections."
+            )
         return {
-            "unknown_slot": "Use only fact slots from this turn.",
+            "unknown_slot": "Use only fact slots from this turn without re-reading earlier selections.",
             "malformed_slot": "Use the exact [[fN]] syntax for fact slots.",
             "slot_boundary": "Write each fact slot without adjacent signs, digits, or units.",
-            "unverified_number": "Use fact slots for figures and percentages.",
-            "scope_mismatch": "Use fact slots for the account named in the sentence.",
+            "unverified_number": "Use fact slots for figures and percentages. Write time windows in words.",
+            "scope_mismatch": "Name only the account matching each fact slot in the sentence, without re-reading another account.",
         }.get(self.reason, "Use only verified facts.")
 
 

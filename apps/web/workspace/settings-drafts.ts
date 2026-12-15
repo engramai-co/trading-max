@@ -15,12 +15,16 @@ export type PreferencesSubmission = {
 };
 
 export type ModelRoutingDraft = {
+  daily?: string;
+  monthly?: string;
   baseRevision: number;
   defaultRoute?: string;
   overrides?: Record<string, string>;
 };
 
 export type ModelRoutingSubmission = {
+  dailyLimitCents: number;
+  monthlyLimitCents: number;
   defaultRoute: string;
   overrides: Record<string, string>;
   expectedRevision: number;

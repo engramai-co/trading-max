@@ -5,7 +5,7 @@ from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
-from pydantic_ai.messages import ToolReturnPart, UserPromptPart
+from pydantic_ai.messages import LoadCapabilityReturnPart, ToolReturnPart, UserPromptPart
 from pydantic_ai.tools import ToolDefinition
 from pydantic_ai.toolsets.abstract import ToolsetTool
 from pydantic_ai.toolsets.function import FunctionToolsetTool
@@ -84,7 +84,7 @@ _INTENTS = {
         flag="include_benchmark",
     ),
     "read_performance": Intent(
-        "period: P&L and TWR. fx_split: FX. For benchmarks and daily returns, repeat the benchmark on follow-ups.",
+        "period: P&L/TWR. benchmarks: vs index. fx_split: holdings/FX. Set benchmark on follow-ups.",
         {
             "period": Branch("period_performance"),
             "benchmarks": Branch("compare_benchmarks"),
@@ -372,30 +372,44 @@ class _IntentValidator:
             defaults = (self.deps.page_bindings or {}).get(operation, {})
             defaults = {k: v for k, v in defaults.items() if k in branch.properties}
             if self.followup:
-                for key in ("scope", "range", "ticker", "listing", "start", "end", "benchmark"):
+                for key in (
+                    "scope",
+                    "range",
+                    "ticker",
+                    "listing",
+                    "start",
+                    "end",
+                    "benchmark",
+                    "market",
+                ):
                     defaults.pop(key, None)
                 if operation in ("review_patterns", "decision_timing_and_habits"):
                     defaults.clear()
                     if "horizon" not in supplied:
                         raise _arg_retry(
-                            "Repeat or change the review horizon for this follow-up.",
+                            "Repeat or change the review horizon for this follow-up, keeping the requested account and habit.",
                             invalid=["horizon"],
                             allowed={"horizon": _schema_choices(branch.properties["horizon"])},
                         )
                     if operation == "review_patterns" and "habit" not in raw:
                         raise _arg_retry(
-                            "Specify the habit, or pass null for all habits.", invalid=["habit"]
+                            "Specify the requested habit, or pass null for all habits.",
+                            invalid=["habit"],
+                            allowed={"habit": [*_schema_choices(branch.properties["habit"]), None]},
                         )
                 if operation == "daily_returns" and not (
                     "range" in supplied or {"start", "end"} <= supplied.keys()
                 ):
                     raise _arg_retry(
-                        "Specify the requested range or both dates for this follow-up.",
+                        "Specify the requested range or both dates for this follow-up, keeping other filters.",
                         invalid=["range", "start", "end"],
+                        allowed={"range": _schema_choices(branch.properties["range"])},
                     )
                 if operation == "daily_returns" and "benchmark" not in supplied:
                     raise _arg_retry(
-                        "Specify the benchmark for this follow-up.", invalid=["benchmark"]
+                        "Repeat or change the benchmark for this follow-up, keeping other filters.",
+                        invalid=["benchmark"],
+                        allowed={"benchmark": _schema_choices(branch.properties["benchmark"])},
                     )
             if operation == "recent_decisions" and "decision_date" in supplied:
                 defaults.pop("range", None)
@@ -491,7 +505,7 @@ def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
     seen_read = followup = False
     for message in getattr(ctx, "messages", ()):
         for part in message.parts:
-            if isinstance(part, ToolReturnPart):
+            if isinstance(part, ToolReturnPart) and not isinstance(part, LoadCapabilityReturnPart):
                 seen_read = True
             elif isinstance(part, UserPromptPart) and seen_read:
                 followup = True

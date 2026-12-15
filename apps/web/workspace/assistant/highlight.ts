@@ -25,9 +25,9 @@ const targets: Record<string, string> = {
   selected_exposure: ".mx-allocation-details, .mx-table-wrap",
   daily_returns: ".mx-performance-chart", selected_money: ".mx-performance-chart", holding_fx_split: ".mx-performance-chart",
   dated_exposure: ".mx-allocation-details, .mx-table-wrap", exposure_benchmark: ".mx-allocation-details, .mx-table-wrap",
-  market_sector: ".mx-sector-detail", global_map: ".mx-global-panel", update_issue: ".mx-health-hero",
+  market_sector: ".mx-sector-detail", global_map: ".mx-global-panel", update_issue: ".mx-settings-updates",
   recent_decisions: ".mx-review-page", read_research_lens: ".mx-research-content", company_profile: "[data-cited-research]",
-  read_valuation_evidence: ".mx-research-content", data_freshness: ".mx-health-symbol",
+  read_valuation_evidence: ".mx-research-content", data_freshness: ".mx-settings-updates",
 };
 function focusSelector(pathname: string, params: URLSearchParams) {
   if (pathname === "/holdings" && params.get("view") === "lookthrough") {
@@ -41,7 +41,7 @@ function focusSelector(pathname: string, params: URLSearchParams) {
     if (params.has("moneyFrom")) return "[data-cited-money], [data-period-net-pnl], .mx-performance-unavailable";
     return ".mx-performance-chart h2[data-citation-ready], .mx-performance-unavailable";
   }
-  if ((pathname === "/health" || pathname === "/activity") && params.has("job")) return ".mx-health-drawer-body h3, .mx-health-drawer [data-cited-missing]";
+  if (pathname === "/settings" && params.has("job")) return ".mx-health-drawer-body h3, .mx-health-drawer [data-cited-missing]";
   if (pathname === "/sectors" && params.has("region")) return ".mx-global-inspect-head, [data-cited-missing]";
   if (pathname === "/review") return params.has("decision") ? ".mx-decision-focus .mx-row-link" : params.has("habit") ? ".mx-review-filter" : ".mx-review-page h1";
   if (pathname === "/research") {

@@ -2,7 +2,7 @@
 
 import { chartDataClass } from "@/components/ui/disclosure";
 import { chartFooterClass } from "@/ui/workspace-primitives";
-import { dataBodyClass, freshnessGroupClass, priceCaveatClass } from "./read-styles";
+import { dataBodyClass, priceCaveatClass } from "./read-styles";
 import { cn } from "@/lib/utils";
 
 import { WorkspaceDialog } from "./overlay";
@@ -40,13 +40,11 @@ import { EvidenceTable } from "./evidence-table";
 import { ChartRecords, ChartRecordsPanel, ChartRecordsTrigger } from "./chart-records";
 import {
   Empty,
-  Freshness,
   Panel,
   Pending,
   QueryError,
   QueryReadStatus,
   Segments,
-  UpdateFailure,
   useCopy,
 } from "./foundation";
 import { previousForIdentity } from "./loading-state";
@@ -434,10 +432,6 @@ export function PriceHistory({
         </div>
       )}
       <QueryReadStatus key={ticker + interval} label={t("价格走势", "Price history")} failed={!listingUnavailable && query.isError && !priceData} ready={!listingUnavailable && !!priceData && !!points.length} error={query.error} />
-      {!listingUnavailable && query.isError && shown && points.length > 0 && <div className={freshnessGroupClass}>
-        <Freshness date={dates.at(-1)} />
-        <UpdateFailure updatedAt={shown.updatedAt} retry={query.refetch} />
-      </div>}
       <div className={dataBodyClass} aria-busy={updating || undefined}>
       {listingUnavailable ? (
         <Empty title={t("暂无此上市证券的价格记录", "Price history unavailable for this listing")} />

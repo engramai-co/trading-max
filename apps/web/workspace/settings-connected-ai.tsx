@@ -55,7 +55,7 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
     </Panel>;
   }
   if (query.isPending) return <SettingsLoading section="connected-ai" />;
-  if (query.isError) return <QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} />;
+  if (query.isError) return <QueryError retry={query.refetch} error={query.error} />;
 
   const status = query.data;
   const { state, error } = status;
@@ -128,10 +128,10 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
           </p>}
           {notReady && !localWorkspace && <p className={settingsRowCopyClass}>
             {t(
-              "请在「数据状态」中选择「账户与流水」，点击「开始更新」。更新后，核对「组合总览」中的总额是否与 Trading 212 一致。",
-              "In Data status, select Accounts & history, then Start update. When it finishes, compare the totals in Overview with Trading 212.",
+              "选择「账户与流水」，点击「开始更新」。更新后，核对「组合总览」中的总额是否与 Trading 212 一致。",
+              "Select Accounts & history, then Start update. When it finishes, compare the totals in Overview with Trading 212.",
             )}{" "}
-            <TextLink inline href="/health">{t("前往数据状态", "Go to Data status")}</TextLink>
+            <TextLink inline href="/settings?tab=accounts#data-updates">{t("前往更新数据", "Go to Update data")}</TextLink>
           </p>}
           {deviceUrl && <div className={actionsClass + " mt-2"}>
             <code className="select-all wrap-anywhere font-mono text-xl font-semibold tracking-wider">{status.userCode}</code>

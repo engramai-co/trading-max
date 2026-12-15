@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +31,7 @@ from trading_max.diagnostics import (
     ObservedIssue,
     PointInTimeEvent,
     RuleEvaluationResult,
+    RuntimeSafetyChecks,
     diagnostics_db_path,
     encode_cursor,
     evaluate_account_refresh_window,
@@ -44,10 +46,12 @@ from trading_max.diagnostics import (
     read_account_refresh_window,
     read_assistant_conversations_window,
     read_latest_jobs_by_trigger_readonly,
+    read_runtime_safety,
     read_volume_available_bytes,
     read_worker_snapshot_readonly,
     worker_start_instance_key,
 )
+from trading_max.diagnostics.rules import read_model_limit_events
 from trading_max.diagnostics.store import (
     ensure_schema_migrated_on_connection,
     expected_diagnostics_migrations,
@@ -59,7 +63,7 @@ from trading_max.diagnostics.store import (
 from trading_max.domain.freshness import DataFreshnessReport, parse_utc_timestamp
 from trading_max.infrastructure import SnapshotIntegrityError, SqliteDatabase, derive_error_code
 from trading_max.research.venues import watchlist_claims
-from trading_max.storage_budget import filing_cache_over_budget
+from trading_max.storage_budget import bound_filing_cache
 
 from .assistant_settings import ASSISTANT_CONSENT_REVISION
 from .config import APP_ROOT
@@ -584,7 +588,10 @@ class ManagedDiagnosticsStore:
         )
 
     def read_state(self, *, deadline: float | None = None) -> AdminStateResponse:
-        return self._readonly_query(read_state_on_connection, deadline=deadline)
+        state = self._readonly_query(read_state_on_connection, deadline=deadline)
+        return state.model_copy(
+            update={"runtime_safety": read_runtime_safety(self.data_root, deadline=deadline)}
+        )
 
     def read_issues(self, *, cursor: str | None = None, limit: int = 100) -> AdminIssuesResponse:
         return self._readonly_query(
@@ -1070,7 +1077,7 @@ class DiagnosticsMonitor:
         return evaluate_account_refresh_window(events, now=now, missing_scopes=missing_scopes)
 
     def _run_filing_cache_rule(self, now: datetime, deadline: float) -> RuleEvaluationResult:
-        over = filing_cache_over_budget(Path(self.settings.data_root), deadline=deadline)
+        over = bound_filing_cache(Path(self.settings.data_root), deadline=deadline)
         return RuleEvaluationResult(
             succeeded=True,
             active=(ObservedIssue("disk_space_low", "storage:filings", "minor", now),)
@@ -1101,7 +1108,9 @@ class DiagnosticsMonitor:
             )
         except TimeoutError:
             return RuleEvaluationResult(succeeded=False)
-        return evaluate_assistant_rule(chains, now=now, window_start=window_start)
+        result = evaluate_assistant_rule(chains, now=now, window_start=window_start)
+        events = read_model_limit_events(self.assistant_database, window_start, effective_deadline)
+        return replace(result, point_in_time=result.point_in_time + events)
 
     def _run_service_restarts_rule(
         self, now: datetime, *, deadline: float | None = None
@@ -1196,6 +1205,11 @@ class DiagnosticsMonitor:
             if isinstance(self.diagnostics_store, ManagedDiagnosticsStore)
             else None
         ) or now
+        runtime_safety = (
+            read_runtime_safety(self.diagnostics_store.data_root, now=now, deadline=deadline)
+            if hasattr(self.diagnostics_store, "data_root")
+            else RuntimeSafetyChecks()
+        )
         return AdminStateResponse(
             evaluated_at=now,
             evaluation_status="degraded",
@@ -1214,6 +1228,7 @@ class DiagnosticsMonitor:
                     resolved_at=None,
                 )
             ],
+            runtime_safety=runtime_safety,
         )
 
     def _handle_store_error(

@@ -23,8 +23,9 @@ h1 { font-size:clamp(1.8rem,4vw,2.5rem); letter-spacing:-.035em; }
 h2 { font-size:1.1rem; }
 h2 span { margin-left:.25rem; }
 span,small,time,p { color:var(--muted); }
+.tag { color:var(--loss); }
 .good,.past { color:var(--gain); }
-.bad, .tag:not(.past) { color:var(--loss); }
+.bad { color:var(--loss); }
 .unknown { color:var(--warn); }
 section { margin-top:2rem; border-radius:1rem; border:1px solid var(--line); background:var(--panel); }
 .caption,summary { padding:1rem 1.25rem; }
@@ -34,6 +35,8 @@ summary:hover { background:var(--hover); }
 summary::after { content:"›"; transform:rotate(90deg); font-size:1.25rem; color:var(--muted); text-align:center; }
 details[open] summary::after { transform:rotate(-90deg); }
 details, .empty { border-top:1px solid var(--line); }
+.checks { margin:0; padding:0; list-style:none; }
+.checks li { display:grid; grid-template-columns:7rem 1fr; align-items:center; gap:.5rem; padding:1rem 1.25rem; border-top:1px solid var(--line); }
 section p { margin:0; overflow-wrap:anywhere; padding:0 1.25rem 1.25rem; font-size:.9rem; }
 p.empty { padding-top:1rem; }
 time,.tag,small { font-size:.875rem; }

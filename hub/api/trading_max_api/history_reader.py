@@ -12,10 +12,10 @@ from collections.abc import Iterable, Iterator
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 
-from pydantic import ValidationError
+from pydantic import Field, ValidationError
 
 from .artifacts import ArtifactStore
-from .dashboard_models import NavPoint
+from .dashboard_models import NavPoint, WindowAttribution
 from .history_projection import (
     HistoryRange,
     HistoryScope,
@@ -53,6 +53,8 @@ class HistorySnapshot(ApiModel):
     data_revision: str
     nav: list[NavPoint]
     intraday_nav: list[NavPoint]
+    range_attribution: WindowAttribution | None = None
+    unavailable_days: list[str] = Field(default_factory=list)
 
 
 def _other_ledger_dates(

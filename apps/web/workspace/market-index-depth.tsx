@@ -26,9 +26,8 @@ const depthMetricsClass = [
   "[&_small]:text-[12px] [&_small]:font-normal [&_small]:text-muted-foreground",
 ].join(" ");
 
-export function IndexBreadthPanel({ history, stale, phone }: {
+export function IndexBreadthPanel({ history, phone }: {
   history: NonNullable<IndexContext["breadthHistory"]>;
-  stale: boolean;
   phone: boolean;
 }) {
   const t = useCopy();
@@ -63,8 +62,7 @@ export function IndexBreadthPanel({ history, stale, phone }: {
     <Card as="section" className="mx-index-depth grid min-w-0 gap-3">
       <div className={indexTitleClass}>
         <h3>{title} · {history.fund}</h3>
-        <span><time dateTime={history.asOf}>{formatCalendarDate(history.asOf, locale)}</time>
-          {stale ? ` · ${t("未更新", "Stale")}` : ""}</span>
+        <span><time dateTime={history.asOf}>{formatCalendarDate(history.asOf, locale)}</time></span>
         <Help label={t("宽度计算与来源", "Breadth method and sources")} basis={<>
           <a href={history.holdingsUrl} target="_blank" rel="noreferrer" className={textLinkClass}>{history.fund}</a>
           {` ${t("成分篮子", "basket")} · ${t("持仓日期", "holdings dated")} ${formatCalendarDate(history.holdingsAsOf, locale)} · ${t("抓取于", "retrieved")} ${formatDateTime(history.holdingsFetchedAt, locale, timeZone)}${t("。", ". ")}`}
@@ -109,7 +107,7 @@ export function IndexBreadthPanel({ history, stale, phone }: {
   );
 }
 
-export function IndexVixPanel({ vix, stale }: { vix: NonNullable<IndexContext["vix"]>; stale: boolean }) {
+export function IndexVixPanel({ vix }: { vix: NonNullable<IndexContext["vix"]> }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
   const number = (value: number) => formatNumber(value, locale, { maximumFractionDigits: 2 });
@@ -117,8 +115,7 @@ export function IndexVixPanel({ vix, stale }: { vix: NonNullable<IndexContext["v
     <Card as="section" className="mx-index-depth grid min-w-0 gap-3">
       <div className={indexTitleClass}>
         <h3>{t("VIX 背景", "VIX context")}</h3>
-        <span><time dateTime={vix.asOf}>{formatCalendarDate(vix.asOf, locale)}</time>
-          {stale ? ` · ${t("未更新", "Stale")}` : ""}</span>
+        <span><time dateTime={vix.asOf}>{formatCalendarDate(vix.asOf, locale)}</time></span>
         <Help label={t("VIX 历史参照口径", "How VIX context is measured")} basis={<>
           {`${vix.source} · ${t("抓取于", "retrieved")} ${formatDateTime(vix.fetchedAt, locale, timeZone)}${t("。", ". ")}`}
           {`${t("样本", "Sample")} ${formatDateSpan(vix.sampleStart, vix.sampleEnd, locale)} · ${formatNumber(vix.sampleSize, locale)} ${vix.sampleSize === 1 ? t("个交易日", "session") : t("个交易日", "sessions")}${t("。", ".")}`}

@@ -105,7 +105,6 @@ test("retained position prices and balances show their own observation times", a
   const position = isMobile ? page.getByRole("button",{name:/SYNUS.*休市/})
     : page.getByRole("row").filter({hasText:"SYNUS"});
   await expect(position.locator(".mx-holding-quote-basis time")).toHaveAttribute("datetime",positionAt);
-  await expect(page.locator(".mx-holdings-summary .mx-freshness")).toContainText("17:30");
   if (process.env.TM_INSPECTION_SHOTS) {
     await page.screenshot({path:join(process.env.TM_INSPECTION_SHOTS, (isMobile ? "phone" : "desktop")+"-retained-position-times.png")});
   }
@@ -128,7 +127,6 @@ test("an undated ISA quote shows the price and its missing time on both position
   await page.goto("/holdings?account=B");
   const row = isMobile ? page.getByRole("button",{name:/SYNUK/}) : page.getByRole("row").filter({hasText:"SYNUK"});
   await expect(row.locator(".mx-holding-quote-basis")).toContainText("Time unavailable");
-  await expect(page.locator(".mx-holdings-summary .mx-freshness")).toContainText("21:15");
   if (isMobile) await row.tap();
   else await row.getByRole("button",{name:/SYNUK/}).first().click();
   const detail = page.getByRole("dialog");

@@ -265,17 +265,17 @@ test.describe("dashboard readings", () => {
     await expect(summary.locator("dd")).toHaveText(["£1,000.00", "+ £0.00", "+ £400.00", "= £1,400.00"]);
 
     published = nextRun;
+    const failedHistory = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith("/dashboard/history") && response.status() === 503);
     await page.clock.setFixedTime(new Date(Date.parse(brokerAsOf) + 15_000));
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    const retry = page.locator(".mx-money-history-failure").getByRole("button", { name: /Update failed.*Retry/ });
-    await expect(retry).toBeVisible();
+    await failedHistory;
     await expect(summary.locator("dd").last()).toHaveText("= £1,400.00");
     await expect(chart).toBeVisible();
 
     failHistory = false;
-    await retry.click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(summary.locator("dd").last()).toHaveText("= £1,600.00");
     await expect(chart).toBeVisible();
-    await expect(retry).toHaveCount(0);
   });
 });

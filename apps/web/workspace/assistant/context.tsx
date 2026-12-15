@@ -85,6 +85,7 @@ export function mergeResearchChartWindow(
         ? { start: chartWindow.start, end: chartWindow.end } : {}),
     };
   }
+  if (pageContext.indexId) return pageContext;
   const chartContext: PageTurnContext = {
     ...pageContext,
     snapshotId: chartWindow.snapshotId,

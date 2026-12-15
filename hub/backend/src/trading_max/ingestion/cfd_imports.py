@@ -5,9 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections import Counter
 from collections.abc import Callable
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -84,28 +82,6 @@ def _valid_digest(value: object) -> str:
     return digest
 
 
-def _verify_legacy_replay(files: list[CfdParsedFile], summary: dict[str, Any]) -> None:
-    old_ids = {row.event_id for file in files for row in file.events}
-    if summary.get("unique_events") != len(old_ids):
-        raise RuntimeError("CFD original rows disagree with the previous ledger count")
-
-    def evidence(row):
-        if row.record_type == "Transaction" and not row.transaction_id:
-            return (
-                replace(row, event_id="", provenance=()),
-                tuple(sorted(row.provenance[0].unknown_columns)),
-            )
-        return row.event_id
-
-    expected = Counter()
-    for file in files:
-        counts = Counter(evidence(row) for row in file.events)
-        expected |= Counter({key: 1 if isinstance(key, str) else n for key, n in counts.items()})
-    replay = combine_cfd_ledgers(files)
-    if Counter(evidence(row) for row in replay.events) != expected:
-        raise RuntimeError("CFD replay changed events outside the verified overlap")
-
-
 class CfdImportStore:
     """Own originals, a manifest, and a rebuildable canonical CFD ledger.
 
@@ -158,14 +134,23 @@ class CfdImportStore:
             raise RuntimeError("CFD import manifest contains an invalid account status")
         return payload
 
-    def _parsed_files(self, manifest: dict[str, Any]):
+    def _parsed_files(
+        self, manifest: dict[str, Any], incoming: CfdParsedFile | None = None
+    ) -> list[CfdParsedFile]:
         parsed = []
+        registered = set()
         for raw in manifest.get("files", []):
             if not isinstance(raw, dict):
                 raise RuntimeError("CFD import manifest contains an invalid file entry")
             digest = _valid_digest(raw.get("sha256"))
+            if digest in registered:
+                raise RuntimeError("CFD import manifest contains a duplicate original")
+            registered.add(digest)
             path = self.originals_root / f"{digest}.csv"
             if not path.is_file():
+                if incoming and incoming.file_sha256 == digest:
+                    parsed.append(incoming)
+                    continue
                 raise RuntimeError(f"CFD original is missing for digest {digest}")
             content = path.read_bytes()
             if hashlib.sha256(content).hexdigest() != digest:
@@ -179,14 +164,45 @@ class CfdImportStore:
                 )
             except ValueError as exc:
                 raise RuntimeError(f"CFD original is no longer parseable for {digest}") from exc
-        if parsed and manifest.get("parser_version") == "trading212-cfd-csv-v3":
-            _verify_legacy_replay(parsed, manifest.get("summary", {}))
+        status = self._status(manifest)
+        if any(
+            raw.get("raw_rows") != file.raw_row_count
+            or raw.get("canonical_events") != len(file.events)
+            for raw, file in zip(manifest["files"], parsed, strict=True)
+        ):
+            raise RuntimeError("CFD import manifest disagrees with original row counts")
+        if parsed and manifest.get("parser_version") not in {
+            "trading212-cfd-csv-v1",
+            "trading212-cfd-csv-v2",
+            "trading212-cfd-csv-v3",
+            PARSER_VERSION,
+        }:
+            raise RuntimeError("CFD import manifest contains an unsupported parser version")
+        if (
+            manifest.get("parser_version") == "trading212-cfd-csv-v3"
+            and len({row.event_id for file in parsed for row in file.events})
+            != status["unique_events"]
+        ):
+            raise RuntimeError("CFD original rows disagree with the previous ledger count")
+        if (
+            (parsed and status["unique_events"] <= 0)
+            or status["duplicate_events"] < 0
+            or status["unique_events"] + status["duplicate_events"] != status["total_raw_rows"]
+        ):
+            raise RuntimeError("CFD import manifest contains inconsistent event counts")
         return parsed
 
-    def build_ledger(self) -> CfdLedger | None:
+    def ledger_and_status(self) -> tuple[CfdLedger | None, dict[str, Any]]:
         with self._lock:
-            parsed = self._parsed_files(self._manifest())
-            return combine_cfd_ledgers(parsed) if parsed else None
+            manifest = self._manifest()
+            parsed = self._parsed_files(manifest)
+            if not parsed:
+                return None, self._status(manifest)
+            ledger = combine_cfd_ledgers(parsed)
+            return ledger, self._status(self._manifest_with_summary(manifest, ledger))
+
+    def build_ledger(self) -> CfdLedger | None:
+        return self.ledger_and_status()[0]
 
     def build_analysis(self) -> CfdAnalysis | None:
         ledger = self.build_ledger()
@@ -264,18 +280,16 @@ class CfdImportStore:
             raise ValueError("CFD account status must be active or retired")
         with self._lock:
             manifest = self._manifest()
+            combine_cfd_ledgers(self._parsed_files(manifest))
             candidate = {**manifest, "account_status": account_status}
             _atomic_json(self.manifest_path, candidate)
             return self._status(candidate)
 
-    def _rebuild(self, manifest: dict[str, Any]) -> tuple[dict[str, Any], CfdLedger, CfdAnalysis]:
-        ledger = combine_cfd_ledgers(self._parsed_files(manifest))
-        analysis = analyse_cfd_ledger(ledger)
-        return self._manifest_with_summary(manifest, ledger), ledger, analysis
-
     @staticmethod
     def _manifest_with_summary(manifest: dict[str, Any], ledger: CfdLedger) -> dict[str, Any]:
-        ledger_payload = ledger.to_dict()
+        def stamp(value: datetime | None) -> str | None:
+            return value.isoformat().replace("+00:00", "Z") if value else None
+
         return {
             **manifest,
             "schema_version": MANIFEST_SCHEMA_VERSION,
@@ -283,9 +297,9 @@ class CfdImportStore:
             "summary": {
                 "unique_events": len(ledger.events),
                 "duplicate_events": ledger.duplicate_event_count,
-                "coverage_start_date": ledger_payload.get("coverage_start"),
-                "coverage_end_date": ledger_payload.get("coverage_end"),
-                "latest_event_at": ledger_payload.get("latest_event_at"),
+                "coverage_start_date": stamp(ledger.coverage_start),
+                "coverage_end_date": stamp(ledger.coverage_end),
+                "latest_event_at": stamp(ledger.latest_event_at),
                 "account_currencies": list(ledger.account_currencies),
                 "warnings": list(ledger.warnings),
             },
@@ -326,6 +340,7 @@ class CfdImportStore:
 
         with self._lock:
             manifest = self._manifest()
+            previous = self._parsed_files(manifest, parsed)
             imported = _as_utc(imported_at or self.clock())
             existing = next(
                 (
@@ -335,18 +350,6 @@ class CfdImportStore:
                 ),
                 None,
             )
-            if existing is not None:
-                self._persist_original(digest, content)
-                candidate = {**manifest, "last_imported_at": imported.isoformat()}
-                candidate, ledger, analysis = self._rebuild(candidate)
-                self._write_rebuildable_caches(ledger, analysis)
-                _atomic_json(self.manifest_path, candidate)
-                return {
-                    "status": "duplicate",
-                    "file": dict(existing),
-                    "ledger": self._status(candidate),
-                }
-
             parsed_payload = parsed.to_dict()
             file_entry = {
                 "sha256": digest,
@@ -360,7 +363,9 @@ class CfdImportStore:
                 "warnings": list(parsed.warnings),
             }
             files = [dict(item) for item in manifest.get("files", []) if isinstance(item, dict)]
-            files.append(file_entry)
+            if existing is None:
+                files.append(file_entry)
+                previous.append(parsed)
             candidate = {
                 "schema_version": MANIFEST_SCHEMA_VERSION,
                 "parser_version": parsed.parser_version,
@@ -369,7 +374,7 @@ class CfdImportStore:
                 "last_imported_at": imported.isoformat(),
             }
             try:
-                ledger = combine_cfd_ledgers([*self._parsed_files(manifest), parsed])
+                ledger = combine_cfd_ledgers(previous)
             except ValueError as exc:
                 raise CfdImportError(str(exc)) from exc
             analysis = analyse_cfd_ledger(ledger)
@@ -378,8 +383,8 @@ class CfdImportStore:
             self._write_rebuildable_caches(ledger, analysis)
             _atomic_json(self.manifest_path, candidate)
             return {
-                "status": "imported",
-                "file": file_entry,
+                "status": "duplicate" if existing else "imported",
+                "file": existing or file_entry,
                 "ledger": self._status(candidate),
             }
 

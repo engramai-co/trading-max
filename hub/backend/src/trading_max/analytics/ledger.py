@@ -7,6 +7,7 @@ discovery.
 
 from __future__ import annotations
 
+import csv
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -17,28 +18,13 @@ from typing import Any
 
 import pandas as pd
 
-from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS, CASH_ONLY_ACTIONS
+from trading_max.domain.transaction_identity import CASH_ONLY_ACTIONS, reconcile_export_rows
+from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.listing import broker_listing
 
 from .fx import FxResolver, normalized_currency, resolve_fx
 from .trade_prices import average_fill_price, record_price_fx
-
-IDENTITY_COLUMNS = (
-    "Action",
-    "Time (UTC)",
-    "Ticker",
-    "No. of shares",
-    "Price / share",
-    "Total",
-    "Currency (Total)",
-    "Currency (Price / share)",
-    "Exchange rate",
-    "Currency conversion fee",
-    "Currency (Currency conversion fee)",
-    "Result",
-    "Currency (Result)",
-)
 
 
 def is_buy(action: object) -> bool:
@@ -72,13 +58,6 @@ def _json_safe(value: object) -> object:
 
 
 def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
-    """Load official exports and deduplicate overlapping transaction IDs.
-
-    A repeated ID with different economic identity is rejected. Rows without
-    IDs are deduplicated by their complete source row, matching the broker
-    export's immutable-row semantics.
-    """
-
     source_paths = tuple(Path(path).expanduser().resolve() for path in paths)
     if not source_paths:
         raise FileNotFoundError("no Trading 212 exports were supplied")
@@ -87,8 +66,14 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
         raise FileNotFoundError(
             "missing Trading 212 export(s): " + ", ".join(str(path) for path in missing)
         )
-    frames = [pd.read_csv(path) for path in source_paths]
-    combined = pd.concat(frames, ignore_index=True, sort=False)
+    columns = {}
+    exports = []
+    for path in source_paths:
+        with path.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            columns.update(dict.fromkeys(reader.fieldnames or []))
+            exports.append(list(reader))
+    combined = pd.DataFrame(reconcile_export_rows(exports), columns=list(columns))
     required = {"Action", "Time (UTC)", "Ticker", "No. of shares", "Total"}
     missing_columns = sorted(required - set(combined.columns))
     if missing_columns and (
@@ -102,24 +87,6 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
         .all()
     ):
         raise ValueError(f"Trading 212 export is missing columns: {missing_columns}")
-
-    source_columns = list(combined.columns)
-    if "ID" in combined:
-        normalized = combined["ID"].astype("string").str.strip()
-        has_id = normalized.notna() & normalized.ne("")
-        keyed = combined.loc[has_id].copy()
-        unkeyed = combined.loc[~has_id].copy()
-        keyed["_normalized_id"] = normalized.loc[has_id]
-        identity = [column for column in IDENTITY_COLUMNS if column in keyed]
-        duplicates = keyed[keyed["_normalized_id"].duplicated(keep=False)]
-        for transaction_id, rows in duplicates.groupby("_normalized_id"):
-            if len(rows.drop_duplicates(subset=identity)) != 1:
-                raise ValueError(f"conflicting rows for transaction ID {transaction_id}")
-        keyed = keyed.drop_duplicates("_normalized_id", keep="last").drop(columns="_normalized_id")
-        unkeyed = unkeyed.drop_duplicates(subset=source_columns, keep="last")
-        combined = pd.concat([keyed, unkeyed], ignore_index=True, sort=False)
-    else:
-        combined = combined.drop_duplicates(subset=source_columns, keep="last")
 
     combined["Time"] = pd.to_datetime(combined["Time (UTC)"], utc=True, errors="coerce")
     if combined["Time"].isna().any():
@@ -136,7 +103,9 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
         if "Price / share" in combined
         else pd.Series(float("nan"), index=combined.index)
     )
-    combined["TotalN"] = pd.to_numeric(combined["Total"], errors="coerce")
+    combined["TotalN"] = pd.to_numeric(
+        combined["Total"].astype("string").str.replace(",", "", regex=False), errors="coerce"
+    ).astype(float)
     for source, target in (("Currency conversion fee", "FeeN"), ("Result", "ResultN")):
         raw = combined.get(source, pd.Series(0.0, index=combined.index))
         absent = raw.isna() | raw.astype(str).str.strip().eq("")
@@ -922,7 +891,6 @@ def capital_recovery_rows(
 
 
 __all__ = [
-    "IDENTITY_COLUMNS",
     "Campaign",
     "capital_recovery_rows",
     "diluted_cost_rows",

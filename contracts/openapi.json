@@ -1029,6 +1029,27 @@
         "title": "AccountSummary",
         "type": "object"
       },
+      "ActiveSessions": {
+        "properties": {
+          "currentId": {
+            "title": "Currentid",
+            "type": "string"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceSession"
+            },
+            "title": "Sessions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "currentId",
+          "sessions"
+        ],
+        "title": "ActiveSessions",
+        "type": "object"
+      },
       "AdminErrorDetail": {
         "additionalProperties": false,
         "description": "Structured error payload for admin API failures.",
@@ -1167,6 +1188,9 @@
             "minimum": 1.0,
             "title": "Retentiondays",
             "type": "integer"
+          },
+          "runtimeSafety": {
+            "$ref": "#/components/schemas/RuntimeSafetyChecks"
           },
           "schemaVersion": {
             "const": 1,
@@ -8106,6 +8130,71 @@
         "title": "DeskReading",
         "type": "object"
       },
+      "DeviceRegistration": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label"
+        ],
+        "title": "DeviceRegistration",
+        "type": "object"
+      },
+      "DeviceSession": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label",
+          "id",
+          "createdAt",
+          "expiresAt"
+        ],
+        "title": "DeviceSession",
+        "type": "object"
+      },
       "DiagnosticIssue": {
         "additionalProperties": false,
         "description": "One deduplicated Hub diagnostic issue without internal IDs or raw errors.",
@@ -8138,6 +8227,7 @@
               "disk_space_low",
               "backup_overdue",
               "assistant_turn_failed",
+              "model_spend_limit",
               "assistant_tool_partial_failure",
               "assistant_turn_recovered",
               "service_restart_loop",
@@ -10553,6 +10643,20 @@
           "total_items": {
             "title": "Total Items",
             "type": "integer"
+          },
+          "unavailable_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Days"
           }
         },
         "required": [
@@ -13579,9 +13683,26 @@
             "title": "Nav",
             "type": "array"
           },
+          "rangeAttribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindowAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "unavailableDays": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailabledays",
+            "type": "array"
           }
         },
         "required": [
@@ -16090,6 +16211,52 @@
         "title": "IsaBucket",
         "type": "object"
       },
+      "IssuedSession": {
+        "properties": {
+          "client": {
+            "enum": [
+              "ios",
+              "web"
+            ],
+            "title": "Client",
+            "type": "string"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "expiresAt": {
+            "format": "date-time",
+            "title": "Expiresat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client",
+          "label",
+          "id",
+          "createdAt",
+          "expiresAt",
+          "token"
+        ],
+        "title": "IssuedSession",
+        "type": "object"
+      },
       "JobFailureCause": {
         "properties": {
           "count": {
@@ -16655,9 +16822,19 @@
       },
       "LLMRoutePolicy": {
         "properties": {
+          "dailyLimitCents": {
+            "minimum": 0.0,
+            "title": "Dailylimitcents",
+            "type": "integer"
+          },
           "defaultRoute": {
             "title": "Defaultroute",
             "type": "string"
+          },
+          "monthlyLimitCents": {
+            "minimum": 0.0,
+            "title": "Monthlylimitcents",
+            "type": "integer"
           },
           "overrides": {
             "additionalProperties": {
@@ -16678,6 +16855,8 @@
           }
         },
         "required": [
+          "dailyLimitCents",
+          "monthlyLimitCents",
           "defaultRoute",
           "revision",
           "updatedAt"
@@ -16687,6 +16866,19 @@
       },
       "LLMRoutePolicyUpdate": {
         "properties": {
+          "dailyLimitCents": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dailylimitcents"
+          },
           "defaultRoute": {
             "default": "openai/gpt-6-luna",
             "title": "Defaultroute",
@@ -16703,6 +16895,19 @@
               }
             ],
             "title": "Expectedrevision"
+          },
+          "monthlyLimitCents": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthlylimitcents"
           },
           "overrides": {
             "additionalProperties": {
@@ -25697,6 +25902,44 @@
         "title": "RuntimeComponentStatus",
         "type": "object"
       },
+      "RuntimeSafetyChecks": {
+        "additionalProperties": false,
+        "description": "Tri-state runtime safety status for web Host guard and Hub SQLite libraries.",
+        "properties": {
+          "apiSqlite": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Apisqlite",
+            "type": "string"
+          },
+          "hostGuard": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Hostguard",
+            "type": "string"
+          },
+          "workerSqlite": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Workersqlite",
+            "type": "string"
+          }
+        },
+        "title": "RuntimeSafetyChecks",
+        "type": "object"
+      },
       "SavedModelReference": {
         "additionalProperties": false,
         "description": "The saved version an editor starts from, with the inputs it keeps locked.",
@@ -32314,6 +32557,10 @@
         "description": "Hub-local read-only admin bearer credential for OVH monitoring.",
         "scheme": "bearer",
         "type": "http"
+      },
+      "DeviceSession": {
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -33728,6 +33975,120 @@
           }
         },
         "summary": "Dashboard Lens"
+      }
+    },
+    "/v1/device-sessions": {
+      "get": {
+        "operationId": "active_sessions_v1_device_sessions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActiveSessions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceSession": []
+          }
+        ],
+        "summary": "Active Sessions"
+      },
+      "post": {
+        "operationId": "enroll_device_v1_device_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceRegistration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Enroll Device"
+      }
+    },
+    "/v1/device-sessions/{session_id}": {
+      "delete": {
+        "operationId": "revoke_session_v1_device_sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Service Unavailable"
+          }
+        },
+        "security": [
+          {
+            "DeviceSession": []
+          }
+        ],
+        "summary": "Revoke Session"
       }
     },
     "/v1/imports/trading212/cfd": {
@@ -39308,6 +39669,13 @@
               "enum": [
                 "1D",
                 "5D",
+                "1M",
+                "3M",
+                "6M",
+                "YTD",
+                "1Y",
+                "2Y",
+                "ALL",
                 "open_position"
               ],
               "title": "Period",

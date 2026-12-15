@@ -16,7 +16,6 @@ import {
   Globe,
   Grid2X2,
   History,
-  Layers2,
   Moon,
   PanelsTopLeft,
   Search,
@@ -42,7 +41,6 @@ import { isImeComposing } from "./shortcut-platform";
 import { researchShellKey } from "@/lib/dashboard-query";
 import { useBuildNavigation } from "@/ui/publication-provider";
 import { documentTitle, useDocumentTitle } from "./document-title";
-import { useBrowserOnline } from "@/ui/query-client";
 import { useIndexCatalog } from "./market-indices-data";
 import { useListedIndices } from "./listed-indices";
 import { NavigationGroup, NavigationHint, NavigationIcon, mobileDockLink, railLink, shellFocus, skipLink } from "./navigation-group";
@@ -200,13 +198,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       group: 1,
     },
     {
-      href: "/health",
-      label: t("数据状态", "Data status"),
-      mobileLabel: t("数据状态", "Data status"),
-      icon: Layers2,
-      group: 2,
-    },
-    {
       href: "/settings",
       label: t("设置", "Settings"),
       mobileLabel: t("设置", "Settings"),
@@ -301,17 +292,14 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   });
   const onIndexPage = pathname === "/research" && params.get("type") === "index";
   const indexCatalog = useIndexCatalog(searchOpen || onIndexPage);
-  const online = useBrowserOnline();
-  const directoryOffline = !online || directory.fetchStatus === "paused" || indexCatalog.fetchStatus === "paused";
   const researchFailed = directory.isError;
   const indexFailed = indexCatalog.isError;
   const catalogPending = directory.isPending || indexCatalog.isPending;
   const initialCatalogRead = catalogPending ||
     (!directory.data && directory.isFetching) || (!indexCatalog.data && indexCatalog.isFetching);
   const catalogsReady = directory.isSuccess && indexCatalog.isSuccess;
-  const directoryIssue = directoryOffline
-    ? t("网络已断开。页面搜索仍可使用，研究清单将在重连后更新。", "You’re offline. You can still search pages. The research list will update when you reconnect.")
-    : researchFailed ? t("研究清单暂不可用，页面搜索仍可使用。", "Research list unavailable. You can still search pages.")
+  const directoryIssue = researchFailed
+    ? t("研究清单暂不可用，页面搜索仍可使用。", "Research list unavailable. You can still search pages.")
     : indexFailed ? t("指数查询暂不可用，页面搜索仍可使用。", "Index search unavailable. You can still search pages.") : undefined;
   const [previousDirectoryIssue, setPreviousDirectoryIssue] = useState<string>();
   if (searchOpen && previousDirectoryIssue !== directoryIssue && directoryIssue) setPreviousDirectoryIssue(directoryIssue);
@@ -387,7 +375,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const lensNeedsSecurity = needsSecurity(query, currentTicker);
   const matchCount = results.filter(({ group }) => group !== "holdings" && group !== "securities").length;
   const noResults = findText && matchCount === 0 && catalogsReady && !directory.isFetching &&
-    !indexCatalog.isFetching && !directoryOffline && !lensNeedsSecurity
+    !indexCatalog.isFetching && !lensNeedsSecurity
     ? t("没有找到“", "No results for “") + findText + "”"
     : undefined;
   function navigate(item: CommandResult, keyboard: boolean) {
@@ -637,7 +625,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         noResults={noResults}
         providerMessage={directoryMessage}
         providerNotice={directoryIssue ?? (catalogPending ? directoryLoading : undefined)}
-        onRetry={(researchFailed || indexFailed) && !directoryOffline ? () => {
+        onRetry={researchFailed || indexFailed ? () => {
           if (researchFailed) void directory.refetch();
           if (indexFailed) void indexCatalog.refetch();
         } : undefined}

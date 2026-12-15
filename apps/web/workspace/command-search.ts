@@ -23,8 +23,7 @@ export const pageAliases: Record<string, string> = Object.fromEntries(Object.ent
   "/sectors": ["市场", "板块", "行业", "行情", "主题", "markets", "sectors", "industries", "themes"],
   "/research": ["研究", "研究清单", "股票", "个股", "基金", "指数", "证券", "research", "research list", "watchlist", "stocks", "funds", "index", "indices"],
   "/review": ["投资", "复盘", "交易", "review", "history", "trades"],
-  "/health": ["数据", "状态", "同步", "活动", "health", "data status", "sync", "activity"],
-  "/settings": ["设置", "连接", "settings", "connections", "integrations"],
+  "/settings": ["设置", "连接", "账户", "settings", "connections", "integrations"],
 }).map(([href, aliases]) => [href, aliases.join(" ")]));
 
 const lenses = [
@@ -89,6 +88,7 @@ export function searchWorkspace({ query, pages, instruments, indices = [], recen
     { href: "/holdings?view=lookthrough", label: locale === "zh" ? "ETF 穿透" : "ETF look-through", aliases: ["穿透", "etf", "lookthrough", "look-through", "exposure"].join(" ") },
     { href: "/analytics?view=returns", label: locale === "zh" ? "收益对比 · TWR" : "Return comparison · TWR", aliases: ["twr", "收益对比", "回报对比", "return comparison", "benchmark"].join(" ") },
     { href: "/analytics?view=risk", label: locale === "zh" ? "风险分析" : "Risk analysis", aliases: ["风险", "risk", "drawdown", "回撤"].join(" ") },
+    { href: "/settings?tab=accounts#data-updates", label: locale === "zh" ? "更新数据与记录" : "Update data & history", aliases: ["数据", "更新", "同步", "记录", "计划", "活动", "update", "sync", "refresh", "schedule", "data", "activity"].join(" ") },
   ];
   const foundPages = [...pages, ...views]
     .filter((page) => !match || matches(page.label + " " + page.aliases + " " + page.href, match))

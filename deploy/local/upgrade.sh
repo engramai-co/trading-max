@@ -8600,6 +8600,16 @@ def _build_preseeded_state_journal(intent: dict) -> dict:
     return base
 
 
+def clear_device_sessions(intent: dict) -> None:
+    _atomic_write_json(swap_file, {**intent, "clearing_device_sessions": True})
+    db = state_root / "trading_max.db"
+    with closing(sqlite3.connect(f"{db.as_uri()}?mode=rw", uri=True)) as conn:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_sessions'").fetchone():
+            conn.execute("PRAGMA synchronous=FULL")
+            with conn:
+                conn.execute("DELETE FROM device_sessions")
+
+
 # Check for an existing interrupted restore swap intent and handle idempotently.
 if swap_file.is_file() and not swap_file.is_symlink():
     intent = json.loads(swap_file.read_text(encoding="utf-8"))
@@ -8641,6 +8651,7 @@ if swap_file.is_file() and not swap_file.is_symlink():
             except OSError as rexc:
                 rev = f"CRITICAL: failed to revert {failed_copy} to {state_root}: {rexc}"
             raise SystemExit(f"failed to complete interrupted rename {restore_stage} -> {state_root}: {exc}; {rev}") from exc
+        clear_device_sessions(intent)
         result_file.write_text(
             json.dumps({
                 "failed_copy": str(failed_copy),
@@ -8663,8 +8674,10 @@ if swap_file.is_file() and not swap_file.is_symlink():
                 f"pending restore swap {swap_id} does not match journal inside {state_root}; "
                 f"inspect {state_root} and {failed_copy} manually"
             )
-        source_hashes, _ = _stream_tree_hashes(backup_dir, skip_transient=True)
-        _verify_replica(state_root, source_hashes, label="already-swapped state directory")
+        if not intent.get("clearing_device_sessions"):
+            source_hashes, _ = _stream_tree_hashes(backup_dir, skip_transient=True)
+            _verify_replica(state_root, source_hashes, label="already-swapped state directory")
+        clear_device_sessions(intent)
         result_file.write_text(
             json.dumps({
                 "failed_copy": str(failed_copy),
@@ -8815,6 +8828,7 @@ except OSError as exc:
         )
     raise SystemExit(f"failed to move {restore_stage} to {state_root}: {exc}; {reverted_msg}") from exc
 
+clear_device_sessions(intent)
 result_file.write_text(
     json.dumps({
         "failed_copy": str(failed_copy),

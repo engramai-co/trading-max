@@ -7,7 +7,6 @@ const pages = [
   "/sectors",
   "/research?ticker=NVDA&view=overview",
   "/review?account=A",
-  "/health",
 ];
 const assistantSurfaces = [
   "[data-assistant-trigger]",

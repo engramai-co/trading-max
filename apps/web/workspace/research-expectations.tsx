@@ -217,9 +217,8 @@ export function AnalystExpectations({
   };
   const priceProblem = prices.isPending
     ? t("正在加载价格…", "Loading prices…")
-    : prices.isError
-      ? priceDate ? t("历史价格未能更新 · 缓存截至", "Prices did not update · saved through") + ` ${formatCalendarDate(priceDate, locale)}`
-        : t("历史价格加载失败", "Price history failed to load")
+    : prices.isError && !prices.data?.points.length
+      ? t("历史价格加载失败", "Price history failed to load")
       : !prices.data?.points.length
         ? t("暂无历史价格", "Price history unavailable")
         : !prices.data.currency

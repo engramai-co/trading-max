@@ -396,24 +396,24 @@ for (const locale of ["en", "zh"] as const) {
       await expect(page.locator(".mx-map-reading")).toContainText("1.20%");
       expect(calls.filter((r) => r.role === "market-map")).toHaveLength(1);
 
-      await page.goto("/health");
+      await page.goto("/settings?tab=accounts");
       await page
-        .locator(".mx-health-hero")
+        .locator(".mx-settings-updates")
         .getByRole("button", { name: /为什么|Why/ })
+        .first()
         .click();
       await expect(surface).toContainText("Pie");
       await expect(surface.locator(".mx-reading-line").last()).toContainText(
         t("推断", "Inference"),
       );
       for (const line of await surface.locator("p.mx-reading-line").all()) {
-        await expect(line).toHaveCSS("font-size", isMobile ? "14px" : "12px");
+        await expect(line).toHaveCSS("font-size", "14px");
         const lineHeight = await line.evaluate(node => parseFloat(getComputedStyle(node).lineHeight));
-        expect(lineHeight).toBeCloseTo(isMobile ? 21.7 : 21.6);
-        await expect(line).toHaveCSS("margin-top", isMobile ? "0px" : "8px");
-        await expect(line).toHaveCSS("margin-bottom", isMobile ? "0px" : "12px");
+        expect(lineHeight).toBeCloseTo(21.7);
+        await expect(line).toHaveCSS("margin-top", "0px");
+        await expect(line).toHaveCSS("margin-bottom", "0px");
         const foreground = dark ? "rgb(244, 244, 245)" : "rgb(24, 24, 27)";
-        const muted = dark ? "rgb(161, 161, 170)" : "rgb(102, 102, 110)";
-        await expect(line).toHaveCSS("color", isMobile ? foreground : muted);
+        await expect(line).toHaveCSS("color", foreground);
       }
       await captureCitation(page, surface.locator("button.mx-reading-source").first(), ["health",isMobile ? "mobile" : "desktop",locale,dark ? "dark" : "light"].join("-"));
       await capture(
@@ -454,7 +454,7 @@ test("off keeps the original page controls and sends no assistant requests", asy
     "/analytics?view=risk",
     "/sectors?market=us&sector=2",
     "/sectors?market=global",
-    "/health",
+    "/settings?tab=accounts",
   ]) {
     await page.goto(url);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -463,7 +463,7 @@ test("off keeps the original page controls and sends no assistant requests", asy
         ".mx-why,.mx-inline-reading,.mx-reading-sheet,.mx-map-reading,.mx-range-inspect-mobile",
       ),
     ).toHaveCount(0);
-    if (process.env.TM_INSPECTION_SHOTS && url === "/health") {
+    if (process.env.TM_INSPECTION_SHOTS && url === "/settings?tab=accounts") {
       await page.screenshot({path:join(process.env.TM_INSPECTION_SHOTS, (isMobile ? "phone" : "desktop") + "-disabled-health.png"), animations:"disabled"});
     }
   }
@@ -995,7 +995,7 @@ test("the assistant reading drawer keeps phone touch targets when its chunk fail
   expect(await reading.evaluate(dialog => parseFloat(getComputedStyle(dialog).maxHeight) / innerHeight)).toBeCloseTo(0.9);
 });
 
-for (const view of ["Holdings", "Health"] as const) {
+for (const view of ["Holdings", "Settings"] as const) {
   for (const reducedMotion of ["no-preference", "reduce"] as const) {
     test(`the ${view} assistant reading drawer is settled on its first frame (${reducedMotion})`, async ({ page, isMobile }) => {
       test.skip(!isMobile);
@@ -1003,14 +1003,14 @@ for (const view of ["Holdings", "Health"] as const) {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.emulateMedia({ reducedMotion });
       const holdings = view === "Holdings";
-      await page.goto(holdings ? "/holdings?view=lookthrough&dimension=sector" : "/health");
+      await page.goto(holdings ? "/holdings?view=lookthrough&dimension=sector" : "/settings?tab=accounts");
       if (holdings) {
         await page.getByRole("group", { name: "Allocation chart" })
           .getByRole("button", { name: /^(Composition|Mix)$/ }).tap();
       }
       const trigger = holdings
         ? page.getByRole("group", { name: "Choose allocation category" }).getByRole("button").first()
-        : page.locator(".mx-health-hero").getByRole("button", { name: /Why/ });
+        : page.locator(".mx-settings-updates").getByRole("button", { name: /Why/ }).first();
       const reading = page.locator(".mx-reading-sheet");
       await expect(trigger).toBeVisible();
       await expect(reading).toHaveCount(0);

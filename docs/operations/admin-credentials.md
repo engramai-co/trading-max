@@ -40,5 +40,5 @@ uv run trading-max admin-credential revoke --state-root "$STATE_ROOT" --all
 Revocation writes directly to `diagnostics.db` with `PRAGMA synchronous=FULL` without running schema migrations and takes effect immediately on the next `GET /admin/v1/*` request without restarting the Hub API. While an upgrade migration is pending on a legacy database with multiple active credentials, cold-start reads return HTTP `503` (`diagnostics_unavailable`) until migration `0002` atomically retains the newest active key and revokes older duplicates.
 
 The existing diagnostic loop reports `disk_space_low` on `storage:filings` when recognized
-disclosure cache files exceed 64 MB. It never evicts files. Missing or unsafe
+disclosure cache files still exceed 64 MB after [bounded eviction](storage-maintenance.md#disclosure-cache). Missing or unsafe
 observations retain the previous issue until a successful measurement.

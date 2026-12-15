@@ -14,7 +14,7 @@ import {
   subscribeToAnalysisRuns,
 } from "@/lib/analysis-runs";
 import type { AnalysisArtifact, AnalysisLens, AnalysisPage } from "@/lib/types";
-import { Freshness, Notice, Panel, Pending, useCopy } from "./foundation";
+import { Notice, Panel, Pending, useCopy } from "./foundation";
 
 type NarrativeProps = {
   lens: AnalysisLens;
@@ -122,7 +122,6 @@ function NarrativePanel({ lens, ticker, snapshot }: NarrativeProps) {
                   ))}
                 </ul>
               </div>
-              <Freshness date={query.data.generatedAt} />
               {query.data.fake && (
                 <Notice>
                   {t(

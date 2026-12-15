@@ -3,7 +3,7 @@
 import { formHelpClass, textLinkClass } from "@/ui/workspace-primitives";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { WorkspaceSheet } from "./overlay";
-import { useAssistant } from "./assistant/context";
+import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { ChevronDown, Ellipsis, Trash } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
@@ -15,7 +15,7 @@ import { wrappingTableLinkClass } from "@/components/ui/table-styles";
 import { researchShellKey } from "@/lib/dashboard-query";
 import type { ResearchShell } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatCalendarDate, formatCurrency, formatDateTime, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
+import { formatCalendarDate, formatCurrency, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
 import { api, readApi, safeUrl } from "./data";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, Facts, Help, Page, Panel, Pending, QueryError, QueryReadStatus, TabPanel, Tabs, TabsScope, Tip, useCopy } from "./foundation";
@@ -53,7 +53,7 @@ function variantLabel(index: IndexIdentity, t: Copy) {
 
 export function IndexResearchWorkspace() {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
+  const { locale } = useLocale();
   const assistant = useAssistant();
   const { params, update } = useRouteState("push");
   const [finder, setFinder] = useState(false);
@@ -87,15 +87,24 @@ export function IndexResearchWorkspace() {
       navigatingFrom.current = null;
     }
   }, [id, index, listOpen]);
+  const assistantReady = assistant.ready || assistant.chatReady;
   const shell = useQuery({
     queryKey: researchShellKey,
     queryFn: ({ signal }) => readApi<ResearchShell>("/research/shell", signal),
-    enabled: listOpen || assistant.ready,
+    enabled: listOpen || assistantReady,
     retry: 0,
   });
   const instruments = shell.data?.instruments ?? [];
   const universe = useResearchUniverse(instruments);
   const view = views.find((value) => value === params.get("view")) ?? "overview";
+  const snapshotId = assistantReady ? shell.data?.status.runId ?? undefined : undefined;
+  useAssistantPageContext({
+    page: "research",
+    indexId: index?.id,
+    ticker: index?.symbol || undefined,
+    lens: view === "price" ? "technical" : view,
+    snapshotId,
+  }, Boolean(index));
   const overview = useQuery({
     queryKey: ["index-research", id, "overview"],
     queryFn: ({ signal }) => api<IndexResearch>(`/indices/${id}/research?view=overview`, { signal }),
@@ -169,11 +178,8 @@ export function IndexResearchWorkspace() {
                 {quote.change != null && <span className={quote.change > 0 ? "mx-up" : quote.change < 0 ? "mx-down" : ""}>
                   {index.kind === "volatility" ? formatNumber(quote.change, locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 }) : formatDeltaPercent(quote.change, locale, 2)}
                 </span>}
-                {quote.asOf && <small className={cn("basis-full text-xs research-index-phone:basis-auto", quote.state === "stale" ? "text-warning" : "text-muted-foreground")}>
-                  {quote.state === "stale" ? t("未更新", "Stale") + " · " : ""}
-                  {quote.state === "observed" && quote.sessionDate
-                    ? formatCalendarDate(quote.sessionDate, locale)
-                    : formatDateTime(quote.asOf, locale, timeZone)}
+                {quote.state === "observed" && quote.sessionDate && <small className="basis-full text-xs text-muted-foreground research-index-phone:basis-auto">
+                  {formatCalendarDate(quote.sessionDate, locale)}
                 </small>}
               </div> : !overview.isPending ? <span>{t("无报价", "No quote")}</span> : null}
             </Panel>
@@ -185,9 +191,9 @@ export function IndexResearchWorkspace() {
                 failed={overview.isError} ready={!!overview.data && !overview.isError} error={overview.error} />}
               {view !== "overview" && view !== "price" && <QueryReadStatus key={id + view} label={name}
                 failed={selected.isError} ready={!!selected.data && !selected.isError} error={selected.error} />}
-              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} />
+              {view === "price" ? <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={snapshotId} />
                 : view === "overview" ? <>
-                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={shell.data?.status.runId ?? undefined} preview />
+                  <ResearchIndexChart key={index.id} index={index} catalogue={catalogue} snapshotId={snapshotId} preview />
                   {overview.isError ? <QueryError retry={overview.refetch} /> : overview.data
                     ? <IndexOverview index={index} data={overview.data} /> : null}
                 </> : selected.isPending ? <Pending shape="research" quiet />

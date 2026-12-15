@@ -88,17 +88,16 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
   - **Trading 212:** enter read-only API credentials for Invest and/or Stocks ISA, run **Test connection** and save. *(Note: the connection test does not run the strict balance reconciliation check, so it can pass even if the first sync reports a balance mismatch.)*
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
-- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, hosted OpenRouter or local loopback Ollama / LM Studio with optional API key). ChatGPT device login and live inference run in Python via **Pydantic AI**. DeepSeek and OpenCode are retained for legacy compatibility only.
+- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, local loopback Ollama / LM Studio with optional API key). ChatGPT device login and live inference run in Python via **Pydantic AI**. DeepSeek and OpenCode are retained for legacy compatibility only.
+- Set the Hub’s daily and monthly API limits under **Settings → Model connections**. Defaults are $3 per UTC day and $30 per UTC calendar month. Zero blocks paid requests. ChatGPT sign-in and local models use no budget. Unpriced API routes are blocked.
 - **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
 - **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
 
-## First sync and diagnostics
+## First sync and local verification
 
-In **Data status** (`/health`), choose **Download diagnostics** and confirm
-to save a JSON file locally. It contains only the export time, component versions,
-service status, queue counts and check status codes. Nothing is uploaded.
+Operational monitoring and issue history live in the standalone Admin Dashboard (`admin/`, [ADR-0146](../adr/0146-decouple-operational-status-from-product-ui.md)) rather than the product workspace. For local installation checks:
 
-1. Open **Settings → Accounts & data** (`/settings`) or **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Data status** shows **Continue account setup**, which opens **Settings → Accounts & data**). Keep services running until the job finishes.
+1. Open **Settings → Accounts & data** (`/settings?tab=accounts`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Update data** shows **Continue account setup**, which opens the setup view in **Settings → Accounts & data**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
    ```bash
    # Offline check:
@@ -112,9 +111,23 @@ service status, queue counts and check status codes. Nothing is uploaded.
    curl -s http://127.0.0.1:8421/health
    curl -s http://127.0.0.1:8421/ready
    ```
-4. **Verify workspace routes:** `/`, `/holdings`, `/analytics`, `/sectors`, `/research`, `/review`, `/health`, `/settings`.
+4. **Verify workspace routes:** `/`, `/holdings`, `/analytics`, `/sectors`, `/research`, `/review`, `/settings`.
 5. **Confirm real broker totals** against Trading 212 in the **Settings → Accounts & data** setup panel before treating setup as complete.
 6. **First-sync recovery:** cash-only CSV export windows may legitimately omit ticker, quantity and price columns. Deterministic CSV/auth errors stop without automatic retries; transient network errors use bounded retries. Preserve the last valid snapshot; never delete the state directory to force a refresh.
+
+## Export and removal
+
+Use the absolute path of your local state directory for `STATE_ROOT`. Export to a new private directory outside the checkout and workspace.
+
+```bash
+uv run python deploy/local/workspace.py export --state-root "$STATE_ROOT" --output "$HOME/Trading Max export"
+```
+
+The latest published snapshot supplies one `portfolio.json` and separate CSV files for accounts, holdings, individual trade fills, external cash flows, daily values and CFD events. Unpublished categories are empty. The files contain private portfolio data and exclude credentials. Keep a separate backup for restoration.
+
+Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation.
+
+If Max Connect is linked, choose **Settings → Connected AI → Disconnect** and wait for revocation before stopping the Hub. The offline erase command cannot revoke the link or remove its device credential. Then follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
 
 ## Upgrades, rollback and uninstall
 
@@ -123,6 +136,6 @@ When moving from Pi login to native Python login, use the [target tag script](..
 ## Removing a former Tauri desktop App
 
 1. Quit the App and move `Trading Max.app` to Trash.
-2. Keep or remove any user-selected desktop workspace folders manually.
+2. Keep the user-selected desktop folders or [erase each workspace](../../deploy/local/README.md#erase-a-workspace) using its original folder and manifest.
 3. To erase legacy desktop upgrade recovery files, remove `workspace-recovery/<workspace-UUID>` (and any pre-1.97.16 `repository` directory) under `~/Library/Application Support/com.engram.trading-max.desktop-preview`.
 4. Delete any `com.engram.trading-max.workspace.<UUID>` items in Keychain Access if no longer needed (deleting the App does not revoke broker API keys).

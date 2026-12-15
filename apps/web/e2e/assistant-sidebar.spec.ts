@@ -426,7 +426,6 @@ test("an undated Holdings quote discloses its missing time in the sidebar and an
     body:chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("") + "data: [DONE]\n\n",
   }));
   await page.goto("/holdings?account=B");
-  await expect(page.locator(".mx-holdings-summary .mx-freshness")).toContainText("22:15");
   await expect(page.locator(".mx-holding-quote-basis:visible")).toContainText("Time unavailable");
   await page.locator("[data-assistant-trigger]").click();
   const input = page.locator(".mx-assistant-composer textarea");

@@ -220,73 +220,20 @@ export type RefreshState = Omit<
 export type HealthQueue = {
   queued: number;
   running: number;
-  succeeded: number;
-  failed: number;
-  interrupted: number;
-  last_success_at: string | null;
 };
 
 export type RuntimeComponentStatus = ApiSchemas["RuntimeComponentStatus"];
 
-export type WorkerLaneHealth = ApiSchemas["WorkerLaneHealth"];
-
-export type QueueLaneHealth = ApiSchemas["QueueLaneHealth"];
-
-export type HealthWorker = {
-  worker_id: string;
-  status: string;
-  started_at: string | null;
-  last_seen_at: string | null;
-  current_job_id: string | null;
-  worker_version: string;
-  pid: number | null;
-  host: string | null;
-  age_seconds: number | null;
-  healthy: boolean;
-  live_status?: string | null;
-  live_healthy?: boolean | null;
-  sqlite?: SqliteRuntimeStatus | null;
-  version?: string | null;
-  git_commit?: string | null;
-  build_time?: string | null;
-  lease_seconds?: number | null;
-  lanes?: WorkerLaneHealth[];
-};
-
-export type SqliteRuntimeStatus = ApiSchemas["SqliteRuntimeStatus"];
-
 export type HealthResponse = {
-  eventRefreshes?: ApiSchemas["EventRefreshHealth"][];
   status: "ok" | "degraded";
   service: string;
   latestRunId: string | null;
-  bootstrapError: string | null;
-  activeJobId: string | null;
-  writeAuthEnabled: boolean;
-  queue: HealthQueue;
-  queueLanes?: QueueLaneHealth[];
-  worker: HealthWorker | null;
-  workers?: HealthWorker[];
-  api?: RuntimeComponentStatus | null;
-  web?: RuntimeComponentStatus | null;
-  artifactAgeSeconds: number | null;
-  sqlite?: SqliteRuntimeStatus | null;
-  dataFreshness?: ApiSchemas["DataFreshnessReport"] | null;
-};
-
-export type ReadinessResponse = {
-  status: "ready" | "degraded" | "not_ready";
-  service: string;
-  latestRunId: string | null;
-  bootstrapError: string | null;
-  worker: HealthWorker | null;
-  queue: HealthQueue;
-  sqlite?: SqliteRuntimeStatus | null;
+  activeJobId?: string | null;
+  queue?: HealthQueue;
 };
 
 export type HealthProbeScope =
   | "health"
-  | "readiness"
   | "refresh"
   | "jobs"
   | "backend";
@@ -302,18 +249,13 @@ export type JobListResponse = {
   latestTerminalJobs?: RefreshJob[];
 };
 
-export type JobOutcomes = ApiSchemas["JobOutcomes"];
-
 export type HealthDetails = {
   buildId?: string;
   checkedAt: string;
   health: HealthResponse | null;
-  readiness: ReadinessResponse | null;
   refresh: RefreshState | null;
   jobs: RefreshJob[];
   latestTerminalJobs?: RefreshJob[];
-  outcomes?: JobOutcomes | null;
-  web?: RuntimeComponentStatus | null;
   errors: HealthProbeError[];
 };
 
@@ -646,6 +588,8 @@ export type LLMProviderDescriptor = {
 };
 
 export type LLMRoutePolicy = {
+  dailyLimitCents: number;
+  monthlyLimitCents: number;
   defaultRoute: string;
   overrides: Record<string, string>;
   revision: number;

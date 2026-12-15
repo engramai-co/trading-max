@@ -391,6 +391,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/device-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Active Sessions */
+        get: operations["active_sessions_v1_device_sessions_get"];
+        put?: never;
+        /** Enroll Device */
+        post: operations["enroll_device_v1_device_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/device-sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Session */
+        delete: operations["revoke_session_v1_device_sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/imports/trading212/cfd": {
         parameters: {
             query?: never;
@@ -2206,6 +2241,13 @@ export interface components {
             /** Unrealizedpnlgbp */
             unrealizedPnlGbp: number;
         };
+        /** ActiveSessions */
+        ActiveSessions: {
+            /** Currentid */
+            currentId: string;
+            /** Sessions */
+            sessions: components["schemas"]["DeviceSession"][];
+        };
         /**
          * AdminErrorDetail
          * @description Structured error payload for admin API failures.
@@ -2279,6 +2321,7 @@ export interface components {
              * @default 90
              */
             retentionDays: number;
+            runtimeSafety?: components["schemas"]["RuntimeSafetyChecks"];
             /**
              * Schemaversion
              * @default 1
@@ -4411,6 +4454,38 @@ export interface components {
             /** Value */
             value: number;
         };
+        /** DeviceRegistration */
+        DeviceRegistration: {
+            /**
+             * Client
+             * @enum {string}
+             */
+            client: "ios" | "web";
+            /** Label */
+            label: string;
+        };
+        /** DeviceSession */
+        DeviceSession: {
+            /**
+             * Client
+             * @enum {string}
+             */
+            client: "ios" | "web";
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
         /**
          * DiagnosticIssue
          * @description One deduplicated Hub diagnostic issue without internal IDs or raw errors.
@@ -4432,7 +4507,7 @@ export interface components {
              * Issuecode
              * @enum {string}
              */
-            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
+            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "model_spend_limit" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
             /**
              * Lastconfirmedat
              * Format: date-time
@@ -5120,6 +5195,8 @@ export interface components {
             period: string;
             /** Total Items */
             total_items: number;
+            /** Unavailable Days */
+            unavailable_days?: string[] | null;
         };
         /** FigureChange */
         FigureChange: {
@@ -6115,8 +6192,11 @@ export interface components {
             intradayNav: components["schemas"]["NavPoint"][];
             /** Nav */
             nav: components["schemas"]["NavPoint"][];
+            rangeAttribution?: components["schemas"]["WindowAttribution"] | null;
             /** Runid */
             runId: string;
+            /** Unavailabledays */
+            unavailableDays?: string[];
         };
         /** Holding */
         Holding: {
@@ -6908,6 +6988,30 @@ export interface components {
             /** Turnover */
             turnover: number | null;
         };
+        /** IssuedSession */
+        IssuedSession: {
+            /**
+             * Client
+             * @enum {string}
+             */
+            client: "ios" | "web";
+            /**
+             * Createdat
+             * Format: date-time
+             */
+            createdAt: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Token */
+            token: string;
+        };
         /** JobFailureCause */
         JobFailureCause: {
             /** Count */
@@ -7112,8 +7216,12 @@ export interface components {
         };
         /** LLMRoutePolicy */
         LLMRoutePolicy: {
+            /** Dailylimitcents */
+            dailyLimitCents: number;
             /** Defaultroute */
             defaultRoute: string;
+            /** Monthlylimitcents */
+            monthlyLimitCents: number;
             /** Overrides */
             overrides?: {
                 [key: string]: string;
@@ -7128,6 +7236,8 @@ export interface components {
         };
         /** LLMRoutePolicyUpdate */
         LLMRoutePolicyUpdate: {
+            /** Dailylimitcents */
+            dailyLimitCents?: number | null;
             /**
              * Defaultroute
              * @default openai/gpt-6-luna
@@ -7135,6 +7245,8 @@ export interface components {
             defaultRoute: string;
             /** Expectedrevision */
             expectedRevision?: number | null;
+            /** Monthlylimitcents */
+            monthlyLimitCents?: number | null;
             /** Overrides */
             overrides?: {
                 [key: string]: string;
@@ -10074,6 +10186,30 @@ export interface components {
             startedAt?: string | null;
             /** Version */
             version?: string | null;
+        };
+        /**
+         * RuntimeSafetyChecks
+         * @description Tri-state runtime safety status for web Host guard and Hub SQLite libraries.
+         */
+        RuntimeSafetyChecks: {
+            /**
+             * Apisqlite
+             * @default unknown
+             * @enum {string}
+             */
+            apiSqlite: "ok" | "degraded" | "unknown";
+            /**
+             * Hostguard
+             * @default unknown
+             * @enum {string}
+             */
+            hostGuard: "ok" | "degraded" | "unknown";
+            /**
+             * Workersqlite
+             * @default unknown
+             * @enum {string}
+             */
+            workerSqlite: "ok" | "degraded" | "unknown";
         };
         /**
          * SavedModelReference
@@ -13153,6 +13289,130 @@ export interface operations {
             };
         };
     };
+    active_sessions_v1_device_sessions_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveSessions"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    enroll_device_v1_device_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceRegistration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedSession"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    revoke_session_v1_device_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     cfd_import_status_v1_imports_trading212_cfd_get: {
         parameters: {
             query?: never;
@@ -16176,7 +16436,7 @@ export interface operations {
                 cursor?: number;
                 /** @description invest, isa, Trading 212 investment accounts combined (broker_total), imported CFD (cfd), or household including the CFD cash-equity proxy. */
                 scope: "invest" | "isa" | "broker_total" | "household" | "cfd";
-                period: "1D" | "5D" | "open_position";
+                period: "1D" | "5D" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "2Y" | "ALL" | "open_position";
             };
             header?: never;
             path: {

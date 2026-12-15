@@ -11,7 +11,8 @@ describe("desktop compatibility redirects", () => {
     expect(desktopRedirectTarget(["research"], { ticker: "NVDA", view: "ledger" })).toBe("/research?ticker=NVDA&view=ledger");
     expect(desktopRedirectTarget(["review"], { account: "B" })).toBe("/review?account=B");
     expect(desktopRedirectTarget(["settings"], { tab: "models" })).toBe("/settings?tab=models");
-    expect(desktopRedirectTarget(["activity"], { scope: "cfd" })).toBe("/health?scope=cfd");
+    expect(desktopRedirectTarget(["activity"], {})).toBe("/settings?tab=accounts");
+    expect(desktopRedirectTarget(["activity"], { scope: "cfd" })).toBe("/settings?scope=cfd&tab=accounts");
     expect(desktopRedirectTarget(["imports"], {})).toBe("/settings?tab=accounts");
     expect(desktopRedirectTarget(["imports"], { tab: "preferences" })).toBe("/settings?tab=preferences");
     expect(desktopRedirectTarget(["account-analysis"], {})).toBe("/review?account=A");

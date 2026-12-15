@@ -16,7 +16,7 @@ import { Plot } from "./charts";
 import { candleSeries, candleValues, priceGapConnectors, priceReading } from "./research-price-candles";
 import { volume } from "./reading-format";
 import { TechnicalScoreCard } from "./research-technical";
-import { Empty, Panel, Pending, QueryError, QueryReadStatus, UpdateFailure, useCopy } from "./foundation";
+import { Empty, Panel, Pending, QueryError, QueryReadStatus, useCopy } from "./foundation";
 
 export function PricePreview({ ticker, query, summary, pending = false }: {
   ticker: string;
@@ -48,12 +48,11 @@ export function PricePreview({ ticker, query, summary, pending = false }: {
     <Panel
       title={[t("价格走势", "Price history"), range, quoteUnit(code).currency].filter(Boolean).join(" · ")}
       className="mx-price-diagnosis-preview"
-      action={<>
-        {query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={query.refetch} />}
+      action={
         <Link className={textLinkClass} href={`/research?${new URLSearchParams({ ticker, view: "technical", priceRange: "3M", priceStyle: "candles" })}`}>
           {t("价格与技术", "Price & technicals")}
         </Link>
-      </>}
+      }
     >
       <div className="mx-tech-preview-grid grid grid-cols-[minmax(0,1fr)_260px] items-center gap-7 [&>div]:min-w-0 [@media(max-width:700px)]:grid-cols-1 [@media(max-width:700px)]:gap-5 [@media(max-width:700px)]:[&_.mx-tech-number_strong]:text-[48px]">
         <div>

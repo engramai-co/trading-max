@@ -34,8 +34,8 @@ def test_prune_keeps_everything_below_the_recent_limit(tmp_path: Path) -> None:
 
 def test_prune_removes_old_snapshots_beyond_the_window(tmp_path: Path) -> None:
     store = ArtifactStore(tmp_path / "runtime")
-    for day in range(1, 11):
-        _publish(store, datetime(2026, 8, day, tzinfo=UTC))
+    for hour in range(10):
+        _publish(store, datetime(2026, 8, 3, hour, tzinfo=UTC))
 
     removed = store.prune_snapshots(keep_recent=3, keep_monthly=0)
 
@@ -89,3 +89,66 @@ def test_prune_never_removes_the_published_latest_snapshot(tmp_path: Path) -> No
     store.prune_snapshots(keep_recent=2, keep_monthly=0)
 
     assert (store.immutable_snapshots.snapshots_root / pinned).is_dir()
+
+
+def test_historical_day_preserves_the_live_calculation(tmp_path):
+    from datetime import date
+
+    from trading_max.analytics.day_attribution import update_day_attribution
+    from trading_max_api.projections.range_attribution import range_attribution
+
+    store = ArtifactStore(tmp_path)
+
+    def observed(hour, value):
+        return {
+            "A": {
+                "fetched_at": f"2026-11-02T{hour}:00:00Z",
+                "positions": [
+                    {
+                        "ticker": "TEST",
+                        "broker_ticker": "TEST_US",
+                        "name": "Synthetic",
+                        "quantity": 5,
+                        "current_value_gbp": value,
+                    }
+                ],
+            }
+        }
+
+    baseline, _ = update_day_attribution(None, observed("08", 100))
+    _, live = update_day_attribution(
+        baseline.model_dump(mode="json", by_alias=False), observed("16", 110)
+    )
+    artifact = store.immutable_artifacts.put_json(
+        key="account/attribution/day.json",
+        payload=live.model_dump(mode="json", by_alias=False),
+        as_of=live.day.isoformat(),
+    )
+    store.immutable_snapshots.publish(
+        scope="accounts",
+        source="fixture",
+        artifacts=[artifact],
+        created_at=datetime(2026, 11, 2, 16, tzinfo=UTC),
+    )
+    window = {
+        "start_day": "2026-11-03",
+        "day": "2026-11-09",
+        "accounts": {
+            "A": {
+                "since": "2026-11-03T08:00:00Z",
+                "as_of": "2026-11-09T16:00:00Z",
+                "contributions": [],
+            }
+        },
+    }
+    totals, missing = range_attribution(window, "ALL", {"A"}, store.attribution_days, live.day)
+    assert not missing
+    (row,) = totals["accounts"]["A"]["contributions"]
+    assert (
+        row["contribution_gbp"]
+        == str(live.accounts["A"].contributions[0].contribution_gbp)
+        == "10.00"
+    )
+    assert (
+        store.attribution_days(date(2026, 11, 2), date(2026, 11, 3))[live.day] == artifact.payload
+    )

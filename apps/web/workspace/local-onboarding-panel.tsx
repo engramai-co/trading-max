@@ -82,7 +82,7 @@ export default function LocalOnboarding({ showAccountLink = false, pending }: {
   const status = <QueryReadStatus label={setupTitle} failed={query.isError && !data}
     refreshFailureMessage={statusError} ready={Boolean(data) && !stale} error={query.error} />;
   if (!data) {
-    return <>{status}{query.isPending ? pending : <QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} />}</>;
+    return <>{status}{query.isPending ? pending : <QueryError retry={query.refetch} error={query.error} />}</>;
   }
 
   const step1Current = !stale && !connected;
@@ -212,7 +212,7 @@ function BalanceConfirmation({
   return <>
     <QueryReadStatus label={t("核对账户金额", "Balance check")} failed={!query.isPending && !valid}
       ready={valid && accounts.length > 0} error={query.error} />
-    {query.isPending ? <Pending /> : !valid ? <QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} />
+    {query.isPending ? <Pending /> : !valid ? <QueryError retry={query.refetch} error={query.error} />
       : <div className="flex flex-col gap-mx-md">
         <p className="text-[0.8125rem] leading-[1.45]">{t("请对照 Trading 212，确认下面的账户价值合理。", "Compare these account values with Trading 212 before continuing.")}</p>
         {accounts.map((account) => <div key={account.code} className="flex flex-wrap items-center justify-between gap-mx-md"><p className="text-[0.9375rem] leading-[1.55]">{account.code === "A" ? "Invest" : "ISA"}</p><p className="text-[0.9375rem] leading-[1.55] font-semibold tabular-nums">{currency(account.totalValueGbp, "GBP", 2)}</p></div>)}

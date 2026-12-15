@@ -60,7 +60,7 @@ uv run --package trading-max-backend trading-max onboard --non-interactive --ski
 deploy/local/start.sh
 ```
 
-Open <http://127.0.0.1:3413> and connect accounts in **Settings → Accounts & data**, then run the first sync and confirm your broker totals. Running `trading-max onboard` without those flags starts the interactive wizard, which prompts for accounts and (on macOS, default **Yes**) installs and starts per-user login services; in that mode skip `deploy/local/start.sh`, open <http://127.0.0.1:3413> and check any already-queued initial refresh in **Settings → Accounts & data** or **Data status** (`/health`). To install as a standalone web app, use Safari **File → Add to Dock** on macOS 14+ or **Share → Add to Home Screen** on iPhone.
+Open <http://127.0.0.1:3413> and connect accounts in **Settings → Accounts & data**, then run the first sync and confirm your broker totals. Running `trading-max onboard` without those flags starts the interactive wizard, which prompts for accounts and (on macOS, default **Yes**) installs and starts per-user login services; in that mode skip `deploy/local/start.sh`, open <http://127.0.0.1:3413> and check any already-queued initial refresh in **Settings → Accounts & data** (`/settings?tab=accounts`). To install as a standalone web app, use Safari **File → Add to Dock** on macOS 14+ or **Share → Add to Home Screen** on iPhone.
 
 For macOS login services, provider setup and first-sync verification, see [local installation](docs/installation/local-installation.md). For in-place release upgrades (`deploy/local/upgrade.sh`), rollback and uninstall, see [deploy/local/README.md](deploy/local/README.md).
 
@@ -68,8 +68,8 @@ For macOS login services, provider setup and first-sync verification, see [local
 
 - **Read-only.** No order-placement path exists.
 - **Local.** Services bind to `127.0.0.1` by default. Credentials stay in the OS credential manager and never reach the browser; account state stays outside the checkout.
-- **Disclosed provenance.** Figures retain basis, source and as-of time; missing or stale data stays visible rather than fabricated.
-- **Monitoring.** Operational monitoring is moving out of the product workspace to a separate admin dashboard.
+- **Disclosed provenance.** Figures retain basis and source; missing data stays visible rather than fabricated.
+- **Monitoring.** Operational diagnostics, freshness and issue tracking live exclusively in the separate admin dashboard (`admin/`), not in the product workspace ([ADR-0146](docs/adr/0146-decouple-operational-status-from-product-ui.md)).
 
 Trading 212 supplies account data. Yahoo-compatible market data, SEC filings, HMRC registers and ETF issuers supply research; Alpaca and EODHD are optional. See [PRIVACY.md](PRIVACY.md) and [data conventions](docs/guides/data-and-metrics.md).
 

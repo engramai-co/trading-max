@@ -20,6 +20,13 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any, Literal
 
+from trading_max.domain.transaction_identity import (
+    Occurrence,
+    TransactionConflict,
+    decimal_evidence,
+    reconcile_occurrences,
+)
+
 from .fx import FxQuote, FxResolver, normalized_currency, resolve_fx
 
 PARSER_VERSION = "trading212-cfd-csv-v4"
@@ -490,7 +497,8 @@ def _resolve_header(lookup: Mapping[str, str], canonical: str) -> str | None:
 
 def _row_value(row: Mapping[str, str], lookup: Mapping[str, str], canonical: str) -> str:
     header = _resolve_header(lookup, canonical)
-    return (row.get(header, "") if header else "").strip()
+    value = row.get(header, "") if header else ""
+    return value if canonical == "transaction_id" and value.strip() else value.strip()
 
 
 def _require_header(lookup: Mapping[str, str], canonical: str, *, context: str) -> None:
@@ -901,35 +909,66 @@ def _parse_cfd_csv(content: str, *, source_name: str, file_sha256: str) -> CfdPa
     )
 
 
-def _event_economic_identity(event: CfdEvent) -> tuple[Any, ...]:
-    common = (event.record_type, event.occurred_at, event.account_currency)
-    if event.record_type == "Transaction":
-        return (*common, event.transaction_id, event.transaction_type, event.amount)
-    if event.record_type == "Order":
-        return (
-            *common,
-            event.order_id,
-            event.position_id,
-            event.order_status,
-            event.order_intent,
-            event.direction,
-            event.units,
-            event.executed_price,
+_NUMERIC_EXTRAS = {
+    "interest rate (instrument currency)",
+    "spread (account currency)",
+    "target price (instrument currency)",
+}
+
+
+_POSITION_FIELDS = ("position_id", "order_id", "direction", "units")
+_ID_FIELDS = {
+    "Order": (*_POSITION_FIELDS, "order_status", "order_intent", "executed_price"),
+    "Closed position": (
+        *_POSITION_FIELDS,
+        "gross_result",
+        "fx_fee",
+        "result_after_fx_fee",
+        "embedded_overnight_interest",
+        "embedded_dividend_adjustment",
+    ),
+    "Dividend adjustment": ("dividend_gross", "dividend_net", "withholding_tax"),
+}
+
+
+def _cfd_occurrences(parsed: CfdParsedFile, warnings: list[str]) -> Iterable[Occurrence[CfdEvent]]:
+    seen = set()
+    for event in parsed.events:
+        kind = event.record_type
+        key = (kind, event.occurred_at, event.account_currency)
+        if kind in {"Order", "Closed position"}:
+            identifier = event.event_id
+        else:
+            identifier = f"{kind}|{event.transaction_id}" if event.transaction_id else ""
+            if kind == "Transaction":
+                key += (event.transaction_type, event.amount)
+            elif kind == "Overnight interest":
+                key += (event.amount,)
+        evidence = {
+            column.name: value
+            for column in fields(event)
+            if column.name not in {"event_id", "provenance"}
+            and (value := getattr(event, column.name)) is not None
+        }
+        if event.provenance:
+            source = event.provenance[0]
+            for column, text in source.unknown_columns:
+                name = column.casefold()
+                evidence["extra:" + name] = (
+                    decimal_evidence(text) if name in _NUMERIC_EXTRAS else text
+                )
+            signature = frozenset(evidence.items())
+            if not identifier and signature in seen:
+                warnings.append(
+                    f"Ambiguous identical {kind} rows in same file at row {source.row_number}, both retained"
+                )
+            seen.add(signature)
+        basis = (
+            frozenset({"dividend_gross", "dividend_net"}.intersection(evidence))
+            if kind == "Dividend adjustment"
+            else frozenset()
         )
-    if event.record_type == "Closed position":
-        return (
-            *common,
-            event.position_id,
-            event.order_id,
-            event.direction,
-            event.units,
-            event.gross_result,
-            event.fx_fee,
-            event.result_after_fx_fee,
-            event.embedded_overnight_interest,
-            event.embedded_dividend_adjustment,
-        )
-    return (*common, event.event_id)
+        yield Occurrence(identifier, key, evidence, [event], basis, _ID_FIELDS.get(kind, ()))
 
 
 def _canonical_amount(value: Decimal) -> str:
@@ -941,32 +980,32 @@ def _canonical_amount(value: Decimal) -> str:
     return f"{sign}:{compact}:{int(exponent) + len(raw) - len(compact)}"
 
 
-def _cash_occurrences(parsed: CfdParsedFile, warnings: list[str]) -> Iterable[CfdEvent]:
-    counts: dict[str, int] = defaultdict(int)
-    for event in parsed.events:
-        if event.record_type != "Transaction" or event.transaction_id:
-            yield event
-            continue
-        values = {
+def _combined_event(group: Occurrence[CfdEvent], counts: dict[str, int]) -> CfdEvent:
+    first = group.rows[0]
+    provenance = tuple(dict.fromkeys(p for row in group.rows for p in row.provenance))
+    values = {key: value for key, value in group.evidence.items() if not key.startswith("extra:")}
+    event = replace(first, **values, provenance=provenance)
+    if event.record_type in {"Order", "Closed position"}:
+        return event
+    if event.transaction_id:
+        if event.record_type == "Transaction":
+            return event
+        identity = group.identifier
+    else:
+        all_values = {
             column.name: getattr(event, column.name)
             for column in fields(event)
             if column.name not in {"event_id", "provenance"}
         }
-        evidence = sorted(event.provenance[0].unknown_columns) if event.provenance else []
+        extras = sorted((k, v) for k, v in group.evidence.items() if k.startswith("extra:"))
         key = json.dumps(
-            [values, evidence],
+            [all_values, extras],
             default=lambda v: _canonical_amount(v) if isinstance(v, Decimal) else v.isoformat(),
             sort_keys=True,
         )
         counts[key] += 1
-        ordinal = counts[key]
-        if ordinal > 1:
-            row = event.provenance[0].row_number if event.provenance else ordinal
-            warnings.append(
-                f"Ambiguous identical cash rows in same file at row {row}, both retained"
-            )
-        digest = hashlib.sha256(f"cash|{key}|{ordinal}".encode()).hexdigest()
-        yield replace(event, event_id=f"cfd_{digest[:32]}")
+        identity = f"cash|{key}|{counts[key]}"
+    return replace(event, event_id="cfd_" + hashlib.sha256(identity.encode()).hexdigest()[:32])
 
 
 def combine_cfd_ledgers(files: Iterable[CfdParsedFile]) -> CfdLedger:
@@ -989,28 +1028,24 @@ def combine_cfd_ledgers(files: Iterable[CfdParsedFile]) -> CfdLedger:
     if versions != {PARSER_VERSION}:
         raise CfdSchemaError(f"cannot combine CFD parser versions: {sorted(versions)}")
 
-    by_id: dict[str, CfdEvent] = {}
-    duplicate_count = 0
     warnings = [warning for parsed in parsed_files for warning in parsed.warnings]
     seen_file_hashes: set[str] = set()
     for parsed in parsed_files:
         if parsed.file_sha256 in seen_file_hashes:
             warnings.append(f"duplicate CFD export content supplied: {parsed.source_name}")
         seen_file_hashes.add(parsed.file_sha256)
-        for event in _cash_occurrences(parsed, warnings):
-            existing = by_id.get(event.event_id)
-            if existing is None:
-                by_id[event.event_id] = event
-                continue
-            if _event_economic_identity(existing) != _event_economic_identity(event):
-                raise CfdDuplicateConflictError(
-                    f"conflicting CFD rows share canonical event ID {event.event_id}"
-                )
-            duplicate_count += 1
-            provenance = tuple(dict.fromkeys((*existing.provenance, *event.provenance)))
-            by_id[event.event_id] = replace(existing, provenance=provenance)
-
-    events = tuple(sorted(by_id.values(), key=lambda event: (event.occurred_at, event.event_id)))
+    try:
+        groups = reconcile_occurrences(_cfd_occurrences(file, warnings) for file in parsed_files)
+    except TransactionConflict as exc:
+        raise CfdDuplicateConflictError(
+            f"conflicting CFD rows for canonical event ID: {exc}"
+        ) from exc
+    counts: dict[str, int] = defaultdict(int)
+    groups.sort(
+        key=lambda group: (group.rows[0].occurred_at, min(row.event_id for row in group.rows))
+    )
+    events = tuple(_combined_event(group, counts) for group in groups)
+    duplicate_count = sum(parsed.raw_row_count for parsed in parsed_files) - len(events)
     timestamps = [event.occurred_at for event in events]
     return CfdLedger(
         parser_version=PARSER_VERSION,

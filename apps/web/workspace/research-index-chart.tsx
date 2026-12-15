@@ -6,6 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import type { LineSeriesOption } from "echarts";
 import type { ECharts } from "echarts";
+import { useResearchChartWindow } from "./assistant/context";
 import { markerHeadroom } from "./assistant/marker-layout";
 import { MomentOverlay, useKeyMoments } from "./assistant/moment-controls";
 import { PositionReading } from "./assistant/research-entry";
@@ -29,8 +30,8 @@ import { SearchMultiPicker } from "./picker";
 
 const Plot = dynamic(() => import("./charts").then((module) => module.Plot));
 
-export const indexHistoryQuery = (id: string, period: IndexRange, enabled: boolean) => ({
-  queryKey: ["index-history", id, period, false],
+export const indexHistoryQuery = (id: string, period: IndexRange, enabled: boolean, snapshotId?: string) => ({
+  queryKey: ["index-history", id, period, false, ...(snapshotId ? [snapshotId] : [])],
   queryFn: ({ signal }: { signal: AbortSignal }) => api<IndexHistory>(
     `/indices/${id}/history?range=${period}&currency=local`, { signal },
   ),
@@ -118,7 +119,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
     const match = available.find((item) => item.id === id);
     return match ? [match] : [];
   });
-  const query = useQuery(indexHistoryQuery(index.id, period, hasRange));
+  const query = useQuery(indexHistoryQuery(index.id, period, hasRange, snapshotId));
   const requested = useQueries({ queries: peers.map((peer) => indexHistoryQuery(peer.id, period, hasRange)) });
   const history = query.data;
   const comparisons = requested.flatMap((peer, i) => {
@@ -182,6 +183,13 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
   const chart = useRef<ECharts | null>(null);
   const security = history?.publishedSeriesId
     ? {ticker: index.symbol || "INDEX", index_id: index.id, published_series_id: history.publishedSeriesId} : null;
+  const displayedRange = snapshotId && security && !query.isError && dates.length > 1
+    && history?.index.id === index.id && history.range === period ? period : "";
+  useResearchChartWindow(index.id, preview ? "overview" : "technical", displayedRange, snapshotId, {
+    publishedSeriesId: security?.published_series_id,
+    start: dates[0]?.slice(0, 10),
+    end: dates.at(-1)?.slice(0, 10),
+  });
   const moments = useKeyMoments(!preview && daily ? security : null, dates[0]?.slice(0, 10), dates.at(-1)?.slice(0, 10) ?? "", snapshotId);
   const momentPoints = moments.items.flatMap(moment => {
     const i = dates.findIndex(d => d.slice(0, 10) === moment.date);
@@ -229,7 +237,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       </div>}
       <QueryReadStatus key={period} label={label} failed={hasRange && query.isError} ready={!!history && !query.isError} error={query.error} />
       {hasRange && query.isPending ? <Pending label={t("正在加载走势", "Loading index history")} /> : query.isError
-        ? <QueryError retry={query.refetch} showDataStatusLink={false} /> : dates.length < 2
+        ? <QueryError retry={query.refetch} /> : dates.length < 2
           ? <Empty title={t("此范围没有走势", "No history for this range")} /> : <>
             <div className="mx-index-research-chart-top ms-1 me-3.5 flex flex-wrap justify-between pt-1 text-muted-foreground">
               <span>{t("区间收益", "Period return")} <strong className={performance == null ? "" : performance > 0 ? "mx-up" : performance < 0 ? "mx-down" : ""}>

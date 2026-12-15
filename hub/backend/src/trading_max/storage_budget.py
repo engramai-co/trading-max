@@ -7,6 +7,7 @@ file lengths, deduplicates hard links, and never follows directory symlinks.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import stat
@@ -20,7 +21,7 @@ from .infrastructure.durable_files import atomic_json
 
 DEFAULT_BUDGET_BYTES = 5_000_000_000
 DEFAULT_CACHE_BYTES = 64_000_000
-_CACHE_NAME = re.compile(r"[0-9a-f]{64}(?:\.parsed)?\.(?:json|html)")
+_CACHE_NAME = re.compile(r"[0-9a-f]{64}((?:\.parsed)?\.(?:json|html))")
 StorageBudgetStatus = Literal["ok", "watch", "warning", "critical", "over-budget"]
 
 
@@ -145,9 +146,35 @@ def write_budget_report(
     return report
 
 
-def filing_cache_over_budget(
-    state: Path, *, deadline: float, budget: int = DEFAULT_CACHE_BYTES
+def _filing_inventory(
+    parent: int, deadline: float
+) -> tuple[int, list[tuple[int, str, os.stat_result, int]]]:
+    total = 0
+    documents = []
+    with os.scandir(parent) as entries:
+        for entry in entries:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("filing cache observation timed out")
+            if not (match := _CACHE_NAME.fullmatch(entry.name)):
+                continue
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("unexpected filing cache entry")
+            size = max(info.st_size, getattr(info, "st_blocks", 0) * 512)
+            total += size
+            if match[1] == ".html":
+                documents.append((info.st_mtime_ns, entry.name, info, size))
+    return total, documents
+
+
+def bound_filing_cache(
+    state: Path, *, deadline: float, budget: int = DEFAULT_CACHE_BYTES, max_files: int = 512
 ) -> bool:
+    if min(budget, max_files) <= 0:
+        raise ValueError("cache budgets must be positive")
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     with ExitStack() as opened:
         parent = os.open(state, flags)
@@ -158,85 +185,29 @@ def filing_cache_over_budget(
             except FileNotFoundError:
                 return False
             opened.callback(os.close, parent)
-        size = 0
-        with os.scandir(parent) as entries:
-            for entry in entries:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError("filing cache observation timed out")
-                if not _CACHE_NAME.fullmatch(entry.name):
+        total, documents = _filing_inventory(parent, deadline)
+        if total <= budget or not documents:
+            return total > budget
+        for _, name, info, size in sorted(documents)[:max_files]:
+            if total <= budget or time.monotonic() >= deadline:
+                break
+            try:
+                current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if (
+                    not stat.S_ISREG(current.st_mode)
+                    or not os.path.samestat(current, info)
+                    or current.st_mtime_ns != info.st_mtime_ns
+                    or current.st_ctime_ns != info.st_ctime_ns
+                ):
                     continue
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except FileNotFoundError:
-                    continue
-                if not stat.S_ISREG(info.st_mode):
-                    raise ValueError("unexpected filing cache entry")
-                size += max(info.st_size, getattr(info, "st_blocks", 0) * 512)
-                if size > budget:
-                    return True
-    return False
-
-
-def bound_filing_cache(
-    state: Path,
-    *,
-    budget: int = DEFAULT_CACHE_BYTES,
-    now: datetime | None = None,
-    max_files=256,
-    max_bytes=128 * 1024 * 1024,
-) -> dict:
-    if min(budget, max_files, max_bytes) <= 0:
-        raise ValueError("cache budgets must be positive")
-    now = now or datetime.now(UTC)
-    root = state / "research-cache/disclosures"
-    if root.is_symlink():
-        raise ValueError("cache root must not be a symlink")
-    files = []
-    if root.exists():
-        for path in root.iterdir():
-            if path.is_symlink():
-                raise ValueError("cache entries must not be symlinks")
-            if path.is_file() and _CACHE_NAME.fullmatch(path.name):
-                info = path.stat()
-                files.append((info.st_mtime_ns, path, info))
-    total = sum(max(info.st_size, getattr(info, "st_blocks", 0) * 512) for _, _, info in files)
-    removed = freed = 0
-    cutoff = (now - timedelta(days=1)).timestamp()
-    for _, path, info in sorted(files):
-        size = max(info.st_size, getattr(info, "st_blocks", 0) * 512)
-        if total <= budget or removed >= max_files:
-            break
-        if info.st_mtime >= cutoff or freed + size > max_bytes:
-            continue
-        current = path.stat()
-        if (current.st_ino, current.st_size, current.st_mtime_ns, current.st_ctime_ns) != (
-            info.st_ino,
-            info.st_size,
-            info.st_mtime_ns,
-            info.st_ctime_ns,
-        ):
-            continue
-        path.unlink()
-        removed += 1
-        freed += size
-        total -= size
-    return {
-        "removedFiles": removed,
-        "freedBytes": freed,
-        "remainingBytes": total,
-        "budgetBytes": budget,
-        "pending": total > budget,
-    }
-
-
-def nightly_storage(
-    service: Path, state: Path, *, logs: Path | None = None, legacy: Path | None = None
-) -> dict:
-    cache = bound_filing_cache(state)
-    report = write_budget_report(
-        service,
-        state,
-        logs or Path.home() / "Library/Logs/Trading Max",
-        legacy or Path.home() / "Backups/Trading Max",
-    )
-    return {"cache": cache, "budget": report}
+                os.unlink(name, dir_fd=parent)
+                total -= size
+            except FileNotFoundError:
+                break
+            except OSError as exc:
+                logging.getLogger(__name__).warning(
+                    "Filing cache eviction failed (errno %s)", exc.errno
+                )
+                break
+        remaining, _ = _filing_inventory(parent, deadline)
+        return remaining > budget

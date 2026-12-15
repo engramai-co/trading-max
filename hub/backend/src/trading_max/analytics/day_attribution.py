@@ -20,7 +20,7 @@ day stay unattributed.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -382,6 +382,26 @@ def update_day_attribution(
     return DayBaseline(day=day, accounts=opening), DayAttribution(day=day, accounts=result)
 
 
+def sum_contributions(
+    rows: Iterable[PositionContribution], unreconciled: set[str]
+) -> list[PositionContribution]:
+    totals: dict[str, PositionContribution] = {}
+    for row in rows:
+        instrument = row.instrument or row.ticker
+        prior = totals.get(instrument)
+        if prior is None:
+            totals[instrument] = row.model_copy(update={"opening_value_gbp": None})
+            continue
+        prior.contribution_gbp += row.contribution_gbp
+        for field in ("local_price_effect_gbp", "fx_effect_gbp"):
+            a, b = getattr(prior, field), getattr(row, field)
+            setattr(prior, field, a + b if a is not None and b is not None else None)
+    return sorted(
+        (row for instrument, row in totals.items() if instrument not in unreconciled),
+        key=lambda row: (-abs(row.contribution_gbp), row.ticker, row.instrument or ""),
+    )
+
+
 def update_window_attribution(
     previous_window: Mapping[str, Any] | None,
     today: DayBaseline,
@@ -428,24 +448,16 @@ def update_window_attribution(
         if not chain:
             continue
         points = [*chain, (_timestamp(account["fetched_at"]), current)]
-        totals: dict[str, PositionContribution] = {}
         unreconciled: set[str] = set()
-        for (since, start), (as_of, end) in pairwise(points):
-            for row in _contributions(
-                start, end, unreconciled, (share_movements or {}).get(code, {}), since, as_of
-            ):
-                instrument = row.instrument or row.ticker
-                prior = totals.get(instrument)
-                if prior is None:
-                    totals[instrument] = row.model_copy(update={"opening_value_gbp": None})
-                    continue
-                prior.contribution_gbp += row.contribution_gbp
-                for field in ("local_price_effect_gbp", "fx_effect_gbp"):
-                    a, b = getattr(prior, field), getattr(row, field)
-                    setattr(prior, field, a + b if a is not None and b is not None else None)
-        rows = sorted(
-            (row for instrument, row in totals.items() if instrument not in unreconciled),
-            key=lambda row: (-abs(row.contribution_gbp), row.ticker, row.instrument or ""),
+        rows = sum_contributions(
+            (
+                row
+                for (since, start), (as_of, end) in pairwise(points)
+                for row in _contributions(
+                    start, end, unreconciled, (share_movements or {}).get(code, {}), since, as_of
+                )
+            ),
+            unreconciled,
         )
         result[code] = AccountDayAttribution(
             since=chain[0][0],
@@ -483,6 +495,7 @@ __all__ = [
     "WindowBaselines",
     "baseline_from_accounts",
     "observed_day",
+    "sum_contributions",
     "trading_day",
     "update_day_attribution",
     "update_window_attribution",

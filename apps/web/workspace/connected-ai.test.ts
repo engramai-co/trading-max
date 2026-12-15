@@ -73,11 +73,11 @@ describe("Connected AI settings", () => {
     locale = language;
     const status = { state: "unavailable", error: "not_ready" } as const;
     const html = render(status, false);
-    expect(html).toContain('href="/health"');
+    expect(html).toContain('href="/settings?tab=accounts#data-updates"');
     expect(html).toContain(language === "en" ? "Accounts &amp; history" : "账户与流水");
     expect(html).toContain(language === "en" ? "Start update" : "开始更新");
     expect(html).toContain(language === "en" ? "totals in Overview" : "组合总览」中的总额");
-    expect(html).not.toMatch(/<button|tab=accounts/);
+    expect(html).not.toMatch(/<button|onboarding|\/health/);
     expect(render(status)).toContain("tab=accounts");
   });
 
