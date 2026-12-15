@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.88] - 2026-12-15
+
+### Changed
+
+- The admin dashboard shows Host guard and SQLite runtime safety as normal, degraded or unknown, and the production smoke test decodes and validates responses without printing their contents (OBS-4).
+
 ## [1.97.87] - 2026-12-15
 
 ### Changed

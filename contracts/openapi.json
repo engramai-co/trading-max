@@ -32380,7 +32380,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.87"
+    "version": "1.97.88"
   },
   "openapi": "3.1.0",
   "paths": {
