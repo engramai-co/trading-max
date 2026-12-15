@@ -183,6 +183,12 @@ test.describe("portfolio workspace", () => {
         name: /模型连接（可选）|Model connections \(optional\)/,
       }),
     ).toBeVisible();
+    const connectedAI = /^(已连接的 AI|Connected AI)$/;
+    await page.getByRole("tab", { name: connectedAI }).click();
+    await expect(page).toHaveURL(/tab=connected-ai/);
+    const panel = page.getByRole("tabpanel", { name: connectedAI });
+    await expect(panel.getByRole("heading", { name: "Max Connect", exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: /^(连接|恢复|Connect|Resume)$/ })).toHaveCount(0);
     await page.getByRole("tab", { name: /个人偏好|Preferences/ }).click();
     await expect(
       page.getByRole("textbox", { name: /显示名称|Display name/ }),

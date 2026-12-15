@@ -160,19 +160,22 @@ test("Settings keeps the active panel while keyboard focus moves", async ({ page
   await page.keyboard.press("Shift+Tab");
   await expect(automation).toBeFocused();
 
-  const models = tabs.getByRole("tab", { name: "Model connections", exact: true });
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("ArrowLeft");
-  await expect(models).toBeFocused();
-  await expect(schedule).toBeVisible();
+  for (const name of ["Connected AI", "MaxAI", "Model connections"]) {
+    await page.keyboard.press("ArrowLeft");
+    await expect(tabs.getByRole("tab", { name, exact: true })).toBeFocused();
+    await expect(automation).toHaveAttribute("aria-selected", "true");
+    await expect(schedule).toBeVisible();
+    await expect(page).toHaveURL(/tab=automation/);
+  }
   await page.keyboard.press("Enter");
   await expect(page.getByRole("tabpanel", { name: "Model connections", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/tab=models/);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const relationships = await tabs.getByRole("tab").evaluateAll((items) => items.map((tab) => {
     const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
-    return panel?.getAttribute("aria-labelledby") === tab.id;
+    return panel?.getAttribute("aria-labelledby") === tab.id ? tab.textContent : null;
   }));
-  expect(relationships).toEqual([true, true, true, true, true]);
+  expect(relationships).toEqual(["Accounts & data", "Model connections", "MaxAI", "Connected AI", "Update schedule", "Preferences"]);
 });
 
 test("the Chinese exposure tabs fit at 390 pixels", async ({ page }) => {
@@ -192,6 +195,8 @@ test("sliding indicators animate through mid-flight reselections and snap in red
 
   const result = await tabs.evaluate(async (list) => {
     const items = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    const preferences = items.find((tab) => tab.textContent === "Preferences")!;
+    const schedule = items.find((tab) => tab.textContent === "Update schedule")!;
     const indicator = list.querySelector<HTMLElement>(":scope > .mx-indicator")!;
     const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     const select = (tab: HTMLButtonElement) => new Promise<Animation[]>((resolve, reject) => {
@@ -212,7 +217,7 @@ test("sliding indicators animate through mid-flight reselections and snap in red
 
     await nextFrame();
     const initial = indicator.getBoundingClientRect();
-    const first = await select(items[4]);
+    const first = await select(preferences);
     if (first.length !== 1 || !(first[0].effect instanceof KeyframeEffect)) {
       throw new Error(`Expected one initial indicator animation, found ${first.length}`);
     }
@@ -222,7 +227,7 @@ test("sliding indicators animate through mid-flight reselections and snap in red
     const firstSurvivedResize = indicator.getAnimations().includes(first[0]);
     const midflight = indicator.getBoundingClientRect();
 
-    const second = await select(items[3]);
+    const second = await select(schedule);
     if (second.length !== 1) {
       throw new Error(`Expected one reselected indicator animation, found ${second.length}`);
     }
@@ -232,7 +237,7 @@ test("sliding indicators animate through mid-flight reselections and snap in red
     await second[0].finished;
 
     const settled = indicator.getBoundingClientRect();
-    const target = items[3].getBoundingClientRect();
+    const target = schedule.getBoundingClientRect();
     return {
       firstSurvivedResize,
       travelled: Math.hypot(midflight.left - initial.left, midflight.top - initial.top),

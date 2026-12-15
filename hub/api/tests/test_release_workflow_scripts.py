@@ -4110,3 +4110,24 @@ def test_daily_advisories_collect_partial_results_without_pr_write_access(tmp_pa
         )
     )
     assert advisory_ids(tmp_path) == ["CVE-2026-1234", "GHSA-abcd-efgh-ijkl"]
+
+
+def test_audit_distinguishes_the_unindexed_wheel_from_a_clean_scan(tmp_path, capsys):
+    from tools.audit_advisories import advisory_ids
+
+    package = {
+        "name": "max-connector",
+        "skip_reason": "Dependency not found on PyPI and could not be audited: max-connector (0.2.0)",
+    }
+    report = tmp_path / "python-audit.json"
+    finding = {"id": "GHSA-abcd-efgh-ijkl"}
+    report.write_text(json.dumps({"dependencies": [package, {"vulns": [finding]}]}))
+    assert advisory_ids(tmp_path) == [finding["id"]]
+    assert package["skip_reason"] in capsys.readouterr().err
+    report.write_text(json.dumps({"dependencies": [package | {"vulns": [finding]}]}))
+    assert advisory_ids(tmp_path) == [finding["id"]]
+    assert not capsys.readouterr().err
+    for unexpected in ({"name": "other"}, {"skip_reason": "network failure"}, {"skip_reason": ""}):
+        report.write_text(json.dumps({"dependencies": [package | unexpected]}))
+        with pytest.raises(KeyError, match="vulns"):
+            advisory_ids(tmp_path)

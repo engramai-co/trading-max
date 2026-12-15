@@ -18,6 +18,27 @@ Legacy `com.engram.trading-max-backup` (up to `1.97.15`) was removed in `1.97.16
 
 **Fail-open caveat:** automatic discovery requires `BackendState: "Running"` plus a valid `Self.DNSName`, IPv4 and IPv6 entry (with no invalid entries). If discovery fails or is incomplete, the web server logs a warning to `web.error.log`, disables the `Host` allowlist (even when `TRADING_MAX_ALLOWED_HOSTS` is set) to avoid remote lockout, and reports `host_guard: "degraded"` in `runtime/web-runtime.json` so the admin dashboard surfaces the degradation; `CONNECT` still always returns `403`.
 
+## Connected AI
+
+On the Mac running these services, open
+[Connected AI](http://127.0.0.1:3413/settings?tab=connected-ai) directly.
+The private HTTPS view cannot control sharing. Keep the existing service
+profile, ports and account settings.
+
+1. If needed, go to **Settings → Accounts & data → Update data**.
+   Select **Accounts & history**, then **Start update**.
+   Wait for the existing job when an update is already running.
+2. Compare **Overview** with Trading 212 for each enabled account. When they
+   agree, confirm the totals in **Settings → Connected AI** and choose
+   **Connect**. A changed publication requires a new confirmation.
+3. Follow the [device and agent approval steps](../../docs/installation/local-installation.md#connect-an-ai-agent).
+
+This profile keeps its own onboarding rules. Linking requires a healthy worker,
+a successful synced accounts or full refresh, current account histories and
+matching live broker identities. Missing or conflicting identities block
+sharing. A change of accounts or credentials requires disconnecting the old
+link, syncing, checking the totals and approving the new link.
+
 ## Deploy
 
 ```bash

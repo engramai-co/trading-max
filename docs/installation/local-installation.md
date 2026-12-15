@@ -45,6 +45,34 @@ Default loopback addresses: web UI `http://127.0.0.1:3413`, API `http://127.0.0.
   ```
   If interactive `onboard` already installed and started these services, do not run `deploy/local/start.sh` — open `http://127.0.0.1:3413` directly. Logs live under `<state-root>/logs/{api,worker,web}.log` (foreground) or `~/Library/Logs/Trading Max` (login services). Ensure Node 22.19+ is visible to LaunchAgents (pass `TRADING_MAX_NODE_BINARY` if outside default `PATH`).
 
+## Connect an AI agent
+
+On the computer running Trading Max, finish the [first sync](#first-sync-and-diagnostics)
+and confirm the broker totals in Accounts & data. Keep the Hub running and online.
+No additional service, open port or second set of Trading 212 keys is needed.
+If a managed Mac already runs the services under `deploy/macos`, use its
+[host confirmation step](../../deploy/macos/README.md#connected-ai).
+Keep that installation in place.
+
+1. Open [Settings → Connected AI](http://127.0.0.1:3413/settings?tab=connected-ai)
+   and choose **Connect**. Check the code on the Max Connect page against Settings.
+   Sign in or create a passkey and approve this machine. If the browser blocks the
+   window, open the link shown in Settings.
+2. Once connected, copy the Muse instruction or use **Copy MCP URL** in a client
+   that supports Streamable HTTP and OAuth with PKCE. The endpoint is
+   `https://connect.tradingmax.engramai.co/mcp`. Approve only `portfolio.read`
+   for the intended client. This authorisation is separate from linking the Hub.
+3. Ask “What are my three largest direct holdings by weight? Include the date
+   and source links.” Open a link while signed in to check the figure. Check
+   the observation date before relying on a reading. The latest published
+   snapshot can be older than the connection.
+
+**Pause** suspends sharing until **Resume**. A network interruption retries
+automatically. **Manage** opens [Max Connect](https://connect.tradingmax.engramai.co/)
+to revoke one agent. **Disconnect** removes this Hub. If revocation is pending,
+retry Disconnect once the network is available. A replacement Hub requires new
+agent consent. See [what is shared](../../PRIVACY.md#connected-ai).
+
 ## Install as a web app (PWA)
 
 Trading Max ships a web app manifest (`apps/web/app/manifest.ts`, `display: "standalone"`):
@@ -97,7 +125,9 @@ uv run python deploy/local/workspace.py export --state-root "$STATE_ROOT" --outp
 
 The latest published snapshot supplies one `portfolio.json` and separate CSV files for accounts, holdings, individual trade fills, external cash flows, daily values and CFD events. Unpublished categories are empty. The files contain private portfolio data and exclude credentials. Keep a separate backup for restoration.
 
-Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation. To erase the whole workspace, follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
+Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation.
+
+If Max Connect is linked, choose **Settings → Connected AI → Disconnect** and wait for revocation before stopping the Hub. The offline erase command cannot revoke the link or remove its device credential. Then follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
 
 ## Upgrades, rollback and uninstall
 

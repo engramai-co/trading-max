@@ -46,6 +46,7 @@ e3bf109492cb964bc71f359070355854cb7d923bbe0119ddd7c26b58c2577a9c  0029_pending_a
 52ef465414fdc045b8a6fb7b9dc86ef9b4544616497bb2afdcd93daded9d8f77  0032_assistant_visibility.sql
 8fc8c376eef0e646a67df06e6f357605f5191be0ac41063447b3e0d85dde3ecb  0033_device_sessions.sql
 a5c7c8da60accee3162d1ab536ecd12c7a47eb4c7b5742c0e63c04152ced62c0  0034_model_spend.sql
+f2add96975a54489726ad740e7b8d9f1947e00876828c27b809c2a98019b5950  0035_connected_ai.sql
 """)
 
 DIAGNOSTICS = _checksums("""

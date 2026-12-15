@@ -54,6 +54,7 @@ from .artifacts import ArtifactStore
 from .assistant_settings import ASSISTANT_CONSENT_REVISION, connected_assistant_routes
 from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
+from .connector.manager import ConnectionManager
 from .credentials import (
     CredentialStore,
     CredentialStoreError,
@@ -100,6 +101,7 @@ from .routes.admin import has_browser_session_headers
 from .routes.admin import router as admin_router
 from .routes.analysis import router as analysis_router
 from .routes.assistant import router as assistant_router
+from .routes.connected_ai import router as connected_ai_router
 from .routes.device_sessions import require_product_session
 from .routes.device_sessions import router as device_sessions_router
 from .routes.events import router as events_router
@@ -740,10 +742,12 @@ def create_app(
             lambda: completed_publications(assistant_database),
         )
         brief_task = asyncio.create_task(brief_writer.run())
+        await lifespan_app.state.connected_ai.start()
         try:
             yield
         finally:
             shutdown_event.set()
+            await lifespan_app.state.connected_ai.close()
             logger.info("service stopping")
             dashboard_prewarm_stop.set()
             worker_deadline = jobs.request_stop()
@@ -889,6 +893,7 @@ def create_app(
     app.state.cached_research_shell = cached_research_shell
     app.state.cached_research_lens = cached_research_lens
     app.state.build_info = get_runtime_build_info()
+    app.state.connected_ai = ConnectionManager(app)
     app.state.started_at = datetime.now(UTC)
     app.state.bootstrap_error = None
     app.add_middleware(
@@ -908,6 +913,7 @@ def create_app(
     app.include_router(system_router)
     app.include_router(settings_router)
     app.include_router(local_workspace_router)
+    app.include_router(connected_ai_router)
     app.include_router(events_router)
     app.include_router(imports_router)
     app.include_router(analysis_router)

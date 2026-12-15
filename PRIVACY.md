@@ -1,8 +1,8 @@
 # Privacy and local data
 
-Trading Max is a self-hosted, single-user application. It does not operate a
-Trading Max cloud account service and does not include product analytics or
-advertising trackers.
+Trading Max is a self-hosted, single-user application. Local use requires
+no cloud account. An optional Max Connect account lets you authorise external
+AI agents. Trading Max does not include product analytics or advertising trackers.
 
 ## Data stored locally
 
@@ -48,6 +48,31 @@ the internal FastAPI token to any external provider.
 Provider handling, retention, and training policies are controlled by those
 providers and their terms. Users should not configure a provider unless its
 terms are acceptable for their data.
+
+## Connected AI
+
+Sharing starts only after you link a confirmed local workspace and approve an
+agent. The Hub initiates the connection to [Max Connect](https://connect.tradingmax.engramai.co/).
+Requests and replies pass through the gateway. It processes them in transit and
+does not store tool arguments or portfolio answers. A linked workspace shares
+security symbols, weights, returns, classifications, counts, selected event and
+trade dates, and source timestamps. Even without monetary amounts, share
+quantities or account identifiers, this can reveal which investments you hold.
+The agent provider may retain replies under its own terms.
+
+Max Connect stores account and device records, passkey public keys, authorisations
+and OAuth records. It keeps call metadata (agent, tool, time, outcome and duration)
+for 30 days. The Hub keeps its device credential in the operating-system
+credential manager. It keeps up to 4,096 shared facts in the local database
+for verification while the source snapshots remain available. Disconnecting
+the Hub clears those local verification records.
+
+Pause stops new calls. You can also revoke an individual agent in Max Connect.
+Neither action deletes information an agent has already received.
+
+On a managed Mac, Trading Max checks the identities in its full and live
+broker snapshots locally. It binds the link to the approved accounts using
+a keyed digest. The broker identifiers and the digest stay on the Mac.
 
 ## Retention, export, and deletion
 

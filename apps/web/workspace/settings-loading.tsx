@@ -6,7 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingStatus, useCopy } from "./foundation";
 import { settingsFormGridClass } from "./settings-styles";
 
-type SettingsSection = "accounts" | "models" | "assistant" | "automation" | "preferences";
+type SettingsSection = "accounts" | "models" | "assistant" | "connected-ai" | "automation" | "preferences";
 
 export function SettingsLoading({ section, onboarding = false }: {
   section: SettingsSection | "cfd" | "local-onboarding" | "updates";
@@ -95,6 +95,7 @@ export function SettingsLoading({ section, onboarding = false }: {
       </>}
       {section === "assistant" &&
         panel(chinese ? "min-h-[436px] max-[767px]:min-h-[338px]" : "min-h-[436px] max-[767px]:min-h-[398px]", <div className="grid gap-4 max-[767px]:gap-3">{row}{row}{row}{row}{control}</div>)}
+      {section === "connected-ai" && panel("min-h-40", row)}
       {section === "automation" && <>
         {panel("min-h-[327px] max-[767px]:min-h-[253px]", <div className="grid gap-4">{row}{row}{row}{heading}</div>)}
         {panel(chinese ? "min-h-[161px] max-[767px]:min-h-[115px]" : "min-h-[161px] max-[767px]:min-h-[137px]", row)}

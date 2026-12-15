@@ -5976,6 +5976,153 @@
         "title": "ClosedTradeReview",
         "type": "object"
       },
+      "ConnectedAIChange": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "connect",
+              "cancel",
+              "pause",
+              "resume",
+              "disconnect"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "confirmationId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmationid"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "ConnectedAIChange",
+        "type": "object"
+      },
+      "ConnectedAIStatus": {
+        "properties": {
+          "agents": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ConnectedAgent"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agents"
+          },
+          "confirmationId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmationid"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "since": {
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "unavailable",
+              "disconnected",
+              "connecting",
+              "awaiting_approval",
+              "connected",
+              "reconnecting",
+              "paused",
+              "revoked",
+              "replaced",
+              "outdated",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "userCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usercode"
+          },
+          "verificationUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verificationurl"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ConnectedAIStatus",
+        "type": "object"
+      },
+      "ConnectedAgent": {
+        "properties": {
+          "disclosure": {
+            "enum": [
+              "ratios",
+              "amounts"
+            ],
+            "title": "Disclosure",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "disclosure"
+        ],
+        "title": "ConnectedAgent",
+        "type": "object"
+      },
       "ConsensusBaseline": {
         "additionalProperties": false,
         "description": "Consensus when a version was saved: the baseline later estimates are compared with.",
@@ -32419,7 +32566,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.92"
+    "version": "1.98.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -36946,6 +37093,112 @@
           }
         },
         "summary": "Update Cfd Account Preference",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/v1/settings/connected-ai": {
+      "get": {
+        "operationId": "connected_ai_status_v1_settings_connected_ai_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedAIStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connected Ai Status",
+        "tags": [
+          "settings"
+        ]
+      },
+      "post": {
+        "operationId": "change_connected_ai_v1_settings_connected_ai_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectedAIChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectedAIStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Connected Ai",
         "tags": [
           "settings"
         ]
