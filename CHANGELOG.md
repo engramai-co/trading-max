@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.87] - 2026-12-15
+
+### Changed
+
+- Ledger, Trading 212 export merging and CFD imports share one transaction identity rule: raw broker IDs, exact Decimal keys and per-file occurrence counts (AUD-3.12).
+
 ## [1.97.86] - 2026-12-15
 
 ### Changed

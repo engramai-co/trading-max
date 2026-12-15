@@ -313,8 +313,7 @@ class CfdAccountStage:
 
     def run(self, context: StageContext) -> StageResult:
         try:
-            ledger = self.imports.build_ledger()
-            status = self.imports.status()
+            ledger, status = self.imports.ledger_and_status()
         except Exception as exc:
             raise StageExecutionError("account.cfd_import_invalid", str(exc)) from exc
         if ledger is None:

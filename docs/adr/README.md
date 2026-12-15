@@ -177,9 +177,10 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0133](0133-python-device-login.md) | Use Pydantic AI for ChatGPT device login | Accepted |
 | [ADR-0134](0134-directive-rationale.md) | Preserve behavior behind lint directives | Accepted |
 | [ADR-0135](0135-durable-publication.md) | Commit before making a replacement visible | Accepted |
-| [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Accepted |
+| [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Superseded by ADR-0144 |
 | [ADR-0137](0137-cash-only-first-sync.md) | Publish funded GBP accounts before their first purchase | Accepted |
 | [ADR-0138](0138-migration-window.md) | Migration checksums and rollback window | Accepted |
 | [ADR-0140](0140-device-sessions.md) | Shared browser and iOS device sessions | Accepted |
 | [ADR-0141](0141-historical-holding-attribution.md) | Read older holding contributions from daily publications | Accepted |
 | [ADR-0143](0143-request-body-limits.md) | Limit write bodies before parsing | Accepted |
+| [ADR-0144](0144-transaction-identity.md) | Reconcile broker events across overlapping exports | Accepted |
