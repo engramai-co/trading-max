@@ -143,17 +143,18 @@ def test_cache_rejects_links_and_bounds_traversal(tmp_path):
     assert cache.is_symlink() and target.stat().st_size == 32_000
 
 
-def test_cache_unlink_failure_is_logged_and_stays_over_budget(tmp_path, monkeypatch, caplog):
+def test_cache_unlink_failure_is_logged_once_and_stays_over_budget(tmp_path, monkeypatch, caplog):
     cache = tmp_path / "research-cache/disclosures"
     cache.mkdir(parents=True)
-    path = cache / ("a" * 64 + ".html")
-    path.write_bytes(b"synthetic")
+    paths = [cache / (key * 64 + ".html") for key in "ab"]
+    for path in paths:
+        path.write_bytes(b"synthetic")
 
     def denied(name, *, dir_fd):
-        assert name == path.name
+        assert name == paths[0].name
         raise PermissionError
 
     monkeypatch.setattr(os, "unlink", denied)
     assert bound_filing_cache(tmp_path, deadline=time.monotonic() + 10, budget=1)
-    assert "Filing cache eviction failed" in caplog.text
-    assert path.exists()
+    assert caplog.text.count("Filing cache eviction failed") == 1
+    assert all(path.exists() for path in paths)

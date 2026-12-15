@@ -13,7 +13,7 @@ Each retains at most 2 datasets within a 64 MiB budget; misses rebuild from the 
 
 ## Disclosure cache
 
-Scheduled diagnostics sum the larger of logical and allocated bytes for each recognized file under `research-cache/disclosures`. Above 64,000,000 bytes, each round tries up to 512 hash-named HTML documents, least recently used first, stopping at the budget. Cache hits refresh the modification time. Evicted documents download again on demand. Parsed and result JSON files count toward the budget but stay in place. If usage remains high, check `storage:filings` and the API logs.
+Scheduled diagnostics sum the larger of logical and allocated bytes for each recognized file under `research-cache/disclosures`. Above 64,000,000 bytes, each round tries up to 512 hash-named HTML documents, least recently used first, stopping at the budget. Cache hits refresh the modification time. Evicted documents download again on demand. If usage remains high, check `storage:filings` and the API logs.
 
 ## Installation budget census
 

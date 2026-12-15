@@ -208,5 +208,6 @@ def bound_filing_cache(
                 logging.getLogger(__name__).warning(
                     "Filing cache eviction failed (errno %s)", exc.errno
                 )
+                break
         remaining, _ = _filing_inventory(parent, deadline)
         return remaining > budget
