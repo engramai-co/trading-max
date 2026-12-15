@@ -6,12 +6,14 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 GIT = shutil.which("git")
 if GIT is None:
     raise RuntimeError("git executable is required")
+HISTORY: tuple[str, ...] = ("HEAD",)
 ALLOWED_BINARY_PREFIXES = (
     "apps/web/public/brand/",
     "docs/assets/",
@@ -91,7 +93,7 @@ def git(*arguments: str, check: bool = True) -> str:
 
 
 def historical_paths() -> set[str]:
-    output = git("log", "--all", "--name-only", "-z", "--pretty=format:")
+    output = git("log", *HISTORY, "--name-only", "-z", "--pretty=format:")
     return {path for path in output.split("\0") if path}
 
 
@@ -141,7 +143,7 @@ def path_violations() -> list[str]:
 
 def author_violations() -> list[str]:
     counts: dict[str, int] = {}
-    output = git("log", "--all", "--format=%ae")
+    output = git("log", *HISTORY, "--format=%ae")
     for email in output.splitlines():
         domain = email.rsplit("@", 1)[-1].lower() if "@" in email else "missing"
         if domain not in PUBLIC_AUTHOR_DOMAINS:
@@ -155,7 +157,7 @@ def author_violations() -> list[str]:
 def content_violations() -> list[str]:
     patch_history = git(
         "log",
-        "--all",
+        *HISTORY,
         "-p",
         "--no-ext-diff",
         "--no-textconv",
@@ -169,6 +171,12 @@ def content_violations() -> list[str]:
 
 
 def main() -> int:
+    global HISTORY
+    if sys.argv[1:] == ["--all-refs"]:
+        HISTORY = ("--all",)
+    elif sys.argv[1:]:
+        print("usage: check_public_history.py [--all-refs]")
+        return 2
     failures = sorted(set(path_violations() + author_violations() + content_violations()))
     if failures:
         print("public-history blockers:")

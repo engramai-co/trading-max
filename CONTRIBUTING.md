@@ -119,6 +119,8 @@ uv run python tools/check_release_readiness.py --public
 uv run python tools/check_public_history.py
 ```
 
+The history check covers the commits reachable from the current checkout, which is what a release publishes. Run it with `--all-refs` before changing repository visibility, so every branch on the remote is checked.
+
 ### MaxAI integration tests
 
 `hub/api/tests/maxai_it` runs zero-external-network end-to-end integration tests against the real FastAPI app (reusing `create_app`'s production `AssistantDepsFactory` and single-layer `TurnSnapshotCache`), synthetic snapshots (`tools/assistant_eval_fixture.py`), real write auth and consent, real tools, real SQLite persistence, and blank-line-delimited incremental SSE parsing. In CI, it runs as a separately timed step inside the `backend-tests-core` job (`--label "Backend tests (MaxAI integration)"`).
