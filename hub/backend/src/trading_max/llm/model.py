@@ -218,7 +218,7 @@ class _CheckedTransport(httpx2.AsyncBaseTransport):
         request.extensions["trace"] = trace
         try:
             response = await self.transport.handle_async_request(request)
-            if attempt is not None and response.status_code in (400, 401, 403, 404, 413, 422, 429):
+            if attempt is not None and response.status_code >= 400:
                 attempt.rejected()
             return response
         except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):

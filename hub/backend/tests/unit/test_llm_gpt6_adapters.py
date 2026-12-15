@@ -891,7 +891,8 @@ def test_only_callers_that_ask_require_a_chat_stream_finish_reason(provider: str
 
 
 @pytest.mark.parametrize("provider", ["openai", "openai-codex"])
-def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provider):
+@pytest.mark.parametrize("status", [429, 503])
+def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provider, status):
     model = "gpt-6-luna"
     db = SqliteDatabase(tmp_path / "trading_max.db")
     connection = replace(_connection(provider, model), database=db)
@@ -899,8 +900,8 @@ def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provid
 
     def handler(request):
         calls.append(request.url.path)
-        if len(calls) == 1:
-            return httpx2.Response(429, headers={"retry-after": "0.01"})
+        if len(calls) < 3:
+            return httpx2.Response(status, headers={"retry-after": "0.01"})
         return httpx2.Response(
             200,
             content=_sse_text_response(model, "OK"),
@@ -908,20 +909,15 @@ def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provid
         )
 
     monkeypatch.setattr(llm_model_module, "_base_transport", lambda: httpx2.MockTransport(handler))
-    asyncio.run(
-        request_completion(
-            connection,
-            messages=[{"role": "user", "content": "Reply OK"}],
-            max_tokens=100,
-            max_retries=1,
-        )
-    )
+    messages = [{"role": "user", "content": "Reply OK"}]
+    asyncio.run(request_completion(connection, messages=messages, max_tokens=100))
     with db.read() as conn:
         rows = conn.execute(
             "SELECT input_tokens,output_tokens,cost_nano_usd FROM model_requests ORDER BY request_id"
         ).fetchall()
-    assert len(calls) == 2
-    assert list(map(tuple, rows)) == [(0, 0, 0), (12, 6, 4200 if provider == "openai" else 0)]
+    assert len(calls) == 3
+    cost = 4200 if provider == "openai" else 0
+    assert list(map(tuple, rows)) == [(0, 0, 0)] * 2 + [(12, 6, cost)]
     db.close()
 
 

@@ -85,7 +85,7 @@ class Attempt:
     refusal: SpendError | None = None
 
     def reserve(self, body: bytes) -> None:
-        with self.database.transaction(immediate=True, durable=True) as db:
+        with self.database.transaction(immediate=True) as db:
             now = datetime.now(UTC)
             self.day = now.date().isoformat()
             month = self.day[:7]
@@ -167,15 +167,13 @@ class MeteredModel(WrapperModel):
     @contextmanager
     def attempt(self):
         attempt = Attempt(self.database, *self.route)
-        token = current_attempt.set(attempt)
+        current_attempt.set(attempt)
         try:
             yield attempt
         except Exception:
             if attempt.refusal:
                 raise attempt.refusal from None
             raise
-        finally:
-            current_attempt.reset(token)
 
     async def request(self, messages, model_settings, model_request_parameters):
         with self.attempt() as attempt:

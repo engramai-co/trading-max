@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from time import monotonic
+from unittest.mock import Mock
 
 from pydantic_ai.usage import RequestUsage
 from trading_max.diagnostics import DiagnosticsStore, RuleEvaluationResult
@@ -34,17 +35,11 @@ def test_single_reservation_across_connections(tmp_path):
     assert blocked.request_id is None and str(blocked.refusal) == "model_daily_limit"
     accepted.settle(RequestUsage(input_tokens=10_000, output_tokens=1000))
     accepted.settle(RequestUsage(input_tokens=1, output_tokens=1))
+    with stores[0].read() as db:
+        assert db.execute("SELECT cost_nano_usd FROM model_requests").fetchone()[0] == 3 * CENT
     after = Attempt(stores[1], "openai", "gpt-6.2-sol")
     after.reserve(b'{"max_output_tokens":10000}')
     assert after.request_id is not None
-    with stores[0].read() as db:
-        assert (
-            db.execute(
-                "SELECT cost_nano_usd FROM model_requests WHERE request_id=?",
-                (accepted.request_id,),
-            ).fetchone()[0]
-            == 3 * CENT
-        )
     for database in stores:
         database.close()
 
@@ -52,13 +47,9 @@ def test_single_reservation_across_connections(tmp_path):
 def test_utc_rollover_and_restart(monkeypatch, tmp_path):
     now = datetime(2026, 12, 30, 23, 59, tzinfo=UTC)
 
-    class Clock:
-        @staticmethod
-        def now(zone):
-            assert zone is UTC
-            return now
-
-    monkeypatch.setattr(spend, "datetime", Clock)
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now.astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
     path = tmp_path / "trading_max.db"
     database = SqliteDatabase(path)
     with database.transaction() as db:
@@ -70,6 +61,7 @@ def test_utc_rollover_and_restart(monkeypatch, tmp_path):
         return attempt
 
     first = dispatch()
+    clock.now.assert_called_with(UTC)
     now += timedelta(minutes=2)
     first.settle(RequestUsage(input_tokens=10000, output_tokens=1000))
     assert dispatch().request_id is not None
