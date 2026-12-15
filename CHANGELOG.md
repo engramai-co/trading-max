@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.83] - 2026-12-15
+
+### Changed
+
+- Add the device session table, silent enrollment, per-device revocation and session clearing after a database restore. Enforcement stays off until browsers and the iOS app switch over.
+
 ## [1.97.82] - 2026-12-15
 
 ### Changed

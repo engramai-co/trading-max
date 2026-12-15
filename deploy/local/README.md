@@ -109,6 +109,7 @@ export BACKUP_DIR="/path/to/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<t
    deploy/local/upgrade.sh --state-root "$STATE_ROOT" --restore-backup "$BACKUP_DIR"
    ```
    Requires the committed backup manifest; refuses `.partial-*`, symlinks, mismatched transactions, foreign LaunchAgents, active writers, corrupt databases (including secondary SQLite files) or digest mismatches. Records a swap intent for safe retry, moves the failed state to `${STATE_ROOT}.before-restore-<timestamp>`, appends `runtime/upgrade-history.jsonl` and closes the upgrade journal.
+   After replica verification the script clears device sessions before closing the journal. Retry an interrupted restore with the same command. For a manual database restore or rollback, keep services stopped, verify the restored database, then run `BEGIN IMMEDIATE; DELETE FROM device_sessions; COMMIT;` against the restored `trading_max.db` if the table exists. Restart only after commit. Ordinary restarts and code-only rollbacks preserve sessions.
 3. Restart and verify `/ready`:
    ```bash
    uv run python deploy/local/install-macos-service.py install --state-root "$STATE_ROOT"

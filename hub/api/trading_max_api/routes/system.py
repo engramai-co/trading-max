@@ -564,7 +564,7 @@ def health(
         latest_run_id=latest.run_id if latest else None,
         bootstrap_error=bootstrap_error,
         active_job_id=jobs.active_job_id,
-        write_auth_enabled=settings.api_token is not None,
+        write_auth_enabled=settings.require_device_sessions or settings.api_token is not None,
         queue=queue_health,
         queue_lanes=queue_lanes,
         worker=worker_health,
