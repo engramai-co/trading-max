@@ -889,9 +889,9 @@ def test_repository_hygiene_unconditionally_rejects_signing_material_in_asset_di
 
 def test_local_installation_first_sync_guide_matches_empty_workspace_actions() -> None:
     guide = (ROOT / "docs" / "installation" / "local-installation.md").read_text(encoding="utf-8")
-    section = guide.split("## First sync and diagnostics", maxsplit=1)[1].split("## ", maxsplit=1)[
-        0
-    ]
+    section = guide.split("## First sync and local verification", maxsplit=1)[1].split(
+        "## ", maxsplit=1
+    )[0]
     onboarding_panel = (
         ROOT / "apps" / "web" / "workspace" / "local-onboarding-panel.tsx"
     ).read_text(encoding="utf-8")
