@@ -676,6 +676,13 @@ jobs:
       - secret-scan
       - dependency-audit
     if: >-
+      !cancelled() && !failure() &&
+      needs.backend.result == 'success' &&
+      needs.frontend.result == 'success' &&
+      needs.admin.result == 'success' &&
+      needs.operations.result == 'success' &&
+      needs.secret-scan.result == 'success' &&
+      needs.dependency-audit.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.fork &&
@@ -715,6 +722,8 @@ jobs:
     name: Publish release
     needs: prepare-release
     if: >-
+      !cancelled() && !failure() &&
+      needs.prepare-release.result == 'success' &&
       github.event_name == 'push' &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.fork &&
