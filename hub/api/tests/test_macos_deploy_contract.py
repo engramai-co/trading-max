@@ -200,21 +200,17 @@ fetch_json "$API_BASE/ready"
 
 
 def _brotli_compress(node: str, payload: bytes) -> bytes:
-    completed = subprocess.run(
+    return subprocess.run(
         [
             node,
             "-e",
-            "const z = require('node:zlib'); "
-            "const chunks = []; "
-            "process.stdin.on('data', (c) => chunks.push(c)); "
-            "process.stdin.on('end', () => process.stdout.write(z.brotliCompressSync(Buffer.concat(chunks))));",
+            "const f=require('node:fs'),z=require('node:zlib');process.stdout.write(z.brotliCompressSync(f.readFileSync(0)));",
         ],
         input=payload,
         capture_output=True,
         check=True,
         timeout=15,
-    )
-    return completed.stdout
+    ).stdout
 
 
 _DEFAULT = object()
@@ -264,52 +260,49 @@ def _run_production_smoke(
         def log_message(self, *args) -> None:
             pass
 
+        def _send(
+            self, status: int, content_type: str, body: bytes, encoding: str | None = None
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            if encoding is not None:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
         def do_GET(self) -> None:
             if self.path in api_payloads:
                 raw = json.dumps(api_payloads[self.path]).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+                self._send(200, "application/json", raw)
                 return
             if self.path in web_routes:
-                raw = b"<!doctype html><html><body>ok</body></html>"
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(raw)))
-                self.end_headers()
-                self.wfile.write(raw)
+                self._send(
+                    200, "text/html; charset=utf-8", b"<!doctype html><html><body>ok</body></html>"
+                )
                 return
             if self.path == "/api/backend/dashboard/lens/overview?detail=summary":
-                accept = self.headers.get("Accept-Encoding", "")
-                status, encoding, body = overview_responder(accept, node, gzip)
-                self.send_response(status)
-                self.send_header("Content-Type", "application/json")
-                if encoding is not None:
-                    self.send_header("Content-Encoding", encoding)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
+                status, encoding, body = overview_responder(
+                    self.headers.get("Accept-Encoding", ""), node, gzip
+                )
+                self._send(status, "application/json", body, encoding)
                 return
             self.send_error(404)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        base = f"http://127.0.0.1:{port}"
-        env = {
-            "PATH": os.environ.get("PATH", os.defpath),
-            "TRADING_MAX_API_BASE": base,
-            "TRADING_MAX_WEB_BASE": base,
-            "TRADING_MAX_NODE_BINARY": node,
-        }
+        base = f"http://127.0.0.1:{server.server_address[1]}"
         return subprocess.run(
             [zsh, str(PRODUCTION_SMOKE_SCRIPT)],
             cwd=ROOT,
-            env=env,
+            env={
+                "PATH": os.environ.get("PATH", os.defpath),
+                "TRADING_MAX_API_BASE": base,
+                "TRADING_MAX_WEB_BASE": base,
+                "TRADING_MAX_NODE_BINARY": node,
+            },
             capture_output=True,
             text=True,
             check=False,
@@ -345,9 +338,7 @@ def test_production_smoke_accepts_valid_empty_portfolio_across_gzip_and_br(
 ) -> None:
     import json
 
-    raw_json = json.dumps(_valid_empty_overview(omit_default_lists=omit_default_lists)).encode(
-        "utf-8"
-    )
+    raw_json = json.dumps(_valid_empty_overview(omit_default_lists=omit_default_lists)).encode()
 
     def responder(accept: str, node: str, gzip_mod):
         if "br" in accept and "gzip" not in accept:
@@ -375,6 +366,7 @@ def test_production_smoke_accepts_valid_empty_portfolio_across_gzip_and_br(
         "null_gzip",
         "null_br",
         "empty_object",
+        "bad_view",
         "null_holdings",
     ],
 )
@@ -382,77 +374,97 @@ def test_production_smoke_rejects_double_compressed_corrupt_and_null_responses(
     fault_kind: str,
 ) -> None:
     import json
+    from functools import partial
 
-    valid_bytes = json.dumps(_valid_empty_overview()).encode("utf-8")
+    marker = "synthetic-holding-marker"
+    valid = json.dumps(_valid_empty_overview()).encode()
 
     def responder(accept: str, node: str, gzip_mod):
-        if fault_kind == "double_gzip" and accept == "gzip":
-            return 200, "gzip", gzip_mod.compress(gzip_mod.compress(valid_bytes))
-        if fault_kind == "double_br" and accept == "br":
-            return 200, "br", _brotli_compress(node, _brotli_compress(node, valid_bytes))
-        if fault_kind == "br_over_gzip" and accept == "br":
-            return 200, "br", _brotli_compress(node, gzip_mod.compress(valid_bytes))
-        if fault_kind == "stacked_header" and accept == "gzip":
-            return 200, "gzip, gzip", gzip_mod.compress(valid_bytes)
-        if fault_kind == "unlabelled_gzip" and accept == "gzip":
-            return 200, None, gzip_mod.compress(valid_bytes)
-        if fault_kind == "unlabelled_br" and accept == "br":
-            return 200, None, _brotli_compress(node, valid_bytes)
-        if fault_kind == "corrupt_gzip" and accept == "gzip":
-            return 200, "gzip", b"not-valid-gzip"
-        if fault_kind == "corrupt_br" and accept == "br":
-            return 200, "br", b"\xff\xff\xffcorrupt-brotli"
-        if fault_kind == "corrupt_json" and accept == "gzip":
-            return 200, "gzip", gzip_mod.compress(b"{broken-json")
-        if fault_kind == "null_plain" and accept == "gzip":
-            return 200, None, b"null"
-        if fault_kind == "null_gzip" and accept == "gzip":
-            return 200, "gzip", gzip_mod.compress(b"null")
-        if fault_kind == "null_br" and accept == "br":
-            return 200, "br", _brotli_compress(node, b"null")
-        if fault_kind == "empty_object" and accept == "gzip":
-            return 200, "gzip", gzip_mod.compress(b"{}")
-        if fault_kind == "null_holdings" and accept == "gzip":
-            bad = {**_valid_empty_overview(), "holdings": None}
-            return 200, "gzip", gzip_mod.compress(json.dumps(bad).encode("utf-8"))
-        if accept == "br":
-            return 200, "br", _brotli_compress(node, valid_bytes)
-        return 200, "gzip", gzip_mod.compress(valid_bytes)
+        gz = gzip_mod.compress
+        br = partial(_brotli_compress, node)
+        target_accept = (
+            "br" if fault_kind.endswith("_br") or fault_kind == "br_over_gzip" else "gzip"
+        )
+        if accept != target_accept:
+            return (200, "br", br(valid)) if accept == "br" else (200, "gzip", gz(valid))
+        match fault_kind:
+            case "double_gzip":
+                return 200, "gzip", gz(gz(valid))
+            case "double_br":
+                return 200, "br", br(br(valid))
+            case "br_over_gzip":
+                return 200, "br", br(gz(valid))
+            case "stacked_header":
+                return 200, "gzip, gzip", gz(valid)
+            case "unlabelled_gzip":
+                return 200, None, gz(valid)
+            case "unlabelled_br":
+                return 200, None, br(valid)
+            case "corrupt_gzip":
+                return 200, "gzip", b"not-valid-gzip"
+            case "corrupt_br":
+                return 200, "br", b"\xff\xff\xffcorrupt-brotli"
+            case "corrupt_json":
+                return 200, "gzip", gz(f'{{"holdings":[{{"ticker":"{marker}"}}]broken'.encode())
+            case "null_plain":
+                return 200, None, b"null"
+            case "null_gzip":
+                return 200, "gzip", gz(b"null")
+            case "null_br":
+                return 200, "br", br(b"null")
+            case "empty_object":
+                return 200, "gzip", gz(b"{}")
+            case "bad_view":
+                bad = {**_valid_empty_overview(), "view": marker}
+                return 200, "gzip", gz(json.dumps(bad).encode())
+            case "null_holdings":
+                bad = {**_valid_empty_overview(), "accounts": [{"name": marker}], "holdings": None}
+                return 200, "gzip", gz(json.dumps(bad).encode())
+        raise AssertionError(fault_kind)
 
     result = _run_production_smoke(overview_responder=responder)
     assert result.returncode != 0, f"{fault_kind} unexpectedly passed:\n{result.stdout}"
+    assert marker not in (result.stdout + result.stderr)
+    assert "/api/backend/dashboard/lens/overview?detail=summary" in result.stderr
+    if fault_kind == "bad_view":
+        assert "view" in result.stderr
+    if fault_kind == "null_holdings":
+        assert "holdings" in result.stderr
 
 
 def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
     import json
 
-    valid_bytes = json.dumps(_valid_empty_overview()).encode("utf-8")
+    marker = "synthetic-holding-marker"
+    valid = json.dumps(_valid_empty_overview()).encode()
 
     def ok_overview(accept: str, node: str, gzip_mod):
-        if accept == "br":
-            return 200, "br", _brotli_compress(node, valid_bytes)
-        return 200, "gzip", gzip_mod.compress(valid_bytes)
+        return (
+            (200, "br", _brotli_compress(node, valid))
+            if accept == "br"
+            else (200, "gzip", gzip_mod.compress(valid))
+        )
 
-    not_ready = _run_production_smoke(
-        overview_responder=ok_overview,
-        ready_payload={"status": "not_ready"},
-    )
-    assert not_ready.returncode != 0
-
-    null_health = _run_production_smoke(
-        overview_responder=ok_overview,
-        health_payload=None,
-    )
-    assert null_health.returncode != 0
-
-    null_ready = _run_production_smoke(
-        overview_responder=ok_overview,
-        ready_payload=None,
-    )
-    assert null_ready.returncode != 0
-
-    null_dashboard = _run_production_smoke(
-        overview_responder=ok_overview,
-        dashboard_payload=None,
-    )
-    assert null_dashboard.returncode != 0
+    cases = [
+        ({"ready_payload": {"status": "not_ready", "detail": marker}}, "/ready", "status"),
+        ({"health_payload": None}, "/health", "object"),
+        ({"ready_payload": None}, "/ready", "object"),
+        ({"dashboard_payload": None}, "/v1/dashboard", "object"),
+        (
+            {
+                "dashboard_payload": {
+                    "totalValueGbp": 1250.0,
+                    "accounts": [{"accountId": "isa", "label": marker}],
+                    "holdings": [{"ticker": marker}, {"ticker": f"{marker}-2"}],
+                }
+            },
+            "/v1/dashboard",
+            "generatedAt",
+        ),
+    ]
+    for kwargs, route, expected_token in cases:
+        result = _run_production_smoke(overview_responder=ok_overview, **kwargs)
+        assert result.returncode != 0
+        assert marker not in (result.stdout + result.stderr)
+        assert route in result.stderr
+        assert expected_token in result.stderr

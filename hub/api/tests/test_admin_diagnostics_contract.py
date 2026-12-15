@@ -4046,3 +4046,32 @@ def test_obs4_worker_sqlite_injection_unknown_and_recovery_keep_ready_unchanged(
             client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["workerSqlite"]
             == "unknown"
         )
+
+
+def test_obs4_worker_heartbeat_timestamp_overflow_returns_unknown(
+    research_root: Path,
+    tmp_path: Path,
+    typed_fixture,
+    monkeypatch,
+) -> None:
+    from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
+
+    safe_sqlite = evaluate_sqlite_version("3.53.1", "2026-04-09 00:00:00 synthetic-safe")
+    data_root = tmp_path / "runtime"
+    app, headers = _seed_ready_hub(
+        research_root,
+        data_root,
+        typed_fixture,
+        monkeypatch=monkeypatch,
+        api_sqlite_info=safe_sqlite,
+        worker_sqlite_info=safe_sqlite,
+    )
+    with app.state.jobs.queue.database.transaction(immediate=True) as conn:
+        conn.execute(
+            "UPDATE worker_heartbeats SET last_seen_at = ? WHERE worker_id = ?",
+            ("0001-01-01T00:00:00+01:00", "synthetic-worker-main"),
+        )
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+        response = client.get("/admin/v1/state", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["runtimeSafety"]["workerSqlite"] == "unknown"

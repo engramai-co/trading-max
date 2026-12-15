@@ -1414,7 +1414,7 @@ def _process_alive(pid: int) -> bool:
     return True
 
 
-def _parse_web_utc(value: object) -> datetime | None:
+def _parse_iso_utc(value: object) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
@@ -1474,7 +1474,7 @@ def read_host_guard_status_readonly(
     host = payload.get("host")
     if isinstance(host, str) and host.strip() == socket.gethostname() and not _process_alive(pid):
         return "unknown"
-    last_seen = _parse_web_utc(payload.get("last_seen_at"))
+    last_seen = _parse_iso_utc(payload.get("last_seen_at"))
     if last_seen is None:
         return "unknown"
     age_seconds = (now_utc - last_seen).total_seconds()
@@ -1525,11 +1525,13 @@ def read_worker_sqlite_status_readonly(
         return "unknown"
 
     live_rows: list[dict[str, Any]] = []
+    saw_unknown = False
     for row in rows:
-        last_seen = parse_utc_timestamp(row["last_seen_at"])
+        last_seen = _parse_iso_utc(row["last_seen_at"])
         if last_seen is None:
+            saw_unknown = True
             continue
-        age_seconds = max(0.0, (now_utc - _as_utc(last_seen)).total_seconds())
+        age_seconds = max(0.0, (now_utc - last_seen).total_seconds())
         if age_seconds <= WORKER_HEARTBEAT_MAX_AGE_SECONDS:
             live_rows.append(row)
     if not live_rows:
@@ -1542,7 +1544,6 @@ def read_worker_sqlite_status_readonly(
     except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError):
         return "unknown"
 
-    saw_unknown = False
     for row in live_rows:
         entry = workers.get(str(row["worker_id"]))
         if not SqliteJobQueue._matches_worker_identity(

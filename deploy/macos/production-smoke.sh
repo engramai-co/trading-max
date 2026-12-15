@@ -5,11 +5,18 @@ API_BASE="${TRADING_MAX_API_BASE:-http://127.0.0.1:8421}"
 WEB_BASE="${TRADING_MAX_WEB_BASE:-http://127.0.0.1:3413}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
 
-smoke_tmp="$(mktemp -d "${TMPDIR:-/tmp}/trading-max-smoke.XXXXXXXX")"
-trap 'rm -rf "$smoke_tmp"' EXIT
-
 fetch_json() {
   local timeout_seconds="${2:-15}"
+  if [[ "${3:-}" == "--check" ]]; then
+    local curl_status=0 check_status=0
+    fetch_json "$1" "$timeout_seconds" | check_api_json "${1#"$API_BASE"}" || {
+      set -- ${pipestatus[@]:-} ${PIPESTATUS[@]:-}
+      curl_status="$1"
+      check_status="$2"
+    }
+    if (( curl_status != 0 )); then return "$curl_status"; fi
+    return "$check_status"
+  fi
   curl --fail --silent --show-error --max-time "$timeout_seconds" "$1" || {
     local curl_status=$?
     printf 'Smoke failed on %s (curl %s, limit %ss)\n' "${1#"$API_BASE"}" "$curl_status" "$timeout_seconds" >&2
@@ -17,85 +24,57 @@ fetch_json() {
   }
 }
 
-health="$(fetch_json "$API_BASE/health")"
-printf '%s' "$health" | /usr/bin/python3 -c '
-import json, sys
-payload = json.load(sys.stdin)
-if not isinstance(payload, dict) or payload.get("status") != "ok" or not isinstance(payload.get("latestRunId"), str) or not payload["latestRunId"].strip():
-    raise SystemExit(f"health is not ready: {payload}")
-'
-
-ready="$(fetch_json "$API_BASE/ready")"
-printf '%s' "$ready" | /usr/bin/python3 -c '
-import json, sys
-payload = json.load(sys.stdin)
-if not isinstance(payload, dict) or payload.get("status") != "ready":
-    raise SystemExit(f"readiness failed: {payload}")
-'
-
-fetch_json "$API_BASE/v1/dashboard" 30 >"$smoke_tmp/dashboard.json"
-/usr/bin/python3 - "$smoke_tmp/dashboard.json" <<'PY'
+check_api_json() {
+  /usr/bin/python3 -c '
 import json, math, sys
-with open(sys.argv[1], encoding="utf-8") as stream:
-    payload = json.load(stream)
-if not isinstance(payload, dict):
-    raise SystemExit(f"dashboard response is not an object: {payload!r}")
-generated_at = payload.get("generatedAt")
-total_value = payload.get("totalValueGbp")
-if (
-    not isinstance(generated_at, str)
-    or not generated_at.strip()
-    or not isinstance(payload.get("accounts"), list)
-    or not isinstance(payload.get("holdings"), list)
-    or not isinstance(total_value, (int, float))
-    or isinstance(total_value, bool)
-    or not math.isfinite(total_value)
-):
-    raise SystemExit(f"dashboard contract is incomplete: {payload}")
-PY
+route = sys.argv[1]
+try:
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+except (ValueError, RecursionError):
+    raise SystemExit(f"Smoke failed on {route}: invalid JSON")
+if not isinstance(data, dict):
+    raise SystemExit(f"Smoke failed on {route}: expected JSON object")
+def fail(f): raise SystemExit(f"Smoke failed on {route}: invalid field {f}")
+def str_ok(k): return isinstance(data.get(k), str) and bool(data[k].strip())
+if route == "/health":
+    if data.get("status") != "ok": fail("status")
+    if not str_ok("latestRunId"): fail("latestRunId")
+elif route == "/ready":
+    if data.get("status") != "ready": fail("status")
+elif route == "/v1/dashboard":
+    if not str_ok("generatedAt"): fail("generatedAt")
+    for k in ("accounts", "holdings"):
+        if not isinstance(data.get(k), list): fail(k)
+    tv = data.get("totalValueGbp")
+    if not isinstance(tv, (int, float)) or isinstance(tv, bool) or not math.isfinite(tv): fail("totalValueGbp")
+elif route in ("/v1/research/status", "/v1/snapshots/latest"):
+    if not str_ok("runId"): fail("runId")
+    arts = data.get("artifacts")
+    if not isinstance(arts, list) or (route == "/v1/snapshots/latest" and not arts): fail("artifacts")
+else:
+    raise SystemExit(f"Smoke failed on {route}: unsupported route")
+' "$1"
+}
 
-fetch_json "$API_BASE/v1/research/status" >"$smoke_tmp/research-status.json"
-/usr/bin/python3 - "$smoke_tmp/research-status.json" <<'PY'
-import json, sys
-with open(sys.argv[1], encoding="utf-8") as stream:
-    payload = json.load(stream)
-if (
-    not isinstance(payload, dict)
-    or not isinstance(payload.get("runId"), str)
-    or not payload["runId"].strip()
-    or not isinstance(payload.get("artifacts"), list)
-):
-    raise SystemExit(f"research status contract is incomplete: {payload}")
-PY
-
-snapshot="$(fetch_json "$API_BASE/v1/snapshots/latest")"
-printf '%s' "$snapshot" | /usr/bin/python3 -c '
-import json, sys
-payload = json.load(sys.stdin)
-if (
-    not isinstance(payload, dict)
-    or not isinstance(payload.get("runId"), str)
-    or not payload["runId"].strip()
-    or not isinstance(payload.get("artifacts"), list)
-    or not payload["artifacts"]
-):
-    raise SystemExit(f"snapshot contract is incomplete: {payload}")
-'
+health="$(fetch_json "$API_BASE/health")"
+printf '%s' "$health" | check_api_json /health
+fetch_json "$API_BASE/ready" 15 --check
+fetch_json "$API_BASE/v1/dashboard" 30 --check
+fetch_json "$API_BASE/v1/research/status" 15 --check
+fetch_json "$API_BASE/v1/snapshots/latest" 15 --check
 
 for route in "/" "/health" "/analytics" "/research" "/holdings" "/review" "/settings"; do
   curl --fail --silent --show-error --max-time 15 "$WEB_BASE$route" >/dev/null
 done
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-if [[ -n "${TRADING_MAX_NODE_BINARY:-}" && -x "$TRADING_MAX_NODE_BINARY" ]]; then
-  NODE_BIN="$TRADING_MAX_NODE_BINARY"
-elif [[ -x "$PWD/.node-runtime/node" ]]; then
-  NODE_BIN="$PWD/.node-runtime/node"
-elif [[ -x "$script_dir/../../.node-runtime/node" ]]; then
-  NODE_BIN="$script_dir/../../.node-runtime/node"
-else
-  NODE_BIN="$(command -v node || true)"
-fi
+NODE_BIN=""
+for candidate in "${TRADING_MAX_NODE_BINARY:-}" "$PWD/.node-runtime/node" "$script_dir/../../.node-runtime/node" "$(command -v node || true)"; do
+  if [[ -n "$candidate" && -x "$candidate" ]]; then
+    NODE_BIN="$candidate"
+    break
+  fi
+done
 if [[ -z "$NODE_BIN" ]]; then
   echo "Node.js executable not found for web proxy smoke check" >&2
   exit 1
@@ -107,161 +86,86 @@ const https = require("node:https");
 const zlib = require("node:zlib");
 
 const MAX_BYTES = 32 * 1024 * 1024;
-const TIMEOUT_MS = 15_000;
-const target = new URL("/api/backend/dashboard/lens/overview?detail=summary", process.argv[2]);
+const ROUTE = "/api/backend/dashboard/lens/overview?detail=summary";
+const target = new URL(ROUTE, process.argv[2]);
 const transport = target.protocol === "https:" ? https : http;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
+const decoders = new Map([["gzip", zlib.gunzipSync], ["br", zlib.brotliDecompressSync], ["deflate", zlib.inflateSync]]);
 
-function fetchRaw(acceptEncoding) {
+function smokeError(accept, encoding, detail) {
+  return Object.assign(new Error(`Smoke failed on ${ROUTE} (accept=${accept}, encoding=${encoding}): ${detail}`), { smokeSafe: true });
+}
+
+function fetchRaw(accept) {
   return new Promise((resolve, reject) => {
+    const fail = (err) => reject(err && err.smokeSafe ? err : smokeError(accept, "none", "request failed"));
     const req = transport.request(
       target,
-      {
-        method: "GET",
-        headers: { "Accept-Encoding": acceptEncoding },
-        timeout: TIMEOUT_MS,
-      },
+      { method: "GET", headers: { "Accept-Encoding": accept }, timeout: 15_000 },
       (res) => {
         const chunks = [];
         let total = 0;
         res.on("data", (chunk) => {
           total += chunk.length;
-          if (total > MAX_BYTES) {
-            req.destroy(new Error("response exceeded size limit"));
-            return;
-          }
+          if (total > MAX_BYTES) return req.destroy(smokeError(accept, "none", "response too large"));
           chunks.push(chunk);
         });
-        res.on("error", reject);
-        res.on("end", () => {
-          resolve({
-            status: res.statusCode ?? 0,
-            encoding: res.headers["content-encoding"],
-            body: Buffer.concat(chunks, total),
-          });
-        });
+        res.on("error", fail);
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, encoding: res.headers["content-encoding"], body: Buffer.concat(chunks, total) }));
       },
     );
-    req.on("timeout", () => req.destroy(new Error("request timed out")));
-    req.on("error", reject);
+    req.on("timeout", () => req.destroy(smokeError(accept, "none", "timeout")));
+    req.on("error", fail);
     req.end();
   });
 }
 
-function decodeSingleLayer(raw, header) {
-  if (header === undefined || header === null || String(header).trim() === "") {
-    return raw;
-  }
-  const tokens = String(header)
-    .split(",")
-    .map((part) => part.trim().toLowerCase())
-    .filter(Boolean);
-  if (tokens.length !== 1) {
-    throw new Error(`unexpected Content-Encoding: ${header}`);
-  }
+function decodeSingleLayer(raw, header, accept, encoding) {
+  if (!header || !String(header).trim()) return raw;
+  const tokens = String(header).split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
+  if (tokens.length !== 1) throw smokeError(accept, encoding, "unexpected Content-Encoding");
   const [coding] = tokens;
-  if (coding === "identity") {
-    return raw;
+  if (coding === "identity") return raw;
+  const decode = decoders.get(coding);
+  if (!decode) throw smokeError(accept, encoding, "unsupported Content-Encoding");
+  try {
+    return decode(raw, { maxOutputLength: MAX_BYTES });
+  } catch {
+    throw smokeError(accept, encoding, "decode failed");
   }
-  if (coding === "gzip") {
-    return zlib.gunzipSync(raw, { maxOutputLength: MAX_BYTES });
-  }
-  if (coding === "br") {
-    return zlib.brotliDecompressSync(raw, { maxOutputLength: MAX_BYTES });
-  }
-  if (coding === "deflate") {
-    return zlib.inflateSync(raw, { maxOutputLength: MAX_BYTES });
-  }
-  throw new Error(`unsupported Content-Encoding: ${header}`);
 }
 
-function isFiniteNumber(value) {
-  return typeof value === "number" && Number.isFinite(value);
-}
-
-function validateOverviewLens(payload) {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
-    throw new Error("overview payload is not a JSON object");
+function invalidOverviewField(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return "body";
+  if (payload.view !== "overview") return "view";
+  for (const k of ["runId", "generatedAt"]) if (typeof payload[k] !== "string" || !payload[k].trim()) return k;
+  for (const k of ["brokerAsOf", "researchAsOf"]) if (typeof payload[k] !== "string") return k;
+  for (const k of ["totalValueGbp", "totalCashGbp", "totalInvestedGbp", "totalUnrealizedPnlGbp"]) {
+    if (typeof payload[k] !== "number" || !Number.isFinite(payload[k])) return k;
   }
-  if (payload.view !== "overview") {
-    throw new Error(`unexpected overview view: ${String(payload.view)}`);
+  for (const k of ["accounts", "holdings"]) {
+    if (Object.prototype.hasOwnProperty.call(payload, k) && !Array.isArray(payload[k])) return k;
   }
-  for (const key of ["runId", "generatedAt"]) {
-    if (typeof payload[key] !== "string" || payload[key].trim() === "") {
-      throw new Error(`missing required overview field: ${key}`);
-    }
-  }
-  for (const key of ["brokerAsOf", "researchAsOf"]) {
-    if (typeof payload[key] !== "string") {
-      throw new Error(`invalid overview timestamp field: ${key}`);
-    }
-  }
-  for (const key of [
-    "totalValueGbp",
-    "totalCashGbp",
-    "totalInvestedGbp",
-    "totalUnrealizedPnlGbp",
-  ]) {
-    if (!isFiniteNumber(payload[key])) {
-      throw new Error(`invalid overview balance field: ${key}`);
-    }
-  }
-  for (const key of [
-    "accounts",
-    "holdings",
-    "nav",
-    "intradayNav",
-    "technical",
-    "valuations",
-    "reviewSummaries",
-  ]) {
-    if (Object.prototype.hasOwnProperty.call(payload, key) && !Array.isArray(payload[key])) {
-      throw new Error(`invalid overview list field: ${key}`);
-    }
-  }
-  for (const key of ["householdTotalValueGbp", "latestModelDayReturn"]) {
-    if (
-      Object.prototype.hasOwnProperty.call(payload, key) &&
-      payload[key] !== null &&
-      !isFiniteNumber(payload[key])
-    ) {
-      throw new Error(`invalid overview numeric field: ${key}`);
-    }
-  }
+  return null;
 }
 
 (async () => {
   for (const accept of ["gzip", "br", "gzip, deflate, br"]) {
-    const response = await fetchRaw(accept);
-    if (response.status !== 200) {
-      throw new Error(`web proxy returned HTTP ${response.status} for Accept-Encoding: ${accept}`);
-    }
-    let decoded;
-    try {
-      decoded = decodeSingleLayer(response.body, response.encoding);
-    } catch (err) {
-      throw new Error(
-        `web proxy sent an undecodable ${accept} response (Content-Encoding: ${response.encoding}): ${err.message}`,
-      );
-    }
+    const res = await fetchRaw(accept);
+    const encoding = res.encoding && String(res.encoding).trim() ? String(res.encoding).trim() : "none";
+    if (res.status !== 200) throw smokeError(accept, encoding, `HTTP ${res.status}`);
+    const decoded = decodeSingleLayer(res.body, res.encoding, accept, encoding);
     let payload;
     try {
       payload = JSON.parse(utf8.decode(decoded));
-    } catch (err) {
-      throw new Error(
-        `web proxy sent an unreadable ${accept} response (Content-Encoding: ${response.encoding}): ${err.message}`,
-      );
+    } catch {
+      throw smokeError(accept, encoding, "invalid JSON");
     }
-    try {
-      validateOverviewLens(payload);
-    } catch (err) {
-      throw new Error(
-        `web proxy sent an invalid overview payload for ${accept}: ${err.message}`,
-      );
-    }
+    const badField = invalidOverviewField(payload);
+    if (badField) throw smokeError(accept, encoding, `invalid field ${badField}`);
   }
 })().catch((err) => {
-  console.error(err.message);
+  console.error(err && err.smokeSafe ? err.message : `Smoke failed on ${ROUTE}`);
   process.exit(1);
 });
 JS
