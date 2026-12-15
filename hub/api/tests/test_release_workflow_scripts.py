@@ -939,6 +939,9 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     ):
         assert guard in prepare_job["if"]
     assert "always()" not in prepare_job["if"]
+    assert "!cancelled() && !failure()" in prepare_job["if"]
+    for dependency in prepare_job["needs"]:
+        assert f"needs.{dependency}.result == 'success'" in prepare_job["if"]
 
     ci_publish_job = ci_workflow["jobs"]["publish-release"]
     assert ci_publish_job["name"] == "Publish release"
@@ -963,6 +966,8 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         "github.ref == 'refs/heads/main'",
         "!github.event.repository.fork",
         "github.repository == 'engramai-co/trading-max'",
+        "!cancelled() && !failure()",
+        "needs.prepare-release.result == 'success'",
         "needs.prepare-release.outputs.should_publish == 'true'",
     ):
         assert guard in ci_publish_job["if"]
