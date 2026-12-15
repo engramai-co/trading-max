@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.86] - 2026-12-15
+
+### Changed
+
+- MaxAI follow-ups that switch account, period, benchmark, listing, horizon or habit now read only the new selection, keep unchanged filters, and stop re-reading earlier selections after a fresh tool reply. MaxAI stays hidden.
+
 ## [1.97.85] - 2026-12-15
 
 ### Changed

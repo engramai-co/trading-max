@@ -41,6 +41,10 @@ A habit read also names the habit or explicitly requests all habits with
 `null`. This keeps the review page's previous filters and selected trade from
 changing the question when switching accounts. Card bindings stay fixed.
 
-Only the incoming follow-up asks for a fresh read. Repeating that instruction
-after a tool returns can cause the model to request the same data until its
-token budget runs out. The verified page context remains available throughout.
+Only the incoming follow-up asks for a fresh read; it carries unchanged filters
+from the prior read, treats earlier tool outputs as non-evidence, and reads only
+the switched selection unless the user asks for a comparison. After this turn's
+data read returns, the turn context notes that page defaults may be stale and
+tells the model to answer from this turn's results without re-reading earlier
+selections or probing other filters. The verified page context remains available
+throughout.
