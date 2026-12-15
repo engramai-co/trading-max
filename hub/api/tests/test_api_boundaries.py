@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from trading_max_api.app import create_app
@@ -702,3 +704,51 @@ def test_public_mutual_fund_retains_its_product_type(boundary_client, monkeypatc
         == result["fundamentals"]["metrics"]["quoteType"]
         == "MUTUALFUND"
     )
+
+
+@pytest.mark.parametrize("environment", ["development", "production"])
+def test_write_body_limit_before_parsing(boundary_client, monkeypatch, environment):
+    monkeypatch.setenv("TRADING_MAX_ENV", environment)
+
+    async def exercise():
+        async with httpx2.AsyncClient(
+            transport=httpx2.ASGITransport(app=boundary_client.app),
+            base_url="http://127.0.0.1:8421",
+            headers={
+                "Authorization": boundary_client.headers["Authorization"],
+                "Content-Type": "application/json",
+            },
+        ) as client:
+            for method, path, payload, limit, success in [
+                ("PUT", "/v1/settings/cfd", b'{"accountStatus":"retired"}', 1_000_000, 200),
+                (
+                    "POST",
+                    "/v1/browser-events",
+                    b'{"route":"/other","code":"LCP","value":1,"version":"1.0.0"}',
+                    512,
+                    204,
+                ),
+            ]:
+
+                async def chunks(payload=payload, limit=limit, *, exact=False):
+                    yield payload
+                    yield b" " * (limit - len(payload))
+                    if not exact:
+                        yield b"x"
+                        pytest.fail("read beyond the first oversized chunk")
+
+                async def unread():
+                    pytest.fail("read despite excessive Content-Length")
+                    yield b""
+
+                response = await client.request(
+                    method, path, headers={"Content-Length": str(limit + 1)}, content=unread()
+                )
+                assert response.status_code == 413
+                for headers in ({}, {"Content-Length": "1"}):
+                    response = await client.request(method, path, headers=headers, content=chunks())
+                    assert response.status_code == 413
+                response = await client.request(method, path, content=chunks(exact=True))
+                assert response.status_code == success
+
+    asyncio.run(exercise())

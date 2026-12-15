@@ -7,6 +7,9 @@ vi.mock("@/lib/backend", () => ({
   backendUrl: () => "http://127.0.0.1:8421",
 }));
 import { DELETE as deleteConversations } from "@/app/api/backend/assistant/conversations/route";
+import { POST as browserEvent } from "@/app/api/browser-events/route";
+import { POST as watchlistAction } from "@/app/api/backend/watchlist/[ticker]/route";
+import { proxyAssistantChat } from "./assistant-proxy";
 import { POST as importCfdCsv } from "@/app/api/backend/imports/trading212/cfd/route";
 import {
   privateJsonResponse,
@@ -22,6 +25,35 @@ const payload = { points: Array.from({ length: 500 }, (_, i) => ({ at: i, value:
 afterEach(() => {
   backendFetch.mockReset();
   vi.unstubAllEnvs();
+});
+
+describe.each([
+  ["settings", 1_000_000, (req: Request) => proxyJsonRequest("/v1/settings/cfd", req, "PUT")],
+  ["assistant", 1_000_000, (req: Request) => proxyAssistantChat(req)],
+  ["watchlist", 1_000_000, (req: Request) => watchlistAction(req, { params: Promise.resolve({ ticker: "TEST" }) })],
+  ["events", 512, browserEvent],
+] as const)("%s request bytes", (_name, limit, send) => {
+  it.each(["declared", "chunked", "understated", "exact"])("bounds %s input before forwarding", async (mode) => {
+    const headers = new Headers({ "Content-Type": "application/json" });
+    if (mode === "declared") headers.set("Content-Length", String(limit + 1));
+    if (mode === "understated") headers.set("Content-Length", "1");
+    const chunks = [new TextEncoder().encode("{}".padEnd(limit)), new Uint8Array(1)];
+    const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+      const chunk = chunks.shift();
+      if (!chunk) throw new Error("read past limit");
+      controller.enqueue(chunk);
+      if (mode === "exact") controller.close();
+    });
+    const request = new Request("http://localhost/api/backend", {
+      method: "POST", headers, duplex: "half",
+      body: new ReadableStream({ pull }, { highWaterMark: 0 }),
+    } as RequestInit);
+    backendFetch.mockResolvedValue(Response.json({}));
+    const response = await send(request);
+    expect(response.status).toBe(mode === "exact" ? 200 : 413);
+    expect(pull).toHaveBeenCalledTimes(mode === "declared" ? 0 : mode === "exact" ? 1 : 2);
+    expect(backendFetch).toHaveBeenCalledTimes(mode === "exact" ? 1 : 0);
+  });
 });
 
 describe("private backend responses", () => {

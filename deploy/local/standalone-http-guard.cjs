@@ -86,7 +86,36 @@ function wrapRequestListener(listener) {
     if (decision.normalizedPath !== null) {
       req.url = decision.normalizedPath;
     }
-    return listener.call(this, req, res);
+    const forward = () => listener.call(this, req, res);
+    if (!["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) return forward();
+    const limit = req.url.split("?", 1)[0] === "/api/browser-events" ? 512 : 1_000_000;
+    const reject = () => {
+      req.resume();
+      res.writeHead(413, REJECTED_HEADERS);
+      res.end(JSON.stringify({ detail: { code: "request_too_large" } }));
+    };
+    if (Number(req.headers["content-length"]) > limit) return reject();
+    if (!req.headers["transfer-encoding"]) return forward();
+
+    const chunks = [];
+    let total = 0;
+    function checkBody() {
+      if (total + req.readableLength > limit) {
+        req.off("readable", checkBody);
+        return reject();
+      }
+      if (req.complete) {
+        req.off("readable", checkBody);
+        if (total) req.unshift(Buffer.concat(chunks, total));
+        return forward();
+      }
+      const chunk = req.read();
+      if (chunk) {
+        total += chunk.length;
+        chunks.push(chunk);
+      }
+    }
+    req.on("readable", checkBody);
   };
 }
 

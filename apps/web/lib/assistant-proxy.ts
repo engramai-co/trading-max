@@ -4,41 +4,16 @@ import { backendFetch, backendUrl } from "@/lib/backend";
 import {
   backendUnavailable,
   JSON_MEDIA_TYPES,
-  PRIVATE_JSON_HEADERS,
+  boundedBody,
+  MAX_REQUEST_BYTES,
   validateWriteRequest,
 } from "@/lib/backend-proxy";
 
-export const ASSISTANT_MAX_REQUEST_BYTES = 1_000_000;
+export const ASSISTANT_MAX_REQUEST_BYTES = MAX_REQUEST_BYTES;
 const FORWARDED_QUERY = ["page", "tz", "format"] as const;
 const FORWARDED_RESPONSE_HEADERS = [
   "content-type", "x-vercel-ai-ui-message-stream", "x-assistant-snapshot-id",
 ] as const;
-
-async function boundedBody(
-  request: Request,
-  maxBytes: number,
-): Promise<Uint8Array<ArrayBuffer> | null> {
-  const reader = request.body?.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  while (reader) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > maxBytes) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return body;
-}
 
 export async function proxyAssistantChat(request: Request, path = "/v1/assistant/chat"): Promise<Response> {
   const incoming = new URL(request.url);
@@ -56,12 +31,7 @@ export async function proxyAssistantStream(request: Request, path: string, accep
   if (rejected) return rejected;
   if (!backendUrl()) return backendUnavailable();
   const body = await boundedBody(request, ASSISTANT_MAX_REQUEST_BYTES);
-  if (body === null) {
-    return Response.json(
-      { detail: { code: "request_too_large" } },
-      { status: 413, headers: PRIVATE_JSON_HEADERS },
-    );
-  }
+  if (body instanceof Response) return body;
   let upstream: Response;
   try {
     upstream = await backendFetch(path, {

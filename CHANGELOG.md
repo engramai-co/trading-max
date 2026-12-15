@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.81] - 2026-12-14
+
+### Changed
+
+- Reject oversized request bodies with 413 at the web entry and the API before buffering them, with or without Content-Length.
+
 ## [1.97.80] - 2026-12-13
 
 ### Changed

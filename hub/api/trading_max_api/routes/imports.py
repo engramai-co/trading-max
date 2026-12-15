@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
-from trading_max.ingestion.cfd_imports import MAX_CFD_IMPORT_BYTES, CfdImportError
+from trading_max.ingestion.cfd_imports import CfdImportError
 
 from ..models import CfdImportResult, CfdImportStatus
 from .dependencies import app_service, require_write_auth
@@ -19,21 +19,6 @@ _CSV_MEDIA_TYPES = frozenset(
         "application/vnd.ms-excel",
     }
 )
-
-
-async def _bounded_request_body(request: Request) -> bytes:
-    content = bytearray()
-    async for chunk in request.stream():
-        content.extend(chunk)
-        if len(content) > MAX_CFD_IMPORT_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail={
-                    "code": "cfd_import_too_large",
-                    "message": "the CFD CSV exceeds the 1 MB import limit",
-                },
-            )
-    return bytes(content)
 
 
 @router.get("", response_model=CfdImportStatus)
@@ -80,7 +65,7 @@ async def import_cfd_csv(
                 "message": "the CFD import must use an approved CSV media type",
             },
         )
-    content = await _bounded_request_body(request)
+    content = await request.body()
     imports = app_service(request, "cfd_imports")
     try:
         result = imports.import_bytes(filename, content)
