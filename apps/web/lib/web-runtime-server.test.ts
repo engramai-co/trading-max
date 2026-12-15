@@ -44,6 +44,7 @@ describe("web runtime telemetry publisher", () => {
     expect(payload.git_commit).toBe("1111222233334444555566667777888899990000");
     expect(payload.build_time).toBe("2026-12-03T07:00:00Z");
     expect(payload.build_id).toBe("build-uuid-123");
+    expect(payload.host_guard).toBe("ok");
 
     const sigtermHandler = signalSpy.mock.calls.find(([event]) => event === "SIGTERM")?.[1] as
       | (() => void)
@@ -105,5 +106,49 @@ describe("web runtime telemetry publisher", () => {
 
     expect(lstatSync(path.join(runtimeDir, "web-runtime.json")).isSymbolicLink()).toBe(true);
     expect(readFileSync(outside, "utf8")).toBe('{"untouched":true}');
+  });
+
+  it("publishes degraded host_guard when personal_tailnet fails open and ok once recovered", async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-guard-"));
+    tempDirs.push(root);
+    const filePath = path.join(root, "runtime", "web-runtime.json");
+
+    vi.resetModules();
+    vi.doMock("./web-build", () => ({
+      webBuildId: "build-uuid-123",
+      webBuildVersion: "1.97.86",
+      webBuildCommit: "1111222233334444555566667777888899990000",
+      webBuildTime: "2026-12-15T07:00:00Z",
+      webBuildHeader: "x-trading-max-web-build",
+    }));
+    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "personal_tailnet");
+    vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "tailscale BackendState is Starting");
+
+    const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    startWebRuntimeTelemetry();
+
+    const degradedPayload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(degradedPayload.host_guard).toBe("degraded");
+
+    vi.resetModules();
+    vi.doMock("./web-build", () => ({
+      webBuildId: "build-uuid-123",
+      webBuildVersion: "1.97.86",
+      webBuildCommit: "1111222233334444555566667777888899990000",
+      webBuildTime: "2026-12-15T07:00:00Z",
+      webBuildHeader: "x-trading-max-web-build",
+    }));
+    vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "");
+    vi.stubEnv(
+      "TRADING_MAX_TAILNET_HOSTS",
+      "mac-mini.example.net,100.64.0.10,fd7a:115c:a1e0::10",
+    );
+
+    const { startWebRuntimeTelemetry: startRecovered } = await import("./web-runtime-server");
+    startRecovered();
+
+    const okPayload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(okPayload.host_guard).toBe("ok");
   });
 });

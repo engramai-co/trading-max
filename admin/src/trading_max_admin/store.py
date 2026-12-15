@@ -7,6 +7,7 @@ from pathlib import Path
 
 DAY = 86400
 FRESH = 360
+SAFETY_COLUMNS = ("host_guard", "api_sqlite", "worker_sqlite")
 
 
 def reader(path: Path) -> sqlite3.Connection:
@@ -23,7 +24,10 @@ def writer(path: Path) -> sqlite3.Connection:
         PRAGMA max_page_count=16384;
         CREATE TABLE IF NOT EXISTS rounds (
             id INTEGER PRIMARY KEY, observed INTEGER NOT NULL, evaluated INTEGER,
-            cursor TEXT, fault TEXT, visible INTEGER NOT NULL DEFAULT 0
+            cursor TEXT, fault TEXT, visible INTEGER NOT NULL DEFAULT 0,
+            host_guard TEXT NOT NULL DEFAULT 'unknown',
+            api_sqlite TEXT NOT NULL DEFAULT 'unknown',
+            worker_sqlite TEXT NOT NULL DEFAULT 'unknown'
         );
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
@@ -31,6 +35,13 @@ def writer(path: Path) -> sqlite3.Connection:
             ended INTEGER, lost INTEGER
         );
     """)
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(rounds)")}
+    with conn:
+        for column in SAFETY_COLUMNS:
+            if column not in existing:
+                conn.execute(
+                    f"ALTER TABLE rounds ADD COLUMN {column} TEXT NOT NULL DEFAULT 'unknown'"
+                )
     return conn
 
 
@@ -59,13 +70,24 @@ def record(db, now, *, batch=None, fault=None, resync=False):
             if current != batch.active:
                 raise ValueError("inconsistent diagnostics")
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
+        prev_map = dict(previous) if previous else {}
+        host_guard, api_sqlite, worker_sqlite = (
+            batch.runtime_safety
+            if batch
+            else tuple(prev_map.get(column, "unknown") for column in SAFETY_COLUMNS)
+        )
         seq = db.execute(
-            "INSERT INTO rounds(observed,evaluated,cursor,fault) VALUES (?,?,?,?)",
+            "INSERT INTO rounds("
+            "observed,evaluated,cursor,fault,host_guard,api_sqlite,worker_sqlite"
+            ") VALUES (?,?,?,?,?,?,?)",
             (
                 now,
                 batch.evaluated if batch else previous and previous["evaluated"],
                 batch.cursor if batch else previous and previous["cursor"],
                 fault,
+                host_guard,
+                api_sqlite,
+                worker_sqlite,
             ),
         ).lastrowid
         db.execute("DELETE FROM rounds WHERE observed < ? AND id != ?", (now - 30 * DAY, seq))

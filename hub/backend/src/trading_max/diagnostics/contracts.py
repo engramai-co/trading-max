@@ -43,6 +43,7 @@ DiagnosticIssueCode = Literal[
 DiagnosticImpact = Literal["outage", "degraded", "minor"]
 DiagnosticIssueStatus = Literal["active", "resolved", "merged"]
 DiagnosticEvaluationStatus = Literal["never", "ok", "degraded"]
+RuntimeSafetyStatus = Literal["ok", "degraded", "unknown"]
 
 AdminErrorCode = Literal[
     "admin_auth_required",
@@ -170,6 +171,14 @@ class DiagnosticIssue(DomainModel):
         return self
 
 
+class RuntimeSafetyChecks(DomainModel):
+    """Tri-state runtime safety status for web Host guard and Hub SQLite libraries."""
+
+    host_guard: RuntimeSafetyStatus = "unknown"
+    api_sqlite: RuntimeSafetyStatus = "unknown"
+    worker_sqlite: RuntimeSafetyStatus = "unknown"
+
+
 class AdminStateResponse(DomainModel):
     """Current active diagnostic snapshot and evaluation metadata."""
 
@@ -180,6 +189,7 @@ class AdminStateResponse(DomainModel):
     retention_days: int = Field(default=RESOLVED_ISSUE_RETENTION_DAYS, ge=1)
     cursor: str = Field(pattern=DIAGNOSTIC_CURSOR_PATTERN)
     active_issues: list[DiagnosticIssue] = Field(default_factory=list)
+    runtime_safety: RuntimeSafetyChecks = Field(default_factory=RuntimeSafetyChecks)
 
 
 class AdminIssuesResponse(DomainModel):
@@ -307,6 +317,8 @@ __all__ = [
     "ObservedIssue",
     "PointInTimeEvent",
     "RuleEvaluationResult",
+    "RuntimeSafetyChecks",
+    "RuntimeSafetyStatus",
     "decode_cursor",
     "decode_page_cursor",
     "encode_cursor",

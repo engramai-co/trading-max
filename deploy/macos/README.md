@@ -16,7 +16,7 @@ Legacy `com.engram.trading-max-backup` (up to `1.97.15`) was removed in `1.97.16
 
 `deploy/macos/run-web.sh` reads `Self.DNSName` and `Self.TailscaleIPs` from `tailscale status --json` at startup. Accepted `Host` values (any port or none): `localhost`, `127.0.0.1`, `[::1]`, the host's tailnet DNS name (with or without trailing dot), its tailnet IPv4/IPv6 addresses, and comma-separated aliases in `TRADING_MAX_ALLOWED_HOSTS`. Other hosts, duplicate `Host` headers, disallowed absolute-URI authorities and `CONNECT` tunnels return HTTP `403`.
 
-**Fail-open caveat:** automatic discovery requires `BackendState: "Running"` plus a valid `Self.DNSName`, IPv4 and IPv6 entry (with no invalid entries). If discovery fails or is incomplete, the web server logs a warning to `web.error.log` and disables the `Host` allowlist (even when `TRADING_MAX_ALLOWED_HOSTS` is set) to avoid remote lockout; `CONNECT` still always returns `403`.
+**Fail-open caveat:** automatic discovery requires `BackendState: "Running"` plus a valid `Self.DNSName`, IPv4 and IPv6 entry (with no invalid entries). If discovery fails or is incomplete, the web server logs a warning to `web.error.log`, disables the `Host` allowlist (even when `TRADING_MAX_ALLOWED_HOSTS` is set) to avoid remote lockout, and reports `host_guard: "degraded"` in `runtime/web-runtime.json` so the admin dashboard surfaces the degradation; `CONNECT` still always returns `403`.
 
 ## Deploy
 

@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import sqlite3
+import stat
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -17,6 +19,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 from trading_max.domain.freshness import DataFreshnessReport, parse_utc_timestamp
+from trading_max.infrastructure import sqlite_version
 from trading_max.infrastructure.job_queue import (
     LIVE_LANE_WORKER_VERSION,
     SqliteJobQueue,
@@ -33,6 +36,8 @@ from .contracts import (
     ObservedIssue,
     PointInTimeEvent,
     RuleEvaluationResult,
+    RuntimeSafetyChecks,
+    RuntimeSafetyStatus,
     issue_dedup_key,
 )
 from .store import open_readonly_sqlite
@@ -41,6 +46,12 @@ WORKER_HEARTBEAT_MAX_AGE_SECONDS = 120
 SERVICE_RESTART_WINDOW_SECONDS = 600
 SERVICE_RESTART_THRESHOLD = 3
 DEFAULT_RECENT_WINDOW_HOURS = 48
+_WEB_RUNTIME_FILENAME = "web-runtime.json"
+_MAX_WEB_RUNTIME_BYTES = 64 * 1024
+_WEB_HEARTBEAT_MAX_AGE_SECONDS = 120
+_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS = 5
+_MAX_WEB_PID = 2**31 - 1
+_WORKER_SQLITE_HEARTBEAT_LIMIT = 200
 _SERVICE_RESTART_LOOKBACK_SECONDS = 7 * 86400
 _CANONICAL_LANES: tuple[str, ...] = ("main", "live", "analysis")
 _LIVE_WORKER_STATUSES = frozenset({"starting", "idle", "running"})
@@ -1389,6 +1400,201 @@ def evaluate_service_restarts_rule(
     )
 
 
+def _process_alive(pid: int) -> bool:
+    if pid <= 0 or pid > _MAX_WEB_PID:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _parse_web_utc(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.utcoffset() is None:
+            return None
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        return None
+
+
+def classify_sqlite_runtime_status(
+    info: sqlite_version.SqliteRuntimeInfo | None,
+) -> RuntimeSafetyStatus:
+    """Map evaluated SQLite runtime identity onto the tri-state admin safety model."""
+
+    if info is None:
+        return "unknown"
+    if info.allowed and info.status in {"ok", "backport"}:
+        return "ok"
+    if info.status == "affected":
+        return "degraded"
+    return "unknown"
+
+
+def read_host_guard_status_readonly(
+    data_root: Path,
+    *,
+    now: datetime | None = None,
+) -> RuntimeSafetyStatus:
+    """Read live web Host guard enforcement status from web-runtime.json without locks."""
+
+    now_utc = _as_utc(now or datetime.now(UTC))
+    path = data_root.expanduser().resolve() / "runtime" / _WEB_RUNTIME_FILENAME
+    try:
+        if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+            return "unknown"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        flags |= getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            file_stat = os.fstat(stream.fileno())
+            if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_size > _MAX_WEB_RUNTIME_BYTES:
+                return "unknown"
+            raw = stream.read(_MAX_WEB_RUNTIME_BYTES + 1)
+        if len(raw) > _MAX_WEB_RUNTIME_BYTES:
+            return "unknown"
+        payload = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        return "unknown"
+    if not isinstance(payload, dict) or payload.get("schema") != 1:
+        return "unknown"
+    if payload.get("status") != "running":
+        return "unknown"
+    pid = payload.get("pid")
+    if type(pid) is not int or pid <= 0 or pid > _MAX_WEB_PID:
+        return "unknown"
+    host = payload.get("host")
+    if isinstance(host, str) and host.strip() == socket.gethostname() and not _process_alive(pid):
+        return "unknown"
+    last_seen = _parse_web_utc(payload.get("last_seen_at"))
+    if last_seen is None:
+        return "unknown"
+    age_seconds = (now_utc - last_seen).total_seconds()
+    if (
+        age_seconds < -_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS
+        or age_seconds > _WEB_HEARTBEAT_MAX_AGE_SECONDS
+    ):
+        return "unknown"
+    guard = payload.get("host_guard")
+    if guard == "ok":
+        return "ok"
+    if guard == "degraded":
+        return "degraded"
+    return "unknown"
+
+
+def read_worker_sqlite_status_readonly(
+    data_root: Path,
+    *,
+    now: datetime | None = None,
+    deadline: float | None = None,
+) -> RuntimeSafetyStatus:
+    """Read live worker SQLite safety status read-only without product queue locks."""
+
+    now_utc = _as_utc(now or datetime.now(UTC))
+    resolved_root = data_root.expanduser().resolve()
+    trading_db = resolved_root / "trading_max.db"
+    try:
+        with open_readonly_sqlite(trading_db, busy_timeout_ms=200, deadline=deadline) as conn:
+            if conn is None:
+                return "unknown"
+            has_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'worker_heartbeats'"
+            ).fetchone()
+            if has_table is None:
+                return "unknown"
+            rows = [
+                dict(row)
+                for row in conn.execute(
+                    "SELECT worker_id, status, started_at, last_seen_at, pid "
+                    "FROM worker_heartbeats "
+                    "WHERE status IN ('starting', 'idle', 'running') "
+                    "ORDER BY last_seen_at DESC, worker_id ASC LIMIT ?",
+                    (_WORKER_SQLITE_HEARTBEAT_LIMIT,),
+                ).fetchall()
+            ]
+    except (sqlite3.Error, OSError, TimeoutError, ValueError):
+        return "unknown"
+
+    live_rows: list[dict[str, Any]] = []
+    for row in rows:
+        last_seen = parse_utc_timestamp(row["last_seen_at"])
+        if last_seen is None:
+            continue
+        age_seconds = max(0.0, (now_utc - _as_utc(last_seen)).total_seconds())
+        if age_seconds <= WORKER_HEARTBEAT_MAX_AGE_SECONDS:
+            live_rows.append(row)
+    if not live_rows:
+        return "unknown"
+
+    try:
+        workers = SqliteJobQueue._read_worker_sqlite_map(
+            resolved_root / "runtime" / "worker-sqlite.json"
+        )
+    except (OSError, UnicodeDecodeError, ValueError, TypeError, RecursionError):
+        return "unknown"
+
+    saw_unknown = False
+    for row in live_rows:
+        entry = workers.get(str(row["worker_id"]))
+        if not SqliteJobQueue._matches_worker_identity(
+            entry, row["worker_id"], row["pid"], row["started_at"]
+        ):
+            saw_unknown = True
+            continue
+        validated = SqliteJobQueue._validate_sqlite_entry(entry)
+        if validated is None:
+            saw_unknown = True
+            continue
+        try:
+            info = sqlite_version.evaluate_sqlite_version(
+                validated["version"], validated["source_id"]
+            )
+        except (ValueError, TypeError):
+            saw_unknown = True
+            continue
+        verdict = classify_sqlite_runtime_status(info)
+        if verdict == "degraded":
+            return "degraded"
+        if verdict == "unknown":
+            saw_unknown = True
+    return "unknown" if saw_unknown else "ok"
+
+
+def read_runtime_safety(
+    data_root: Path,
+    *,
+    now: datetime | None = None,
+    deadline: float | None = None,
+    api_sqlite_info: sqlite_version.SqliteRuntimeInfo | None = None,
+) -> RuntimeSafetyChecks:
+    """Assemble tri-state runtime safety indicators without raising or blocking."""
+
+    now_utc = _as_utc(now or datetime.now(UTC))
+    try:
+        resolved_api_info = (
+            api_sqlite_info
+            if api_sqlite_info is not None
+            else sqlite_version.get_sqlite_runtime_info()
+        )
+        api_status = classify_sqlite_runtime_status(resolved_api_info)
+    except Exception:
+        api_status = "unknown"
+    return RuntimeSafetyChecks(
+        host_guard=read_host_guard_status_readonly(data_root, now=now_utc),
+        api_sqlite=api_status,
+        worker_sqlite=read_worker_sqlite_status_readonly(data_root, now=now_utc, deadline=deadline),
+    )
+
+
 __all__ = [
     "DEFAULT_RECENT_WINDOW_HOURS",
     "SERVICE_RESTART_THRESHOLD",
@@ -1400,6 +1606,7 @@ __all__ = [
     "RunningJobProgress",
     "WorkerLaneHeartbeat",
     "WorkerSnapshot",
+    "classify_sqlite_runtime_status",
     "evaluate_account_refresh_window",
     "evaluate_assistant_rule",
     "evaluate_backup_rule",
@@ -1410,7 +1617,10 @@ __all__ = [
     "missing_account_refresh_scopes",
     "read_account_refresh_window",
     "read_assistant_conversations_window",
+    "read_host_guard_status_readonly",
     "read_latest_jobs_by_trigger_readonly",
+    "read_runtime_safety",
     "read_volume_available_bytes",
     "read_worker_snapshot_readonly",
+    "read_worker_sqlite_status_readonly",
 ]
