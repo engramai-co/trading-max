@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.90] - 2026-12-15
+
+### Changed
+
+- The scheduled diagnostics task evicts the least recently used disclosure HTML above the 64 MB budget, storage checks share one over-budget rule, and two unused cleanup functions are removed (FIX-39).
+
 ## [1.97.89] - 2026-12-15
 
 ### Changed

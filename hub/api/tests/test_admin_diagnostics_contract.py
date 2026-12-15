@@ -3682,7 +3682,7 @@ def test_w2_migration_0003_backfills_last_gap_seq_from_existing_gap_row(tmp_path
         store.close()
 
 
-def test_cache_monitor_only_reports_and_keeps_confirmed_issue_on_unsafe_path(tmp_path):
+def test_cache_monitor_reports_after_eviction_and_keeps_confirmed_issue_on_unsafe_path(tmp_path):
     app = _make_app(tmp_path, diagnostics_enabled=False)
     root = tmp_path / "research-cache"
     cache = root / "disclosures"
@@ -3714,7 +3714,11 @@ def test_cache_monitor_only_reports_and_keeps_confirmed_issue_on_unsafe_path(tmp
     root.unlink()
     other.rename(root)
     entry.write_text("small")
+    document = cache / ("b" * 64 + ".html")
+    with document.open("wb") as stream:
+        stream.truncate(64_000_001)
     assert key not in observed(2)
+    assert not document.exists()
     assert entry.read_text() == "small"
 
 

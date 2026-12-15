@@ -1,7 +1,9 @@
 import json
 import os
+import time
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from trading_max.storage_budget import bound_filing_cache, usage, write_budget_report
 
 
@@ -19,23 +21,6 @@ def test_complete_footprint_counts_nested_roots_once_and_does_not_follow_links(t
     assert result["files"] == 2
     assert result["categories"]["other"]["fileBytes"] == 7
     assert result["allocatedBytes"] >= result["fileBytes"]
-
-
-def test_cache_budget_never_touches_broker_records_and_protects_recent_files(tmp_path):
-    cache = tmp_path / "research-cache/disclosures"
-    cache.mkdir(parents=True)
-    old = cache / ("a" * 64 + ".html")
-    recent = cache / ("b" * 64 + ".json")
-    unknown = cache / "original-broker-record.json"
-    for path in (old, recent, unknown):
-        path.write_bytes(b"x" * 20000)
-    now = datetime.now(UTC)
-    os.utime(old, (0, (now - timedelta(days=3)).timestamp()))
-    report = bound_filing_cache(tmp_path, budget=15000, now=now)
-    assert report["removedFiles"] == 1
-    assert not old.exists()
-    assert recent.exists() and unknown.exists()
-    assert report["pending"] is True
 
 
 def test_daily_capacity_history_is_bounded_and_predicts_growth_without_deleting_state(tmp_path):
@@ -104,28 +89,72 @@ def test_daily_incremental_history_stays_compact_and_lossless(tmp_path):
     assert live["fileBytes"] < logical / 2
 
 
-def test_read_only_cache_check_rejects_links_and_bounds_traversal(tmp_path):
-    import time
+def test_cache_evicts_oldest_documents_first_and_leaves_pending_writes(tmp_path):
+    cache = tmp_path / "research-cache/disclosures"
+    cache.mkdir(parents=True)
+    newest, oldest, middle = [cache / (key * 64 + ".html") for key in "abc"]
+    for path, stamp in ((newest, 3), (oldest, 1), (middle, 2)):
+        path.write_bytes(b"x" * 32_000)
+        os.utime(path, (0, stamp))
+    unknown = cache / "original-broker-record.json"
+    unknown.write_text("keep")
+    pending = cache / ".pending-synthetic"
+    size = max(newest.stat().st_size, newest.stat().st_blocks * 512)
+    deadline = time.monotonic() + 10
+    with pending.open("wb") as stream:
+        stream.write(b"partial")
+        stream.flush()
+        assert not bound_filing_cache(tmp_path, deadline=deadline, budget=3 * size)
+        assert oldest.exists() and middle.exists() and newest.exists()
+        assert bound_filing_cache(tmp_path, deadline=deadline, budget=size, max_files=1)
+        assert not oldest.exists() and middle.exists() and newest.exists()
+        assert not bound_filing_cache(tmp_path, deadline=deadline, budget=size)
+        assert not middle.exists() and newest.exists()
+        stream.write(b" complete")
+    pending.replace(cache / ("d" * 64 + ".html"))
+    assert (cache / ("d" * 64 + ".html")).read_bytes() == b"partial complete"
+    assert unknown.read_text() == "keep"
 
-    import pytest
-    from trading_max.storage_budget import filing_cache_over_budget
 
+def test_cache_rejects_links_and_bounds_traversal(tmp_path):
     deadline = time.monotonic() + 10
     cache = tmp_path / "research-cache/disclosures"
-    assert not filing_cache_over_budget(tmp_path, deadline=deadline)
+    assert not bound_filing_cache(tmp_path, deadline=deadline)
     assert not cache.exists()
     cache.mkdir(parents=True)
-    target = tmp_path / "broker.csv"
+    target = tmp_path / ("b" * 64 + ".html")
     target.write_bytes(b"1" * 32_000)
     path = cache / ("a" * 64 + ".html")
     path.symlink_to(target)
     with pytest.raises(ValueError):
-        filing_cache_over_budget(tmp_path, deadline=deadline, budget=1)
+        bound_filing_cache(tmp_path, deadline=deadline, budget=1)
+    assert path.is_symlink()
     path.unlink()
     path.write_bytes(b"2" * 32_000)
     with pytest.raises(TimeoutError):
-        filing_cache_over_budget(tmp_path, deadline=0)
-    size = max(path.stat().st_size, path.stat().st_blocks * 512)
-    assert not filing_cache_over_budget(tmp_path, deadline=deadline, budget=size)
-    assert filing_cache_over_budget(tmp_path, deadline=deadline, budget=size - 1)
-    assert target.stat().st_size == 32_000 and path.stat().st_size == 32_000
+        bound_filing_cache(tmp_path, deadline=0)
+    assert path.exists()
+    assert not bound_filing_cache(tmp_path, deadline=deadline, budget=1)
+    assert not path.exists()
+    cache.rmdir()
+    cache.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(OSError):
+        bound_filing_cache(tmp_path, deadline=deadline, budget=1)
+    assert cache.is_symlink() and target.stat().st_size == 32_000
+
+
+def test_cache_unlink_failure_is_logged_once_and_stays_over_budget(tmp_path, monkeypatch, caplog):
+    cache = tmp_path / "research-cache/disclosures"
+    cache.mkdir(parents=True)
+    paths = [cache / (key * 64 + ".html") for key in "ab"]
+    for path in paths:
+        path.write_bytes(b"synthetic")
+
+    def denied(name, *, dir_fd):
+        assert name == paths[0].name
+        raise PermissionError
+
+    monkeypatch.setattr(os, "unlink", denied)
+    assert bound_filing_cache(tmp_path, deadline=time.monotonic() + 10, budget=1)
+    assert caplog.text.count("Filing cache eviction failed") == 1
+    assert all(path.exists() for path in paths)

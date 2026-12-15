@@ -12,7 +12,6 @@ import errno
 import hashlib
 import json
 import os
-import re
 import stat
 import tempfile
 import uuid
@@ -20,8 +19,6 @@ from collections.abc import Iterator
 from pathlib import Path
 
 from .infrastructure.durable_files import atomic_bytes, sync_directory
-
-_NAME = re.compile(r"([0-9a-f]{64})-(444|555)")
 
 
 def file_digest(path: Path) -> str:
@@ -136,21 +133,4 @@ def share_dependencies(release: Path, pool: Path, *, minimum_bytes: int = 1) -> 
         "independentFallbackFiles": fallback,
     }
     atomic_bytes(release / ".runtime-sharing.json", json.dumps(result, sort_keys=True).encode())
-    return result
-
-
-def orphan_dependencies(pool: Path, cutoff: float) -> list[Path]:
-    if pool.resolve() != pool:
-        raise ValueError("shared runtime pool must not be a symlink")
-    result = []
-    for path in pool.iterdir() if pool.exists() else []:
-        match = _NAME.fullmatch(path.name)
-        if not match or path.is_symlink() or not path.is_file():
-            continue
-        info = path.stat()
-        if info.st_nlink != 1 or info.st_mtime >= cutoff:
-            continue
-        if stat.S_IMODE(info.st_mode) != int(match[2], 8) or file_digest(path) != match[1]:
-            raise ValueError("orphan runtime dependency is corrupt or writable")
-        result.append(path)
     return result

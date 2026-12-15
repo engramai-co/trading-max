@@ -63,7 +63,7 @@ from trading_max.diagnostics.store import (
 from trading_max.domain.freshness import DataFreshnessReport, parse_utc_timestamp
 from trading_max.infrastructure import SnapshotIntegrityError, SqliteDatabase, derive_error_code
 from trading_max.research.venues import watchlist_claims
-from trading_max.storage_budget import filing_cache_over_budget
+from trading_max.storage_budget import bound_filing_cache
 
 from .assistant_settings import ASSISTANT_CONSENT_REVISION
 from .config import APP_ROOT
@@ -1077,7 +1077,7 @@ class DiagnosticsMonitor:
         return evaluate_account_refresh_window(events, now=now, missing_scopes=missing_scopes)
 
     def _run_filing_cache_rule(self, now: datetime, deadline: float) -> RuleEvaluationResult:
-        over = filing_cache_over_budget(Path(self.settings.data_root), deadline=deadline)
+        over = bound_filing_cache(Path(self.settings.data_root), deadline=deadline)
         return RuleEvaluationResult(
             succeeded=True,
             active=(ObservedIssue("disk_space_low", "storage:filings", "minor", now),)

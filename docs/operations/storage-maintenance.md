@@ -11,17 +11,21 @@ The API keeps two derived SQLite caches separate from business records:
 
 Each retains at most 2 datasets within a 64 MiB budget; misses rebuild from the pinned snapshot. To reset a suspected corrupt cache, stop the API, copy privately if diagnosing, remove only that cache directory and restart. Never delete `trading_max.db` or `artifacts/`. See [history storage](../architecture/history-storage.md#rebuildable-history-query-index).
 
+## Disclosure cache
+
+Scheduled diagnostics sum the larger of logical and allocated bytes for each recognized file under `research-cache/disclosures`. Above 64,000,000 bytes, each round tries up to 512 hash-named HTML documents, least recently used first, stopping at the budget. Cache hits refresh the modification time. Evicted documents download again on demand. If usage remains high, check `storage:filings` and the API logs.
+
 ## Installation budget census
 
 Default budget: `5,000,000,000` bytes (override with `TRADING_MAX_STORAGE_BUDGET_BYTES`, minimum `100_000_000`). Measures both `fileBytes` and `allocatedBytes`, deduplicates hard links by `(st_dev, st_ino)` and skips directory symlinks. Includes live state, retained releases, `backups`, `legacyBackups` (`--legacy-backups`, default `~/Backups/Trading Max`), `logs` (`--logs-root`, default `~/Library/Logs/Trading Max`) and unclassified service files.
 
-Since `v1.97.16` removed the nightly backup job, no scheduled runner calls `nightly_storage()` or `bound_filing_cache()`. Run the census manually with Python (`tools/storage_budget.py` is not directly executable):
+Run the installation census manually with Python:
 
 ```bash
 uv run python tools/storage_budget.py --service-root "$SERVICE_ROOT" --state-root "$STATE_ROOT"
 ```
 
-Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails at `≥100%`. The budget never authorises deleting permanent financial records.
+Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails above `100%`. The budget never authorises deleting permanent financial records.
 
 ## Read-only object packs
 
@@ -38,4 +42,4 @@ To share an existing retained release manually (not directly executable):
   --release "$RELEASE_DIR" --pool "$SERVICE_ROOT/toolchains/package-blobs"
 ```
 
-Note: `orphan_dependencies()` has no scheduled caller after `v1.97.16`; unreferenced pool blobs are not auto-pruned.
+Unreferenced pool blobs are not auto-pruned.
