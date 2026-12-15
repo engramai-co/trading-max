@@ -580,10 +580,11 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert macos["if"] == "needs.changes.outputs.local_upgrade == 'true'"
     assert macos["runs-on"] == "macos-latest"
     assert macos["steps"][:-1] == expected_upgrade_setup
-    macos_run = macos["steps"][-1]["run"]
-    assert "seq 1 9 | xargs -P 3" in macos_run
-    assert "--shard-count 9 --shard-index {}" in macos_run
-    assert "-- hub/api/tests/test_local_upgrade.py" in macos_run
+    assert macos["timeout-minutes"] == 60
+    assert (
+        macos["steps"][-1]["run"]
+        == "uv run pytest hub/api/tests/test_local_upgrade.py --durations=25"
+    )
 
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"
