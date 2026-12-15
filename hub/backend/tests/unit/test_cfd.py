@@ -1019,3 +1019,111 @@ def test_gbp_cost_micro_allocation_keeps_the_original_event_total() -> None:
     assert analysis.realised_pnl.net_realised_pnl == 299
     assert analysis.realised_series[-1].cumulative_realised_pnl == 299
     _assert_attribution_reconciles(analysis)
+
+
+def _check_overlap(files, flows, pnl):
+    expected_cash = sum(map(Decimal, flows), Decimal(0))
+    expected_pnl = sum(map(Decimal, pnl), Decimal(0))
+    parsed = [
+        parse_cfd_csv_text(_csv_text(headers, rows), f"{index}.csv")
+        for index, (headers, rows) in enumerate(files)
+    ]
+    ledger = combine_cfd_ledgers(parsed)
+    reverse = combine_cfd_ledgers(reversed(parsed))
+    assert {e.event_id for e in ledger.events} == {e.event_id for e in reverse.events}
+    for result in (ledger, reverse):
+        assert len(result.events) == len(flows) + len(pnl)
+        analysis = analyse_cfd_ledger(result)
+        assert analysis.cash_flows.household_external_flow == expected_cash
+        assert analysis.realised_pnl.net_realised_pnl == expected_pnl
+        assert (
+            analysis.money_outcome.ending_realised_cash_equity_proxy_gbp
+            == expected_cash + expected_pnl
+        )
+    return ledger
+
+
+@pytest.mark.parametrize("headers", [FULL_HEADERS, LEGACY_HEADERS])
+def test_cash_info_blank_or_omitted_is_enriched_by_other_export(headers):
+    plain = _transaction("", "Deposit", "10")
+    if "Info" not in headers:
+        plain.pop("Info")
+    detail = _transaction("001", "Deposit", "10.00", info="Bank")
+    ledger = _check_overlap([(headers, [plain]), (LEGACY_HEADERS, [detail])], ["10.00"], [])
+    (event,) = ledger.events
+    assert (event.transaction_id, event.info) == ("001", "Bank")
+    assert len(event.provenance) == 2
+
+
+def test_multiple_info_candidates_are_ambiguous():
+    rows = [_transaction("", "Deposit", "10", info=bank) for bank in ("Bank", "Card")]
+    short = {key: value for key, value in rows[0].items() if key != "Info"}
+    _check_overlap([(LEGACY_HEADERS, [rows[0]]), (LEGACY_HEADERS, [rows[1]])], ["10", "10"], [])
+    with pytest.raises(CfdDuplicateConflictError, match="ambiguous"):
+        combine_cfd_ledgers(
+            [
+                parse_cfd_csv_text(_csv_text(LEGACY_HEADERS, rows), "detail.csv"),
+                parse_cfd_csv_text(_csv_text(FULL_HEADERS, [short]), "short.csv"),
+            ]
+        )
+
+
+def test_interest_transaction_ids_and_legacy_overlap():
+    fee = _overnight("A", "-2", date="2026-01-01T00:00:00Z", symbol="AAA")
+    identified = [{**fee, "Transaction ID": value} for value in ("001", "1")]
+    _check_overlap([(MINIMAL_HEADERS, [fee]), (FULL_HEADERS, identified[:1])], [], ["-2"])
+    ledger = _check_overlap(
+        [(FULL_HEADERS, identified), (FULL_HEADERS, identified[:1])], [], ["-2", "-2"]
+    )
+    assert {e.transaction_id for e in ledger.events} == {"001", "1"}
+
+
+@pytest.mark.parametrize(
+    "column", ["Interest rate (instrument currency)", "Average price (instrument currency)"]
+)
+def test_interest_evidence_compares_decimal_values(column):
+    fee = _overnight("A", "-2", date="2026-01-01T00:00:00Z", symbol="AAA")
+    _check_overlap(
+        [(FULL_HEADERS, [{**fee, column: rate}]) for rate in ("0.04", "0.0400", "0.05")],
+        [],
+        ["-2", "-2"],
+    )
+
+
+def test_dividend_uses_common_amount_and_preserves_same_file_occurrences():
+    gross = _dividend("A", "10", date="2026-01-01T00:00:00Z", symbol="AAA")
+    gross.pop("Withholding tax (account currency)")
+    gross.pop("Amount net (account currency)")
+    full = {
+        **gross,
+        "Withholding tax (account currency)": "-2",
+        "Amount net (account currency)": "8",
+    }
+    net = {k: v for k, v in full.items() if not k.startswith(("Amount gross", "Withholding"))}
+    _check_overlap([(list(gross), [gross]), (FULL_HEADERS, [full]), (list(net), [net])], [], ["8"])
+    _check_overlap([(FULL_HEADERS, [full, net])], [], ["8", "8"])
+    _check_overlap(
+        [(FULL_HEADERS, [{**full, "Ex-date": day}]) for day in ("2025-12-20", "2025-12-21")],
+        [],
+        ["8", "8"],
+    )
+    with pytest.raises(CfdDuplicateConflictError, match="no comparable amounts"):
+        combine_cfd_ledgers(
+            [
+                parse_cfd_csv_text(_csv_text(list(gross), [gross]), "gross.csv"),
+                parse_cfd_csv_text(_csv_text(list(net), [net]), "net.csv"),
+            ]
+        )
+
+
+@pytest.mark.parametrize("position,drawdown", [("A", "-2"), ("p1", "0")])
+def test_costs_retain_same_timestamp_drawdown_order(position, drawdown):
+    date = "2026-01-01T10:00:00Z"
+    rows = [
+        _overnight(position, "-2", date=date, symbol="AAA"),
+        _dividend(position, "5", date=date, symbol="AAA"),
+    ]
+    ledger = _check_overlap([(FULL_HEADERS, rows)], [], ["-2", "5"])
+    assert analyse_cfd_ledger(ledger).money_outcome.current_realised_pnl_drawdown_gbp == Decimal(
+        drawdown
+    )

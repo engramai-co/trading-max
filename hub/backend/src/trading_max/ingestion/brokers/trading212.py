@@ -41,6 +41,11 @@ from trading_max.domain.broker_balance import (
     reconcile_broker_components,
 )
 from trading_max.domain.contracts import DomainModel
+from trading_max.domain.transaction_identity import (
+    CASH_ONLY_ACTIONS,
+    TransactionConflict,
+    reconcile_export_rows,
+)
 
 API_BASE_URLS = {
     "demo": "https://demo.trading212.com/api/v0",
@@ -76,17 +81,6 @@ REQUIRED_EXPORT_COLUMNS = frozenset(
     }
 )
 CASH_EXPORT_COLUMNS = frozenset({"Action", "Time (UTC)", "ID", "Total", "Currency (Total)"})
-CASH_ONLY_ACTIONS = frozenset(
-    {
-        "deposit",
-        "withdrawal",
-        "interest on cash",
-        "lending interest",
-        "card debit",
-        "spending cashback",
-        "currency conversion",
-    }
-)
 KEYCHAIN_SERVICE = "com.engram.trading-max.trading212"
 LEGACY_KEYCHAIN_SERVICE = "portfolio-research-trading212-api"
 SETTINGS_KEYCHAIN_SERVICE = DEFAULT_CREDENTIAL_SERVICE
@@ -927,24 +921,13 @@ def _validated_export_rows(reader: csv.DictReader) -> Iterable[dict[str, str]]:
         yield row
 
 
-def _nonempty_export_values(row: Mapping[str, object]) -> dict[str, object]:
-    return {key: value for key, value in row.items() if value not in (None, "")}
-
-
-DESCRIPTIVE_EXPORT_COLUMNS = ("Name", "Merchant name", "Merchant category")
-
-
-def _transaction_export_values(row: Mapping[str, object]) -> dict[str, object]:
-    """A broker label revision does not change an identified transaction.
-
-    Preserve every economic/identity field, including unknown columns and notes.
-    Unidentified rows still require the complete source row to agree.
-    """
-    values = _nonempty_export_values(row)
-    if str(row.get("ID") or "").strip():
-        for column in DESCRIPTIVE_EXPORT_COLUMNS:
-            values.pop(column, None)
-    return values
+def _reconcile_exports(
+    exports: Iterable[Iterable[Mapping[str, object]]],
+) -> list[dict[str, object]]:
+    try:
+        return reconcile_export_rows(exports)
+    except TransactionConflict as exc:
+        raise Trading212ExportSchemaError(f"conflicting transaction rows: {exc}") from exc
 
 
 def inspect_export_csv(path: Path) -> dict[str, Any]:
@@ -1493,11 +1476,14 @@ def _quantity(value: object) -> Decimal:
     return _decimal(value)
 
 
+_POSITION_TOLERANCE = Decimal("0.0000001")
+
+
 def reconcile_positions(
     ledger_rows: Iterable[Mapping[str, object]],
     api_positions: Iterable[BrokerPosition | Mapping[str, object]],
     *,
-    tolerance: Decimal = Decimal("0.0000001"),
+    tolerance: Decimal = _POSITION_TOLERANCE,
     coverage: Literal[
         "complete",
         "incomplete",
@@ -1512,32 +1498,21 @@ def reconcile_positions(
     must never be silently treated as a clean reconciliation.
     """
 
-    unique_rows: dict[tuple[str, ...], Mapping[str, object]] = {}
-    for row in ledger_rows:
-        identifier = str(row.get("ID") or "").strip()
-        key = (
-            ("id", identifier)
-            if identifier
-            else (
-                "row",
-                str(row.get("Action") or ""),
-                str(row.get("Time (UTC)") or ""),
-                str(row.get("ISIN") or ""),
-                str(row.get("Ticker") or ""),
-                str(row.get("No. of shares") or ""),
-                str(row.get("Total") or ""),
-            )
-        )
-        previous = unique_rows.get(key)
-        if previous is not None and _transaction_export_values(
-            previous
-        ) != _transaction_export_values(row):
-            raise Trading212ExportSchemaError(f"conflicting transaction rows for {key[-1]}")
-        unique_rows[key] = row
+    return _compare_positions(
+        _reconcile_exports([ledger_rows]), api_positions, tolerance, coverage, coverage_note
+    )
 
+
+def _compare_positions(
+    ledger_rows: Iterable[Mapping[str, object]],
+    api_positions: Iterable[BrokerPosition | Mapping[str, object]],
+    tolerance: Decimal,
+    coverage: Literal["complete", "incomplete", "unsupported_corporate_action"],
+    coverage_note: str,
+) -> ReconciliationResult:
     ledger: dict[str, Decimal] = {}
     labels: dict[str, str] = {}
-    for row in unique_rows.values():
+    for row in ledger_rows:
         action = str(row.get("Action") or "").strip().lower()
         quantity = _quantity(row.get("No. of shares"))
         isin = str(row.get("ISIN") or "").strip().upper()
@@ -1636,17 +1611,12 @@ def reconcile_csv_files(
     paths = (csv_paths,) if isinstance(csv_paths, Path) else tuple(Path(p) for p in csv_paths)
     if not paths:
         raise Trading212Error("at least one Trading 212 export is required")
-    rows: list[dict[str, str]] = []
+    exports = []
     for path in paths:
-        if not path.is_file():
-            raise FileNotFoundError(f"missing Trading 212 export: {path}")
         with path.open(newline="", encoding="utf-8-sig") as handle:
-            rows.extend(csv.DictReader(handle))
-    return reconcile_positions(
-        rows,
-        api_positions,
-        coverage=coverage,
-        coverage_note=coverage_note,
+            exports.append(list(csv.DictReader(handle)))
+    return _compare_positions(
+        _reconcile_exports(exports), api_positions, _POSITION_TOLERANCE, coverage, coverage_note
     )
 
 
@@ -1654,20 +1624,12 @@ def merge_export_csv_files(
     csv_paths: Iterable[Path],
     destination: Path,
 ) -> Path:
-    """Merge overlapping official exports into one private canonical ledger.
-
-    Trading 212 limits each report to at most one year.  A complete local
-    ledger therefore consists of multiple overlapping reports.  Immutable
-    transaction IDs are the primary deduplication key; rows without an ID use
-    their complete official-export row as the fallback identity.
-    """
-
     paths = tuple(dict.fromkeys(Path(path).expanduser().resolve() for path in csv_paths))
     if not paths:
         raise Trading212ExportError("at least one Trading 212 export is required")
 
     columns: list[str] = []
-    rows_by_key: dict[tuple[str, ...], dict[str, str]] = {}
+    exports = []
     for path in paths:
         if not path.is_file():
             raise FileNotFoundError(f"missing Trading 212 export: {path}")
@@ -1677,28 +1639,8 @@ def merge_export_csv_files(
             for column in fieldnames:
                 if column not in columns:
                     columns.append(column)
-            for row in _validated_export_rows(reader):
-                identifier = str(row.get("ID") or "").strip()
-                key = (
-                    ("id", identifier)
-                    if identifier
-                    else (
-                        "row",
-                        *(
-                            f"{column}={value}"
-                            for column, value in sorted(_nonempty_export_values(row).items())
-                        ),
-                    )
-                )
-                normalized = {str(column): str(value or "") for column, value in row.items()}
-                previous = rows_by_key.get(key)
-                if previous is not None and _transaction_export_values(
-                    previous
-                ) != _transaction_export_values(normalized):
-                    raise Trading212ExportSchemaError(
-                        f"conflicting transaction rows for export identity {key[-1]}"
-                    )
-                rows_by_key[key] = normalized
+            exports.append(list(_validated_export_rows(reader)))
+    rows = _reconcile_exports(exports)
 
     from trading_max.infrastructure.durable_files import durable_directory
 
@@ -1706,7 +1648,7 @@ def merge_export_csv_files(
     durable_directory(destination.parent)
     temporary = destination.with_suffix(destination.suffix + ".tmp")
     ordered_rows = sorted(
-        rows_by_key.values(),
+        rows,
         key=lambda row: (str(row.get("Time (UTC)") or ""), str(row.get("ID") or "")),
     )
     try:
