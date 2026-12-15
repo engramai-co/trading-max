@@ -1268,6 +1268,23 @@ def _has_terminal_evidence(
     )
 
 
+def read_model_limit_events(
+    source: SqliteDatabase | Path, since: datetime, deadline: float
+) -> tuple[PointInTimeEvent, ...]:
+    with _open_required_sqlite_tables(source, ("model_limit_events",), deadline=deadline) as db:
+        events = []
+        for period, timestamp in db.execute(
+            "SELECT period, occurred_at FROM model_limit_events WHERE occurred_at >= ?",
+            (since.isoformat(),),
+        ):
+            at = datetime.fromisoformat(timestamp)
+            subject = "model:daily" if len(period) == 10 else "model:monthly"
+            events.append(
+                PointInTimeEvent("model_spend_limit", subject, "degraded", period, at, at)
+            )
+        return tuple(events)
+
+
 def evaluate_assistant_rule(
     chains: Sequence[PersistedConversationChain],
     *,

@@ -17,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from trading_max import llm
 from trading_max.analytics.alpaca_prices import AlpacaDataError, AlpacaHistoricalClient
 from trading_max.infrastructure.eodhd_index_prices import EodhdError
+from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Client,
     Trading212Credentials,
@@ -142,9 +143,15 @@ def _automation_settings(request: Request) -> AutomationSettings:
     )
 
 
-def _check_deepseek_connection(*, api_key: str, model: str, base_url: str) -> str:
+def _check_deepseek_connection(
+    *, database: SqliteDatabase, api_key: str, model: str, base_url: str
+) -> str:
     return _check_openai_compatible_connection(
-        api_key=api_key, model=model, base_url=base_url, provider_label="DeepSeek"
+        database=database,
+        api_key=api_key,
+        model=model,
+        base_url=base_url,
+        provider_label="DeepSeek",
     )
 
 
@@ -153,12 +160,17 @@ def _check_openai_compatible_connection(
     api_key: str,
     model: str,
     base_url: str,
+    database: SqliteDatabase,
     provider_label: str,
 ) -> str:
     asyncio.run(
         llm.check_connection(
             llm.ModelConnection(
-                provider=provider_label.lower(), model=model, base_url=base_url, api_key=api_key
+                database=database,
+                provider=provider_label.lower(),
+                model=model,
+                base_url=base_url,
+                api_key=api_key,
             )
         )
     )
@@ -723,6 +735,7 @@ def test_deepseek(
     )
     try:
         message = _check_deepseek_connection(
+            database=app_service(request, "settings_repository").database,
             api_key=request_body.api_key,
             model=request_body.model,
             base_url=base_url,
@@ -877,6 +890,7 @@ async def test_assistant_provider(
             model_connection = connection.to_model_connection()
         else:
             model_connection = llm.ModelConnection(
+                database=app_service(request, "settings_repository").database,
                 provider=spec.provider,
                 model=candidate.model,
                 base_url=candidate.base_url or spec.base_url,
@@ -1075,12 +1089,14 @@ def test_llm_provider(
     try:
         if spec.provider == "deepseek":
             message = _check_deepseek_connection(
+                database=app_service(request, "settings_repository").database,
                 api_key=candidate.api_key,
                 model=candidate.model,
                 base_url=spec.base_url,
             )
         else:
             message = _check_openai_compatible_connection(
+                database=app_service(request, "settings_repository").database,
                 api_key=candidate.api_key,
                 model=candidate.model,
                 base_url=spec.base_url,

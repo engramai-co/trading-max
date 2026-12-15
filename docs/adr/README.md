@@ -184,3 +184,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0141](0141-historical-holding-attribution.md) | Read older holding contributions from daily publications | Accepted |
 | [ADR-0143](0143-request-body-limits.md) | Limit write bodies before parsing | Accepted |
 | [ADR-0144](0144-transaction-identity.md) | Reconcile broker events across overlapping exports | Accepted |
+| [ADR-0145](0145-model-spending-limits.md) | Reserve model spending before dispatch | Accepted |

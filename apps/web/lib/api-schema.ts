@@ -4446,7 +4446,7 @@ export interface components {
              * Issuecode
              * @enum {string}
              */
-            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
+            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "model_spend_limit" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
             /**
              * Lastconfirmedat
              * Format: date-time
@@ -7155,8 +7155,12 @@ export interface components {
         };
         /** LLMRoutePolicy */
         LLMRoutePolicy: {
+            /** Dailylimitcents */
+            dailyLimitCents: number;
             /** Defaultroute */
             defaultRoute: string;
+            /** Monthlylimitcents */
+            monthlyLimitCents: number;
             /** Overrides */
             overrides?: {
                 [key: string]: string;
@@ -7171,6 +7175,8 @@ export interface components {
         };
         /** LLMRoutePolicyUpdate */
         LLMRoutePolicyUpdate: {
+            /** Dailylimitcents */
+            dailyLimitCents?: number | null;
             /**
              * Defaultroute
              * @default openai/gpt-6-luna
@@ -7178,6 +7184,8 @@ export interface components {
             defaultRoute: string;
             /** Expectedrevision */
             expectedRevision?: number | null;
+            /** Monthlylimitcents */
+            monthlyLimitCents?: number | null;
             /** Overrides */
             overrides?: {
                 [key: string]: string;

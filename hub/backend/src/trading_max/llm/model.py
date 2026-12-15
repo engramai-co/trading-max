@@ -44,6 +44,10 @@ from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_retry_after
 from tenacity import retry_if_exception_type, stop_after_attempt, stop_any, wait_exponential
 
+from trading_max.infrastructure.sqlite import SqliteDatabase
+
+from .spend import MeteredModel, SpendError, current_attempt
+
 REMOTE_BASE_URLS = MappingProxyType(
     {
         "openai": "https://api.openai.com/v1",
@@ -58,6 +62,9 @@ REMOTE_BASE_URLS = MappingProxyType(
 LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio"})
 _ERROR_CODES = frozenset(
     {
+        "model_price_unknown",
+        "model_daily_limit",
+        "model_monthly_limit",
         "provider_not_configured",
         "provider_auth_failed",
         "provider_rate_limited",
@@ -130,6 +137,7 @@ class ModelConnection:
     codex_credentials: OpenAICodexCredentialSource | None = field(default=None, repr=False)
     before_request: Callable[[], None] | None = field(default=None, repr=False, compare=False)
     cancellation_token: CancellationToken | None = field(default=None, repr=False, compare=False)
+    database: SqliteDatabase | None = field(default=None, repr=False, compare=False)
 
 
 def _validated_connection(connection: ModelConnection) -> str:
@@ -181,7 +189,10 @@ def _base_transport() -> httpx2.AsyncBaseTransport:
 class _CheckedTransport(httpx2.AsyncBaseTransport):
     """Check current authorisation before each wire attempt, including retries and OAuth refresh."""
 
-    def __init__(self, transport: httpx2.AsyncBaseTransport, check: Callable[[], None]):
+    def __init__(
+        self, transport: httpx2.AsyncBaseTransport, check: Callable[[], None], metered: bool
+    ):
+        self.metered = metered
         self.transport = transport
         self.check = check
 
@@ -195,9 +206,25 @@ class _CheckedTransport(httpx2.AsyncBaseTransport):
                 self.check()
 
         self.check()
+        attempt = None
+        if self.metered and request.url != _CODEX_GRANT_URL:
+            attempt = current_attempt.get()
+            try:
+                attempt.reserve(await request.aread())
+            except SpendError as exc:
+                attempt.refusal = exc
+            if attempt.refusal:
+                raise attempt.refusal
         request.extensions["trace"] = trace
         try:
-            return await self.transport.handle_async_request(request)
+            response = await self.transport.handle_async_request(request)
+            if attempt is not None and response.status_code in (400, 401, 403, 404, 413, 422, 429):
+                attempt.rejected()
+            return response
+        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):
+            if attempt is not None:
+                attempt.unsent()
+            raise
         finally:
             if previous_trace is None:
                 request.extensions.pop("trace", None)
@@ -215,6 +242,7 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
         *,
         provider: str,
         no_key: bool,
+        metered: bool = False,
         max_retries: int,
         before_request: Callable[[], None] | None = None,
     ) -> None:
@@ -222,8 +250,10 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
         self._provider = provider
         self._no_key = no_key
         self._transport = _base_transport()
-        if before_request is not None:
-            self._transport = _CheckedTransport(self._transport, before_request)
+        if before_request is not None or metered:
+            self._transport = _CheckedTransport(
+                self._transport, before_request or (lambda: None), metered
+            )
         attempts = 1 + max(0, min(max_retries, 2))
         self._retrying = AsyncHTTPX2TenacityTransport(
             RetryConfig(
@@ -489,6 +519,7 @@ def build_model(
                 no_key=connection.provider in LOCAL_PROVIDERS
                 and not (connection.api_key or "").strip(),
                 max_retries=max_retries,
+                metered=connection.database is not None,
                 before_request=connection.before_request,
             ),
             follow_redirects=False,
@@ -500,13 +531,16 @@ def build_model(
         )
 
     try:
-        return _make_model(
+        model = _make_model(
             connection,
             base_url,
             make_client,
             timeout_s=timeout_s,
             require_finish_reason=require_finish_reason,
         )
+        if connection.database is not None:
+            return MeteredModel(model, connection.database, connection.provider, connection.model)
+        return model
     except (ImportError, OSError, TypeError, ValueError, UserError):
         raise ProviderError(
             provider=connection.provider, code="provider_runtime_unavailable"
@@ -514,6 +548,8 @@ def build_model(
 
 
 def _error_code(exc: Exception) -> str:
+    if isinstance(exc, SpendError):
+        return str(exc)
     if isinstance(exc, ProviderError):
         return exc.code
     cause = exc

@@ -1,9 +1,11 @@
 "use client";
 
+import { spendError } from "./assistant/status-label";
+
 import { freshnessClass, statusDotClass, textLinkClass, toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
-import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
+import { CredentialField, TextField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TabsContent } from "@/components/ui/tabs";
@@ -853,7 +855,7 @@ function ConnectionForm({
                           "暂时无法连接提供商。请检查网络后重试；这不代表密钥有误。",
                           "The provider is temporarily unreachable. Check your connection and retry; this does not mean the keys are invalid.",
                         )
-                      : t(
+                      : spendError(test.error instanceof ApiError ? test.error.code : undefined, t) ?? t(
                           "连接测试未通过。请检查密钥、账户环境和访问权限后重试。",
                           "Connection test failed. Check the key, account environment, and permissions, then try again.",
                         )}
@@ -1017,7 +1019,12 @@ function ModelRouting({
   }, [draft, policy.revision, setDraft]);
   const defaultRoute = activeDraft?.defaultRoute ?? policy.defaultRoute;
   const overrides = activeDraft?.overrides ?? policy.overrides;
-  const dirty =
+  const daily = activeDraft?.daily ?? String(policy.dailyLimitCents / 100);
+  const monthly = activeDraft?.monthly ?? String(policy.monthlyLimitCents / 100);
+  const dailyLimitCents = Math.round(Number(daily) * 100);
+  const monthlyLimitCents = Math.round(Number(monthly) * 100);
+  const limitsChanged = dailyLimitCents !== policy.dailyLimitCents || monthlyLimitCents !== policy.monthlyLimitCents;
+  const dirty = limitsChanged ||
     defaultRoute !== policy.defaultRoute || !sameStringRecord(overrides, policy.overrides);
 
   const connectedProviders = new Set<string>(
@@ -1115,6 +1122,8 @@ function ModelRouting({
           if (!mutation.isPending) {
             mutation.mutate({
               defaultRoute,
+              dailyLimitCents,
+              monthlyLimitCents,
               overrides,
               expectedRevision: policy.revision,
             });
@@ -1139,7 +1148,7 @@ function ModelRouting({
               onChange={(value) => {
                 const next = value ?? policy.defaultRoute;
                 const changed = next !== policy.defaultRoute || mutation.isPending;
-                setDraft(changed || activeDraft?.overrides ? {
+                setDraft(changed || limitsChanged || activeDraft?.overrides ? {
                   ...activeDraft,
                   baseRevision: policy.revision,
                   defaultRoute: changed ? next : undefined,
@@ -1165,7 +1174,7 @@ function ModelRouting({
                       if (value) next[lens.value] = value;
                       else delete next[lens.value];
                       const changed = mutation.isPending || !sameStringRecord(next, policy.overrides);
-                      setDraft(changed || activeDraft?.defaultRoute ? {
+                      setDraft(changed || limitsChanged || activeDraft?.defaultRoute ? {
                         ...activeDraft,
                         baseRevision: policy.revision,
                         overrides: changed ? next : undefined,
@@ -1177,6 +1186,28 @@ function ModelRouting({
               ))}
             </div>
           </Disclosure>
+          <div className={settingsFormGridClass}>
+            {(["daily", "monthly"] as const).map((name) => (
+              <TextField
+                key={name}
+                name={name}
+                type="number"
+                inputMode="decimal"
+                min={0}
+                max={1000000}
+                step="0.01"
+                required
+                disabled={mutation.isPending}
+                label={name === "daily" ? t("每日花费上限（美元）", "Daily spend limit (USD)") : t("每月花费上限（美元）", "Monthly spend limit (USD)")}
+                value={name === "daily" ? daily : monthly}
+                onChange={(event) => setDraft({
+                  ...activeDraft,
+                  baseRevision: policy.revision,
+                  [name]: event.target.value,
+                })}
+              />
+            ))}
+          </div>
           {mutation.isError && (
             <Notice tone="bad">
               {mutation.error instanceof ApiError && mutation.error.status === 409

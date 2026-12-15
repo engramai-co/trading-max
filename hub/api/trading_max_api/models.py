@@ -886,6 +886,8 @@ class AssistantIntegrationRequest(AssistantIntegrationCandidate):
 
 
 class LLMRoutePolicy(ApiModel):
+    daily_limit_cents: int = Field(ge=0)
+    monthly_limit_cents: int = Field(ge=0)
     default_route: str
     overrides: dict[str, str] = Field(default_factory=dict)
     revision: int = Field(ge=1)
@@ -893,6 +895,8 @@ class LLMRoutePolicy(ApiModel):
 
 
 class LLMRoutePolicyUpdate(ApiModel):
+    daily_limit_cents: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
+    monthly_limit_cents: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
     default_route: str = DEFAULT_ROUTE
     overrides: dict[str, str] = Field(default_factory=dict)
     expected_revision: int | None = Field(default=None, ge=1)

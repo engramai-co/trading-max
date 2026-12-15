@@ -8,6 +8,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,6 +25,7 @@ from trading_max.synthesis import (
     SynthesisService,
 )
 from trading_max.synthesis.providers import create_provider
+from trading_max.synthesis.providers.model import ModelProvider
 from trading_max.worker import StageExecutionError
 
 from .analysis_context import (
@@ -210,6 +212,8 @@ class TypedAnalysisManager:
                 deepseek_api_key=deepseek_api_key,
                 deepseek_base_url=deepseek_base_url,
             )
+        if isinstance(self.provider, ModelProvider):
+            self.provider.connection = replace(self.provider.connection, database=self.database)
         self.synthesis = SynthesisService(self.artifacts, self.provider)
         self.taxonomy_workflow = TaxonomyWorkflowManager(
             store.data_root,

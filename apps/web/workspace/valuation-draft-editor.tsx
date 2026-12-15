@@ -1,5 +1,7 @@
 "use client";
 
+import { spendError } from "./assistant/status-label";
+
 import { Button } from "@/components/ui/button";
 import { Check, X } from "lucide-react";
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
@@ -122,7 +124,7 @@ export function DraftStatus({phase, error, cancelled, summary}: Pick<DraftView, 
     const [zh, en] = phases[phase as keyof typeof phases];
     message = t(zh, en);
   } else if (error && error !== "valuation-draft-review-required") {
-    message = draftBlockMessage(error, t) ?? (error === "assistant_busy" ? t("已有估值草稿正在生成。", "Another valuation draft is running.")
+    message = spendError(error, t) ?? draftBlockMessage(error, t) ?? (error === "assistant_busy" ? t("已有估值草稿正在生成。", "Another valuation draft is running.")
     : error === "valuation-evidence-unavailable" ? t("缺少可核对的公开报价或报表。", "A verified public quote or statement is missing.")
     : error === "assistant_timeout" || error === "assistant_limit_reached" ? t("本次起草已达用量或时间上限。", "The draft reached its time or usage limit.")
     : error === "valuation-draft-settings-changed" ? t("模型设置已改变，请重新起草。", "Model settings changed. Start a new draft.")

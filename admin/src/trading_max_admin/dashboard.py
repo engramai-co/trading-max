@@ -25,6 +25,7 @@ NAMES = {
     "account_refresh_failed": "账户同步失败",
     "disk_space_low": "磁盘可用空间不足",
     "backup_overdue": "备份逾期",
+    "model_spend_limit": "模型花费达到上限",
     "assistant_turn_failed": "MaxAI 对话失败",
     "assistant_tool_partial_failure": "MaxAI 部分工具失败",
     "assistant_turn_recovered": "MaxAI 重试后恢复",

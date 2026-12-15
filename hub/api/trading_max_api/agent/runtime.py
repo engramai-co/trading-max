@@ -45,6 +45,7 @@ from pydantic_ai.tools import RunContext
 from pydantic_ai.toolsets import AbstractToolset
 from pydantic_ai.usage import RunUsage
 from trading_max.llm import ProviderError
+from trading_max.llm.spend import SpendError
 
 from ..llm_routing import LLMRoute
 from ..provider_runtime import ProviderRuntimeError
@@ -799,6 +800,8 @@ def run_context(
 
 
 def _direct_code(error: BaseException) -> str | None:
+    if isinstance(error, SpendError):
+        return str(error)
     if isinstance(error, FirstModelEventTimedOut):
         return "assistant_first_event_timeout"
     if isinstance(error, RunTimedOut):

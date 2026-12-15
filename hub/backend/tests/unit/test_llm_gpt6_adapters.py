@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import warnings
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +18,11 @@ from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentials, OpenAICodexProvider
 from trading_max.cli import _bootstrap_defaults
+from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.llm import (
     REMOTE_BASE_URLS,
     ModelConnection,
+    ProviderError,
     build_model,
     check_connection,
 )
@@ -885,3 +888,60 @@ def test_only_callers_that_ask_require_a_chat_stream_finish_reason(provider: str
     strict = build_model(connection, require_finish_reason=True)
     assert not default.profile.get("openai_chat_streaming_requires_finish_reason", False)
     assert strict.profile["openai_chat_streaming_requires_finish_reason"] is True
+
+
+@pytest.mark.parametrize("provider", ["openai", "openai-codex"])
+def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provider):
+    model = "gpt-6-luna"
+    db = SqliteDatabase(tmp_path / "trading_max.db")
+    connection = replace(_connection(provider, model), database=db)
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx2.Response(429, headers={"retry-after": "0.01"})
+        return httpx2.Response(
+            200,
+            content=_sse_text_response(model, "OK"),
+            headers={"content-type": "text/event-stream"},
+        )
+
+    monkeypatch.setattr(llm_model_module, "_base_transport", lambda: httpx2.MockTransport(handler))
+    asyncio.run(
+        request_completion(
+            connection,
+            messages=[{"role": "user", "content": "Reply OK"}],
+            max_tokens=100,
+            max_retries=1,
+        )
+    )
+    with db.read() as conn:
+        rows = conn.execute(
+            "SELECT input_tokens,output_tokens,cost_nano_usd FROM model_requests ORDER BY request_id"
+        ).fetchall()
+    assert len(calls) == 2
+    assert list(map(tuple, rows)) == [(0, 0, 0), (12, 6, 4200 if provider == "openai" else 0)]
+    db.close()
+
+
+def test_cancelled_or_unpriced_attempt(monkeypatch, tmp_path):
+    db = SqliteDatabase(tmp_path / "trading_max.db")
+    connection = replace(_connection("openai", "gpt-6-luna"), database=db)
+    calls = []
+
+    async def cancel(request):
+        calls.append(request.url.path)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(llm_model_module, "_base_transport", lambda: httpx2.MockTransport(cancel))
+    with pytest.raises(ProviderError, match="model_price_unknown"):
+        asyncio.run(check_connection(replace(connection, model="unknown")))
+    assert not calls
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(check_connection(connection))
+    assert len(calls) == 1
+    with db.read() as conn:
+        row = conn.execute("SELECT * FROM model_requests").fetchone()
+        assert row["cost_nano_usd"] > 0 and row["input_tokens"] is None
+    db.close()

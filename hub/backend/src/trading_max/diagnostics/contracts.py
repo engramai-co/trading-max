@@ -32,6 +32,7 @@ DiagnosticIssueCode = Literal[
     "disk_space_low",
     "backup_overdue",
     "assistant_turn_failed",
+    "model_spend_limit",
     "assistant_tool_partial_failure",
     "assistant_turn_recovered",
     "service_restart_loop",

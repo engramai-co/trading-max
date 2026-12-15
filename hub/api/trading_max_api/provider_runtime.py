@@ -5,12 +5,13 @@ from __future__ import annotations
 import sqlite3
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
 from pydantic_ai import CancellationToken
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentialSource
+from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.llm import ModelConnection
 from trading_max.llm_defaults import normalize_reasoning_for_model
 from trading_max.synthesis.providers import create_provider
@@ -64,9 +65,11 @@ class AssistantConnection:
     consent_revision: int
     before_request: Callable[[], None] = field(repr=False, compare=False)
     cancellation_token: CancellationToken = field(repr=False, compare=False)
+    database: SqliteDatabase = field(repr=False, compare=False)
 
     def to_model_connection(self) -> ModelConnection:
         return ModelConnection(
+            database=self.database,
             provider=self.provider,
             model=self.model,
             base_url=self.base_url,
@@ -248,6 +251,7 @@ def resolve_assistant_connection(
         else None
     )
     return AssistantConnection(
+        database=preferences.database,
         provider=route.provider,
         model=route.model,
         quick_model=quick.model if quick_available else None,
@@ -384,6 +388,7 @@ def make_provider_factory(
                 api_key=secret,
                 base_url=spec.base_url,
             )
+        provider.connection = replace(provider.connection, database=preferences.database)
         return _annotate_provider(
             provider,
             route,

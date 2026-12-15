@@ -24,7 +24,7 @@ from pydantic_ai.models import ModelRequestContext
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.usage import RunUsage
-from trading_max.llm import ModelConnection, build_model
+from trading_max.llm import ModelConnection, ProviderError, build_model
 from trading_max_api.agent.runtime import ChatRouteCapability
 from trading_max_api.app import create_app
 from trading_max_api.assistant_settings import ASSISTANT_CONSENT_REVISION, parse_assistant_route
@@ -32,6 +32,7 @@ from trading_max_api.config import Settings
 from trading_max_api.credentials import InMemoryCredentialStore, secret_fingerprint
 from trading_max_api.llm_routing import ChatRoute, LLMRoute
 from trading_max_api.models import AssistantPreferencesUpdate
+from trading_max_api.provider_runtime import make_provider_factory
 from trading_max_api.settings import SettingsRepository
 
 
@@ -606,3 +607,65 @@ def test_retry_pins_default_and_explicit_turn_routes_and_explicit_default_follow
             == 200
         )
         assert observed[-1][:2] == ("anthropic", "claude-fable-5-1")
+
+
+def test_exhausted_chat_makes_no_model_request(tmp_path, monkeypatch):
+    import httpx2
+
+    def unexpected(request):
+        pytest.fail("a rejected turn reached the provider")
+
+    monkeypatch.setattr(
+        "trading_max.llm.model._base_transport", lambda: httpx2.MockTransport(unexpected)
+    )
+    credentials = InMemoryCredentialStore()
+    app = create_app(Settings(data_root=tmp_path), credential_store=credentials)
+    repo = app.state.settings_repository
+    credentials.put("openai:default", "synthetic-secret")
+    repo.save_integration(
+        provider="openai",
+        profile=None,
+        enabled=True,
+        model="gpt-6-luna",
+        base_url="https://api.openai.com/v1",
+        credential_fingerprint=secret_fingerprint("synthetic-secret"),
+        test_status="succeeded",
+    )
+    repo.save_assistant_preferences(
+        AssistantPreferencesUpdate(
+            enabled=True,
+            visible=True,
+            route="openai/gpt-6-luna",
+            complex_route="openai/gpt-6.2-sol",
+            accepted_consent_revision=ASSISTANT_CONSENT_REVISION,
+            expected_consent_destination="https://api.openai.com/v1",
+        )
+    )
+    with TestClient(app) as client:
+        path = "/v1/settings/llm/routes"
+        policy = client.get(path).json()
+        assert (policy["dailyLimitCents"], policy["monthlyLimitCents"]) == (300, 3000)
+        saved = client.put(
+            path,
+            json={
+                "defaultRoute": "openai/gpt-6-luna",
+                "dailyLimitCents": 0,
+                "monthlyLimitCents": 2500,
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["dailyLimitCents"] == 0
+        response = client.post("/v1/assistant/chat", json=_user_turn("c-budget"))
+        assert "model_daily_limit" in response.text
+        for suffix in ("test", "assistant/test"):
+            probe = client.post(
+                f"/v1/settings/llm/providers/openai/{suffix}",
+                json={"apiKey": "synthetic-secret", "model": "gpt-6-luna"},
+            )
+            assert probe.json()["detail"]["code"] == "model_daily_limit"
+        provider = make_provider_factory(app.state.settings, repo, credentials)("taxonomy")
+        with pytest.raises(ProviderError, match="model_daily_limit"):
+            provider.json(system="Synthetic fixture", user="Example")
+        with repo.database.read() as db:
+            assert db.execute("SELECT count(*) FROM model_requests").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM model_limit_events").fetchone()[0] == 1

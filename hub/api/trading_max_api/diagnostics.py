@@ -10,6 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -50,6 +51,7 @@ from trading_max.diagnostics import (
     read_worker_snapshot_readonly,
     worker_start_instance_key,
 )
+from trading_max.diagnostics.rules import read_model_limit_events
 from trading_max.diagnostics.store import (
     ensure_schema_migrated_on_connection,
     expected_diagnostics_migrations,
@@ -1106,7 +1108,9 @@ class DiagnosticsMonitor:
             )
         except TimeoutError:
             return RuleEvaluationResult(succeeded=False)
-        return evaluate_assistant_rule(chains, now=now, window_start=window_start)
+        result = evaluate_assistant_rule(chains, now=now, window_start=window_start)
+        events = read_model_limit_events(self.assistant_database, window_start, effective_deadline)
+        return replace(result, point_in_time=result.point_in_time + events)
 
     def _run_service_restarts_rule(
         self, now: datetime, *, deadline: float | None = None
