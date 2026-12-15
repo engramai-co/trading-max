@@ -15,7 +15,7 @@ type DayAttribution =
   | NonNullable<DashboardLens["windowAttribution"]>;
 type AccountAttribution = NonNullable<DayAttribution["accounts"]>[string];
 type Driver = { ticker: string; name: string; amount: number };
-export type DriverSpan = "1D" | "5D";
+export type DriverSpan = "1D" | "5D" | "period";
 export type Drivers = NonNullable<ReturnType<typeof dayDrivers>>;
 
 const MIN_EXPLAINED_GBP = 0.01;
@@ -44,6 +44,7 @@ export function dayDrivers({
   dates,
   pnls,
   openings,
+  unavailableDays,
   cutOff = false,
   limit = 3,
 }: {
@@ -53,6 +54,7 @@ export function dayDrivers({
   dates: string[];
   pnls: Array<number | null>;
   openings?: Record<string, number | null>;
+  unavailableDays?: string[];
   cutOff?: boolean;
   limit?: number;
 }) {
@@ -71,7 +73,7 @@ export function dayDrivers({
   const since = accounts[times.indexOf(earliest)].since;
   const first = Date.parse(dates[0] ?? "");
   if (!(Math.max(...times) - earliest <= SYNC_MS) || !(earliest >= first - SYNC_MS)) return null;
-  const late = earliest > first + SYNC_MS;
+  const late = unavailableDays == null && earliest > first + SYNC_MS;
   const opening = late ? openings?.[since] ?? null : pnls[0];
   const closing = pnls.at(-1);
   if (opening == null || closing == null) return null;
@@ -93,9 +95,10 @@ export function dayDrivers({
   const namedTotal = named.reduce((total, row) => total + row.amount, 0);
   const unexplained = accountChange - explained;
   if (!named.length && Math.abs(accountChange) < MIN_EXPLAINED_GBP) return null;
-  const material = Math.abs(unexplained) >= Math.max(5, Math.abs(accountChange) * 0.25);
+  const material = Math.abs(unexplained) >= (unavailableDays?.length ? 0.005 : Math.max(5, Math.abs(accountChange) * 0.25));
   return {
     since,
+    unavailableDays,
     lateOpening: late ? since : null,
     accountChange,
     named,
@@ -106,7 +109,7 @@ export function dayDrivers({
 }
 
 export function openingLabel(at: string, span: DriverSpan, locale: Locale, timeZone: string) {
-  const time = formatDate(at, locale, span === "5D"
+  const time = formatDate(at, locale, span !== "1D"
     ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }
     : { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
   return locale === "zh" ? `${time} 起` : `since ${time}`;
@@ -125,8 +128,13 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
         "phone-viewport:[.mx-overview-lead_&]:m-0 phone-viewport:[.mx-overview-lead-figure:has(>.mx-tag-help)+&]:[margin-block-start:8px]",
         "[&_li]:inline-flex [&_li]:items-baseline [&_li]:gap-mx-xs",
       ].join(" ")}
-      aria-label={span === "5D" ? t("近 5 日变动来源", "What moved over five days") : t("今日变动来源", "What moved today")}
+      aria-label={span === "period" ? t("区间变动来源", "What moved over the period") : span === "5D" ? t("近 5 日变动来源", "What moved over five days") : t("今日变动来源", "What moved today")}
     >
+      {!!drivers.unavailableDays?.length && (
+        <li title={drivers.unavailableDays.join(", ")}>
+          <Tag tone="warn">{locale === "zh" ? `${drivers.unavailableDays.length} 天归因不可用` : `Attribution unavailable for ${drivers.unavailableDays.length} days`}</Tag>
+        </li>
+      )}
       {drivers.lateOpening && (
         <li>
           <span className="text-(--mx-muted)">{openingLabel(drivers.lateOpening, span, locale, timeZone)}</span>

@@ -505,8 +505,8 @@ function OverviewDrivers({ drivers, range, pnl, cutOff }: {
   cutOff: boolean;
 }) {
   const t = useCopy();
-  if (drivers) return <DayDrivers span={range === "1W" ? "5D" : "1D"} drivers={drivers} />;
-  if (cutOff || (range !== "1D" && range !== "1W") || pnl == null || Math.abs(pnl) < 5) return null;
+  if (drivers) return <DayDrivers span={range === "1W" ? "5D" : range === "1D" ? "1D" : "period"} drivers={drivers} />;
+  if (cutOff || pnl == null || Math.abs(pnl) < 5) return null;
   return <p className="mx-overview-drivers-unavailable m-0 mb-(--mx-space-group) text-[length:var(--mx-text-label)] text-muted-foreground [.mx-overview-lead>&]:[margin-block-end:0]">
     {t("持仓归因暂不可用。", "Holding attribution unavailable.")}
   </p>;
@@ -540,7 +540,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
   }
   const { history, money } = data;
   const { points } = history;
-  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : undefined;
+  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : data?.rangeAttribution;
   const drivers = attribution ? dayDrivers({
     attribution,
     scope,
@@ -548,6 +548,7 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     dates: points.map((point) => point.date),
     pnls: money.pnls,
     openings: data.openings,
+    unavailableDays: data.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
     limit: 2,
   }) : null;
@@ -611,7 +612,7 @@ function OverviewHistory({
   const chartLabel = t("区间净盈亏曲线", "Period net profit and loss over time") +
     (estimated ? t(" · 含估算", " · Includes estimates") : "");
   const money = useMemo(() => data?.money ?? portfolioMoney([], scope), [data?.money, scope]);
-  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : undefined;
+  const attribution = range === "1D" ? dayAttribution : range === "1W" ? windowAttribution : data?.rangeAttribution;
   const dates = useMemo(() => points.map((point) => point.date), [points]);
   const layers = useMemo(() => {
     const label = t("净盈亏", "Net P&L");
@@ -634,6 +635,7 @@ function OverviewHistory({
     dates,
     pnls: money.pnls,
     openings: data?.openings,
+    unavailableDays: data?.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
   }) : null;
   return (

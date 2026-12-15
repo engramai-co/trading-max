@@ -23,8 +23,14 @@ from trading_max.research.venues import VenueConflict
 
 from ..dashboard import benchmark_series
 from ..dashboard_models import ResearchPriceSeries
+from ..history_reader import load_history
 from ..projections.day_change import measures_broker_observation, within_trading_days
 from ..projections.nav import nav_series
+from ..projections.range_attribution import (
+    IncompleteWindowError,
+    first_valuation,
+    range_attribution,
+)
 from ..projections.values import csv_rows
 from ..research import published_price_series_id
 from ..research_listing import PinnedListing
@@ -82,7 +88,7 @@ class DailyArgs(Scoped, Paged):
 
 
 class FXArgs(Scoped, Paged):
-    period: Literal["1D", "5D", "open_position"]
+    period: Literal["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "2Y", "ALL", "open_position"]
 
 
 class ExposureHistoryArgs(ExposureArgs):
@@ -258,6 +264,7 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
         return read.result("not_applicable", reason="broker_positions_only")
     rows, issues, coverage = [], [], {}
     incomplete_scopes = set()
+    missing = []
     if args.period == "open_position":
         positions, keys, issues = _position_rows(read, args.scope, observed_accounts=coverage)
         for row in positions:
@@ -281,7 +288,37 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
             else "account/attribution/window.json"
         )
         keys = [key]
-        accounts = _mapped(within_trading_days(read.read(key) or {}).get("accounts"))
+        attribution = read.read(key) or {}
+        if args.period not in ("1D", "5D") and attribution:
+            try:
+                nav_start = None
+                if args.period == "ALL":
+                    scope = _math_scope(args.scope)
+                    nav_start = first_valuation(
+                        scope, *load_history(deps.store, deps.manifest, scope=scope)
+                    )
+                    if nav_start is None:
+                        return read.missing("history_unavailable")
+                live_start = attribution.get("start_day")
+                attribution, missing = range_attribution(
+                    attribution, args.period, codes, deps.store.attribution_days, nav_start
+                )
+                if attribution["start_day"] < live_start:
+                    issues.append("overnight_moves_unavailable")
+                    incomplete_scopes.update(CODE_SCOPE[code] for code in codes)
+            except (FileNotFoundError, IncompleteWindowError):
+                return read.missing("position_attribution_unavailable", keys=keys)
+            except (
+                ArtifactIntegrityError,
+                SnapshotIntegrityError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ):
+                return read.integrity(keys=keys)
+            if missing:
+                issues.append("attribution_days_unavailable")
+        accounts = _mapped(within_trading_days(attribution).get("accounts"))
         broker_accounts = {}
         if args.period == "1D":
             _, live, broker = _broker(read)
@@ -311,7 +348,9 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                     "ticker": _text(row.get("ticker"), 64),
                     "instrument": _text(row.get("instrument"), 64),
                     **{
-                        k: _number(row.get(k))
+                        k: None
+                        if k != "contribution_gbp" and "overnight_moves_unavailable" in issues
+                        else _number(row.get(k))
                         for k in ("contribution_gbp", "fx_effect_gbp", "local_price_effect_gbp")
                     },
                 }
@@ -335,7 +374,12 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
     return read.page(
         rows,
         args,
-        {"currency": "GBP", "period": args.period, "accounts": coverage},
+        {
+            "currency": "GBP",
+            "period": args.period,
+            "accounts": coverage,
+            **({"unavailable_days": missing} if missing else {}),
+        },
         keys=keys,
         issues=issues,
     )
@@ -808,8 +852,8 @@ def daily_returns(ctx: Context, args: DailyArgs) -> Json:
 
 
 def holding_fx_split(ctx: Context, args: FXArgs) -> Json:
-    """Read GBP local price and FX effects per holding and account. Periods 1D/5D cover held shares;
-    open_position covers unrealised P&L since acquisition, as in Holdings."""
+    """Read GBP holding effects. Beyond 5D, report only observed contributions and disclose
+    missing overnight moves. Open positions cover unrealised P&L since acquisition."""
     return fx_data(ctx.deps, args)
 
 

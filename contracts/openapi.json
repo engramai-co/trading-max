@@ -10492,6 +10492,20 @@
           "total_items": {
             "title": "Total Items",
             "type": "integer"
+          },
+          "unavailable_days": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Days"
           }
         },
         "required": [
@@ -13518,9 +13532,26 @@
             "title": "Nav",
             "type": "array"
           },
+          "rangeAttribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindowAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "unavailableDays": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailabledays",
+            "type": "array"
           }
         },
         "required": [
@@ -32308,7 +32339,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.84"
+    "version": "1.97.85"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -39305,6 +39336,13 @@
               "enum": [
                 "1D",
                 "5D",
+                "1M",
+                "3M",
+                "6M",
+                "YTD",
+                "1Y",
+                "2Y",
+                "ALL",
                 "open_position"
               ],
               "title": "Period",
