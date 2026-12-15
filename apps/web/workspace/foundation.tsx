@@ -14,7 +14,6 @@ import {
   Info,
   RotateCw,
 } from "lucide-react";
-import Link from "./link";
 import { cloneElement, createContext, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 import { cn } from "@/lib/utils";
 import { choiceItemClass, choiceTrackClass, segmentMarkerClass, selectionIndicatorClass } from "./choice-styles";
@@ -23,7 +22,7 @@ import { Alert } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Button, CloseButton, buttonVariants } from "@/components/ui/button";
+import { Button, CloseButton } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Tabs as TabsRoot, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -35,7 +34,7 @@ import { isReadTimeout, type ChangeTone } from "./data";
 import { indicatorStart, sameIndicatorTarget, type IndicatorTarget } from "./selection-indicator";
 import { isImeComposing, useAltDigitModifier } from "./shortcut-platform";
 import { LocalWorkspaceContext } from "./loading-context";
-import { scheduleLoadingStatus, updateFailureLabel } from "./loading-state";
+import { scheduleLoadingStatus } from "./loading-state";
 import { DataBasis } from "./reading-card";
 
 export function useCopy() {
@@ -711,34 +710,14 @@ function useReadErrorCopy() {
   );
 }
 
-export function UpdateFailure({ updatedAt, retry, showRetry = false }: {
-  updatedAt: number;
-  retry?: () => unknown;
-  showRetry?: boolean;
-}) {
-  const { locale, timeZone } = useLocale();
-  const t = useCopy();
-  const detail = useReadErrorCopy();
-  if (!updatedAt) return null;
-  const label = updateFailureLabel(updatedAt, locale, timeZone);
-  if (!retry) return <Badge tone="warn">{label}</Badge>;
-  const action = label + " · " + t("重试", "Retry");
-  return <Tip label={detail}>
-    <Badge tone="warn" className="mx-update-failure relative border-0 cursor-pointer after:absolute after:[inset-block:min(0px,calc(50%-var(--mx-action-size)/2))] after:[inset-inline:min(0px,calc(50%-var(--mx-action-size)/2))] focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" render={<button type="button" />}
-      aria-label={action} onClick={() => void retry()}>{showRetry ? action : label}</Badge>
-  </Tip>;
-}
-
 export function QueryError({
   retry,
-  showDataStatusLink = true,
   headingLevel,
   title,
   error,
 }: {
   error?: unknown;
   retry?: () => unknown;
-  showDataStatusLink?: boolean;
   headingLevel?: 2 | 3;
   title?: string;
 }) {
@@ -752,19 +731,12 @@ export function QueryError({
         headingLevel={headingLevel}
         title={message}
         description={detail}
-        action={(retry || showDataStatusLink) && (
+        action={retry && (
           <div className="flex flex-wrap items-center gap-mx-md">
-            {retry && (
-              <Button onClick={() => void retry()}>
-                <RotateCw size={16} aria-hidden="true" />
-                {t("重新加载", "Try again")}
-              </Button>
-            )}
-            {showDataStatusLink && (
-              <Link href="/health" data-slot="button" className={buttonVariants({ variant: "secondary" })}>
-                {t("查看数据状态", "Data status")}
-              </Link>
-            )}
+            <Button onClick={() => void retry()}>
+              <RotateCw size={16} aria-hidden="true" />
+              {t("重新加载", "Try again")}
+            </Button>
           </div>
         )}
       />

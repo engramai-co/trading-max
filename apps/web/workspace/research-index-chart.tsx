@@ -237,7 +237,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
       </div>}
       <QueryReadStatus key={period} label={label} failed={hasRange && query.isError} ready={!!history && !query.isError} error={query.error} />
       {hasRange && query.isPending ? <Pending label={t("正在加载走势", "Loading index history")} /> : query.isError
-        ? <QueryError retry={query.refetch} showDataStatusLink={false} /> : dates.length < 2
+        ? <QueryError retry={query.refetch} /> : dates.length < 2
           ? <Empty title={t("此范围没有走势", "No history for this range")} /> : <>
             <div className="mx-index-research-chart-top ms-1 me-3.5 flex flex-wrap justify-between pt-1 text-muted-foreground">
               <span>{t("区间收益", "Period return")} <strong className={performance == null ? "" : performance > 0 ? "mx-up" : performance < 0 ? "mx-down" : ""}>

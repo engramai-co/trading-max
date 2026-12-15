@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import type { SectorBoard, SectorBoardResponse, SectorMarketStatus } from "@/lib/types";
-import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
+import { formatCalendarDate } from "@/ui/formatters";
 import { Help, Tag, useCopy } from "./foundation";
 import { DataBasis } from "./reading-card";
 import type { MarketPhase } from "./sectors-data";
@@ -70,55 +70,30 @@ export function SectorSources({ source }: { source: SectorBoard["source"] }) {
       </p>}
       <DataBasis>
         {locale === "zh"
-          ? `成分股与权重来自 ${basket}（${source.universe}）${published}公布的持仓；行情来自 ${prices}，以截至时间为准。`
-          : `Constituents and weights: ${basket} (${source.universe}) holdings published ${published}. Prices: ${prices}, as of the time shown.`}
+          ? `成分股与权重来自 ${basket}（${source.universe}）${published}公布的持仓；行情来自 ${prices}。`
+          : `Constituents and weights: ${basket} (${source.universe}) holdings published ${published}. Prices: ${prices}.`}
       </DataBasis>
     </>
   );
 }
 
-export function SessionClock({ status, board, phase, phaseName, monitorOn, refreshFailed, retry, now, sources = true }: {
+export function SessionClock({ status, board, phase, phaseName, retry, sources = true }: {
   status: SectorMarketStatus;
   board: SectorBoardResponse["board"];
   phase: MarketPhase;
   phaseName: Record<MarketPhase, string>;
-  monitorOn: boolean;
-  refreshFailed: boolean;
   retry?: { label: string; busy: boolean; run: () => void };
-  now: Date;
   sources?: boolean;
 }) {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
-  const failed = Boolean(status.lastErrorAt && (!board || Date.parse(status.lastErrorAt) >= Date.parse(board.fetchedAt)));
-  const unsettled = board != null && !board.complete && (phase === "closed" || phase === "pre-open")
-    && board.sessionDate === status.sessionDate;
-  const lagging = !failed && phase === "open" && board?.asOf != null && now.getTime() - Date.parse(board.asOf) > 45 * 60_000;
-  const asOf = board?.asOf ?? null;
   const source = board?.source;
-  const stale = failed || Boolean(refreshFailed) || lagging;
-  const previousStale = useRef(stale);
-  const [announcement, setAnnouncement] = useState("");
-  useEffect(() => {
-    if (previousStale.current === stale) return;
-    previousStale.current = stale;
-    setAnnouncement(stale ? t("板块报价暂未更新", "Sector quotes are stale")
-      : t("板块报价已恢复更新", "Sector quotes are updating again"));
-  }, [stale, t]);
 
   return (
     <div className={sectorClockClass}>
-      <div role="status" className="sr-only">{announcement}</div>
       {status.calendarKnown === false ? <Tag tone="warn">{t("日历未知", "Calendar unknown")}</Tag>
         : phaseName[phase] && <span>{phaseName[phase]}</span>}
-      {asOf && <span data-quote-time=""><time dateTime={asOf}>{t("截至 ", "As of ") + formatDateTime(asOf, locale, timeZone, now)}</time></span>}
       {retry ? <Button type="button" variant="ghost" className="mx-sectors-retry max-w-full whitespace-normal text-warning" loading={retry.busy}
-        onClick={retry.run}>{retry.label}</Button>
-        : refreshFailed ? <Tag tone="warn">{t("刷新失败", "Refresh failed")}</Tag>
-        : unsettled && failed ? <Tag tone="warn">{t("收盘价未齐", "Closing prices incomplete")}</Tag>
-        : failed ? <Tag tone="warn">{t("更新失败", "Update failed")}</Tag>
-        : !monitorOn && phase === "open" ? <Tag tone="warn">{t("板块自动更新已关闭", "Sector updates off")}</Tag>
-          : lagging ? <Tag tone="warn">{t("延迟", "Delayed")}</Tag> : null}
+        onClick={retry.run}>{retry.label}</Button> : null}
       {sources && source && (
         <Help label={t("板块数据来源", "Sector data sources")}>
           <SectorSources source={source} />

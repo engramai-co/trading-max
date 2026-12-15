@@ -65,11 +65,9 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 - **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
 - **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
 
-## First sync and diagnostics
+## First sync and local verification
 
-In **Data status** (`/health`), choose **Download diagnostics** and confirm
-to save a JSON file locally. It contains only the export time, component versions,
-service status, queue counts and check status codes. Nothing is uploaded.
+Operational monitoring and issue history live in the standalone Admin Dashboard (`admin/`, [ADR-0146](../adr/0146-decouple-operational-status-from-product-ui.md)) rather than the product workspace. For local installation checks:
 
 1. Open **Settings → Accounts & data** (`/settings`) or **Data status** (`/health`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Data status** shows **Continue account setup**, which opens **Settings → Accounts & data**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):

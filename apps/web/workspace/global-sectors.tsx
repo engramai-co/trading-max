@@ -7,10 +7,10 @@ import { useLocale } from "@/components/locale-provider";
 import type { components } from "@/lib/api-schema";
 import type { SectorGroup } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatCalendarDate, formatDateTime, formatDeltaPercent, formatNumber } from "@/ui/formatters";
+import { formatCalendarDate, formatDeltaPercent, formatNumber } from "@/ui/formatters";
 import { api, currency, percent } from "./data";
 import { industryName } from "./exposure-names";
-import { Empty, Help, Pending, QueryError, QueryReadStatus, Segments, Tag, useCopy } from "./foundation";
+import { Empty, Help, Pending, QueryError, QueryReadStatus, Segments, useCopy } from "./foundation";
 import { issuerName, strongestGroup } from "./sectors-data";
 import {
   SectorDetail, SectorList, SectorRanks, sectorFactsClass, sectorMemberNameClass, sectorMembersListClass,
@@ -52,16 +52,14 @@ export function GlobalViewSwitch({ value, onChange, query }: {
       { value: "regions", label: t("地区", "Regions") },
       { value: "sectors", label: t("板块", "Sectors") },
     ]} />
-    {answer && value === "sectors" && <WorldSectorHelp answer={answer} failed={query.isError} />}
+    {answer && value === "sectors" && <WorldSectorHelp answer={answer} />}
   </div>;
 }
 
-function WorldSectorHelp({ answer, failed }: { answer: GlobalSectorBoard; failed: boolean }) {
+function WorldSectorHelp({ answer }: { answer: GlobalSectorBoard }) {
   const t = useCopy();
   const { locale } = useLocale();
-  const warning = failed ? t("板块报价更新失败", "Sector quotes couldn’t refresh")
-    : answer.weightsStale ? t("权重待更新", "Weights stale") : null;
-  return <Help label={t("全球板块地图", "Global sector map")} tag={warning ? <Tag tone="warn">{warning}</Tag> : undefined}
+  return <Help label={t("全球板块地图", "Global sector map")}
     basis={answer.weightsAsOf && t("权重截至 ", "Weights as of ") + formatCalendarDate(answer.weightsAsOf, locale)}>
     <p>{t("涨跌来自 MSCI World 的美元价格指数。面积按 iShares SWDA 持仓汇总的板块权重绘制。贡献以板块权重乘以涨跌幅估算。",
       "Moves use MSCI World USD price indices. Tile area follows sector weights from iShares SWDA holdings. Estimated contribution is the sector weight multiplied by its move.")}</p>
@@ -111,7 +109,6 @@ export function GlobalSectors({ query, phone, sector, onSelect, hrefFor, onOpen,
   onFocused: () => void;
 }) {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
   const answer = query.data;
   const adapted = useMemo(() => answer ? adaptWorldSectors(answer) : null, [answer]);
   const status = <QueryReadStatus label={t("全球板块地图", "Global sector map")} failed={!query.isPending && !adapted} ready={!!adapted} error={query.error} />;
@@ -132,9 +129,7 @@ export function GlobalSectors({ query, phone, sector, onSelect, hrefFor, onOpen,
       worldFigures:[selected.weight, answer.weightsAsOf, answer.weightsStale, selected.contribution],
     } : undefined}
     context={phone && explicit && <div className={cn(sectorClockClass, "w-full")}>
-      {answer.asOf && <time dateTime={answer.asOf}>{t("截至 ", "As of ")}{formatDateTime(answer.asOf, locale, timeZone)}</time>}
-      {answer.pricesStale && <Tag tone="warn">{t("全球报价未更新", "Global quotes haven’t updated")}</Tag>}
-      <WorldSectorHelp answer={answer} failed={query.isError} />
+      <WorldSectorHelp answer={answer} />
     </div>}
     indexFacts={<WorldSectorFacts sector={selected} answer={answer} />} />;
   return <>

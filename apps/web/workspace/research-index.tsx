@@ -15,7 +15,7 @@ import { wrappingTableLinkClass } from "@/components/ui/table-styles";
 import { researchShellKey } from "@/lib/dashboard-query";
 import type { ResearchShell } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { formatCalendarDate, formatCurrency, formatDateTime, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
+import { formatCalendarDate, formatCurrency, formatDeltaPercent, formatNumber, formatPercent } from "@/ui/formatters";
 import { api, readApi, safeUrl } from "./data";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, Facts, Help, Page, Panel, Pending, QueryError, QueryReadStatus, TabPanel, Tabs, TabsScope, Tip, useCopy } from "./foundation";
@@ -53,7 +53,7 @@ function variantLabel(index: IndexIdentity, t: Copy) {
 
 export function IndexResearchWorkspace() {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
+  const { locale } = useLocale();
   const assistant = useAssistant();
   const { params, update } = useRouteState("push");
   const [finder, setFinder] = useState(false);
@@ -178,11 +178,8 @@ export function IndexResearchWorkspace() {
                 {quote.change != null && <span className={quote.change > 0 ? "mx-up" : quote.change < 0 ? "mx-down" : ""}>
                   {index.kind === "volatility" ? formatNumber(quote.change, locale, { signDisplay: "exceptZero", maximumFractionDigits: 2 }) : formatDeltaPercent(quote.change, locale, 2)}
                 </span>}
-                {quote.asOf && <small className={cn("basis-full text-xs research-index-phone:basis-auto", quote.state === "stale" ? "text-warning" : "text-muted-foreground")}>
-                  {quote.state === "stale" ? t("未更新", "Stale") + " · " : ""}
-                  {quote.state === "observed" && quote.sessionDate
-                    ? formatCalendarDate(quote.sessionDate, locale)
-                    : formatDateTime(quote.asOf, locale, timeZone)}
+                {quote.state === "observed" && quote.sessionDate && <small className="basis-full text-xs text-muted-foreground research-index-phone:basis-auto">
+                  {formatCalendarDate(quote.sessionDate, locale)}
                 </small>}
               </div> : !overview.isPending ? <span>{t("无报价", "No quote")}</span> : null}
             </Panel>

@@ -32,7 +32,7 @@ Configure in **Settings → Accounts & data → Market data** (test connection, 
 
 ## Deposit and withdrawal verification
 
-**Data status** counts retained valuation points in the current snapshot missing verified cash-flow coverage at each account's observation time (attached to the `intraday`/`live` and `performance` schedules in `RefreshState`). `no_snapshot` means no snapshot has been published yet; `0` with no retained points means an empty history. Cash-flow coverage does not certify intraday TWR.
+`RefreshState` (attached to the `intraday`/`live` and `performance` schedules on `/v1/refresh-state`) counts retained valuation points in the current snapshot missing verified cash-flow coverage at each account's observation time. `no_snapshot` means no snapshot has been published yet; `0` with no retained points means an empty history. Cash-flow coverage does not certify intraday TWR.
 
 ## Decision review
 

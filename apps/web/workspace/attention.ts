@@ -1,18 +1,13 @@
-import type { DashboardLens, Holding, RefreshAttention } from "@/lib/types";
+import type { DashboardLens, Holding } from "@/lib/types";
 import { findETF, type ETFReading } from "./etf-data";
 import { combinedHoldingPnl, finite, groupHoldings, holdingTechnical, holdingValuation, isFundHolding, type HoldingGroup } from "./holding-groups";
 
 export type AttentionFact = { kind: "score" | "rsi" | "upside" | "loss" | "tracking"; value: number; severity: number };
 
-export type AttentionItem =
-  | { kind: "refresh"; scope: "accounts" | "performance"; minutes: number; failures: number }
-  | { kind: "stale"; hours: number };
-
 export type HoldingSignal = { ticker: string; facts: AttentionFact[]; href: string; severity: number };
 
 export const SIGNAL_LIMIT = 4;
 export const THRESHOLD = { score: 30, rsiHigh: 75, rsiLow: 25, upside: -0.2, loss: -0.2, trackingPp: -0.50 } as const;
-export const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
 
 function factsFor(
   ticker: string,
@@ -52,28 +47,6 @@ function hrefFor(ticker: string, lead: AttentionFact) {
   const base = "/research?ticker=" + encodeURIComponent(ticker);
   if (lead.kind === "tracking") return base + "&view=fundamentals&fundMode=tracking";
   return lead.kind === "upside" ? base + "&view=valuation" : base + "&view=technical&technicalView=data";
-}
-
-export function attentionItems({
-  brokerAsOf,
-  refresh,
-  now,
-}: {
-  brokerAsOf?: string | null;
-  refresh?: RefreshAttention;
-  now: number;
-}): AttentionItem[] {
-  const items: AttentionItem[] = [];
-  const issue = refresh?.issues?.find((item) => item.scope === "accounts") ?? refresh?.issues?.[0];
-  if (issue) {
-    const elapsed = Date.parse(refresh!.checkedAt) - Date.parse(issue.failingSince);
-    items.push({ kind: "refresh", scope: issue.scope, failures: issue.consecutiveFailures,
-      minutes: Number.isFinite(elapsed) ? Math.max(0, Math.floor(elapsed / 60_000)) : 0 });
-  }
-  const asOf = brokerAsOf ? Date.parse(brokerAsOf) : NaN;
-  if (brokerAsOf && Number.isFinite(asOf) && now - asOf > STALE_AFTER_MS)
-    items.push({ kind: "stale", hours: Math.floor((now - asOf) / 3_600_000) });
-  return items;
 }
 
 export function holdingSignals({

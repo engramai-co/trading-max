@@ -15,7 +15,7 @@ import {
 } from "./etf-data";
 import { EvidenceReading, useEvidenceTime } from "./etf-reading";
 import { EvidenceTable } from "./evidence-table";
-import { Empty, Facts, Freshness, Help, Panel, Pending, QueryError, QueryReadStatus, Tag, UpdateFailure, useCopy } from "./foundation";
+import { Empty, Facts, Help, Panel, Pending, QueryError, QueryReadStatus, Tag, useCopy } from "./foundation";
 import Link from "./link";
 import { researchIndexHref, useIndexCatalog } from "./market-indices-data";
 import { DailyTrackingSeries, PremiumDiscountSeries } from "./research-fund-tracking-series";
@@ -99,7 +99,6 @@ function FundUpdating({ fund }: { fund?: Fund }) {
   return <Panel title={t("基金概况", "Fund profile")}>
     <p role="status" className="mx-muted">{t("基金研究正在更新。", "Fund research is updating.")}</p>
     {rows.length > 0 && <Facts rows={rows} />}
-    {fund?.fetchedAt && <Freshness date={fund.fetchedAt} label={t("上次获取", "Last retrieved")} />}
   </Panel>;
 }
 
@@ -126,7 +125,6 @@ function FundIssuerLens({ data, mode, onExplore }: {
   if (!fund) return <>{status}</>;
   return <>
     {status}
-    {query.isError && <UpdateFailure updatedAt={query.dataUpdatedAt || Date.parse(fund.fetchedAt)} retry={query.refetch} />}
     {mode === "overview" ? <FundOverview fund={fund} data={data} />
       : mode === "tracking" ? <FundTracking fund={fund} />
         : <FundHoldings fund={fund} onExplore={onExplore} />}
@@ -342,7 +340,6 @@ function FundHoldings({ fund, onExplore }: { fund: Fund; onExplore: (ticker: str
             [t("前十大集中度", "Top-ten concentration"), weight(topWeight)],
           ] as [string, React.ReactNode][] : []),
         ]} />
-        {fund.holdingsState === "holdings-stale" && <Tag tone="warn">{t("持仓未更新", "Holdings stale")}</Tag>}
         {top.length ? <EvidenceTable label={t("前十大持仓", "Top ten holdings")} rows={top} columns={[
           { label: t("名称", "Name"), value: (row) => row.ticker && row.assetClass.toLowerCase().includes("equit")
             ? <Button type="button" variant="link" size="table" className="h-auto px-0 text-start text-[length:inherit] whitespace-normal wrap-anywhere"

@@ -5,35 +5,6 @@ import { largePositions, openLookThrough as open, positions } from "./look-throu
 test.describe("look-through companies", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
-  test("a retained refresh failure and its recovery are each announced once", async ({ page, context }) => {
-    await page.clock.install();
-    const state = { runId: "synthetic-lookthrough-refresh", brokerAsOf: "2026-11-20T21:00:00Z", unavailable: false };
-    await open(page, "en", state);
-    const main = page.getByRole("main");
-    const company = main.getByRole("button", { name: /SYN01/ }).first();
-    const badge = main.locator(".mx-update-failure");
-    const failure = main.getByRole("status").filter({ hasText: "Look-through holdings · Update failed" });
-    const recovery = main.getByRole("status").filter({ hasText: "Look-through holdings · Data is available again." });
-    await expect(failure).toHaveCount(0);
-    await expect(recovery).toHaveCount(0);
-
-    state.unavailable = true;
-    await page.clock.fastForward(31_000);
-    await context.setOffline(true);
-    await context.setOffline(false);
-    await expect(badge).toBeVisible();
-    await expect(company).toBeVisible();
-    await expect(failure).toHaveCount(1);
-    await expect(recovery).toHaveCount(0);
-
-    state.unavailable = false;
-    await badge.click();
-    await expect(badge).toHaveCount(0);
-    await expect(company).toBeVisible();
-    await expect(recovery).toHaveCount(1);
-    await expect(failure).toHaveCount(0);
-  });
-
   test("narrow panels mount 25 cards and preserve them in print", async ({ page, isMobile }) => {
     test.skip(isMobile, "A narrow panel in a wide window");
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -114,12 +85,12 @@ test.describe("look-through companies", () => {
     const drawer = page.getByRole("dialog", { name: "Underlying exposure" });
     await expect(drawer).toContainText("Synthetic Holding 1");
 
-    const freshness = page.locator(".mx-freshness").first();
-    const first = await freshness.textContent();
     state.runId = "synthetic-second";
     state.brokerAsOf = "2026-11-04T15:10:00Z";
+    const refreshed = page.waitForResponse((response) =>
+      response.url().includes("/dashboard/lens/holdings-lookthrough") && response.ok());
     await page.clock.fastForward(60_000);
-    await expect(freshness).not.toHaveText(first!);
+    await refreshed;
     await expect(drawer).toContainText("Synthetic Holding 1");
     await page.keyboard.press("Escape");
     await expect(country).toHaveValue("United Kingdom");

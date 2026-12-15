@@ -63,7 +63,6 @@ export function PublicationProvider({ children }: { children: ReactNode }) {
     const wake = watcher.wake;
     window.addEventListener("focus", wake);
     window.addEventListener("online", reconnect);
-    window.addEventListener("offline", wake);
     document.addEventListener("visibilitychange", wake);
     wake();
     return () => {
@@ -71,7 +70,6 @@ export function PublicationProvider({ children }: { children: ReactNode }) {
       retry.current = () => {};
       window.removeEventListener("focus", wake);
       window.removeEventListener("online", reconnect);
-      window.removeEventListener("offline", wake);
       document.removeEventListener("visibilitychange", wake);
     };
   }, [client]);
@@ -91,11 +89,6 @@ export function PublicationProvider({ children }: { children: ReactNode }) {
   return <PublicationContext.Provider value={{ failed, retry: retryPublication, navigateBuild, draftGuards }}>
     {children}
   </PublicationContext.Provider>;
-}
-
-export function usePublicationFailure(updatedAt: number) {
-  const status = useContext(PublicationContext);
-  return status?.failed && updatedAt ? { updatedAt, retry: status.retry } : undefined;
 }
 
 export function useUnavailablePublicationRetry() {

@@ -5,7 +5,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import { useMediaQuery } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import { formatCalendarDate, formatDateTime, formatDeltaPercent, formatNumber } from "@/ui/formatters";
+import { formatCalendarDate, formatDeltaPercent, formatNumber } from "@/ui/formatters";
 import { Help, Pending, QueryError, QueryReadStatus, Tag, useCopy, useEscapeLayer } from "./foundation";
 import { CHINA_MAP_INDEX, globalHeatStyle, globalMarketReading, useGlobalContribution, type GlobalMapMarket } from "./global-markets-data";
 import { MARKET_PATHS, WIDE_WORLD_VIEWBOX, WORLD_LAND, WORLD_VIEWBOX } from "./global-market-geometry";
@@ -117,7 +117,7 @@ const disableMapShapeTouch = "phone-viewport:pointer-coarse:pointer-events-none"
 
 export function GlobalMarkets({ onMarket }: { onMarket: (market: MapMarket, fromMap: boolean) => void }) {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
+  const { locale } = useLocale();
   const touchMap = useMediaQuery("(max-width: 767px) and (pointer: coarse)");
   const [wide, setWide] = useState(false);
   const [phoneHit, setPhoneHit] = useState(100);
@@ -341,13 +341,8 @@ export function GlobalMarkets({ onMarket }: { onMarket: (market: MapMarket, from
           {total != null && <div className={cn("mx-global-move mx-0 mt-[2px] mb-mx-sm wrap-anywhere text-[33px] leading-[1.2] font-[650] tracking-[-0.02em]", globalToneClass,
             "phone-viewport:[.mx-global-summary:has(.mx-global-caveats)_&]:min-w-0 phone-viewport:[.mx-global-summary:has(.mx-global-caveats)_&]:m-0",
           )} data-tone={tone(total)}>{change(total)}</div>}
-          {(query.isError && answer || answer?.weightsStale || answer?.pricesStale || answer?.state === "partial") && <div className="mx-global-caveats my-[8px] flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground phone-viewport:m-0 phone-viewport:min-w-0" role="status">
-            {query.isError && answer && <Tag tone="warn">{t("刷新失败", "Refresh failed")}</Tag>}
-            {answer?.pricesStale && <Tag tone="warn">{answer.asOf
-              ? t("报价未更新 · ", "Quotes haven’t updated · ") + formatDateTime(answer.asOf, locale, timeZone)
-              : t("报价暂不可用", "Quotes temporarily unavailable")}</Tag>}
-            {answer?.weightsStale && <Tag tone="warn">{t("权重未更新", "Weights haven’t updated")}</Tag>}
-            {answer?.state === "partial" && <Tag tone="warn">{t("部分报价不可用", "Partial quote coverage")}</Tag>}
+          {answer?.state === "partial" && <div className="mx-global-caveats my-[8px] flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground phone-viewport:m-0 phone-viewport:min-w-0" role="status">
+            <Tag tone="warn">{t("部分报价不可用", "Partial quote coverage")}</Tag>
           </div>}
         </div>
         <p className="mx-global-colour-key my-[5px] text-xs text-muted-foreground">{t("地图颜色：各市场指数的本币涨跌", "Map colours: local index moves")}</p>
@@ -477,13 +472,12 @@ export function GlobalMarkets({ onMarket }: { onMarket: (market: MapMarket, from
         "@min-[1052px]/world-markets:pt-0 phone-viewport:p-[9px_11px_15px]",
       )}>
         <QueryReadStatus label={t("全球行情", "Global quotes")} failed={query.isError && !answer} ready={!!answer} error={query.error} />
-        {query.isError && !answer ? <QueryError retry={query.refetch} showDataStatusLink={false} />
+        {query.isError && !answer ? <QueryError retry={query.refetch} />
           : query.isPending ? <Pending label={t("正在加载贡献", "Loading contributions")} compact />
           : !priced ? <div className="mx-global-status my-2 flex items-center gap-2 text-muted-foreground" role="status">
             <div><strong>{t("暂无可用的贡献估算", "No contribution estimate available")}</strong>
               <p className="my-[4px]">{noContribution}</p>
-              {answer && <p className="my-[4px]">{t("本地行情覆盖", "Local quote coverage")} · {coveredMarkets} / {answer.markets.length}
-                {answer.asOf && <> · <time dateTime={answer.asOf}>{formatDateTime(answer.asOf, locale, timeZone)}</time></>}</p>}
+              {answer && <p className="my-[4px]">{t("本地行情覆盖", "Local quote coverage")} · {coveredMarkets} / {answer.markets.length}</p>}
             </div>
             <Button variant="link" className="mx-index-retry px-0" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
               {t("重试", "Retry")}

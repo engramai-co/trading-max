@@ -26,7 +26,7 @@ export function LocalOnboarding({ pending = <Pending />, showAccountLink }: {
   const failure = t("未能加载本地工作区设置。", "Local workspace setup could not be loaded.");
   return <SetupBoundary key={attempt} fallback={<div id="local-onboarding">
     <StatusMessage message={failure} />
-    <QueryError title={failure} showDataStatusLink={false}
+    <QueryError title={failure}
       retry={() => setLoad(previous => ({ Panel: lazy(loadPanel), attempt: previous.attempt + 1 }))} />
   </div>}>
     <Suspense fallback={pending}>

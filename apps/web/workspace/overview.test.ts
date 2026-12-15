@@ -41,7 +41,6 @@ vi.mock("@/ui/charts/use-echarts", () => ({
   useChartRuntime: () => ({ status: "ready", retry: vi.fn() }),
 }));
 vi.mock("@/ui/publication-provider", () => ({
-  usePublicationFailure: () => undefined,
   useUnavailablePublicationRetry: () => undefined,
   useBuildNavigation: () => undefined,
 }));
@@ -252,7 +251,7 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
     expect(html).not.toContain("还没有持仓");
   });
 
-  it("keeps Freshness visible on a refetch failure when retained data is present", () => {
+  it("retains overview figures silently on a refetch failure without freshness or failure banners", () => {
     const updatedAt = Date.parse("2026-11-26T10:00:00Z");
     state.lens = {
       data: {
@@ -282,8 +281,9 @@ describe("OverviewWorkspace error, freshness, and local onboarding states", () =
       refetch: vi.fn(),
     };
     const html = render(el(OverviewWorkspace, { localWorkspace: false }));
-    expect(html).toContain("数据截至");
-    expect(html).toContain("更新失败");
+    expect(html).toContain("£1,000.00");
+    expect(html).not.toContain("数据截至");
+    expect(html).not.toContain("更新失败");
     expect(html).not.toContain("账户价值暂不可用");
   });
 });

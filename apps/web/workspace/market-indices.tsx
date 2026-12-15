@@ -103,7 +103,7 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
   globalClock?: Pick<GlobalMarketContribution, "asOf" | "referenceDate" | "phase" | "acwiMove" | "acwiLevel" | "pricesStale"> | null;
 }) {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
+  const { locale } = useLocale();
   const query = useQuery({
     queryKey: ["market-indices", market],
     queryFn: ({ signal }) => api<IndexMarket>(`/indices?scope=${market}`, { signal }),
@@ -113,7 +113,6 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
   });
   const regions = useGlobalContribution(market === "global" && !selected && globalClock === undefined);
   const global = globalClock === undefined ? regions.data : globalClock;
-  const newest = (query.data?.quotes ?? []).map((quote) => quote.asOf ?? "").sort().at(-1);
   const error = query.isError || query.data?.refreshFailed;
   const card = (quote: IndexQuote) => (
     <IndexCard
@@ -129,31 +128,22 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
   if (market === "global") {
     const quotes = new Map(query.data?.quotes.map((quote) => [quote.index.id, quote]));
     const acwi = quotes.get("msci-acwi");
-    const stamp = global?.asOf ?? acwi?.asOf ?? newest;
-    const phase = global?.pricesStale ? t("最近报价", "Latest quote")
-      : global?.phase === "completed" ? t("已收盘", "Closed")
-      : global?.phase === "live" ? t("盘中", "Open") : t("最近报价", "Latest quote");
-    const day = global?.referenceDate;
-    const closedDay = day && !global?.pricesStale && global?.phase === "completed" ? day : null;
-    const time = stamp && formatDate(stamp, locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
+    const phase = global?.phase === "completed" ? t("已收盘", "Closed")
+      : global?.phase === "live" ? t("盘中", "Open") : null;
+    const closedDay = global?.phase === "completed" ? global.referenceDate : null;
     if (acwi && global?.acwiMove != null) {
       quotes.set(acwi.index.id, {
         ...acwi, change: global.acwiMove, level: global.acwiLevel, asOf: global.asOf,
-        state: global.pricesStale ? "stale" : global.phase === "completed" ? "closed" : "live",
+        state: global.phase === "completed" ? "closed" : "live",
         points: acwi.points?.filter(({ at }) => global.asOf != null && Date.parse(at) <= Date.parse(global.asOf)),
       });
     }
+    const unavailable = error && quotes.size === 0;
     return <section className="mx-index-strip mx-index-global min-w-0 tabular-nums" aria-label={t("市场指数", "Market indices")}>
-      {(stamp || error) && <div className={cn(sectorClockClass, "mx-index-stamp -mt-[5px] text-[13px] phone-viewport:text-[13px]")}>
-        {stamp && <>
-          <span>{phase}</span>
-          <span data-quote-time="">{closedDay
-            ? <time dateTime={closedDay}>{formatCalendarDate(closedDay, locale)}</time>
-            : <time dateTime={stamp}>{t("截至 ", "As of ")}{global?.phase === "live" && !global.pricesStale
-              ? time : formatDateTime(stamp, locale, timeZone)}</time>}</span>
-        </>}
-        {global?.pricesStale && <span>{t("全球报价未更新", "Global quotes haven’t updated")}</span>}
-        {error && <><span>{stamp ? t("部分指数未更新", "Some indices haven’t updated") : t("暂时无法读取指数", "Indices are unavailable")}</span>
+      {(phase || closedDay || unavailable) && <div className={cn(sectorClockClass, "mx-index-stamp -mt-[5px] text-[13px] phone-viewport:text-[13px]")}>
+        {phase && <span>{phase}</span>}
+        {closedDay && <span data-quote-time=""><time dateTime={closedDay}>{formatCalendarDate(closedDay, locale)}</time></span>}
+        {unavailable && <><span>{t("暂时无法读取指数", "Indices are unavailable")}</span>
           <RetryIndices busy={query.isFetching} retry={() => void query.refetch()} /></>}
       </div>}
       {query.isPending && <Pending label={t("正在加载指数", "Loading indices")} compact />}
@@ -196,12 +186,9 @@ export function IndexStrip({ market, open, selected, marketName, globalClock }: 
           </section>;
         })}
       </Disclosure>}
-      {(newest || error) && <div className="mx-index-stamp mx-[2px] mt-[5px] mb-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-        {newest && <time dateTime={newest}>{t("指数截至 ", "Indices as of ")}{formatDateTime(newest, locale, timeZone)}</time>}
-        {error && <>
-          <span>{newest ? t("部分报价未更新", "Some quotes haven’t updated") : t("暂时无法读取指数", "Indices are unavailable")}</span>
-          <RetryIndices busy={query.isFetching} retry={() => void query.refetch()} />
-        </>}
+      {error && !query.data?.quotes.length && <div className="mx-index-stamp mx-[2px] mt-[5px] mb-0 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+        <span>{t("暂时无法读取指数", "Indices are unavailable")}</span>
+        <RetryIndices busy={query.isFetching} retry={() => void query.refetch()} />
       </div>}
     </section>
   );
@@ -237,9 +224,8 @@ function IndexCard({ quote, open, selected, nameOverride, primaryBenchmark, glob
   const tone = index.kind === "volatility" || quote.change == null || quote.change === 0
     ? "neutral" : quote.change > 0 ? "up" : "down";
   const scheme = useComputedColorScheme();
-  const freshness = quote.state === "stale" ? t("未更新", "Stale")
-    : quote.index.rights === "licensed-source-required" ? t("暂无授权报价", "No licensed quote")
-      : quote.state === "unavailable" ? t("无报价", "No quote") : null;
+  const freshness = quote.index.rights === "licensed-source-required" ? t("暂无授权报价", "No licensed quote")
+    : quote.state === "unavailable" ? t("无报价", "No quote") : null;
   const notice = quote.calendarKnown === false ? t("日历未知", "Calendar unknown") : freshness;
   const sparkTone = tone === "up" ? "text-gain" : tone === "down" ? "text-loss" : "text-muted-foreground";
   return (
@@ -426,7 +412,7 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
       description={t("从市场的全部指数中选择其他指数。", "Choose another index from the market’s index list.")} />;
     return <>{catalogStatus}<div className={indexDetailClass}><Card as="section" className="mx-index-history grid gap-3">
       <div className={indexTitleClass}><h2 ref={title} tabIndex={-1} className={indexHeadingClass}>{id}</h2></div>
-      {catalog.isError ? <QueryError headingLevel={3} retry={catalog.refetch} error={catalog.error} showDataStatusLink={false} />
+      {catalog.isError ? <QueryError headingLevel={3} retry={catalog.refetch} error={catalog.error} />
         : <Pending label={t("正在加载指数", "Loading index")} />}
     </Card></div></>;
   }
@@ -635,12 +621,9 @@ export function IndexDetail({ id, market, period: requestedPeriod, gbp, comparis
         </div>}
         {peer && !matched.length && !peerQuery.isPending && !peerQuery.isError && <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{t("没有可比较的共同日期。请选择其他时间范围。", "No common observations to compare. Choose another range.")}</p>}
         <div className="mx-index-stamp flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-          {history?.asOf && <time dateTime={history.asOf}>{t("截至 ", "Through ")}{intraday
-            ? formatDateTime(history.asOf, locale, timeZone)
-            : formatDate(new Date(history.asOf), locale, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" })}</time>}
           {(!!history?.gaps?.length || (matched.length > 0 && !!peerHistory?.gaps?.length)) && <span>{t("历史数据不完整", "Partial history")}</span>}
           {showingPrevious && (query.isFetching || peerQuery.isFetching) && <span role="status">{t("正在更新，显示上一次走势", "Updating · showing previous chart")} · {period}</span>}
-          {(error || query.data?.state === "stale" || (index.symbol && query.data?.state === "unavailable") || requestedPeer?.state === "unavailable") &&
+          {(error || (index.symbol && query.data?.state === "unavailable") || requestedPeer?.state === "unavailable") &&
             <><span role="status">{isReadTimeout(error)
               ? t("走势请求超时", "History request timed out") : t("走势未能更新", "History did not update")}
               {showingPrevious && <> · {t("上一次走势", "Previous chart")} · {period}</>}</span><RetryIndices retry={retry} busy={query.isFetching || peerQuery.isFetching} /></>}
@@ -679,7 +662,7 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
   const { locale, timeZone } = useLocale();
   const status = <QueryReadStatus key={id} label={t("指数资料", "Index data")} failed={query.isError} ready={!!query.data && !query.isError} error={query.error} />;
   if (query.isPending) return <>{status}<Pending compact /></>;
-  if (query.isError) return <>{status}<QueryError retry={query.refetch} error={query.error} showDataStatusLink={false} /></>;
+  if (query.isError) return <>{status}<QueryError retry={query.refetch} error={query.error} /></>;
   const context = query.data;
   const basket = context.basket;
   return (
@@ -724,13 +707,12 @@ function IndexContextPanels({ id, phone }: { id: string; phone: boolean }) {
           <ContributionList items={basket.topHoldings} showWeight showContribution={basket.estimatedMove != null} />
         </Disclosure>
       </Card>}
-      {context.breadthHistory && <IndexBreadthPanel history={context.breadthHistory} stale={!!context.breadthStale} phone={phone} />}
-      {context.vix && <IndexVixPanel vix={context.vix} stale={!!context.vixStale} />}
+      {context.breadthHistory && <IndexBreadthPanel history={context.breadthHistory} phone={phone} />}
+      {context.vix && <IndexVixPanel vix={context.vix} />}
       {context.valuationReference && <IndexValuationPanel snapshot={context.valuation} reference={context.valuationReference} />}
       <Card as="section" className="mx-index-holdings grid gap-3">
         <div className={indexTitleClass}>
           <h3>{t("我持有的跟踪 ETF", "Tracking ETFs I hold")}</h3>
-          {context.portfolioAsOf && <span>{formatDateTime(context.portfolioAsOf, locale, timeZone)}</span>}
         </div>
         {context.funds?.length ? <>
           <dl className={indexMetricsClass}><div><dt>{t("合并敞口", "Combined exposure")}</dt><dd>{formatCurrency(context.exposureGbp, locale)}</dd></div></dl>

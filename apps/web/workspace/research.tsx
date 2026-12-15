@@ -57,7 +57,6 @@ import { SeasonalitySection, TechnicalWorkspace } from "./research-technical";
 import { researchPageClass } from "./research-styles";
 import { UniverseHeading, UniverseList, useResearchUniverse } from "./research-universe";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
-import { usePublicationFailure } from "@/ui/publication-provider";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
 import { useRetainedResult } from "./retained-result";
 import { useRouteState } from "./route-state";
@@ -330,8 +329,6 @@ function SecurityResearchWorkspace() {
   const { FinancialWorkbench, OptionsView, ResearchNotebook, ValuationWorkbench } =
     tabLoad && "code" in tabLoad ? tabLoad.code : {};
   const switching = Boolean(shown && (!currentLens || lens.isPlaceholderData) && !lens.isError);
-  const failure = lens.isError ? lens : shell.isRefetchError ? shell : null;
-  const publicationFailure = usePublicationFailure(shown?.updatedAt ?? 0);
   const waitingForResearch = waitingForTabCode || (
     !shown && !technicalPrice && !awaitingHeldFund && !lens.isError && (overviewWaiting || lens.isPending || fetching)
   );
@@ -668,10 +665,6 @@ function SecurityResearchWorkspace() {
                   selected={selected}
                   quote={quote}
                   quotePending={lens.isPending || headerQuote.isFetching}
-                  failure={failure && (failure.dataUpdatedAt || shown?.updatedAt) ? {
-                    updatedAt: failure.dataUpdatedAt || shown!.updatedAt,
-                    retry: failure.refetch,
-                  } : publicationFailure}
                   listOpen={listOpen}
                   onSwitch={openUniverse}
                 />
@@ -708,9 +701,6 @@ function SecurityResearchWorkspace() {
                 <QueryReadStatus key={ticker + tab} label={perspectiveTitle(tab)}
                   failed={lens.isError && !displayData && selected.status !== "failed" && !technicalPrice}
                   ready={!!displayData && !waitingForTabCode && !lens.isError} error={lens.error} />
-                {failure && shown && isReadTimeout(failure.error) && <Notice tone="warn">
-                  {t("研究请求超时，仍显示上一次资料。", "Research request timed out. Showing the previous reading.")}
-                </Notice>}
                 {operation.isError && (
                   <Notice tone="bad">
                     {t("操作未完成：", "The action did not complete: ")}
@@ -753,8 +743,8 @@ function SecurityResearchWorkspace() {
                         "This research update did not complete",
                       )}
                       description={t(
-                        "检查数据状态或重试更新。",
-                        "Check data status or retry the update.",
+                        "请重试更新。",
+                        "Retry the update.",
                       )}
                       action={
                         <Button

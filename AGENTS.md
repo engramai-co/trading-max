@@ -85,6 +85,13 @@ codebase-wide modernization.
   when changing the reset or moving a component.
 - Handle reduced motion in each component. Keep the loading feedback that
   signals active work, including the first-sync progress indicator.
+- Keep operational monitoring out of the product UI (web, PWA and future iOS).
+  Do not add operational diagnostics, pipeline alerts, data as-of timestamps,
+  staleness warnings or offline/disconnected indicators to product views;
+  operational status lives exclusively in `admin/`
+  ([ADR-0146](docs/adr/0146-decouple-operational-status-from-product-ui.md)).
+  Keep empty-state retry actions and domain/accounting disclosures (such as
+  market close dates and pending cash-flow cutoffs).
 - Preserve iOS text sizing and check enlarged text in the home-screen app.
   The full-screen MaxAI conversation follows the visual viewport and covers
   the dock. Verify that the composer stays usable with the keyboard open in

@@ -67,8 +67,8 @@ For macOS login services, provider setup and first-sync verification, see [local
 
 - **Read-only.** No order-placement path exists.
 - **Local.** Services bind to `127.0.0.1` by default. Credentials stay in the OS credential manager and never reach the browser; account state stays outside the checkout.
-- **Disclosed provenance.** Figures retain basis, source and as-of time; missing or stale data stays visible rather than fabricated.
-- **Monitoring.** Operational monitoring is moving out of the product workspace to a separate admin dashboard.
+- **Disclosed provenance.** Figures retain basis and source; missing data stays visible rather than fabricated.
+- **Monitoring.** Operational diagnostics, freshness and issue tracking live exclusively in the separate admin dashboard (`admin/`), not in the product workspace ([ADR-0146](docs/adr/0146-decouple-operational-status-from-product-ui.md)).
 
 Trading 212 supplies account data. Yahoo-compatible market data, SEC filings, HMRC registers and ETF issuers supply research; Alpaca and EODHD are optional. See [PRIVACY.md](PRIVACY.md) and [data conventions](docs/guides/data-and-metrics.md).
 

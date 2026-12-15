@@ -30,7 +30,6 @@ import { benchmarkComparison } from "@/lib/portfolio/benchmark-comparison";
 import {
   Empty,
   Facts,
-  Freshness,
   Metric,
   Notice,
   Page,
@@ -42,7 +41,6 @@ import {
   Tabs,
   TabsScope,
   TextLink,
-  UpdateFailure,
   useCopy,
 } from "./foundation";
 import { useAssistant, useAssistantPageContext } from "./assistant/context";
@@ -58,7 +56,6 @@ import { portfolioValueLines } from "./portfolio-value-lines";
 import { usePortfolioHistory } from "@/lib/portfolio-history-query";
 import { CitedMoneyAmount, MoneyDrawdown, MoneySummary, citedMoneyAmount, moneyEquationClassName } from "./performance-money";
 import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
-import { usePublicationFailure } from "@/ui/publication-provider";
 import { useChartColours } from "@/ui/charts/palette";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
 import { ALL_BENCHMARKS, returnComparisonLayers, returnComparisonLines, returnDrawdownLines, returnLegendItems } from "./performance-return-lines";
@@ -180,8 +177,6 @@ export function PerformanceContent({
   }, fixedScope === undefined);
   const daily = useMemo(() => (data?.nav ?? []).filter((p) => !p.intraday), [data?.nav]);
   const failure = usesAnalytics && summary.isError ? summary : view === "money" && historyQuery.isError ? historyQuery : null;
-  const publicationFailure = usePublicationFailure(suppliedData ? 0 : shown?.updatedAt ?? 0);
-  const inlineFailure = failure && shown ? { updatedAt: shown.updatedAt, retry: failure.refetch } : publicationFailure;
   const waiting = !failure && !current || runtime.status === "loading";
   const rangeMismatch = shown && actualRange !== requestedRange;
   const rangeLabel = rangeName(requestedRange, t("全部", "all"));
@@ -394,9 +389,8 @@ export function PerformanceContent({
             { value: "risk", label: t("风险诊断", "Risk profile"), ref: riskTab },
           ]}
         />
-        <span className={freshnessGroupClass + " ml-auto [@container_mx-analytics-tools_(max-width:22.5rem)]:has-[>.mx-freshness]:basis-full [@container_mx-analytics-tools_(max-width:22.5rem)]:has-[>.mx-freshness]:justify-end"}>
-          {(!data || runtime.status === "loading") && waiting ? <WaitingAsOf label={waitingLabel} /> : <Freshness date={shown?.history?.brokerAsOf ?? data?.brokerAsOf} />}
-          {view !== "money" && inlineFailure && <UpdateFailure {...inlineFailure} />}
+        <span className={freshnessGroupClass + " ml-auto"}>
+          {(!data || runtime.status === "loading") && waiting ? <WaitingAsOf label={waitingLabel} /> : null}
         </span>
         <SelectPicker
           disabled={!!fixedScope}
@@ -495,9 +489,6 @@ export function PerformanceContent({
             {rangeMismatch && <p className="mx-prior-range mt-0 mx-0 mb-2 text-[var(--mx-muted)] text-[12px]">
               {t("当前显示 ", "Showing ")}{rangeName(actualRange, t("全部", "all"))}
             </p>}
-            {view === "money" && inlineFailure && <div className="mx-money-history-failure mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[0.75rem] text-muted-foreground max-phone:[&_.mx-update-failure]:min-h-11">
-              <span>{t("盈亏记录", "P&L history")}</span><UpdateFailure {...inlineFailure} showRetry />
-            </div>}
             {pinnedMoney && shown?.history && <div className="flex flex-wrap items-baseline gap-x-4 gap-y-2 text-[0.8125rem]">{shown.history.history.startDay} – {shown.history.history.endDay} <Button type="button" variant="link" className="px-0 text-xs" onClick={() => update({})}>
               {t("返回当前记录", "Return to current history")}</Button></div>}
             {view === "money" && <HistoryCoverage history={history} />}

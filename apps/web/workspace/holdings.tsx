@@ -2,7 +2,6 @@
 
 import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
 import { compactTableClass, tableModeProbeClass, tableVariantsClass, compactHoldingsClass } from "@/components/ui/table-styles";
-import { freshnessGroupClass } from "./read-styles";
 import { Card } from "@/components/ui/card";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { WorkspaceSheet } from "./overlay";
@@ -15,7 +14,6 @@ import { holdingFocusClass, holdingRowValueClass, mobileHoldingClass } from "./h
 import { useCompactRecords } from "./holdings-layout";
 import { Button, CloseButton } from "@/components/ui/button";
 import { useAllocationChartColours } from "@/ui/charts/palette";
-import { usePublicationFailure } from "@/ui/publication-provider";
 import { useDashboardLens } from "@/lib/dashboard-lenses";
 import type { Holding } from "@/lib/types";
 import { quoteValue } from "./financial-values";
@@ -28,7 +26,6 @@ import { currency, number, percent, tone } from "@/workspace/data";
 import { signedPounds } from "./day-drivers";
 import {
   Empty,
-  Freshness,
   Help,
   Instrument,
   Metric,
@@ -44,7 +41,6 @@ import {
   TabsScope,
   Tag,
   Tip,
-  UpdateFailure,
   useCopy,
 } from "./foundation";
 import { Lookthrough } from "./look-through";
@@ -92,8 +88,6 @@ function Positions() {
     ? params.get("account")!
     : "all";
   const query = useDashboardLens("holdings-positions",cited && (account === "A" || account === "B") ? account : undefined,true,cited ? {detail:"summary"} : undefined,cited);
-  const publicationFailure = usePublicationFailure(query.dataUpdatedAt);
-  const failure = query.isRefetchError ? { updatedAt: query.dataUpdatedAt, retry: query.refetch } : publicationFailure;
   const search = params.get("q") ?? "";
   const searchInput = useRef<HTMLInputElement>(null);
   const weightBasisId = useId();
@@ -238,10 +232,6 @@ function Positions() {
                   { value: "B", label: accountName(profile, "B") },
                 ]}
               />
-              <span className={freshnessGroupClass}>
-                <Freshness date={summary?.asOf ?? query.data?.brokerAsOf} />
-                {failure && <UpdateFailure {...failure} />}
-              </span>
             </div>
             {!query.data ? <Pending shape="summary" height={68} quiet />
               : <div className={[
@@ -325,7 +315,7 @@ function Positions() {
                 : noMatches
               : undefined} />
             <QueryReadStatus key={cited ?? "live"} failed={!positionData && query.isError}
-              refreshFailed={!!failure?.updatedAt} ready={!!positionData} error={query.error} />
+              ready={!!positionData} error={query.error} />
             {query.isPending ? (
               <Pending shape="holdings" label={t("正在读取持仓…", "Loading holdings…")} />
             ) : !query.data ? (

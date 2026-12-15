@@ -1,4 +1,3 @@
-import { useSyncExternalStore } from "react";
 import { QueryClient, defaultShouldDehydrateQuery } from "@tanstack/react-query";
 
 export function createQueryClient() {
@@ -20,18 +19,4 @@ export function createQueryClient() {
       },
     },
   });
-}
-
-
-function subscribeBrowserConnection(update: () => void) {
-  window.addEventListener("online", update);
-  window.addEventListener("offline", update);
-  return () => {
-    window.removeEventListener("online", update);
-    window.removeEventListener("offline", update);
-  };
-}
-
-export function useBrowserOnline() {
-  return useSyncExternalStore(subscribeBrowserConnection, () => navigator.onLine, () => true);
 }

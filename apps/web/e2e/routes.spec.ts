@@ -245,12 +245,11 @@ test.describe("portfolio workspace", () => {
     const retry = assets.getByRole("button", { name: /重试|Retry/ });
     await expect(assets.getByRole("combobox")).toBeVisible();
     await expect(retry).toBeVisible();
-    await expect(assets.locator(".mx-freshness")).toHaveCount(0);
     await expect(page.locator(".mx-overview-holdings")).not.toContainText(/还没有持仓|No holdings yet/);
     await page.unroute("**/api/backend/dashboard/lens/overview?**");
     await retry.click();
     await expect(retry).toHaveCount(0);
-    await expect(assets.locator(".mx-freshness")).toBeVisible();
+    await expect(assets.locator(".mx-overview-totals")).toBeVisible();
   });
 
   for (const mode of ["truncated", "malformed holding date", "invalid timestamp"] as const) {
@@ -279,13 +278,12 @@ test.describe("portfolio workspace", () => {
       const retry = assets.getByRole("button", { name: /重试|Retry/ });
       await expect(retry).toBeVisible();
       await expect(page.getByRole("heading", { name: /暂无账户数据|No account data/ })).toHaveCount(0);
-      await expect(assets.locator(".mx-freshness")).toHaveCount(0);
       await expect(holdings.getByRole("heading", { level: 3, name: /暂时无法读取数据|Data is temporarily unavailable/ })).toBeVisible();
       await expect(holdings).not.toContainText(/还没有持仓|No holdings yet/);
 
       invalid = false;
       await retry.press("Enter");
-      await expect(assets.locator(".mx-freshness")).toBeVisible();
+      await expect(assets.locator(".mx-overview-totals")).toBeVisible();
       await expect(page.getByRole("heading", { level: 1, name: /组合总览|Portfolio overview/ })).toHaveCount(1);
     });
   }
@@ -324,18 +322,18 @@ test.describe("portfolio workspace", () => {
       await expect(marketPanel.locator(".mx-retry-reading > span")).toHaveText(unavailable);
       await expect(holdings.getByRole("heading", { level: 3, name: /暂时无法读取数据|Data is temporarily unavailable/ })).toBeVisible();
       await expect(main.getByRole("button", { name: /Retry|Try again/ })).toHaveCount(1);
-      await expect(main.getByRole("link", { name: /查看数据状态|Data status/ })).toHaveCount(1);
+      await expect(main.getByRole("link", { name: /查看数据状态|Data status/ })).toHaveCount(0);
 
       disconnected = false;
       const marketResponse = page.waitForResponse(response => new URL(response.url()).pathname === marketPath && response.ok());
       await retry.click();
       await marketResponse;
       await expect(marketPanel.getByRole("heading", { name: market === "us" ? "No sector data yet" : "No global quotes yet" })).toBeVisible();
-      await expect(assets.locator(".mx-freshness")).toBeVisible();
+      await expect(assets.locator(".mx-overview-totals")).toBeVisible();
     });
   }
 
-  test("timed-out overview reads show timeout guidance without Freshness or empty holdings", async ({ page }) => {
+  test("timed-out overview reads show timeout guidance without empty holdings", async ({ page }) => {
     await page.route("**/api/backend/dashboard/lens/overview?**", (route) =>
       route.fulfill({ status: 504, json: { detail: "Portfolio backend timed out" } }),
     );
@@ -343,13 +341,12 @@ test.describe("portfolio workspace", () => {
     const assets = page.getByRole("region", { name: /账户价值|Account value/ });
     const holdings = page.locator(".mx-overview-holdings");
     await expect(assets.getByRole("button", { name: /重试|Retry/ })).toBeVisible();
-    await expect(assets.locator(".mx-freshness")).toHaveCount(0);
     await expect(holdings.getByRole("heading", { level: 3, name: /数据请求超时|Data request timed out/ })).toBeVisible();
     await expect(holdings).not.toContainText(/还没有持仓|No holdings yet/);
     await page.unroute("**/api/backend/dashboard/lens/overview?**");
     await holdings.getByRole("button", { name: /重新加载|Try again/ }).click();
     await expect(assets.getByRole("button", { name: /重试|Retry/ })).toHaveCount(0);
-    await expect(assets.locator(".mx-freshness")).toBeVisible();
+    await expect(assets.locator(".mx-overview-totals")).toBeVisible();
   });
 
   test("data status retries in place after an error", async ({ page }) => {
@@ -404,58 +401,6 @@ test.describe("portfolio workspace", () => {
     unavailable = false;
     await context.setOffline(false);
     await expect(main.getByRole("status").filter({ hasText: /Holdings.*Data is available again/ })).toHaveCount(1);
-  });
-
-  test("Holdings retry is easy to target and announces recovery once while retaining positions", async ({ page, context, isMobile }) => {
-    await page.clock.install();
-    await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-    let unavailable = false;
-    await page.route("**/api/backend/dashboard/lens/holdings-positions", route => route.fulfill(unavailable
-      ? { status: 503, json: {} } : { json: {
-        runId: "synthetic-holdings-refresh", brokerAsOf: "2026-11-20T21:00:00Z",
-        holdings: [{ account: "A", ticker: "SYN", name: "Synthetic holding", currentValueGbp: 200, costGbp: 150, pnlGbp: 50 }],
-      } }));
-    await page.route("**/api/backend/health", route => route.fulfill({ json: {
-      service: "trading_max-api", status: "ok", latestRunId: "synthetic-holdings-refresh",
-    } }));
-    await page.goto("/holdings");
-    const main = page.getByRole("main");
-    const positions = main.getByText("Synthetic holding", { exact: true }).filter({ visible: true });
-    const badge = main.locator(".mx-update-failure");
-    const failure = main.getByRole("status").filter({ hasText: "Holdings · Update failed" });
-    const recovery = main.getByRole("status").filter({ hasText: "Holdings · Data is available again." });
-    await expect(positions).toBeVisible();
-    await expect(failure).toHaveCount(0);
-    await expect(recovery).toHaveCount(0);
-
-    unavailable = true;
-    await page.clock.fastForward(31_000);
-    await context.setOffline(true);
-    await context.setOffline(false);
-    await expect(badge).toBeVisible();
-    await expect(positions).toBeVisible();
-    await expect(failure).toHaveCount(1);
-    await expect(recovery).toHaveCount(0);
-
-    await badge.scrollIntoViewIfNeeded();
-    const targetSize = isMobile ? 44 : 40;
-    const hit = await badge.evaluate((button, size) => {
-      const bounds = button.getBoundingClientRect();
-      const x = bounds.left + bounds.width / 2;
-      const y = bounds.top + bounds.height / 2;
-      const half = size / 2 - 1;
-      const points = [[x, y - half], [x, y + half], [x - half, y], [x + half, y]];
-      return { x, y: y + half, edges: points.map(([left, top]) => button.contains(document.elementFromPoint(left, top))) };
-    }, targetSize);
-    expect(hit.edges, `${targetSize}px retry target`).toEqual([true, true, true, true]);
-
-    unavailable = false;
-    if (isMobile) await page.touchscreen.tap(hit.x, hit.y);
-    else await page.mouse.click(hit.x, hit.y);
-    await expect(badge).toHaveCount(0);
-    await expect(positions).toBeVisible();
-    await expect(recovery).toHaveCount(1);
-    await expect(failure).toHaveCount(0);
   });
 
   test("command search supports keyboard selection and closes after navigation", async ({
