@@ -80,6 +80,40 @@ def test_public_history_keeps_route_filenames_verbatim(tmp_path, monkeypatch) ->
     ]
 
 
+def test_public_history_checks_the_released_commit_unless_all_refs_are_requested(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(check_public_history, "ROOT", tmp_path)
+    git = check_public_history.git
+
+    def commit(email: str, message: str) -> None:
+        git(
+            "-c",
+            "user.name=Test",
+            "-c",
+            f"user.email={email}",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            message,
+        )
+
+    git("init", "--quiet", "--initial-branch=main")
+    commit("test@users.noreply.github.com", "Release")
+    git("switch", "--quiet", "-c", "contributor")
+    commit("contributor@example.net", "Contributor work")
+    git("switch", "--quiet", "main")
+
+    assert check_public_history.author_violations() == []
+    monkeypatch.setattr(check_public_history, "HISTORY", ("--all",))
+    assert check_public_history.author_violations() == [
+        "history: 1 commit(s) use non-public author domain 'example.net'"
+    ]
+
+
 def test_public_release_baseline_is_exactly_one_zero_zero() -> None:
     validate_initial_version("1.0.0")
     with pytest.raises(ReleaseContractError):
