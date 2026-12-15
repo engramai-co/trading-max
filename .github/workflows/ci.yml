@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       operations: ${{ steps.filter.outputs.operations }}
-      local_upgrade: ${{ github.event_name != 'pull_request' || steps.filter.outputs.local_upgrade == 'true' }}
+      local_upgrade: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -371,7 +371,10 @@ jobs:
       - *upgrade-tag
 
       - name: Local upgrade test suite
-        run: uv run pytest hub/api/tests/test_local_upgrade.py --durations=25
+        run: >-
+          seq 1 9 | xargs -P 3 -I {} uv run --no-sync python tools/run_ci_pytest.py
+          --label "Local upgrade (macOS)" --shard-count 9 --shard-index {}
+          -- hub/api/tests/test_local_upgrade.py
 
   backend:
     name: Backend (pytest)

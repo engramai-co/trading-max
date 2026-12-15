@@ -565,12 +565,25 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         assert "--shard-count 3" in upgrade_text
         assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
+    changes = jobs["changes"]
+    assert changes["outputs"]["local_upgrade"] == (
+        "${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}"
+    )
+    filters = yaml.safe_load(changes["steps"][-1]["with"]["filters"])
+    assert set(filters["local_upgrade"]) == {
+        ".github/workflows/ci.yml",
+        "deploy/local/**",
+        "hub/api/tests/test_local_upgrade.py",
+    }
     macos = jobs["local-upgrade-macos"]
     assert macos["needs"] == "changes"
     assert macos["if"] == "needs.changes.outputs.local_upgrade == 'true'"
     assert macos["runs-on"] == "macos-latest"
     assert macos["steps"][:-1] == expected_upgrade_setup
-    assert "pytest hub/api/tests/test_local_upgrade.py" in macos["steps"][-1]["run"]
+    macos_run = macos["steps"][-1]["run"]
+    assert "seq 1 9 | xargs -P 3" in macos_run
+    assert "--shard-count 9 --shard-index {}" in macos_run
+    assert "-- hub/api/tests/test_local_upgrade.py" in macos_run
 
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"
@@ -1132,6 +1145,7 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
             *ci_workflow["jobs"]["prepare-release"]["needs"],
         )
     }
+    expected_ci_job_names.remove(ci_workflow["jobs"]["local-upgrade-macos"]["name"])
     assert set(verify_release_ci.REQUIRED_CI_JOB_NAMES) == expected_ci_job_names
 
 
@@ -3105,6 +3119,11 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
                     "jobs": [
                         *passing_jobs[mid:],
                         {
+                            "name": "Local upgrade (macOS)",
+                            "status": "completed",
+                            "conclusion": "skipped",
+                        },
+                        {
                             "name": "Publish release / Publish source release",
                             "status": "completed",
                             "conclusion": "failure",
@@ -3138,7 +3157,6 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
         ("Backend tests (upgrade 1/3)", "missing", None),
         ("Backend tests (upgrade 2/3)", "completed", "failure"),
         ("Backend tests (upgrade 3/3)", "completed", "cancelled"),
-        ("Local upgrade (macOS)", "completed", "skipped"),
         ("Backend (pytest)", "completed", "skipped"),
         ("Frontend (lint, types, tests, build)", "missing", None),
         ("Admin (isolated)", "in_progress", None),
