@@ -48,6 +48,7 @@ class ConnectedAgent(ApiModel):
 class ConnectedAIStatus(ApiModel):
     state: State
     since: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    confirmation_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     user_code: str | None = None
     verification_url: str | None = None
     error: str | None = None
@@ -141,7 +142,9 @@ class ConnectionManager:
                 self.status = self.status.model_copy(update={"agents": agents})
         return self.status
 
-    async def perform(self, action: Action) -> ConnectedAIStatus:
+    async def perform(
+        self, action: Action, confirmation_id: str | None = None
+    ) -> ConnectedAIStatus:
         async with self.lock:
             try:
                 saved = await asyncio.to_thread(self.workspace.registration)
@@ -162,17 +165,22 @@ class ConnectionManager:
                     and saved is None
                     and self.status.state != "awaiting_approval"
                 ):
-                    await self._request()
+                    await self._request(confirmation_id)
             except CredentialStoreError:
                 self._set("error", "credential_store_unavailable")
             except device.DeviceFlowError:
                 self._set("error", "gateway_unavailable")
             return self.status
 
-    async def _request(self) -> None:
-        binding = await asyncio.to_thread(self.workspace.binding)
-        if not binding:
+    async def _request(self, confirmation_id: str | None) -> None:
+        selected = await asyncio.to_thread(
+            self.workspace.selection, enrolling=True, verify_credentials=self.workspace.managed
+        )
+        if not selected:
             self._set("unavailable", "not_ready")
+            return
+        if selected.confirmation_id != confirmation_id:
+            self._set("disconnected")
             return
         code = await device.request_code(
             GATEWAY, name="Trading Max on Mac", app=APP, client_id=CLIENT
@@ -182,7 +190,7 @@ class ConnectionManager:
             user_code=code.user_code,
             verification_url=code.verification_uri_complete,
         )
-        self._poll = asyncio.create_task(self._finish(code, binding))
+        self._poll = asyncio.create_task(self._finish(code, selected.binding))
 
     async def _finish(self, code: device.DeviceCode, binding: str) -> None:
         try:

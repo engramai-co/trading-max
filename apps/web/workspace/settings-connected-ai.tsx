@@ -3,10 +3,11 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { CopyButton } from "@/components/ui/copy-button";
 import {
-  approvalUrl, connectionControls, maxConnectUrl, mcpUrl,
-  type ConnectedAIAction, type ConnectedAIStatus,
+  approvalUrl, connectionControls, isConfirmationId, maxConnectUrl, mcpUrl,
+  type ConnectedAIAction, type ConnectedAIChange, type ConnectedAIStatus,
 } from "@/lib/connected-ai";
 import {
   changeConnectedAI, connectedAIKey, connectedAIQueryOptions,
@@ -26,11 +27,12 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
   const popup = useRef<Window | null>(null);
   const [pollStart, setPollStart] = useState(0);
   const [confirming, setConfirming] = useState(false);
+  const [checkedId, setCheckedId] = useState<string | null>(null);
   const busy = useIsMutating({ mutationKey: connectedAIKey }) > 0;
-  const query = useQuery({ ...connectedAIQueryOptions(pollStart), enabled: localWorkspace && !busy });
+  const query = useQuery({ ...connectedAIQueryOptions(pollStart), enabled: !busy });
   const change = useMutation({
     mutationKey: connectedAIKey,
-    mutationFn: (action: ConnectedAIAction) => changeConnectedAI(client, action),
+    mutationFn: (body: ConnectedAIChange) => changeConnectedAI(client, body),
     networkMode: "always",
     gcTime: 0,
     onError: () => client.invalidateQueries({ queryKey: connectedAIKey }),
@@ -40,9 +42,16 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
     popup.current = null;
   }, []);
 
-  if (!localWorkspace || (query.error instanceof ApiError && query.error.status === 403)) {
+  const controls = query.isSuccess ? connectionControls(query.data) : [];
+  const confirmationId = !localWorkspace && controls.includes("connect") ? query.data?.confirmationId ?? null : null;
+  if (checkedId !== null && checkedId !== confirmationId) setCheckedId(null);
+
+  if (query.error instanceof ApiError && query.error.status === 403) {
     return <Panel title="Max Connect">
-      <p className={settingsRowCopyClass}>{t("请在运行 Trading Max 的电脑上打开本地设置。", "Open local Settings on the computer running Trading Max.")}</p>
+      <p className={settingsRowCopyClass}>{t(
+        "只能在运行 Trading Max 的电脑上管理连接。请通过 localhost 或 127.0.0.1 打开设置。",
+        "Manage connections only on the computer running Trading Max. Open Settings there via localhost or 127.0.0.1.",
+      )}</p>
     </Panel>;
   }
   if (query.isPending) return <SettingsLoading section="connected-ai" />;
@@ -50,7 +59,8 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
 
   const status = query.data;
   const { state, error } = status;
-  const controls = connectionControls(status);
+  const confirmed = isConfirmationId(checkedId) && checkedId === confirmationId;
+  const canConnect = confirmationId === null || (confirmed && !query.isFetching);
   const deviceUrl = approvalUrl(status);
   const linked = state === "connected" || state === "paused" || state === "connecting" || state === "reconnecting";
   const notReady = state === "unavailable" || error === "not_ready";
@@ -85,9 +95,13 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
   function submit(action: ConnectedAIAction) {
     if (client.isMutating({ mutationKey: connectedAIKey }) || !controls.includes(action)) return;
     const current = client.getQueryState(connectedAIKey);
+    if (action === "connect" && (!canConnect || current?.data !== status)) return;
     setPollStart(current ? current.dataUpdateCount + current.errorUpdateCount : 0);
-    if (action === "connect") popup.current = openApprovalWindow(t("正在打开 Max Connect…", "Opening Max Connect…"));
-    change.mutate(action, {
+    if (action === "connect") {
+      setCheckedId(null);
+      popup.current = openApprovalWindow(t("正在打开 Max Connect…", "Opening Max Connect…"));
+    }
+    change.mutate(action === "connect" && confirmed ? { action, confirmationId: checkedId } : { action }, {
       onSettled: (next) => {
         finishApprovalWindow(popup.current, next);
         popup.current = null;
@@ -106,10 +120,18 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
           <div className={actionsClass} role="status">
             <Tag tone={state === "connected" ? "good" : state === "error" ? "warn" : "neutral"}>{stateLabel}</Tag>
             {linked && status.since && <Freshness date={status.since} label={t("自", "Since")} />}
+            {confirmationId !== null && <TextLink inline href="/">{t("查看组合总览", "View Overview")}</TextLink>}
           </div>
-          {notReady && <p className={settingsRowCopyClass}>
+          {notReady && localWorkspace && <p className={settingsRowCopyClass}>
             {t("请先同步真实账户并核对余额。", "Sync a live account and confirm its balances first.")}{" "}
             <TextLink inline href="/settings?tab=accounts">{t("账户与数据", "Accounts & data")}</TextLink>
+          </p>}
+          {notReady && !localWorkspace && <p className={settingsRowCopyClass}>
+            {t(
+              "请在「数据状态」中选择「账户与流水」，点击「开始更新」。更新后，核对「组合总览」中的总额是否与 Trading 212 一致。",
+              "In Data status, select Accounts & history, then Start update. When it finishes, compare the totals in Overview with Trading 212.",
+            )}{" "}
+            <TextLink inline href="/health">{t("前往数据状态", "Go to Data status")}</TextLink>
           </p>}
           {deviceUrl && <div className={actionsClass + " mt-2"}>
             <code className="select-all wrap-anywhere font-mono text-xl font-semibold tracking-wider">{status.userCode}</code>
@@ -121,6 +143,9 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
           {state === "outdated" && <p className={settingsRowCopyClass}>
             {t("请更新 Trading Max 后重新连接。", "Update Trading Max to reconnect.")}
           </p>}
+          {confirmationId !== null && <Checkbox className="mt-2" checked={confirmed} disabled={busy || query.isFetching}
+            onCheckedChange={(checked) => setCheckedId(checked ? confirmationId : null)}
+            label={t("我已核对「组合总览」中的账户余额，确认与 Trading 212 一致。", "I checked that the balances in Overview match Trading 212.")} />}
         </div>
         {controls.length > 0 && <div className={actionsClass}>
           {pollingStatus(status) && <Button type="button" variant="ghost" disabled={busy || query.isFetching} onClick={() => void query.refetch()}>
@@ -128,7 +153,8 @@ export function ConnectedAISettings({ localWorkspace }: { localWorkspace: boolea
           </Button>}
           {controls.map((action) => <Button key={action} type="button"
             variant={action === "connect" || action === "resume" ? "default" : action === "disconnect" ? "ghost" : "secondary"}
-            disabled={busy} loading={change.isPending && change.variables === action && action !== "disconnect"}
+            disabled={busy || (action === "connect" && !canConnect)}
+            loading={change.isPending && change.variables.action === action && action !== "disconnect"}
             onClick={() => action === "disconnect" ? setConfirming(true) : submit(action)}>
             {labels[action]}
           </Button>)}

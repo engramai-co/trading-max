@@ -70,6 +70,10 @@ the Hub clears those local verification records.
 Pause stops new calls. You can also revoke an individual agent in Max Connect.
 Neither action deletes information an agent has already received.
 
+On a managed Mac, Trading Max checks the identities in its full and live
+broker snapshots locally. It binds the link to the approved accounts using
+a keyed digest. The broker identifiers and the digest stay on the Mac.
+
 ## Retention, export, and deletion
 
 Immutable snapshots and analysis artifacts are retained in the external state

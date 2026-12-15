@@ -22,7 +22,11 @@ from trading_max_api.connector import manager
 from trading_max_api.connector.evidence import PublishedFacts
 from trading_max_api.connector.manager import ConnectedAgent, ConnectionManager
 from trading_max_api.connector.workspace import Registration, Workspace
-from trading_max_api.credentials import CredentialStoreError, InMemoryCredentialStore
+from trading_max_api.credentials import (
+    CredentialStoreError,
+    InMemoryCredentialStore,
+    secret_fingerprint,
+)
 from trading_max_api.routes.local_workspace import RECEIPT
 from websockets.asyncio.server import serve
 
@@ -133,6 +137,174 @@ def wait_for(client, state):
             return response.json()
         time.sleep(0.01)
     pytest.fail(f"Did not reach {state}, last status {response.text}")
+
+
+def managed_artifacts():
+    artifacts = {
+        "account/selection.json": {"profiles": ["invest", "isa"]},
+        "account/nav/status.json": {"A": {"status": "current"}, "B": {"status": "current"}},
+    }
+    for profile, identity in (("invest", 101), ("isa", 202)):
+        common = {"profile": profile, "environment": "live"}
+        artifacts[f"raw/trading212/{profile}.json"] = {
+            **common,
+            "account": {"account_id": str(identity)},
+        }
+        artifacts[f"raw/trading212/live/{profile}.json"] = {
+            **common,
+            "account_summary": {"id": identity},
+        }
+    return artifacts
+
+
+def managed_app(root):
+    from tools.assistant_eval_fixture import build_eval_workspace_with_overrides
+
+    publication = build_eval_workspace_with_overrides(
+        root, extra_artifacts_overrides=managed_artifacts()
+    )
+    app = create_app(
+        Settings(
+            data_root=root,
+            deployment_mode="personal_tailnet",
+            api_token="synthetic-api",
+            diagnostics_enabled=False,
+        ),
+        credential_store=InMemoryCredentialStore(),
+    )
+    seed(app, publication.primary_snapshot_id)
+    with app.state.settings_repository.database.transaction() as db:
+        db.execute("DELETE FROM job_sync_accounts")
+        db.execute(
+            "UPDATE integration_settings SET credential_fingerprint=? WHERE provider='trading212'",
+            (secret_fingerprint("synthetic-broker"),),
+        )
+    return app
+
+
+@pytest.fixture
+def managed(tmp_path, monkeypatch):
+    app = managed_app(tmp_path / "managed")
+    monkeypatch.setattr(device, "request_code", AsyncMock(return_value=CODE))
+    monkeypatch.setattr(device, "poll_for_credential", AsyncMock(return_value=MACHINE))
+    monkeypatch.setattr(device, "unlink", AsyncMock(return_value=True))
+    monkeypatch.setattr(manager, "connected_agents", AsyncMock(return_value=[]))
+    monkeypatch.setattr(manager, "MachineLink", TestLink)
+    with local_client(app) as client:
+        yield client, app
+
+
+def test_managed_host_requires_explicit_confirmation_of_current_publication(managed):
+    from tools.assistant_fixture import publication
+
+    client, app = managed
+    assert client.get("/v1/local-workspace").status_code == 404
+    assert client.get(PATH, headers={"Host": "preview.invalid"}).status_code == 403
+    assert client.get(PATH, headers={"X-Forwarded-For": "192.0.2.1"}).status_code == 403
+    assert client.get(PATH, headers={"Authorization": "Bearer invalid"}).status_code == 401
+    first = client.get(PATH).json()
+    assert first["state"] == "disconnected" and len(first["confirmationId"]) == 64
+    assert action(client, "connect")["state"] == "disconnected"
+    request = {"action": "connect", "confirmationId": first["confirmationId"]}
+    assert client.post(PATH, json={**request, "action": "resume"}).status_code == 422
+    assert client.post(PATH, json={**request, "confirmationId": "bad"}).status_code == 422
+    publication(app.state.store, extra_artifacts=managed_artifacts())
+    updated = client.post(PATH, json=request).json()
+    assert (
+        updated["state"] == "disconnected" and updated["confirmationId"] != first["confirmationId"]
+    )
+    device.request_code.assert_not_awaited()
+    request["confirmationId"] = updated["confirmationId"]
+    assert client.post(PATH, json=request).json()["state"] == "awaiting_approval"
+    assert wait_for(client, "connected")["confirmationId"] is None
+    assert not (app.state.settings.data_root / RECEIPT).exists()
+    assert action(client, "pause")["state"] == "paused"
+    assert action(client, "resume")["state"] in {"connecting", "connected"}
+    wait_for(client, "connected")
+    client.portal.call(app.state.connected_ai.close)
+    app.state.connected_ai = ConnectionManager(app)
+    client.portal.call(app.state.connected_ai.start)
+    wait_for(client, "connected")
+    device.request_code.assert_awaited_once()
+    source = app.state.connected_ai._source
+    call = Call(
+        id="c_reading",
+        tool="exposure",
+        arguments={"by": "company"},
+        grant=Grant(agent="test", agent_name="Test", scopes=["portfolio.read"]),
+        deadline_ms=3000,
+    )
+    answer = client.portal.call(dispatch, source, call)
+    assert answer.pack.facts and answer.pack.disclosure == "ratios"
+    assert "account_id" not in answer.model_dump_json()
+    replacement = managed_artifacts()
+    replacement["raw/trading212/isa.json"]["account"]["account_id"] = "303"
+    replacement["raw/trading212/live/isa.json"]["account_summary"]["id"] = 303
+    publication(app.state.store, extra_artifacts=replacement)
+    assert client.portal.call(dispatch, source, call).code == "snapshot_unavailable"
+    assert client.get(PATH).json()["error"] == "not_ready"
+    assert action(client, "disconnect")["state"] == "unavailable"
+    assert Workspace(app).registration() is None
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "cached",
+        "failed",
+        "unhealthy",
+        "rotated",
+        "missing",
+        "duplicate",
+        "mixed",
+        "stale_nav",
+        "partial",
+        "demo",
+        "wrong_profile",
+        "other_selection",
+    ],
+)
+def test_managed_host_refuses_uncertain_broker_evidence(managed, reason):
+    from tools.assistant_fixture import publication
+
+    client, app = managed
+    confirmation = client.get(PATH).json()["confirmationId"]
+    assert confirmation
+    artifacts = managed_artifacts()
+    if reason == "cached":
+        with app.state.settings_repository.database.transaction() as db:
+            db.execute("UPDATE jobs SET skip_sync=1")
+    elif reason == "failed":
+        with app.state.settings_repository.database.transaction() as db:
+            db.execute("UPDATE jobs SET status='failed'")
+    elif reason == "unhealthy":
+        app.state.jobs.worker_health = lambda: {"healthy": False}
+    elif reason == "rotated":
+        app.state.credential_store.put("trading212:isa", "synthetic-changed")
+    else:
+        raw = artifacts["raw/trading212/isa.json"]
+        live = artifacts["raw/trading212/live/isa.json"]
+        if reason == "missing":
+            raw["account"]["account_id"] = None
+        elif reason == "duplicate":
+            raw["account"]["account_id"] = "101"
+            live["account_summary"]["id"] = 101
+        elif reason == "mixed":
+            live["account_summary"]["id"] = 303
+        elif reason == "stale_nav":
+            artifacts["account/nav/status.json"]["B"]["status"] = "retained"
+        elif reason == "partial":
+            artifacts["account/selection.json"]["sync_errors"] = {"invest": "stale"}
+        elif reason == "demo":
+            raw["environment"] = "demo"
+        elif reason == "wrong_profile":
+            live["profile"] = "invest"
+        elif reason == "other_selection":
+            artifacts["account/selection.json"]["profiles"] = ["invest"]
+        publication(app.state.store, extra_artifacts=artifacts)
+    request = {"action": "connect", "confirmationId": confirmation}
+    assert client.post(PATH, json=request).json()["state"] == "unavailable"
+    device.request_code.assert_not_awaited()
 
 
 def test_link_is_opt_in_and_workspace_bound(workspace):

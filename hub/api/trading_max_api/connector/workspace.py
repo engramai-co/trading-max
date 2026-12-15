@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from ..broker_runtime import connected_broker_accounts
 from ..routes.local_workspace import _receipt
+from .managed import managed_accounts
 
 Mode = Literal["enabled", "paused", "revoking"]
 
@@ -24,6 +25,7 @@ def digest(*parts: object) -> str:
 class Selection:
     binding: str
     profiles: frozenset[str]
+    confirmation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,10 +42,17 @@ class Workspace:
         self.preferences = self.state.settings_repository
         self.database = self.preferences.database
 
+    @property
+    def managed(self) -> bool:
+        return self.state.settings.deployment_mode == "personal_tailnet"
+
     def local(self) -> bool:
         settings = self.state.settings
         return (
-            settings.deployment_mode == "local_workstation"
+            (
+                settings.deployment_mode == "local_workstation"
+                or (self.managed and bool(settings.api_token))
+            )
             and settings.api_host in {"127.0.0.1", "localhost", "::1"}
             and not self.root.is_symlink()
             and self.root.is_dir()
@@ -64,9 +73,28 @@ class Workspace:
         selected = self.selection(verify_credentials=verify_credentials)
         return selected.binding if selected else None
 
-    def selection(self, *, verify_credentials: bool = False) -> Selection | None:
+    def selection(
+        self,
+        *,
+        verify_credentials: bool = False,
+        enrolling: bool = False,
+        run_id: str | None = None,
+    ) -> Selection | None:
         if not self.local():
             return None
+        if self.managed:
+            accounts = managed_accounts(
+                self.state,
+                verify_credentials=verify_credentials,
+                enrolling=enrolling,
+                run_id=run_id,
+            )
+            if accounts is None:
+                return None
+            binding = digest(self.identity(), "personal_tailnet", accounts.identity)
+            return Selection(
+                binding, accounts.profiles, digest("confirm", binding, accounts.run_id)
+            )
         receipt = _receipt(self.root)
         accounts = receipt.get("accounts")
         if (

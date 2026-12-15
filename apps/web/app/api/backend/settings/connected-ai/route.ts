@@ -1,11 +1,27 @@
 import { backendUrl } from "@/lib/backend";
 import { JSON_MEDIA_TYPES, privateJsonResponse, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
-import { connectedAIActions } from "@/lib/connected-ai";
+import { connectedAIActions, isConfirmationId } from "@/lib/connected-ai";
 import { isLocalWorkstationMode, isLoopbackHost } from "@/lib/local-workstation";
 import { parseAuthority } from "@/lib/web-entry-policy.mjs";
 
 const path = "/v1/settings/connected-ai";
 const loopbackAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const nextForwardedHeaders = new Set(["x-forwarded-for", "x-forwarded-host", "x-forwarded-port", "x-forwarded-proto"]);
+
+function directManagedRequest(request: Request) {
+  if (process.env.TRADING_MAX_DEPLOYMENT_MODE?.trim().toLowerCase() !== "personal_tailnet") return false;
+  const { headers } = request;
+  if (new URL(request.url).protocol !== "http:" || (headers.get("x-forwarded-proto") ?? "http") !== "http") return false;
+  const bind = process.env.HOSTNAME ?? "";
+  if ((!isLoopbackHost(bind) && bind !== "::1") || !process.env.PORTFOLIO_BACKEND_TOKEN?.trim()) return false;
+  if (!headers.has("x-forwarded-for")) return false;
+  for (const name of headers.keys()) {
+    if (name.startsWith("tailscale-") || name.startsWith("x-tailscale-") || name === "x-real-ip"
+      || name === "x-original-host" || name === "cf-connecting-ip"
+      || (name.startsWith("x-forwarded-") && !nextForwardedHeaders.has(name))) return false;
+  }
+  return true;
+}
 
 function localBackend() {
   const base = backendUrl();
@@ -42,8 +58,8 @@ function localRequest(request: Request) {
 }
 
 function guard(request: Request) {
-  if (!isLocalWorkstationMode() || !localRequest(request) || !localBackend()) {
-    return privateJsonResponse({ detail: { code: "local_only", message: "Local workstation required" } }, { status: 403 });
+  if ((!isLocalWorkstationMode() && !directManagedRequest(request)) || !localRequest(request) || !localBackend()) {
+    return privateJsonResponse({ detail: { code: "local_only", message: "Direct loopback access required" } }, { status: 403 });
   }
   return validateWriteRequest(request, request.method === "POST" ? { allowedMediaTypes: JSON_MEDIA_TYPES } : undefined);
 }
@@ -56,13 +72,14 @@ export async function POST(request: Request) {
   const rejected = guard(request);
   if (rejected) return rejected;
   const body = await request.json().catch(() => null);
-  if (!body || !connectedAIActions.includes(body.action) || Object.keys(body).length !== 1) {
+  const confirmed = body?.action === "connect" && isConfirmationId(body.confirmationId);
+  if (!body || !connectedAIActions.includes(body.action) || Object.keys(body).length !== (confirmed ? 2 : 1)) {
     return privateJsonResponse({ detail: { code: "invalid_action", message: "Invalid Connected AI action" } }, { status: 400 });
   }
   return proxyToBackend(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: body.action }),
+    body: JSON.stringify({ action: body.action, confirmationId: body.confirmationId }),
     redirect: "error",
   });
 }

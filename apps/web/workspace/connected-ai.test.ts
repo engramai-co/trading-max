@@ -23,6 +23,8 @@ const pending: ConnectedAIStatus = {
 const online: ConnectedAIStatus = {
   state: "connected", since: pending.since, agents: [{ name: "Muse", disclosure: "ratios" }],
 };
+const confirmationId = "a".repeat(64);
+const managed: ConnectedAIStatus = { state: "disconnected", confirmationId };
 
 afterEach(() => {
   locale = "en";
@@ -33,21 +35,50 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-function render(status: ConnectedAIStatus, localWorkspace = true) {
-  const client = new QueryClient();
-  client.setQueryData(connectedAIKey, status);
+function renderSettings(client: QueryClient, localWorkspace: boolean) {
   return renderToStaticMarkup(createElement(QueryClientProvider, { client },
     createElement(ConnectedAISettings, { localWorkspace })));
 }
 
+function render(status: ConnectedAIStatus, localWorkspace = true) {
+  const client = new QueryClient();
+  client.setQueryData(connectedAIKey, status);
+  return renderSettings(client, localWorkspace);
+}
+
 describe("Connected AI settings", () => {
-  it("withholds agent details, codes and controls on remote, demo and empty workspaces", () => {
+  it("withholds agent details, codes and controls on demo and empty workspaces", () => {
     for (const html of [
-      render(online, false), render(pending, false), render({ ...pending, state: "unavailable" }),
+      render({ ...pending, state: "unavailable" }),
       render({ ...online, state: "disconnected", error: "not_ready" }),
     ]) {
       expect(html).not.toMatch(/<button|ABCD-EFGH|Muse|connect\.tradingmax/);
     }
+  });
+
+  it.each(["en", "zh"])("requires an unchecked balance confirmation only for managed enrolment in %s", (language) => {
+    locale = language;
+    const html = render(managed, false);
+    expect(html).toContain('href="/"');
+    expect(html).toContain(language === "en" ? "balances in Overview match Trading 212" : "组合总览」中的账户余额");
+    expect(html).toContain('role="checkbox"');
+    expect(html).toContain('aria-checked="false"');
+    expect(html).toMatch(/<button(?=[^>]*data-slot="button")[^>]* disabled=""/);
+    expect(html).not.toContain(confirmationId);
+    expect(render({ state: "disconnected" })).not.toMatch(/role="checkbox"|disabled=""/);
+    expect(render(online, false)).toContain("Muse");
+  });
+
+  it.each(["en", "zh"])("directs managed users to sync and check totals without local onboarding in %s", (language) => {
+    locale = language;
+    const status = { state: "unavailable", error: "not_ready" } as const;
+    const html = render(status, false);
+    expect(html).toContain('href="/health"');
+    expect(html).toContain(language === "en" ? "Accounts &amp; history" : "账户与流水");
+    expect(html).toContain(language === "en" ? "Start update" : "开始更新");
+    expect(html).toContain(language === "en" ? "totals in Overview" : "组合总览」中的总额");
+    expect(html).not.toMatch(/<button|tab=accounts/);
+    expect(render(status)).toContain("tab=accounts");
   });
 
   it("distinguishes cancellation, pause, resume and disconnect recovery", () => {
@@ -110,11 +141,32 @@ describe("Connected AI settings", () => {
 });
 
 describe("Connected AI status", () => {
-  it("refuses to request status from a remote browser even in workstation mode", async () => {
+  it.each([true, false])("hides cached data and refuses remote requests with localWorkspace=%s", async (localWorkspace) => {
     vi.stubGlobal("window", { location: { hostname: "workspace.example" } });
     vi.stubGlobal("fetch", vi.fn());
-    await expect(new QueryClient().fetchQuery(connectedAIQueryOptions(0))).rejects.toMatchObject({ status: 403 });
+    const client = new QueryClient();
+    for (const status of [pending, online]) {
+      client.setQueryData(connectedAIKey, status);
+      await expect(client.fetchQuery({ ...connectedAIQueryOptions(0), staleTime: 0 })).rejects.toMatchObject({ status: 403 });
+      const html = renderSettings(client, localWorkspace);
+      expect(html).toContain("localhost");
+      expect(html).not.toMatch(/<button|ABCD-EFGH|Muse|connect\.tradingmax/);
+    }
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects stale balance checks and sends the current confirmation only on connect", async () => {
+    const client = new QueryClient();
+    client.setQueryData(connectedAIKey, managed);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(pending)).mockResolvedValueOnce(Response.json(managed)));
+    await expect(changeConnectedAI(client, { action: "connect", confirmationId: "b".repeat(64) })).rejects.toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+    await changeConnectedAI(client, { action: "connect", confirmationId });
+    expect(fetch).toHaveBeenLastCalledWith("/api/backend/settings/connected-ai",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ action: "connect", confirmationId }) }));
+    await changeConnectedAI(client, { action: "cancel", confirmationId });
+    expect(fetch).toHaveBeenLastCalledWith("/api/backend/settings/connected-ai",
+      expect.objectContaining({ method: "POST", body: '{"action":"cancel"}' }));
   });
 
   it("prevents a late status read from restoring a cancelled code", async () => {
@@ -125,7 +177,7 @@ describe("Connected AI status", () => {
     vi.stubGlobal("fetch", vi.fn().mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(Response.json(disconnected)));
     client.setQueryData(connectedAIKey, pending);
     const read = client.fetchQuery({ ...connectedAIQueryOptions(0), staleTime: 0 }).catch(() => undefined);
-    await changeConnectedAI(client, "cancel");
+    await changeConnectedAI(client, { action: "cancel" });
     expect(fetch).toHaveBeenLastCalledWith("/api/backend/settings/connected-ai",
       expect.objectContaining({ method: "POST", body: '{"action":"cancel"}' }));
     delayed.resolve(Response.json(pending));

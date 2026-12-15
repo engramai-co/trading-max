@@ -43,10 +43,10 @@ class PublishedFacts:
         except Exception:
             raise ToolError("snapshot_unavailable") from None
 
-    def _check(self) -> frozenset[str]:
+    def _check(self, run_id: str | None = None) -> frozenset[str]:
         if self.closed.is_set():
             raise ToolError("machine_offline")
-        selected = self.workspace.selection()
+        selected = self.workspace.selection(run_id=run_id)
         if not selected or selected.binding != self.registration.binding:
             raise ToolError("snapshot_unavailable")
         return selected.profiles
@@ -65,10 +65,10 @@ class PublishedFacts:
             or any(fact.private for fact in pack.facts)
         ):
             raise ToolError("pack_rejected")
-        self._check()
         if not pack.snapshot:
             raise ToolError("snapshot_unavailable")
         self.store.load_manifest(pack.snapshot, require_retained=True)
+        self._check(pack.snapshot)
         reference = self.registration.reference
         snapshot = digest(reference, pack.snapshot)[:24]
         facts = []
@@ -113,6 +113,8 @@ class PublishedFacts:
         fact = Fact.model_validate_json(row["fact_json"])
         if fact.id != fact_id or fact.private:
             raise ToolError("pack_rejected")
+        if self.workspace.managed:
+            self._check(row["run_id"])
         self._check()
         return FactPack(
             tool="verify",

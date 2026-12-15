@@ -5965,6 +5965,18 @@
             ],
             "title": "Action",
             "type": "string"
+          },
+          "confirmationId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmationid"
           }
         },
         "required": [
@@ -5988,6 +6000,18 @@
               }
             ],
             "title": "Agents"
+          },
+          "confirmationId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmationid"
           },
           "error": {
             "anyOf": [

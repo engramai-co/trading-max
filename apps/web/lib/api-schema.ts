@@ -3739,11 +3739,15 @@ export interface components {
              * @enum {string}
              */
             action: "connect" | "cancel" | "pause" | "resume" | "disconnect";
+            /** Confirmationid */
+            confirmationId?: string | null;
         };
         /** ConnectedAIStatus */
         ConnectedAIStatus: {
             /** Agents */
             agents?: components["schemas"]["ConnectedAgent"][] | null;
+            /** Confirmationid */
+            confirmationId?: string | null;
             /** Error */
             error?: string | null;
             /**

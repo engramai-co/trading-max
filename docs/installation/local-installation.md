@@ -50,6 +50,9 @@ Default loopback addresses: web UI `http://127.0.0.1:3413`, API `http://127.0.0.
 On the computer running Trading Max, finish the [first sync](#first-sync-and-diagnostics)
 and confirm the broker totals in Accounts & data. Keep the Hub running and online.
 No additional service, open port or second set of Trading 212 keys is needed.
+If a managed Mac already runs the services under `deploy/macos`, use its
+[host confirmation step](../../deploy/macos/README.md#connected-ai).
+Keep that installation in place.
 
 1. Open [Settings → Connected AI](http://127.0.0.1:3413/settings?tab=connected-ai)
    and choose **Connect**. Check the code on the Max Connect page against Settings.

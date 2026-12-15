@@ -1,11 +1,16 @@
 import type { components } from "./api-schema";
 
 export type ConnectedAIStatus = components["schemas"]["ConnectedAIStatus"];
-export type ConnectedAIAction = components["schemas"]["ConnectedAIChange"]["action"];
+export type ConnectedAIChange = components["schemas"]["ConnectedAIChange"];
+export type ConnectedAIAction = ConnectedAIChange["action"];
 export const connectedAIActions: ConnectedAIAction[] = ["connect", "cancel", "pause", "resume", "disconnect"];
 
 export const maxConnectUrl = "https://connect.tradingmax.engramai.co/";
 export const mcpUrl = maxConnectUrl + "mcp";
+
+export function isConfirmationId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+}
 
 export function approvalUrl(status: ConnectedAIStatus) {
   if (status.state !== "awaiting_approval" || !status.userCode || status.error) return null;

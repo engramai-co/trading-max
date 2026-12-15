@@ -1,5 +1,5 @@
 import { queryOptions, type QueryClient } from "@tanstack/react-query";
-import { approvalUrl, type ConnectedAIAction, type ConnectedAIStatus } from "@/lib/connected-ai";
+import { approvalUrl, isConfirmationId, type ConnectedAIChange, type ConnectedAIStatus } from "@/lib/connected-ai";
 import { isLoopbackHost } from "@/lib/local-workstation";
 import { withTimeoutSignal } from "./abort";
 import { api, ApiError, jsonRequest, readApi } from "./data";
@@ -15,7 +15,7 @@ export function connectedAIQueryOptions(pollStart: number) {
   return queryOptions({
     queryKey: connectedAIKey,
     queryFn: ({ signal }) => {
-      if (!isLoopbackHost(window.location.hostname)) throw new ApiError("Local workstation required", 403);
+      if (!isLoopbackHost(window.location.hostname)) throw new ApiError("Direct loopback access required", 403);
       return readApi<ConnectedAIStatus>(path, signal);
     },
     refetchInterval: ({ state }) => {
@@ -33,10 +33,18 @@ export function connectedAIQueryOptions(pollStart: number) {
   });
 }
 
-export async function changeConnectedAI(client: QueryClient, action: ConnectedAIAction) {
+export async function changeConnectedAI(client: QueryClient, { action, confirmationId }: ConnectedAIChange) {
   await client.cancelQueries({ queryKey: connectedAIKey });
+  const body: ConnectedAIChange = { action };
+  if (action === "connect" && confirmationId != null) {
+    const status = client.getQueryData<ConnectedAIStatus>(connectedAIKey);
+    if (!isConfirmationId(confirmationId) || confirmationId !== status?.confirmationId) {
+      throw new Error("Balance confirmation changed");
+    }
+    body.confirmationId = confirmationId;
+  }
   const next = await withTimeoutSignal(undefined, 20_000, (signal) =>
-    api<ConnectedAIStatus>(path, { ...jsonRequest("POST", { action }), signal }));
+    api<ConnectedAIStatus>(path, { ...jsonRequest("POST", body), signal }));
   await client.cancelQueries({ queryKey: connectedAIKey });
   if (client.getQueryState(connectedAIKey)) client.setQueryData(connectedAIKey, next);
   return next;
