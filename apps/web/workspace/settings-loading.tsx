@@ -4,6 +4,7 @@ import { panelClass } from "@/ui/workspace-primitives";
 import { useLocale } from "@/components/locale-provider";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LoadingStatus, useCopy } from "./foundation";
+import { settingsFormGridClass } from "./settings-styles";
 
 type SettingsSection = "accounts" | "models" | "assistant" | "automation" | "preferences";
 
@@ -71,7 +72,15 @@ export function SettingsLoading({ section, onboarding = false }: {
           : "min-h-[314px] max-[767px]:min-h-[667px]", (
           <div className="grid grid-cols-3 gap-[18px] max-[767px]:grid-cols-1 max-[767px]:gap-12">{connection}{connection}{connection}</div>
         ))}
-        {panel(chinese ? "min-h-[371px] max-[767px]:min-h-[368px]" : "min-h-[371px] max-[767px]:min-h-[388px]", <div className="mt-12 grid gap-8">{field}{heading}{control}</div>)}
+        {panel(chinese
+          ? "min-h-[479px] max-[767px]:min-h-[568px]"
+          : "min-h-[479px] max-[767px]:min-h-[587px]", (
+          <div className="mt-12 grid gap-8">
+            {field}{heading}
+            <div className={settingsFormGridClass}>{field}{field}</div>
+            {control}
+          </div>
+        ))}
       </>}
       {section === "assistant" &&
         panel(chinese ? "min-h-[436px] max-[767px]:min-h-[338px]" : "min-h-[436px] max-[767px]:min-h-[398px]", <div className="grid gap-4 max-[767px]:gap-3">{row}{row}{row}{row}{control}</div>)}
