@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.85] - 2026-12-15
+
+### Changed
+
+- Long-range holding breakdowns read days older than the five-day live window from each day's last published snapshot, mark days without attribution as unavailable, and keep the last snapshot of every trading day when cleanup runs.
+
 ## [1.97.84] - 2026-12-15
 
 ### Changed
