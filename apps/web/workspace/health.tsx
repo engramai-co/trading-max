@@ -1,8 +1,8 @@
 "use client";
 
-import { metricGridClass, toolbarClass } from "@/ui/workspace-primitives";
+import { toolbarClass } from "@/ui/workspace-primitives";
 import { Disclosure } from "@/components/ui/disclosure";
-import { prerequisiteListClass, threeMetricGridClass } from "./read-styles";
+import { prerequisiteListClass } from "./read-styles";
 import { WorkspaceSheet } from "./overlay";
 import {
   Activity,
@@ -22,19 +22,16 @@ import { Card } from "@/components/ui/card";
 import {
   deriveHealthDecision,
   durationBetween,
-  flowVerificationText,
-  formatAge,
   shortRunId,
   type HealthLocale,
 } from "@/lib/health";
-import type { HealthDetails, JobOutcomes, RefreshJob } from "@/lib/types";
+import type { HealthDetails, RefreshJob } from "@/lib/types";
 import { formatDateTime } from "@/ui/formatters";
-import { api, ApiError, isReadTimeout, jsonRequest, number, readApi } from "@/workspace/data";
+import { api, ApiError, isReadTimeout, jsonRequest, readApi } from "@/workspace/data";
 import {
   Empty,
   Facts,
   Freshness,
-  Metric,
   Notice,
   Page,
   Panel,
@@ -49,14 +46,10 @@ import { useOptionalAssistant } from "./assistant/context";
 import { PageInspection } from "./assistant/inspection-entry";
 import { useSearchParams } from "next/navigation";
 import { collapseRoutineRuns } from "./job-history";
-import { downloadDiagnostics } from "@/lib/diagnostic-export";
-import { HealthRuntimePanel } from "./health-runtime";
-import { JobOutcomeSummary } from "./job-outcomes";
 import { SelectPicker } from "./picker";
 
 const activeCheckInterval = 5_000;
 const idleCheckInterval = 30_000;
-const outcomeCheckInterval = 60_000;
 
 const statusCardClass = "rounded-[var(--radius-panel)] border border-panel-edge bg-card [box-shadow:var(--shadow-panel)]";
 const statusDisclosureClass =
@@ -100,13 +93,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
     refetchOnWindowFocus: "always",
     retry: 1,
   });
-  const outcomes = useQuery({
-    queryKey: ["workspace-health-outcomes"],
-    queryFn: ({ signal }) => readApi<JobOutcomes | null>("/health/outcomes", signal),
-    enabled: Boolean(query.data) && query.data?.outcomes === undefined,
-    staleTime: outcomeCheckInterval,
-    refetchInterval: outcomeCheckInterval,
-  });
   const [diagnosis, setDiagnosis] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [everyRun, setEveryRun] = useState(false);
@@ -144,10 +130,10 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
     if (!semanticKey || manualCheckingRef.current) return;
     const previous = lastSemanticKeyRef.current;
     lastSemanticKeyRef.current = semanticKey;
-    if (previous !== semanticKey && (previous || query.isError || statusView.stale || statusView.tone === "degraded" || statusView.tone === "unavailable")) {
+    if (previous !== semanticKey && (previous || query.isError || statusView.tone === "degraded" || statusView.tone === "unavailable")) {
       setAnnouncement(liveMessage);
     }
-  }, [semanticKey, liveMessage, query.isError, statusView.stale, statusView.tone]);
+  }, [semanticKey, liveMessage, query.isError, statusView.tone]);
 
   async function runManualCheck() {
     if (manualCheckingRef.current) return;
@@ -156,26 +142,20 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
     setAnnouncement(t("正在检查数据状态…", "Checking data status…"));
     try {
       const result = await query.refetch({ cancelRefetch: false });
-      const outcomeResult = result.data && result.data.outcomes === undefined
-        ? await outcomes.refetch({ cancelRefetch: false }) : undefined;
       const next = summarizeHealthView(result.data, result.error, viewOptions);
       lastSemanticKeyRef.current = next.semanticKey ?? null;
-      const prefix = result.isError || outcomeResult?.isError
+      const prefix = result.isError
         ? t("检查未完成：", "Check failed: ")
         : t("检查完成：", "Check complete: ");
-      const message = !result.isError && outcomeResult?.isError
-        ? t("暂时无法检查近 7 天的更新结果。", "The seven-day update summary could not be checked.")
-        : next.liveMessage;
-      setAnnouncement(prefix + message);
+      setAnnouncement(prefix + next.liveMessage);
     } finally {
       manualCheckingRef.current = false;
       setManualChecking(false);
     }
   }
   const {
-    latestRunId, failures, tone, snapshot, stale, queued, running, worker, apiReachable,
-    bootstrapIssue, readinessIssue, serviceIssue, serviceErrors, scheduleUnavailable, showStaleHeadline,
-    jobsUnavailable, lastSuccess, snapshotTime, title, subtitle, versions, versionMismatch,
+    latestRunId, failures, tone, snapshot, queued, running, worker,
+    scheduleUnavailable, jobsUnavailable, title, subtitle,
   } = statusView;
   const listedJob = data?.jobs.find((j) => j.jobId === selected) ??
     data?.latestTerminalJobs?.find((j) => j.jobId === selected) ??
@@ -209,7 +189,7 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
     job.stages.length > 0 ? `${completedStages} / ${job.stages.length}` : null,
   ].filter(Boolean).join(" · "));
   const lastFailed = failures[0];
-  const heroIssue = tone === "degraded" && lastFailed ? lastFailed.jobId : stale ? "stale" : null;
+  const heroIssue = tone === "degraded" && lastFailed ? lastFailed.jobId : null;
   function openJob(id: string, trigger: HTMLElement) {
     jobTrigger.current = trigger;
     setSelected(id);
@@ -220,7 +200,7 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
     return <div className="mx-inspection-anchor"><button type="button" className="mx-why" aria-expanded={diagnosis===key}
       onClick={() => setDiagnosis(diagnosis===key ? null : key)}>✦ {t("为什么","Why")}</button>
       {diagnosis===key && <PageInspection role="diagnosis" object={label} snapshotId={latestRunId ?? undefined}
-        anchored context={issue==="stale" ? {issue:"stale"} : {issue:"job",job:issue}} onClose={() => setDiagnosis(null)}/>}</div>;
+        anchored context={{issue:"job",job:issue}} onClose={() => setDiagnosis(null)}/>}</div>;
   }
   const schedule = data && (
     <Panel title={t("下一次自动更新", "Next scheduled updates")}
@@ -252,24 +232,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
           ])}
         />
       )}
-      {Boolean(data.health?.eventRefreshes?.length) && (
-        <Disclosure className={statusDisclosureClass} open={statusView.eventFailures.length > 0}>
-          <HealthSummary>{t("新闻与日历数据时间", "News and calendar freshness")}</HealthSummary>
-          <Facts rows={(data.health?.eventRefreshes ?? []).map((source) => [
-            eventSourceLabel(source.kind, t),
-            <div key={source.kind} className="flex flex-wrap items-center gap-mx-xs">
-              {source.asOf ? formatDateTime(source.asOf, locale, timeZone) : t("暂无数据", "No observations")}
-              {source.failedSources > 0 && <Tag tone="warn">{sourceFailureLabel(source.failedSources, t)}</Tag>}
-            </div>,
-          ])} />
-          {(data.health?.eventRefreshes ?? []).flatMap((source) => (source.failures ?? []).map((failure) => (
-            <div key={source.kind + failure.source} className="my-mx-xs flex flex-wrap justify-between gap-x-3 gap-y-1 wrap-anywhere">
-              <span>{failure.source}</span>
-              {failure.checkedAt && <small className="text-muted-foreground tabular-nums"><span>{t("上次尝试", "Last attempt")}</span> {formatDateTime(failure.checkedAt, locale, timeZone)}</small>}
-            </div>
-          )))}
-        </Disclosure>
-      )}
       <Disclosure className={statusDisclosureClass}>
         <HealthSummary>{t("更新范围说明", "What each schedule updates")}</HealthSummary>
         <ul className={prerequisiteListClass}>
@@ -277,53 +239,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
           <li>{t("绩效：使用已核对的账户历史计算收益、回撤和风险。", "Performance: calculate returns, drawdowns and risk from reconciled account history.")}</li>
           <li>{t("研究、板块与每日对账：更新研究资料，在交易时段采集板块行情，并每日核对账户流水。", "Research, sectors and daily reconciliation: update research, collect sector quotes during market hours and reconcile account transactions daily.")}</li>
         </ul>
-      </Disclosure>
-      <Disclosure className={statusDisclosureClass}>
-        <HealthSummary>{t("运行诊断详情", "Runtime diagnostics")}</HealthSummary>
-        <Facts
-          rows={[
-            [t("工作进程主机", "Worker host"), worker?.host ?? "—"],
-            [t("进程 ID", "Process ID"), number(worker?.pid, 0)],
-            [
-              t("工作进程版本", "Worker version"),
-              worker?.worker_version ?? "—",
-            ],
-            [
-              t("最近心跳", "Last heartbeat"),
-              <Freshness
-                key="heartbeat"
-                date={worker?.last_seen_at}
-                label=""
-              />,
-            ],
-            [
-              t("写入身份验证", "Write authentication"),
-              data.health == null
-                ? "—"
-                : data.health.writeAuthEnabled
-                  ? t("已启用", "Enabled")
-                  : t("未启用", "Disabled"),
-            ],
-            [
-              t("出入金记录覆盖", "Deposit and withdrawal coverage"),
-              flowVerificationText(data.refresh?.live ?? data.refresh?.intraday, locale),
-            ],
-            [
-              t("覆盖检查快照", "Coverage snapshot"),
-              shortRunId((data.refresh?.live ?? data.refresh?.intraday)?.flowSnapshotRunId),
-            ],
-            ...(data.errors ?? []).map((error): [string, React.ReactNode] => [
-              [error.scope, error.status].filter((value) => value != null).join(" · "),
-              <code key={error.scope} className={diagnosticCodeClass}>{error.detail}</code>,
-            ]),
-          ]}
-        />
-        <p>
-          {t(
-            "统计当前快照中保留的估值点，不是历史更新任务数；出入金覆盖不等于时间加权收益已验证。",
-            "Counts retained valuations in the current snapshot, not past update jobs. Deposit and withdrawal coverage does not certify time-weighted returns.",
-          )}
-        </p>
       </Disclosure>
     </Panel>
   );
@@ -351,7 +266,7 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
       {query.isPending ? (
         <Pending />
       ) : !data ? (
-        <QueryError error={query.error} showDataStatusLink={false} />
+        <QueryError error={query.error} />
       ) : (
         <>
           {query.isError && <Notice tone="warn">
@@ -372,13 +287,10 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
             "phone-viewport:[&_h2]:text-(length:--mx-text-page) phone-viewport:[&_h2]:leading-[1.25] phone-viewport:[&_h2]:font-semibold phone-viewport:[&_h2]:tracking-[-0.025em]",
             "[&_p]:mt-2 [&_p]:text-[0.75rem] [&_p]:leading-[1.8] [&_p]:text-muted-foreground",
             "phone-viewport:[&_p]:text-(length:--mx-text-body) phone-viewport:[&_p]:leading-[1.5] phone-viewport:[&_p]:font-normal",
-            "phone-viewport:[&_:is(h2,p)+.mx-freshness]:mt-(--mx-space-tight)",
-          ].join(" ")} data-ready={tone === "ready" && !stale ? "" : undefined}>
+          ].join(" ")} data-ready={tone === "ready" ? "" : undefined}>
             <div className="mx-health-symbol grid size-[70px] flex-none place-items-center rounded-[var(--radius-control)] bg-muted text-warning phone-viewport:size-[32px] group-data-[ready]/status:text-foreground">
               {tone === "running" ? (
                 <Activity aria-hidden="true" size={20} />
-              ) : showStaleHeadline ? (
-                <Clock aria-hidden="true" size={20} />
               ) : tone === "ready" ? (
                 <CircleCheck aria-hidden="true" size={20} />
               ) : tone === "setup" ? (
@@ -390,23 +302,12 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
             <div className="[min-inline-size:0] [overflow-wrap:break-word]">
               <h2>{title}</h2>
               {subtitle && <p>{subtitle}</p>}
-              {snapshotTime ? (
-                <Freshness date={snapshotTime} label={t("已发布快照", "Published snapshot")} />
-              ) : serviceIssue || !lastSuccess ? (
-                <Freshness date={data.checkedAt} label={t("检查时间", "Checked")} />
-              ) : (
-                <Freshness date={lastSuccess} label={t("最近成功更新", "Last successful update")} />
-              )}
             </div>
-            {heroIssue && why(heroIssue,heroIssue==="stale" ? t("快照未更新","Stale snapshot") : scopes.find(item=>item.value===lastFailed.scope)?.label ?? t("更新失败","Update failure"),"hero:")}
+            {heroIssue && why(heroIssue, scopes.find(item=>item.value===lastFailed.scope)?.label ?? t("更新失败","Update failure"), "hero:")}
             {!diagnosis && <PageInspection role="diagnosis" object={t("数据状态","Data status")} />}
-            {!(tone === "ready" && !stale) && (
+            {tone !== "ready" && (
               <Tag tone={tone === "setup" ? "neutral" : "warn"}>
-                {stale && tone === "running"
-                  ? t("更新中 · 数据未更新", "Updating · stale")
-                  : stale
-                  ? t("数据未更新", "Not updated")
-                  : tone === "setup"
+                {tone === "setup"
                   ? t("待设置", "Setup needed")
                   : tone === "running"
                     ? t("更新中", "Updating")
@@ -414,11 +315,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
               </Tag>
             )}
           </Card>
-          {versionMismatch && (
-            <Notice tone="warn">
-              {t("运行组件版本不一致", "Running component versions differ")}
-            </Notice>
-          )}
           {failures.length > 0 && <Notice tone="warn">
             <div className={toolbarClass}>
               <span>
@@ -503,41 +399,8 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
                 </>}
               </div>
             </Panel>
-            {serviceIssue ? (
-              <Panel title={t("服务与快照", "Service & snapshot")}>
-                <Facts
-                  rows={[
-                    ...(apiReachable
-                      ? []
-                      : [[t("账户数据服务", "Account data service"), <Tag key="api" tone="warn">{t("无法访问", "Unreachable")}</Tag>] as [string, React.ReactNode]]),
-                    ...(readinessIssue && worker?.healthy
-                      ? [[t("数据就绪状态", "Data readiness"), <Tag key="readiness" tone="warn">{t("未就绪", "Not ready")}</Tag>] as [string, React.ReactNode]]
-                      : []),
-                    ...(worker?.healthy
-                      ? []
-                      : [[t("任务执行服务", "Task worker"), <Tag key="worker" tone="warn">{t("未就绪", "Not ready")}</Tag>] as [string, React.ReactNode]]),
-                    [
-                      t("最近成功更新", "Last successful update"),
-                      <Freshness
-                        key="last"
-                        date={lastSuccess}
-                        label=""
-                      />,
-                    ],
-                  ]}
-                />
-                {bootstrapIssue && (
-                  <Notice tone="bad"><code className={diagnosticCodeClass}>{bootstrapIssue}</code></Notice>
-                )}
-                {serviceErrors.length > 0 && <Notice tone="warn">
-                  {t("暂时无法读取服务状态。", "Service status is temporarily unavailable.")}
-                </Notice>}
-              </Panel>
-            ) : (
-              schedule
-            )}
+            {schedule}
           </div>
-          {serviceIssue && schedule}
           <Panel
             title={t("更新记录", "Update history")}
             action={
@@ -561,17 +424,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
               )
             }
           >
-            {(queued > 0 || running > 0) && <div className={metricGridClass + " " + threeMetricGridClass}>
-              <Metric
-                label={t("等待执行", "In queue")}
-                value={number(queued, 0)}
-              />
-              <Metric
-                label={t("执行中", "Running")}
-                value={number(running, 0)}
-              />
-            </div>}
-            <JobOutcomeSummary outcomes={data.outcomes === undefined ? outcomes.data : data.outcomes} scopeLabel={scopeLabel} />
             {jobsUnavailable ? (
               <Notice tone="warn">{t("暂时无法读取更新记录。", "Update history is temporarily unavailable.")}</Notice>
             ) : data.jobs.filter((j) => filter === "all" || j.status === filter).length ? (<>
@@ -647,22 +499,6 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
               />
             )}
           </Panel>
-          {(versions.components.length > 0 || data.health || data.readiness) && (
-            <HealthRuntimePanel details={data} versions={versions} />
-          )}
-          <div className="flex justify-end">
-            <Button
-              variant="outline"
-              onClick={() => {
-                if (window.confirm(t(
-                  "下载脱敏诊断包？文件仅包含导出时间、组件版本、服务状态、队列计数和检查状态码，保存在本机。",
-                  "Download diagnostics to this device? The file contains only the export time, versions, service status, queue counts and check status codes.",
-                ))) downloadDiagnostics(data, versions);
-              }}
-            >
-              {t("下载脱敏诊断包", "Download diagnostics")}
-            </Button>
-          </div>
         </>
       )}
       <WorkspaceSheet
@@ -901,15 +737,6 @@ function statusText(value: string, t: (zh: string, en: string) => string) {
   );
 }
 
-function eventSourceLabel(kind: "news" | "macro", t: (zh: string, en: string) => string) {
-  return kind === "news" ? t("证券新闻", "Security news") : t("宏观日历", "Macro calendar");
-}
-
-function sourceFailureLabel(count: number, t: (zh: string, en: string) => string) {
-  return count === 1 ? t("1 个来源更新失败", "1 source refresh failed")
-    : t("{count} 个来源更新失败", "{count} source refreshes failed").replace("{count}", String(count));
-}
-
 function summarizeHealthView(
   data: HealthDetails | undefined,
   error: unknown,
@@ -923,25 +750,17 @@ function summarizeHealthView(
   const { locale, t, scopeLabel } = options;
   const decision = deriveHealthDecision(data, options);
   const {
-    tone, snapshot, stale, serviceHealthy, failures, eventFailures,
-    versionMismatch, scheduleUnavailable, jobsUnavailable, serviceErrors,
+    tone, snapshot, failures, scheduleUnavailable, jobsUnavailable,
   } = decision;
-  const staleAge = formatAge(data?.health?.artifactAgeSeconds, locale);
-  const showStaleHeadline = stale && serviceHealthy && !failures.length && !eventFailures.length && !versionMismatch && tone !== "running";
   const title = tone === "setup" ? t("等待首次同步", "Awaiting first sync")
     : tone === "running" ? t("正在更新你的数据", "Your data is updating")
     : tone === "unavailable" ? t("需要启动本地服务", "Start your local service")
-    : showStaleHeadline ? locale === "zh"
-      ? `服务在线，但已 ${staleAge}没有完成更新`
-      : `Service online · no completed update for ${staleAge}`
     : tone === "ready" ? t("数据服务运行正常", "Your data service is ready")
     : t("数据服务需要检查", "The data service needs attention");
   const subtitle = tone === "setup" ? t(
     "本地服务已经启动。连接账户并完成首次同步后，这里会显示记录和更新状态。",
     "Local services are running. Connect your account and complete the first sync to see records and update status here.",
-  ) : stale && !showStaleHeadline ? locale === "zh"
-    ? `最近一次已发布快照停留在 ${staleAge}前。`
-    : `The last published snapshot is ${staleAge} old.` : tone === "running" ? snapshot === "published" ? t(
+  ) : tone === "running" ? snapshot === "published" ? t(
     "更新完成前，仍可查看上一次成功发布的快照。",
     "Your last successfully published snapshot stays available while the update runs.",
   ) : t(
@@ -949,22 +768,15 @@ function summarizeHealthView(
     "Preparing your first account data. Investments and returns will appear when it finishes; keep the local service running and connected.",
   ) : null;
   const liveParts = [title];
-  if (stale && !showStaleHeadline && subtitle) liveParts.push(subtitle);
   if (failures.length > 0) {
     liveParts.push(t("需要检查的范围：", "Scopes needing attention: ") + failures.map((job) => scopeLabel(job.scope)).join(" · "));
   }
-  for (const event of eventFailures) {
-    const sources = event.failures?.map((failure) => failure.source).sort().join(", ");
-    liveParts.push([eventSourceLabel(event.kind, t), sourceFailureLabel(event.failedSources, t), sources].filter(Boolean).join(" · "));
-  }
-  if (versionMismatch) liveParts.push(t("运行组件版本不一致。", "Running component versions differ."));
   if (scheduleUnavailable) liveParts.push(t("暂时无法读取更新计划。", "Scheduled updates are temporarily unavailable."));
   if (jobsUnavailable) liveParts.push(t("暂时无法读取更新记录。", "Update history is temporarily unavailable."));
-  if (serviceErrors.length > 0) liveParts.push(t("暂时无法读取服务状态。", "Service status is temporarily unavailable."));
   if (error) {
     const timeout = isReadTimeout(error);
     return {
-      ...decision, title, subtitle, showStaleHeadline,
+      ...decision, title, subtitle,
       semanticKey: timeout ? "error:timeout" : "error:unavailable",
       liveMessage: timeout
         ? t("数据请求超时", "Data request timed out")
@@ -973,5 +785,5 @@ function summarizeHealthView(
   }
   const liveMessage = locale === "zh" ? liveParts.join(" ")
     : liveParts.map((part) => part.replace(/\.$/, "")).join(". ");
-  return { ...decision, title, subtitle, showStaleHeadline, liveMessage };
+  return { ...decision, title, subtitle, liveMessage };
 }

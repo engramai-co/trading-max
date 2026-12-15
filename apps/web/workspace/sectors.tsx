@@ -168,7 +168,7 @@ function CurrentSectors() {
     />
   );
   const clock = status && <SessionClock status={status} board={board} phase={phases[market]?.phase ?? "unknown"}
-    phaseName={phaseName} monitorOn={shown?.monitor?.enabled !== false} refreshFailed={refreshFailed} now={now}
+    phaseName={phaseName}
     retry={rejected ? {
       label: locale === "zh" ? `${names[wanted]}暂时无法读取 · 重试` : `${names[wanted]} unavailable · Retry`,
       busy: query.isFetching,
@@ -256,7 +256,7 @@ function CurrentSectors() {
   const nextRun = shown?.monitor?.nextRunAt;
   const sectorNext = nextRun
     ? t("下一次采集：", "Next collection: ") + formatDateTime(nextRun, locale, timeZone)
-    : t("请在数据状态查看板块行情的更新计划。", "Check the sector quote schedule in Data status.");
+    : "";
   const body = indicesOnly
     ? <p className="mx-index-note m-0 text-[0.8125rem] text-muted-foreground">{t("本市场仅有指数覆盖。可切换市场查看板块。", "Only index quotes are covered here. Switch markets to see sector boards.")}</p>
     : !rejected && (query.isPending || switching) ? (
@@ -271,15 +271,13 @@ function CurrentSectors() {
             : boardIssue === "not_configured"
               ? t("板块采集尚未配置。请在更新计划中开启自动采集。", "Sector collection isn’t configured. Enable collection in the update schedule.")
               : boardIssue === "fetch_failed"
-                ? t("最近一次采集未能取得行情。请重试读取，或在数据状态查看下一次采集。", "The last collection could not retrieve quotes. Retry loading or check Data status for the next collection.")
-                : t("尚未发布板块快照。", "No sector snapshot has been published yet.") + " " + sectorNext}
+                ? t("最近一次采集未能取得行情。请重试读取。", "The last collection could not retrieve quotes. Retry loading.")
+                : [t("尚未发布板块快照。", "No sector snapshot has been published yet."), sectorNext].filter(Boolean).join(" ")}
         action={boardIssue === "not_configured"
           ? <Link href="/settings?tab=automation" data-slot="button" className={buttonVariants({ variant: "secondary" })}>{t("打开设置", "Open settings")}</Link>
           : boardIssue === "fetch_failed"
             ? <Button variant="secondary" onClick={() => void query.refetch()} loading={query.isFetching} loadingLabel={t("读取中…", "Loading…")}>{t("重试读取", "Retry loading")}</Button>
-            : boardIssue === "awaiting_collection"
-              ? <Link href="/health" data-slot="button" className={buttonVariants({ variant: "secondary" })}>{t("查看数据状态", "Data status")}</Link>
-              : undefined}
+            : undefined}
       />
     </Card>
   ) : (

@@ -15,7 +15,7 @@ import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { currency, percent, tone } from "@/workspace/data";
 import { quoteValue } from "./financial-values";
 import { minus } from "./reading-figures";
-import { companyLogoSrc, Panel, Tag, UpdateFailure, useCopy } from "./foundation";
+import { companyLogoSrc, Panel, useCopy } from "./foundation";
 import Link from "./link";
 import { researchActionsClass, securityAmountClass } from "./research-styles";
 import { lensFallback, priceBasis, type PriceTime } from "./research-price-basis";
@@ -38,12 +38,6 @@ function PriceTimeLabel({ time }: { time: PriceTime }) {
     time.kind === "close"
       ? formatCalendarDate(time.date, locale) + t("收盘", " close")
       : formatDateTime(time.asOf, locale, timeZone);
-  if (time.stale)
-    return (
-      <small>
-        <Tag tone="warn">{when}</Tag>
-      </small>
-    );
   return (
     <small>
       {when}
@@ -114,7 +108,6 @@ export function SecurityHeader({
   selected,
   quote,
   quotePending,
-  failure,
   listOpen,
   onSwitch,
 }: {
@@ -124,7 +117,6 @@ export function SecurityHeader({
     { fundIsin?: string | null };
   quote: ResearchLensSnapshot | undefined;
   quotePending: boolean;
-  failure?: { updatedAt: number; retry: () => unknown };
   listOpen: boolean;
   onSwitch: React.MouseEventHandler<HTMLElement>;
 }) {
@@ -201,7 +193,6 @@ export function SecurityHeader({
           )}
           <div className="mx-quote-as-of min-h-[18px]">
             {basis.time && <PriceTimeLabel time={basis.time} />}
-            {failure && <UpdateFailure {...failure} />}
           </div>
         </div>
       </div>

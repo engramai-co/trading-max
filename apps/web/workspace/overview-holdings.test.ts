@@ -35,7 +35,7 @@ describe("OverviewHoldings failure and empty rendering", () => {
     expect(html).toContain("持仓");
     expect(html).toContain("暂时无法读取数据");
     expect(html).toContain("重新加载");
-    expect(html).toContain('href="/health"');
+    expect(html).not.toContain('href="/health"');
     expect(html).not.toContain("还没有持仓");
   });
 

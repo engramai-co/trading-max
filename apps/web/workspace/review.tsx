@@ -10,12 +10,11 @@ import { cn } from "@/lib/utils";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatDateSpan } from "@/ui/formatters";
-import { usePublicationFailure } from "@/ui/publication-provider";
 import { useDashboardLens } from "@/lib/dashboard-lenses";
 import { numeric } from "@/lib/numeric";
 import type { AccountCode, DashboardLens } from "@/lib/types";
 import { navNumber, observedNav, type Scope } from "@/lib/portfolio/nav";
-import { currency, object, percent, signedCurrency, str, tone, type Json } from "@/workspace/data";
+import { currency, object, percent, signedCurrency, tone, type Json } from "@/workspace/data";
 import { PerformanceContent } from "./performance";
 import { CfdImports } from "./settings-preferences";
 import {
@@ -30,7 +29,6 @@ import { HistoryChart } from "./charts";
 import {
   Empty,
   Facts,
-  Freshness,
   Help,
   Metric,
   Page,
@@ -38,7 +36,6 @@ import {
   Pending,
   QueryError,
   ReadStatus,
-  UpdateFailure,
   TabPanel,
   Tabs,
   TabsScope,
@@ -146,8 +143,6 @@ export function ReviewWorkspace() {
   const live = previousForIdentity(retained, retained?.scope, scope);
   const confirmed = !query.isFetching && !query.isError && current?.data.runId === snapshotId;
   const result = pinned ? (confirmed ? current : undefined) : live;
-  const publicationFailure = usePublicationFailure(result?.updatedAt ?? 0);
-  const failure = query.isError && result ? { updatedAt: result.updatedAt, retry: query.refetch } : publicationFailure;
   const [horizons, setHorizons] = useState<HorizonChoices>({});
   const shown = result?.scope ?? scope;
   const data = result?.data;
@@ -229,15 +224,11 @@ export function ReviewWorkspace() {
   }, [unfilteredTimelineVisible]);
   const scopeLabel = accountName(profile, scope);
   const days = reviews.find((review) => review?.horizonDays)?.horizonDays ?? 20;
-  const asOf = !data ? undefined : shown === "all"
-    ? data.reviewAsOf ?? data.brokerAsOf
-    : data.reviewAsOf ?? (str(field(object(object(shown === "C" ? data.selectedCfdReview : data.selectedAccountReview).coverage), "end_date")) || data.brokerAsOf);
   const unavailableTitle = scope === "all"
     ? t("暂时无法读取投资复盘", "Investment review unavailable")
     : t("暂时无法读取 {account} 复盘", "{account} review unavailable").replace("{account}", scopeLabel);
-  const readFailure = failure?.updatedAt ? t("投资复盘更新失败", "Investment review update failed")
-    : !result && !pinned && !missingDecision && query.isError
-      ? unavailableTitle : undefined;
+  const readFailure = !result && !pinned && !missingDecision && query.isError
+    ? unavailableTitle : undefined;
   return (
     <Page
       className="mx-review-page [&_.mx-page-title>.mx-segments]:flex-wrap
@@ -245,8 +236,8 @@ export function ReviewWorkspace() {
       title={t("投资复盘", "Investment review")}
       nav={<ScopeSwitch value={scope} onChange={(value) => update({ account: value === "all" ? null : value, decision: null, reviewOrdinal: null, snapshotId: null, habit:null, reviewWindow:null })} />}
       actions={
-        <span className={freshnessGroupClass}>
-          {available && (
+        available ? (
+          <span className={freshnessGroupClass}>
             <HorizonSwitch
               horizon={horizon}
               days={days}
@@ -260,10 +251,8 @@ export function ReviewWorkspace() {
                 if (requestedHorizon) update({ reviewWindow: toolHorizon(value) });
               }}
             />
-          )}
-          {result && <Freshness date={asOf} />}
-          {failure && <UpdateFailure {...failure} />}
-        </span>
+          </span>
+        ) : undefined
       }
     >
       <ReadStatus key={scope + ":" + (snapshotId ?? "live")} failure={readFailure}

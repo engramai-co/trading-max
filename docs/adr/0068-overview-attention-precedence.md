@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted (pipeline attention strip retired by [ADR-0146](0146-decouple-operational-status-from-product-ui.md))
 
 ## Context
 
@@ -10,9 +10,8 @@ When upstream sync pipelines fail, downstream performance queries fail alongside
 
 ## Decision
 
-- Reserve the top Overview `Attention` strip for pipeline health ahead of holding figures ([attention.ts](../../apps/web/workspace/attention.ts), [attention.test.ts](../../apps/web/workspace/attention.test.ts), [overview.tsx](../../apps/web/workspace/overview.tsx)).
-- Deduplicate downstream `performance` failures when a full-sync `accounts` outage is already active.
-- Evaluate holding attention thresholds inclusively while preserving each metric's native unit convention (points, decimal shares, `trackingPp`), capping displayed holdings across equities and funds while retaining every crossed threshold fact for each included holding.
+- *(Retired by [ADR-0146](0146-decouple-operational-status-from-product-ui.md))* The top Overview `Attention` strip (`attentionItems`, `/refresh/attention`) previously surfaced pipeline outages and stale-data warnings; operational alerts now live exclusively in `admin/`.
+- Evaluate holding attention thresholds inclusively while preserving each metric's native unit convention (points, decimal shares, `trackingPp`), capping displayed holdings across equities and funds while retaining every crossed threshold fact for each included holding ([attention.ts](../../apps/web/workspace/attention.ts), [attention.test.ts](../../apps/web/workspace/attention.test.ts)).
 
 ## Consequences
 

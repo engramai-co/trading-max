@@ -16,9 +16,7 @@ test.describe("data status and scheduled updates", () => {
       refresh: {}, jobs: [], errors: [],
     } }));
     await page.goto("/health");
-    await expect(page.getByRole("heading", { name: /no completed update for 5d/ })).toBeVisible();
-    await expect(page.locator(".mx-health-page > [role=status][aria-live]")).toContainText("no completed update for 5d");
-    await expect(page.locator(".mx-health-hero").getByText("Published snapshot", { exact: false })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your data service is ready" })).toBeVisible();
     await expect(page.getByText("No update jobs recorded")).toBeVisible();
     await expect(page.getByText("Your first update starts here")).toHaveCount(0);
     await page.getByText("What each schedule updates", { exact: true }).click();
@@ -70,7 +68,6 @@ test.describe("data status and scheduled updates", () => {
     await page.goto("/health");
 
     await expect(page.getByRole("heading", { name: "The data service needs attention" })).toBeVisible();
-    await expect(page.locator(".mx-health-hero").getByText("Published snapshot", { exact: false })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Next scheduled updates" })).toBeVisible();
     await expect(page.getByText("Account data service")).toHaveCount(0);
     await expect(page.getByText("Scopes needing attention: CFD review", { exact: true })).toBeVisible();
@@ -90,7 +87,7 @@ test.describe("data status and scheduled updates", () => {
     await expect(page.getByRole("button", { name: "View issue", exact: true })).toHaveCount(0);
   });
 
-  test("missing schedule and history keep snapshot age, queue counts, and seven-day outcomes", async ({ page }) => {
+  test("missing schedule and history show unavailable notices and recover on Check now", async ({ page }) => {
     let probesDown = true;
     await mockHealth(page, () => {
       const payload = healthFixture();
@@ -99,7 +96,6 @@ test.describe("data status and scheduled updates", () => {
         ...payload,
         health: { ...payload.health, artifactAgeSeconds: 432_000, queue, worker: { healthy: false } },
         refresh: probesDown ? null : { performance: { enabled: false, nextRunAt: null } },
-        outcomes: { totals: { succeeded: 2 }, causes: [] },
         errors: probesDown ? [
           { scope: "refresh", status: 503, detail: "refresh probe unavailable" },
           { scope: "jobs", status: 503, detail: "jobs probe unavailable" },
@@ -109,7 +105,6 @@ test.describe("data status and scheduled updates", () => {
 
     await page.goto("/health");
     await expect(page.getByRole("heading", { name: "The data service needs attention" })).toBeVisible();
-    await expect(page.getByText("The last published snapshot is 5d old.", { exact: true })).toBeVisible();
     const schedule = page.locator("section.mx-panel").filter({
       has: page.getByRole("heading", { name: "Next scheduled updates" }),
     });
@@ -120,19 +115,7 @@ test.describe("data status and scheduled updates", () => {
     await expect(history.getByText("Update history is temporarily unavailable.", { exact: true })).toBeVisible();
     await expect(history.getByText("No update jobs recorded")).toHaveCount(0);
     await expect(history.getByLabel("Filter task status")).toHaveCount(0);
-    await expect(history.locator(".mx-metric").filter({
-      hasText: "In queue",
-    }).getByText("2", { exact: true })).toBeVisible();
-    await expect(history.getByText("All 2 updates in the last 7 days succeeded")).toBeVisible();
     await expect(page.getByRole("button", { name: /Recheck (schedule|history|status)/ })).toHaveCount(0);
-    await expect(schedule.locator("code")).toHaveCount(2);
-    await expect(schedule.locator("code").first()).toBeHidden();
-    const diagnostics = schedule.locator("summary").filter({ hasText: "Runtime diagnostics" });
-    await diagnostics.press("Enter");
-    await expect(schedule.locator("code").first()).toBeVisible();
-    await expect(schedule.getByText("refresh · 503", { exact: true })).toBeVisible();
-    await diagnostics.press("Space");
-    await expect(schedule.locator("code").first()).toBeHidden();
 
     probesDown = false;
     const checkNow = page.getByRole("button", { name: "Check now", exact: true });
@@ -147,7 +130,6 @@ test.describe("data status and scheduled updates", () => {
     await page.clock.install();
     let requests = 0;
     let failed = false;
-    let newsFailed = false;
     let gate: Promise<void> | undefined;
     await mockHealth(page, async () => {
       const poll = requests++;
@@ -158,7 +140,6 @@ test.describe("data status and scheduled updates", () => {
         health: {
           ...payload.health,
           artifactAgeSeconds: 60 + poll * 5,
-          eventRefreshes: newsFailed ? [{ kind: "news", failedSources: 1, failures: [{ source: "Fixture news" }] }] : [],
         },
       };
     });
@@ -207,11 +188,6 @@ test.describe("data status and scheduled updates", () => {
       await expect(checkNow).not.toHaveAttribute("aria-busy");
       await expect(announcer).toContainText("Check complete:");
       await expect(checkNow).toBeFocused();
-
-      newsFailed = true;
-      await page.clock.fastForward(30_100);
-      await expect(announcer).toContainText("Security news · 1 source refresh failed · Fixture news");
-      await expect(checkNow).toBeFocused();
   });
 
   test("long job and stage diagnostics wrap at 320 px and double in size with text scaling", async ({ page }) => {
@@ -255,28 +231,6 @@ test.describe("data status and scheduled updates", () => {
     });
     expect(await fonts()).toEqual(originalFonts.map((size) => size * 2));
     expect(await overflow()).toBe(false);
-  });
-
-  test("expanded seven-day outcome wraps at 320 px with 200% text scaling", async ({ page }) => {
-    await page.setViewportSize({ width: 320, height: 640 });
-    const lastMessage = "unbroken_outcome_" + "z".repeat(260);
-    await mockHealth(page, () => ({
-      ...healthFixture(),
-      outcomes: { totals: { failed: 1 }, causes: [{ scope: "performance", count: 1, lastMessage }] },
-    }));
-    await page.goto("/health");
-
-    const outcomes = page.getByRole("region", { name: "Failures in the last 7 days" });
-    await outcomes.getByText("Technical details", { exact: true }).click();
-    const diagnostic = outcomes.locator("code");
-    await expect(diagnostic).toHaveText(lastMessage);
-    await expect(diagnostic).toBeVisible();
-    const font = () => diagnostic.evaluate((node) => parseFloat(getComputedStyle(node).fontSize));
-    const originalFont = await font();
-    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-    expect(await font()).toBe(originalFont * 2);
-    expect(await diagnostic.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-    expect(await outcomes.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 
   test("task links resolve older records and explain when a record is unavailable", async ({ page }) => {
@@ -326,55 +280,6 @@ test.describe("data status and scheduled updates", () => {
     await expect(status).toHaveText("Cited update task unavailable");
     await expect(close).toBeFocused();
     await expect(dialog).toBeVisible();
-  });
-
-  test("Check now refreshes seven-day totals before announcing completion", async ({ page }) => {
-    await page.clock.install();
-    await mockHealth(page, () => ({ ...healthFixture(), outcomes: undefined }));
-    const { promise: gate, resolve: release } = Promise.withResolvers<void>();
-    let total = 2;
-    await page.route("**/api/backend/health/outcomes", async (route) => {
-      if (total === 3) await gate;
-      await route.fulfill({ json: { totals: { succeeded: total }, causes: [] } });
-    });
-
-    await page.goto("/health");
-    await expect(page.getByText("All 2 updates in the last 7 days succeeded")).toBeVisible();
-    total = 3;
-    const refreshing = page.waitForRequest("**/api/backend/health/outcomes", { timeout: 4000 });
-    await page.getByRole("button", { name: "Check now", exact: true }).press("Enter");
-    await refreshing;
-    const status = page.locator(".mx-health-page > [role=status][aria-live]");
-    await expect(status).toHaveText("Checking data status…");
-    release();
-    await expect(page.getByText("All 3 updates in the last 7 days succeeded")).toBeVisible();
-    await expect(status).toContainText("Check complete:");
-  });
-
-  test("Check now announces an outcomes outage and keeps the last totals until recovery", async ({ page }) => {
-    await mockHealth(page, () => ({ ...healthFixture(), outcomes: undefined }));
-    let failing = false;
-    let total = 2;
-    await page.route("**/api/backend/health/outcomes", (route) => route.fulfill(failing
-      ? { status: 503, json: { detail: "Update outcomes unavailable" } }
-      : { json: { totals: { succeeded: total }, causes: [] } }));
-
-    await page.goto("/health");
-    const previous = page.getByText("All 2 updates in the last 7 days succeeded");
-    await expect(previous).toBeVisible();
-    failing = true;
-    const check = page.getByRole("button", { name: "Check now", exact: true });
-    const status = page.locator(".mx-health-page > [role=status][aria-live]");
-    await check.press("Enter");
-    await expect(status).toHaveText("Check failed: The seven-day update summary could not be checked.");
-    await expect(previous).toBeVisible();
-    await expect(check).toBeFocused();
-
-    failing = false;
-    total = 3;
-    await check.press("Enter");
-    await expect(page.getByText("All 3 updates in the last 7 days succeeded")).toBeVisible();
-    await expect(status).toContainText("Check complete:");
   });
 
   test("history keyboard filtering and scope selection preserve update actions", async ({ page }) => {

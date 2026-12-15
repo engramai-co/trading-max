@@ -13,7 +13,7 @@ Interactive pages read typed per-view endpoints under `GET /v1/dashboard/lens/{v
 
 **Retained snapshot citations:** pass `runId` (forwarded by BFF as `run_id`) together with `detail=summary` on `overview`, `holdings-positions`, `holdings-lookthrough`, `analytics` (`projection=risk`), `review` and `account-analysis` (`A`/`B` only; `account=C` returns HTTP 422).
 
-**Other product lenses:** Markets (`/sectors` → `/api/backend/sectors`, `/api/backend/indices/[[...path]]`), ETF portfolio evidence (`/v1/dashboard/etfs`, `/v1/dashboard/etfs/{isin}`), Research (`/v1/research/**`, `/v2/research/**`), MaxAI assistant (`/api/backend/assistant/**`), Settings (`/v1/settings/**`), and Data status (`/health`). Legacy generated `Narrative` panels are unmounted (`SHOW_AI_ANALYSIS = false`). Data status does not poll on portfolio pages.
+**Other product lenses:** Markets (`/sectors` → `/api/backend/sectors`, `/api/backend/indices/[[...path]]`), ETF portfolio evidence (`/v1/dashboard/etfs`, `/v1/dashboard/etfs/{isin}`), Research (`/v1/research/**`, `/v2/research/**`), MaxAI assistant (`/api/backend/assistant/**`), Settings (`/v1/settings/**`), and Data status (`/health`, retaining manual refresh, schedule and task history until migration to Settings). Legacy generated `Narrative` panels are unmounted (`SHOW_AI_ANALYSIS = false`). Product pages do not poll operational attention endpoints or display data as-of times, staleness warnings or offline indicators ([ADR-0146](../adr/0146-decouple-operational-status-from-product-ui.md)).
 
 ## On-demand portfolio history
 

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.91] - 2026-12-15
+
+### Changed
+
+- The product no longer shows data timestamps, staleness, offline or update-failure notices, the overview attention row or data-status links; operational status lives in the admin dashboard (OBS-6a).
+
 ## [1.97.90] - 2026-12-15
 
 ### Changed

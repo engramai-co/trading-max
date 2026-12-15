@@ -328,8 +328,7 @@ test.describe("Overview loading and recovery", () => {
         const blockSize = (selector: string) => document.querySelector(selector)?.getBoundingClientRect().height;
         return { summaryHeight: summary.getBoundingClientRect().height, history: top(history), plot: top(node),
           ledgerHeight: ledger.getBoundingClientRect().height, lead: blockSize(".mx-overview-lead"),
-          balances: blockSize(".mx-overview-totals, .mx-loading-summary"),
-          attention: blockSize(".mx-attention, .mx-overview-attention-placeholder") };
+          balances: blockSize(".mx-overview-totals, .mx-loading-summary") };
       });
       let firstPaint: Awaited<ReturnType<typeof measure>>;
       let waiting: Awaited<ReturnType<typeof measure>>;
@@ -401,27 +400,6 @@ test.describe("Overview loading and recovery", () => {
     }
     await expect(loaded.getByRole("link", { name: "View performance" })).toBeVisible();
     expect(await height(loaded)).toBe(before);
-  });
-
-  test("cold Overview reserves the whole stale-data warning without a saved layout", async ({ page, isMobile }) => {
-    test.skip(isMobile, "The narrow layout has its own summary reservation.");
-    const lensRead = Promise.withResolvers<void>();
-    await mockOverview(page, { beforeLens: () => lensRead.promise, warning: false });
-    const placeholder = page.locator(".mx-overview-attention-placeholder");
-    const warning = page.locator(".mx-attention");
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    let reserved;
-    try {
-      await expect(placeholder).toBeVisible();
-      expect(await layoutKeys(page)).toHaveLength(0);
-      await page.evaluate(() => document.fonts.ready);
-      reserved = await placeholder.evaluate(node => node.getBoundingClientRect().height);
-    } finally {
-      lensRead.resolve();
-    }
-    await expect(warning.getByRole("link", { name: "No account update for 15 hours" })).toBeVisible();
-    const loaded = await warning.evaluate(node => node.getBoundingClientRect().height + parseFloat(getComputedStyle(node).marginTop));
-    expect(reserved).toBe(loaded);
   });
 
   test("known holdings reserve the same geometry and scroll with the page", async ({ page, isMobile }) => {
@@ -1292,96 +1270,5 @@ test.describe("Overview loading and recovery", () => {
     await expect(overview.getByRole("status").filter({ hasText: "P&L history is available again." })).toHaveCount(1);
     await expect(account).toHaveCount(0);
     await expect(history).toHaveCount(0);
-  });
-
-
-  test("a retained empty holdings result identifies a failed refresh in its own panel", async ({ page, context }) => {
-    let failed = false;
-    await mockOverview(page, { holdingCount: () => 0, lensFails: () => failed, runningClock: true });
-    await page.goto("/");
-    const holdings = page.locator(".mx-overview-holdings");
-    await expect(holdings.getByText("No holdings yet")).toBeVisible();
-    const marker = holdings.getByRole("button", { name: /Retry/ });
-    await expect(marker).toHaveCount(0);
-    failed = true;
-    await page.clock.fastForward(31_000);
-    await context.setOffline(true);
-    const firstFailure = page.waitForResponse(response => response.url().includes("/dashboard/lens/overview?") && response.status() === 503);
-    await context.setOffline(false);
-    await firstFailure;
-    await page.clock.fastForward(2_000);
-    await expect(page.locator(".mx-overview-portfolio .mx-update-failure")).toBeVisible();
-    await expect(marker).toBeVisible();
-    await expect(holdings.getByText("No holdings yet")).toBeVisible();
-
-    failed = false;
-    await marker.click();
-    await expect(marker).toHaveCount(0);
-    await expect(holdings.getByText("No holdings yet")).toBeVisible();
-  });
-
-  test("the Overview account header gives both offline states their waiting style", async ({ page, context }) => {
-    let releaseLens!: () => void;
-    const lensGate = new Promise<void>((resolve) => { releaseLens = resolve; });
-    await mockOverview(page, { beforeLens: () => lensGate });
-    const card = page.locator(".mx-overview-portfolio");
-    const message = card.locator(".mx-summary-top .mx-waiting-as-of");
-    try {
-      await page.goto("/");
-      await expect(card).toHaveAttribute("data-waiting", "true");
-      await context.setOffline(true);
-      for (const waiting of [true, false]) {
-        if (waiting) await expect(card).toHaveAttribute("data-waiting", "true");
-        else await expect(card).not.toHaveAttribute("data-waiting");
-        await expect(message).toContainText("You’re offline.");
-        expect.soft(await message.evaluate((element) => {
-          const sample = document.createElement("span");
-          sample.style.cssText = "color:var(--muted-foreground);font-size:.75rem;min-height:1.5em";
-          element.append(sample);
-          const want = getComputedStyle(sample);
-          const actual = getComputedStyle(element);
-          const matches = [actual.color === want.color, actual.fontSize === want.fontSize, actual.minHeight === want.minHeight];
-          sample.remove();
-          return matches;
-        }), waiting ? "initial read" : "retained read").toEqual([true, true, true]);
-        if (waiting) {
-          await context.setOffline(false);
-          releaseLens();
-          await expect(card).not.toHaveAttribute("data-waiting");
-          await context.setOffline(true);
-        }
-      }
-    } finally {
-      releaseLens();
-      await context.setOffline(false);
-    }
-  });
-
-  test("paused sector and global market reads name the interruption and resume separately", async ({ page, context }) => {
-    await mockOverview(page);
-    await page.goto("/");
-    const markets = page.locator(".mx-overview-sectors");
-    const picker = markets.locator(".mx-overview-market");
-    await expect(picker).toBeEnabled();
-    await context.setOffline(true);
-    try {
-      await picker.click();
-      await page.getByRole("menuitem", { name: /Europe/ }).click();
-      await expect(markets.locator(".mx-waiting-as-of")).toContainText("Sector quotes will update");
-      const offlineStatus = page.locator(".mx-overview-read").getByRole("status").filter({ hasText: /You’re offline/ });
-      await expect(offlineStatus).toHaveCount(1);
-      await expect(offlineStatus).toHaveText(/Data will update when you reconnect/);
-      await expect(markets.locator(".mx-loading-message")).toHaveCount(0);
-      await picker.click();
-      await page.getByRole("menuitem", { name: /Global/ }).click();
-      await expect(markets.locator(".mx-waiting-as-of")).toContainText("Global quotes will update");
-      await expect(offlineStatus).toHaveCount(1);
-      await expect(markets.locator(".mx-loading-message")).toHaveCount(0);
-      await context.setOffline(false);
-      await expect(markets.getByText("No global quotes yet")).toBeVisible();
-      await expect(markets.locator(".mx-waiting-as-of")).toHaveCount(0);
-    } finally {
-      await context.setOffline(false);
-    }
   });
 });

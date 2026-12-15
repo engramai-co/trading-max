@@ -26,7 +26,7 @@ export const scenarios: Scenario[] = [
     toolbar: [viewport(".mx-summary-top")],
     placeholder: [signal(".mx-overview-portfolio .mx-loading-summary"), signal(".mx-overview-history .mx-loading-chart"),
       signal(".mx-overview-sectors .mx-loading-sectors"), signal(".mx-overview-holdings .mx-loading-holdings")],
-    figure: [viewport(".mx-overview-totals .mx-number", "£[0-9]"), viewport(".mx-summary-top .mx-freshness", date)],
+    figure: [viewport(".mx-overview-totals .mx-number", "£[0-9]")],
     charts: [signal(".mx-overview-history " + ready), signal(".mx-overview-sector-map .mx-overview-sector"),
       signal(".mx-ledger-donut svg path")],
   },
@@ -35,7 +35,7 @@ export const scenarios: Scenario[] = [
     first: viewport(".mx-holdings-summary .mx-toolbar"),
     toolbar: [activeTab("^(Direct holdings|直接持仓)$"), viewport(".mx-holdings-summary .mx-toolbar"), viewport(".mx-holdings-list .mx-toolbar")],
     placeholder: [signal(".mx-holdings-summary .mx-loading-summary"), signal(".mx-holdings-list .mx-loading-holdings")],
-    figure: [viewport(".mx-holdings-summary .mx-number", "£[0-9]"), viewport(".mx-holdings-summary .mx-freshness", date)],
+    figure: [viewport(".mx-holdings-summary .mx-number", "£[0-9]")],
     charts: [],
   },
   {
@@ -43,8 +43,7 @@ export const scenarios: Scenario[] = [
     first: viewport('main [role=tab][aria-selected=true]', "^(Look-through|穿透)$"),
     toolbar: [activeTab("^(Look-through|穿透)$")],
     placeholder: [signal("main .mx-loading-holdings")],
-    figure: [viewport(".mx-exposure-basis > span strong", "[0-9]%"),
-      viewport(".mx-exposure-basis .mx-freshness", date)],
+    figure: [viewport(".mx-exposure-basis > span strong", "[0-9]%")],
     charts: [],
   },
   {
@@ -52,7 +51,7 @@ export const scenarios: Scenario[] = [
     first: viewport(".mx-analytics-toolbar"),
     toolbar: [activeTab("^(Money & P&L|资金与盈亏)$"), viewport(".mx-analytics-toolbar"), viewport(".mx-chart-toolbar")],
     placeholder: [signal(".mx-plot-placeholder [data-slot=skeleton]")],
-    figure: [viewport(".mx-money-summary .mx-number", "£[0-9]"), viewport(".mx-analytics-toolbar .mx-freshness", date)],
+    figure: [viewport(".mx-money-summary .mx-number", "£[0-9]")],
     charts: [signal(".mx-money-timeline " + ready)],
   },
   {
@@ -60,7 +59,7 @@ export const scenarios: Scenario[] = [
     first: viewport('main [role=tab][aria-selected=true]', "^(Return comparison|收益对比)$"),
     toolbar: [activeTab("^(Return comparison|收益对比)$"), viewport(".mx-analytics-toolbar"), viewport(".mx-chart-toolbar")],
     placeholder: [signal(".mx-plot-placeholder [data-slot=skeleton]")],
-    figure: [viewport(".mx-chart-metrics .mx-number", "[0-9]%"), viewport(".mx-analytics-toolbar .mx-freshness", date)],
+    figure: [viewport(".mx-chart-metrics .mx-number", "[0-9]%")],
     charts: [signal('main [aria-label="Returns and drawdowns on a shared timeline"]' + ready)],
   },
   {
@@ -68,7 +67,7 @@ export const scenarios: Scenario[] = [
     first: viewport(".mx-sectors-bar"),
     toolbar: [viewport(".mx-sectors-bar")],
     placeholder: [signal(".mx-sectors-page .mx-loading-generic")],
-    figure: [viewport(".mx-global-move", "[0-9]%"), viewport(".mx-sectors-clock time", date)],
+    figure: [viewport(".mx-global-move", "[0-9]%")],
     charts: [
       signal('.mx-global-map [data-market="us"][data-tone="up"] .tm-world-shape'),
       signal('.mx-global-rows [data-market="us"] .mx-global-bar[data-tone="up"] > i'),
@@ -87,7 +86,7 @@ export const scenarios: Scenario[] = [
     first: viewport("main .mx-page-heading h1", "^(Investment review|投资复盘)$"),
     toolbar: [viewport("main .mx-page-heading h1", "^(Investment review|投资复盘)$")],
     placeholder: [signal(".mx-loading-review")],
-    figure: [viewport(".mx-review-verdicts .mx-number", "£[0-9]"), viewport(".mx-page-heading .mx-freshness", date)],
+    figure: [viewport(".mx-review-verdicts .mx-number", "£[0-9]")],
     charts: [],
   },
   {
@@ -95,7 +94,7 @@ export const scenarios: Scenario[] = [
     first: viewport(".mx-health-page .mx-page-heading h1"),
     toolbar: [viewport(".mx-health-page .mx-page-heading h1"), viewport(".mx-health-page .mx-page-actions button")],
     placeholder: [signal(".mx-health-page .mx-loading-generic")],
-    figure: [viewport(".mx-health-hero h2", "^Your data service is ready$"), viewport(".mx-health-hero .mx-freshness", date)],
+    figure: [viewport(".mx-health-hero h2", "^Your data service is ready$")],
     charts: [],
   },
 ];

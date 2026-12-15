@@ -1,46 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import type { Holding, RefreshAttention } from "@/lib/types";
-import { attentionItems, holdingSignals, STALE_AFTER_MS } from "./attention";
+import type { Holding } from "@/lib/types";
+import { holdingSignals } from "./attention";
 
-const now = Date.parse("2026-10-07T12:00:00Z");
 const holding = (ticker: string, costGbp: number, pnlGbp: number, account = "A", isFund = false) =>
   ({ ticker, account, costGbp, pnlGbp, pnlPct: pnlGbp / costGbp, currentValueGbp: costGbp + pnlGbp, isFund }) as unknown as Holding;
 const technical = (ticker: string, score: number | null, rsi: number | null = 50) =>
   ({ ticker, score, rsi }) as never;
 const valuation = (ticker: string, ev5Upside: number) => ({ ticker, ev5Upside }) as never;
 
-describe("overview attention", () => {
-  const refresh: RefreshAttention = {
-    checkedAt: new Date(now).toISOString(),
-    issues: [{ scope: "accounts", consecutiveFailures: 3, failingSince: "2026-10-06T21:00:00Z" }],
-  };
-
-  it("reports repeated sync failures even when the live snapshot is fresh, apart from holding signals", () => {
-    const tickers = ["A", "B", "C", "D"];
-    const items = attentionItems({ brokerAsOf: new Date(now).toISOString(), now, refresh });
-    expect(items).toEqual([{ kind: "refresh", scope: "accounts", minutes: 900, failures: 3 }]);
-    expect(holdingSignals({ holdings: tickers.map((ticker) => holding(ticker, 100, -70)) })).toHaveLength(4);
-  });
-
-  it("shows one update warning and removes it on confirmed recovery", () => {
-    const issues: RefreshAttention["issues"] = [...refresh.issues!,
-      { scope: "performance", consecutiveFailures: 4, failingSince: "2026-10-07T11:10:00Z" }];
-    expect(attentionItems({ now, refresh: { ...refresh, issues } }))
-      .toMatchObject([{ kind: "refresh", scope: "accounts" }]);
-    expect(attentionItems({ now, refresh: { ...refresh, issues: issues.slice(1) } }))
-      .toMatchObject([{ kind: "refresh", scope: "performance", minutes: 50 }]);
-    expect(attentionItems({ now, refresh: { ...refresh, issues: [] } })).toEqual([]);
-  });
-
+describe("overview holding signals", () => {
   it("stays empty when nothing crosses a threshold", () => {
-    expect(attentionItems({ brokerAsOf: "2026-10-07T11:50:00Z", now })).toEqual([]);
     expect(holdingSignals({ holdings: [holding("AAA", 100, 5)], technical: [technical("AAA", 62)] })).toEqual([]);
-  });
-
-  it("reports stale account data on its own", () => {
-    const items = attentionItems({ brokerAsOf: new Date(now - STALE_AFTER_MS - 1).toISOString(), now });
-    expect(items).toEqual([{ kind: "stale", hours: 6 }]);
   });
 
   it("merges readings per ticker and links to the strongest one", () => {

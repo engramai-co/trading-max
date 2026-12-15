@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { previousForIdentity, scheduleLoadingStatus, updateFailureLabel } from "./loading-state";
+import { previousForIdentity, scheduleLoadingStatus } from "./loading-state";
 
 describe("loading continuity", () => {
   afterEach(() => vi.useRealTimers());
@@ -27,11 +27,5 @@ describe("loading continuity", () => {
     expect(previousForIdentity(readings, "NVDA", "VWRP.L")).toBeUndefined();
     expect(previousForIdentity(readings, "VWRP", "VWRP.L")).toBeUndefined();
     expect(previousForIdentity(readings, undefined, "NVDA")).toBeUndefined();
-  });
-
-  it("shows the last successful read in the display zone and language", () => {
-    const at = Date.parse("2026-07-20T23:42:00Z");
-    expect(updateFailureLabel(at, "zh", "Europe/London")).toBe("更新失败 · 上次成功 00:42");
-    expect(updateFailureLabel(at, "en", "America/New_York")).toBe("Update failed · last success 19:42");
   });
 });

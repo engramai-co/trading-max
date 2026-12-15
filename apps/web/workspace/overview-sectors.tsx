@@ -13,14 +13,14 @@ import {
 } from "react";
 import { useLocale } from "@/components/locale-provider";
 import type { SectorBoardResponse, SectorGroup, SectorMarketCode } from "@/lib/types";
-import { formatCalendarDate, formatDate, formatDateTime, formatDeltaPercent } from "@/ui/formatters";
+import { formatCalendarDate, formatDateTime, formatDeltaPercent } from "@/ui/formatters";
 import { CenteredCopy } from "@/ui/centered-copy";
 import { useFinePointer } from "@/ui/pointer";
 import { api, percent, tone } from "@/workspace/data";
-import { Empty, Panel, Pending, ReadStatus, Tag, Tip, UpdateFailure, useCopy } from "./foundation";
+import { Empty, Panel, Pending, ReadStatus, Tip, useCopy } from "./foundation";
 import { globalMarketContributionKey, globalMarketReading, useGlobalContribution, type GlobalMarketContribution } from "./global-markets-data";
 import Link from "./link";
-import { InlineRetry, waitingAsOfClass } from "./dashboard-controls";
+import { InlineRetry } from "./dashboard-controls";
 import { sectorClockClass, SectorSources, SessionClock, useMinute, usePhaseNames } from "./sectors-clock";
 import { SECTOR_MARKETS, heatMix, marketPhase, sectorMarket, squarify, type Tile } from "./sectors-data";
 import { changeTone, groupName } from "./sectors-map";
@@ -128,7 +128,7 @@ function useOverviewSectors(market: SectorMarketCode | null) {
   });
 }
 
-export function OverviewSectors({ online, sharedRecovery = false }: { online: boolean; sharedRecovery?: boolean }) {
+export function OverviewSectors({ sharedRecovery = false }: { sharedRecovery?: boolean }) {
   const t = useCopy();
   const [market, choose] = useOverviewMarket();
   const restoreMarketFocus = useRef(false);
@@ -171,8 +171,8 @@ export function OverviewSectors({ online, sharedRecovery = false }: { online: bo
     </Panel>
   );
   return market === "global"
-    ? <GlobalPanel title={title} picker={picker} online={online} sharedRecovery={sharedRecovery} />
-    : <SectorPanel market={market} title={title} picker={picker} online={online} sharedRecovery={sharedRecovery} />;
+    ? <GlobalPanel title={title} picker={picker} sharedRecovery={sharedRecovery} />
+    : <SectorPanel market={market} title={title} picker={picker} sharedRecovery={sharedRecovery} />;
 }
 
 const sectorPanel = cn(
@@ -193,8 +193,8 @@ const pendingSectorPanel = cn(
 const unavailableSectorPanel = "mx-overview-unavailable grid min-h-[244px] place-items-center phone-viewport:min-h-[327px]";
 const sectorMap = "mx-overview-sector-map relative min-h-[248px] flex-auto overflow-clip rounded-(--radius-heat-tile) tablet-viewport:h-[280px] tablet-viewport:flex-none phone-viewport:hidden [@media(hover:none),(pointer:coarse)]:hidden";
 
-function SectorPanel({ market, title, picker, online, sharedRecovery }: {
-  market: SectorMarketCode; title: string; picker: ReactNode; online: boolean; sharedRecovery: boolean;
+function SectorPanel({ market, title, picker, sharedRecovery }: {
+  market: SectorMarketCode; title: string; picker: ReactNode; sharedRecovery: boolean;
 }) {
   const t = useCopy();
   const { locale, timeZone } = useLocale();
@@ -202,8 +202,6 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   const phaseName = usePhaseNames();
   const query = useOverviewSectors(market);
   const retry = sharedRecovery ? undefined : query.refetch;
-  const offline = !online || query.fetchStatus === "paused";
-  const offlineLabel = t("网络已断开，板块行情将在重连后更新。", "You’re offline. Sector quotes will update when you reconnect.");
   const unavailable = t("板块行情暂不可用", "Sector quotes unavailable");
   const data = query.data;
   const board = data?.board?.market === market ? data.board : null;
@@ -211,23 +209,22 @@ function SectorPanel({ market, title, picker, online, sharedRecovery }: {
   const groups = board?.groupings?.find((grouping) => grouping.kind === "gics")?.groups ?? [];
   const clock = status && board && (
     <SessionClock status={status} board={board} phase={marketPhase(status.sessions, status.timezone, now).phase}
-      phaseName={phaseName} monitorOn={data?.monitor?.enabled !== false} refreshFailed={false} now={now} sources={false} />
+      phaseName={phaseName} sources={false} />
   );
   return (
     <Panel
-      className={cn(sectorPanel, query.isPending && !offline && pendingSectorPanel)}
+      className={cn(sectorPanel, query.isPending && pendingSectorPanel)}
       title={picker}
       helpLabel={title}
       help={board ? <SectorSources source={board.source} /> : undefined}
-      action={<span className={freshnessGroupClass}>{clock}{query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={retry} />}</span>}
+      action={<span className={freshnessGroupClass}>{clock}</span>}
     >
-      <ReadStatus failure={query.isError && !offline ? unavailable : undefined} ready={query.isSuccess && !offline}
+      <ReadStatus failure={query.isError && !board ? unavailable : undefined} ready={query.isSuccess}
         recovered={t("板块行情已恢复。", "Sector quotes are available again.")} />
-      {offline && <p className={waitingAsOfClass}>{offlineLabel}</p>}
       {query.isPending ? (
-        <Pending shape="sectors" quiet={offline} label={t("正在读取", "Loading ") + title + t("…", "…")} />
+        <Pending shape="sectors" label={t("正在读取", "Loading ") + title + t("…", "…")} />
       ) : !board && query.isError ? (
-        !offline && <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
+        <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
       ) : !board || !groups.length ? (
         <Empty
           title={t("还没有板块数据", "No sector data yet")}
@@ -269,16 +266,14 @@ const WORLD_ORDER: WorldMarket[] = ["us", "ca", "uk", "eu", "ch", "cn", "in", "j
 type WorldMove = GlobalMarketContribution["markets"][number];
 type WorldKey = WorldMarket | "other";
 
-function GlobalPanel({ title, picker, online, sharedRecovery }: {
-  title: string; picker: ReactNode; online: boolean; sharedRecovery: boolean;
+function GlobalPanel({ title, picker, sharedRecovery }: {
+  title: string; picker: ReactNode; sharedRecovery: boolean;
 }) {
   const t = useCopy();
   const fine = useFinePointer();
   const phone = useBreakpoint("phone");
   const query = useGlobalContribution(true);
   const retry = sharedRecovery ? undefined : query.refetch;
-  const offline = !online || query.fetchStatus === "paused";
-  const offlineLabel = t("网络已断开，全球行情将在重连后更新。", "You’re offline. Global quotes will update when you reconnect.");
   const unavailable = t("全球行情暂不可用", "Global quotes unavailable");
   const answer = query.data;
   const markets = (answer?.markets ?? []).filter((item) => item.market in WORLD);
@@ -286,7 +281,7 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
   const mapped = Boolean(fine && !phone && weighted);
   return (
     <Panel
-      className={cn(sectorPanel, query.isPending && !offline && pendingSectorPanel)}
+      className={cn(sectorPanel, query.isPending && pendingSectorPanel)}
       title={picker}
       helpLabel={title}
       help={<p>{weighted ? t(
@@ -302,16 +297,14 @@ function GlobalPanel({ title, picker, online, sharedRecovery }: {
       ) : undefined}
       action={<span className={freshnessGroupClass}>
         {answer && mapped && <AcwiTotal move={answer.acwiMove} />}
-        {answer && <GlobalStamp answer={answer} />}
-        {query.isRefetchError && <UpdateFailure updatedAt={query.dataUpdatedAt} retry={retry} />}</span>}
+        {answer && <GlobalStamp answer={answer} />}</span>}
     >
-      <ReadStatus failure={query.isError && !offline ? unavailable : undefined} ready={query.isSuccess && !offline}
+      <ReadStatus failure={query.isError && !answer ? unavailable : undefined} ready={query.isSuccess}
         recovered={t("全球行情已恢复。", "Global quotes are available again.")} />
-      {offline && <p className={waitingAsOfClass}>{offlineLabel}</p>}
       {query.isPending ? (
-        <Pending shape="sectors" quiet={offline} label={t("正在读取全球市场…", "Loading global markets…")} />
+        <Pending shape="sectors" label={t("正在读取全球市场…", "Loading global markets…")} />
       ) : !answer && query.isError ? (
-        !offline && <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
+        <div className={unavailableSectorPanel}><InlineRetry label={unavailable} retry={retry} /></div>
       ) : !answer || !markets.length ? (
         <Empty title={t("还没有全球行情", "No global quotes yet")} />
       ) : (
@@ -337,21 +330,14 @@ function AcwiTotal({ move }: { move: number | null }) {
 
 function GlobalStamp({ answer }: { answer: GlobalMarketContribution }) {
   const t = useCopy();
-  const { locale, timeZone } = useLocale();
-  const stamp = answer.asOf;
-  if (!stamp) return null;
-  if (answer.pricesStale) return (
-    <Tag tone="warn">{t("报价未更新 · ", "Quotes haven’t updated · ") + formatDateTime(stamp, locale, timeZone)}</Tag>
-  );
+  const { locale } = useLocale();
   const phase = answer.phase === "completed" ? t("已收盘", "Closed") : answer.phase === "live" ? t("盘中", "Open") : null;
-  const time = formatDate(stamp, locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone });
   const closedDay = answer.phase === "completed" ? answer.referenceDate : null;
+  if (!phase && !closedDay) return null;
   return (
     <div className={sectorClockClass}>
       {phase && <span>{phase}</span>}
-      <span>{closedDay
-        ? <time dateTime={closedDay}>{formatCalendarDate(closedDay, locale)}</time>
-        : <time dateTime={stamp}>{t("截至 ", "As of ")}{answer.phase === "live" ? time : formatDateTime(stamp, locale, timeZone)}</time>}</span>
+      {closedDay && <span><time dateTime={closedDay}>{formatCalendarDate(closedDay, locale)}</time></span>}
     </div>
   );
 }
