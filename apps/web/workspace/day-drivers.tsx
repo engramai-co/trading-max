@@ -132,7 +132,7 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
     >
       {!!drivers.unavailableDays?.length && (
         <li title={drivers.unavailableDays.join(", ")}>
-          <Tag tone="warn">{t(`${drivers.unavailableDays.length} 天归因不可用`, `Attribution unavailable for ${drivers.unavailableDays.length} days`)}</Tag>
+          <Tag tone="warn">{locale === "zh" ? `${drivers.unavailableDays.length} 天归因不可用` : `Attribution unavailable for ${drivers.unavailableDays.length} days`}</Tag>
         </li>
       )}
       {drivers.lateOpening && (
