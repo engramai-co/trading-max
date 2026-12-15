@@ -1772,34 +1772,33 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
     assert downgrade_mig.returncode == 64
 
 
-@MACOS_SERVICE_MODE
-def test_build_and_installer_error_propagation_and_offline_rollback(upgrade_env: dict) -> None:
-    """Finding 6 & 8: errors in uv sync, oauth:install, npm ci, and service install stop progression."""
+def _start_upgrade_foreground(upgrade_env: dict) -> subprocess.Popen:
     checkout = upgrade_env["checkout"]
-    state_root = upgrade_env["state_root"]
-    home = upgrade_env["home"]
+    return subprocess.Popen(
+        ["/bin/bash", str(checkout / "deploy/local/start.sh")],
+        cwd=checkout,
+        env=upgrade_env["env"],
+        start_new_session=True,
+    )
+
+
+def test_build_error_propagation_and_offline_rollback(upgrade_env: dict) -> None:
+    with _start_upgrade_foreground(upgrade_env) as foreground:
+        try:
+            _wait_ready(upgrade_env["api_port"], upgrade_env["web_port"])
+            _check_build_error_propagation_and_offline_rollback(upgrade_env)
+        finally:
+            if foreground.poll() is None:
+                _stop_pid_tree(foreground.pid)
+
+
+def _check_build_error_propagation_and_offline_rollback(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
     env = upgrade_env["env"]
     api_port = upgrade_env["api_port"]
     web_port = upgrade_env["web_port"]
     upgrade = str(checkout / "deploy/local/upgrade.sh")
     shim_calls = upgrade_env["tmp_path"] / "shim-calls.log"
-
-    subprocess.run(
-        [
-            sys.executable,
-            str(checkout / "deploy/local/install-macos-service.py"),
-            "install",
-            "--app-root",
-            str(checkout),
-            "--state-root",
-            str(state_root),
-        ],
-        cwd=checkout,
-        env=env,
-        check=True,
-        timeout=30,
-    )
-    _wait_ready(api_port, web_port)
 
     assert (
         subprocess.run(
@@ -1835,13 +1834,6 @@ def test_build_and_installer_error_propagation_and_offline_rollback(upgrade_env:
     _git("add", "VERSION", "apps/web/FORCE_NPM_CI_FAIL", cwd=checkout)
     _git("commit", "-m", "v1.97.23 npm ci fail", cwd=checkout)
     _git("tag", "-a", "v1.97.23", "-m", "v1.97.23", cwd=checkout)
-
-    _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
-    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
-    (checkout / "FORCE_BOOTSTRAP_FAIL").write_text("1\n", encoding="utf-8")
-    _git("add", "VERSION", "FORCE_BOOTSTRAP_FAIL", cwd=checkout)
-    _git("commit", "-m", "v1.97.24 bootstrap fail", cwd=checkout)
-    _git("tag", "-a", "v1.97.24", "-m", "v1.97.24", cwd=checkout)
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
 
@@ -1903,6 +1895,45 @@ def test_build_and_installer_error_propagation_and_offline_rollback(upgrade_env:
     assert not any("apps/web run build" in c for c in calls_23)
     assert not any("trading-max setup" in c for c in calls_23)
     _wait_ready(api_port, web_port)
+
+
+@MACOS_SERVICE_MODE
+def test_service_installer_error_propagation_and_offline_rollback(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
+    state_root = upgrade_env["state_root"]
+    home = upgrade_env["home"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(checkout / "deploy/local/install-macos-service.py"),
+            "install",
+            "--app-root",
+            str(checkout),
+            "--state-root",
+            str(state_root),
+        ],
+        cwd=checkout,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    _wait_ready(api_port, web_port)
+
+    _check_build_error_propagation_and_offline_rollback(upgrade_env)
+
+    _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
+    (checkout / "VERSION").write_text("1.97.24\n", encoding="utf-8")
+    (checkout / "FORCE_BOOTSTRAP_FAIL").write_text("1\n", encoding="utf-8")
+    _git("add", "VERSION", "FORCE_BOOTSTRAP_FAIL", cwd=checkout)
+    _git("commit", "-m", "v1.97.24 bootstrap fail", cwd=checkout)
+    _git("tag", "-a", "v1.97.24", "-m", "v1.97.24", cwd=checkout)
+
+    _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
 
     (home / ".mock-launchd/FAIL_BOOTSTRAP").write_text("FORCE_BOOTSTRAP_FAIL\n", encoding="utf-8")
     try:
@@ -2788,10 +2819,9 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
 
 
 @MACOS_SERVICE_MODE
-def test_recover_state_root_isolation_checkout_binding_and_fg_was_running(
+def test_recover_service_state_root_isolation_and_checkout_binding(
     upgrade_env: dict, research_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R2 Finding 2: --recover honors checkout-recorded state_root/mode without env and preserves foreground_was_running=false."""
     checkout = upgrade_env["checkout"]
     state_a = upgrade_env["state_root"]
     home = upgrade_env["home"]
@@ -2946,6 +2976,22 @@ def test_recover_state_root_isolation_checkout_binding_and_fg_was_running(
         check=True,
         timeout=30,
     )
+
+
+def test_recover_keeps_previously_stopped_foreground_stopped(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
+    state_a = upgrade_env["state_root"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    web_port = upgrade_env["web_port"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+
+    with _start_upgrade_foreground(upgrade_env) as foreground:
+        try:
+            _wait_ready(api_port, web_port)
+        finally:
+            _stop_pid_tree(foreground.pid)
+
     p2 = subprocess.Popen(
         ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.19"],
         cwd=checkout,
@@ -3819,7 +3865,6 @@ def _prepend_pythonpath(env: dict[str, str], site_dir: Path) -> dict[str, str]:
     }
 
 
-@MACOS_SERVICE_MODE
 def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
     upgrade_env: dict,
 ) -> None:
@@ -3926,6 +3971,16 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
         timeout=45,
     )
     assert rec.returncode == 0, rec.stdout + rec.stderr
+
+
+@MACOS_SERVICE_MODE
+def test_service_installer_stops_after_upgrade_sigkill(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
+    tmp_path = upgrade_env["tmp_path"]
+    env = upgrade_env["env"]
+    upgrade = str(checkout / "deploy/local/upgrade.sh")
+    uv_path = upgrade_env["bin_dir"] / "uv"
+    orig_uv = uv_path.read_text(encoding="utf-8")
 
     subprocess.run(
         [

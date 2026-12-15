@@ -565,10 +565,17 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         assert "--shard-count 3" in upgrade_text
         assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
+    macos = jobs["local-upgrade-macos"]
+    assert macos["needs"] == "changes"
+    assert macos["if"] == "needs.changes.outputs.local_upgrade == 'true'"
+    assert macos["runs-on"] == "macos-latest"
+    assert macos["steps"][:-1] == expected_upgrade_setup
+    assert "pytest hub/api/tests/test_local_upgrade.py" in macos["steps"][-1]["run"]
+
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"
     assert aggregator["if"] == "always()"
-    assert aggregator["needs"] == expected_backend_jobs
+    assert aggregator["needs"] == [*expected_backend_jobs, "changes", "local-upgrade-macos"]
     verify_step = aggregator["steps"][0]
     assert verify_step["env"] == {
         "CHECKS_RESULT": "${{ needs.backend-checks.result }}",
@@ -577,6 +584,8 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         "UPGRADE_1_RESULT": "${{ needs.backend-tests-upgrade-1.result }}",
         "UPGRADE_2_RESULT": "${{ needs.backend-tests-upgrade-2.result }}",
         "UPGRADE_3_RESULT": "${{ needs.backend-tests-upgrade-3.result }}",
+        "MACOS_UPGRADE_RESULT": "${{ needs.local-upgrade-macos.result }}",
+        "MACOS_UPGRADE_REQUIRED": "${{ needs.changes.outputs.local_upgrade }}",
     }
 
     for workflow in (ci_workflow, security_workflow):
@@ -600,6 +609,9 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         ({"UPGRADE_1_RESULT": "failure"}, 1, "Backend tests (upgrade 1/3)"),
         ({"UPGRADE_2_RESULT": "cancelled"}, 1, "Backend tests (upgrade 2/3)"),
         ({"UPGRADE_3_RESULT": "skipped"}, 1, "Backend tests (upgrade 3/3)"),
+        ({"MACOS_UPGRADE_RESULT": "skipped", "MACOS_UPGRADE_REQUIRED": "false"}, 0, None),
+        ({"MACOS_UPGRADE_RESULT": "skipped"}, 1, "Local upgrade (macOS)"),
+        ({"MACOS_UPGRADE_RESULT": "failure"}, 1, "Local upgrade (macOS)"),
         ({"CHECKS_RESULT": ""}, 1, "Backend checks"),
         ({"UPGRADE_2_RESULT": None}, 1, "Backend tests (upgrade 2/3)"),
         ({"CORE_RESULT": "fake:success"}, 1, "Backend tests (core)"),
@@ -620,6 +632,8 @@ def test_ci_backend_aggregator_requires_every_backend_job_to_succeed(
         "UPGRADE_1_RESULT": "success",
         "UPGRADE_2_RESULT": "success",
         "UPGRADE_3_RESULT": "success",
+        "MACOS_UPGRADE_RESULT": "success",
+        "MACOS_UPGRADE_REQUIRED": "true",
     }
     for key, value in overrides.items():
         if value is None:
@@ -3124,6 +3138,7 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
         ("Backend tests (upgrade 1/3)", "missing", None),
         ("Backend tests (upgrade 2/3)", "completed", "failure"),
         ("Backend tests (upgrade 3/3)", "completed", "cancelled"),
+        ("Local upgrade (macOS)", "completed", "skipped"),
         ("Backend (pytest)", "completed", "skipped"),
         ("Frontend (lint, types, tests, build)", "missing", None),
         ("Admin (isolated)", "in_progress", None),

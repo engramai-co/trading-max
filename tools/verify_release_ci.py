@@ -27,6 +27,8 @@ REQUIRED_CI_JOB_NAMES: tuple[str, ...] = (
     "Backend tests (upgrade 1/3)",
     "Backend tests (upgrade 2/3)",
     "Backend tests (upgrade 3/3)",
+    "Detect operational changes",
+    "Local upgrade (macOS)",
     "Backend (pytest)",
     "Frontend (lint, types, tests, build)",
     "Admin (isolated)",
