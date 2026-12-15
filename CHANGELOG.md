@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.92] - 2026-12-15
+
+### Changed
+
+- Manual refresh scopes, the update schedule, job receipts and same-scope retries move to Settings, Accounts and data; the data status page redirects there (OBS-6b).
+
 ## [1.97.91] - 2026-12-15
 
 ### Changed
