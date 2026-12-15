@@ -59,7 +59,7 @@ uv run --package trading-max-backend trading-max onboard --non-interactive --ski
 deploy/local/start.sh
 ```
 
-Open <http://127.0.0.1:3413> and connect accounts in **Settings → Accounts & data**, then run the first sync and confirm your broker totals. Running `trading-max onboard` without those flags starts the interactive wizard, which prompts for accounts and (on macOS, default **Yes**) installs and starts per-user login services; in that mode skip `deploy/local/start.sh`, open <http://127.0.0.1:3413> and check any already-queued initial refresh in **Settings → Accounts & data** or **Data status** (`/health`). To install as a standalone web app, use Safari **File → Add to Dock** on macOS 14+ or **Share → Add to Home Screen** on iPhone.
+Open <http://127.0.0.1:3413> and connect accounts in **Settings → Accounts & data**, then run the first sync and confirm your broker totals. Running `trading-max onboard` without those flags starts the interactive wizard, which prompts for accounts and (on macOS, default **Yes**) installs and starts per-user login services; in that mode skip `deploy/local/start.sh`, open <http://127.0.0.1:3413> and check any already-queued initial refresh in **Settings → Accounts & data** (`/settings?tab=accounts`). To install as a standalone web app, use Safari **File → Add to Dock** on macOS 14+ or **Share → Add to Home Screen** on iPhone.
 
 For macOS login services, provider setup and first-sync verification, see [local installation](docs/installation/local-installation.md). For in-place release upgrades (`deploy/local/upgrade.sh`), rollback and uninstall, see [deploy/local/README.md](deploy/local/README.md).
 

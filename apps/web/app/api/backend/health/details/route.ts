@@ -4,10 +4,7 @@ import { loadHealthDetails, webComponentRuntimeStatus } from "@/lib/health-serve
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-  const details = await loadHealthDetails({
-    signal: request.signal,
-    includeOutcomes: request.headers.get("x-health-outcomes") !== "omit",
-  });
+  const details = await loadHealthDetails({ signal: request.signal });
   const buildId = webComponentRuntimeStatus()?.buildId || undefined;
   return privateJsonResponse({ ...details, buildId }, { status: 200 });
 }

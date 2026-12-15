@@ -5,24 +5,28 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a seeded local preview.");
 
   test("buttons draw a single 2px focus ring and keep exact width while loading", async ({ page }) => {
-    let hold = false;
     const { promise: gate, resolve: release } = Promise.withResolvers<void>();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-    await page.route("**/api/backend/health/details", async (route) => {
-      if (hold) await gate;
-      const response = await route.fetch();
-      await route.fulfill({ response });
+    await page.route("**/api/backend/health/details", (route) => route.fulfill({ json: {
+      checkedAt: "2026-11-18T08:00:00Z",
+      health: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-run", queue: { queued: 0, running: 0 } },
+      refresh: {},
+      jobs: [],
+      errors: [],
+    } }));
+    await page.route("**/api/backend/refresh", async (route) => {
+      await gate;
+      await route.fulfill({ status: 503, json: {} });
     });
 
-    await page.goto("/health");
-    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
-    const checkNow = page.getByRole("button", { name: "Check now", exact: true });
-    await expect(checkNow).toBeVisible();
+    await page.goto("/settings?tab=accounts");
+    const startUpdate = page.getByRole("button", { name: "Start update", exact: true });
+    await expect(startUpdate).toBeVisible();
 
     await page.keyboard.press("Tab");
-    await checkNow.focus();
-    const ring = await checkNow.evaluate((el) => {
+    await startUpdate.focus();
+    const ring = await startUpdate.evaluate((el) => {
       const s = getComputedStyle(el);
       return {
         borderRadius: parseFloat(s.borderRadius),
@@ -40,30 +44,29 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     expect(ring.outlineOffset).toBe("2px");
     expect(ring.boxShadow).toBe("none");
 
-    const beforeWidth = (await checkNow.boundingBox())!.width;
-    hold = true;
+    const beforeWidth = (await startUpdate.boundingBox())!.width;
     await page.keyboard.press("Enter");
-    const checking = page.getByRole("button", { name: "Checking…", exact: true });
-    await expect(checking).toBeVisible();
-    const spinner = checking.locator("[data-slot=button-spinner]");
+    const starting = page.getByRole("button", { name: "Starting…", exact: true });
+    await expect(starting).toBeVisible();
+    const spinner = starting.locator("[data-slot=button-spinner]");
     await expect(spinner).toBeVisible();
     await expect(spinner).toHaveCSS("animation-name", "spin");
     await expect(spinner).toHaveCSS("animation-iteration-count", "infinite");
     await expect(spinner).toHaveCSS("animation-duration", "1s");
-    await expect(checking).toHaveAttribute("aria-busy", "true");
-    await expect(checking).toHaveAttribute("aria-disabled", "true");
-    await expect(checking).toHaveCSS("transition-property", /\bopacity\b/);
-    await expect(checking).toHaveCSS("transition-duration", "0.12s");
-    await expect(checking).toHaveCSS("opacity", "0.5");
-    await expect(checking).toBeFocused();
-    const loadingWidth = (await checking.boundingBox())!.width;
+    await expect(starting).toHaveAttribute("aria-busy", "true");
+    await expect(starting).toHaveAttribute("aria-disabled", "true");
+    await expect(starting).toHaveCSS("transition-property", /\bopacity\b/);
+    await expect(starting).toHaveCSS("transition-duration", "0.12s");
+    await expect(starting).toHaveCSS("opacity", "0.5");
+    await expect(starting).toBeFocused();
+    const loadingWidth = (await starting.boundingBox())!.width;
     expect(Math.abs(loadingWidth - beforeWidth)).toBeLessThanOrEqual(0.5);
 
     release();
-    await expect(checkNow).toBeVisible();
-    await expect(checkNow).not.toHaveAttribute("aria-busy");
-    await expect(checkNow).toBeEnabled();
-    await expect(checkNow).toBeFocused();
+    await expect(startUpdate).toBeVisible();
+    await expect(startUpdate).not.toHaveAttribute("aria-busy");
+    await expect(startUpdate).toBeEnabled();
+    await expect(startUpdate).toBeFocused();
   });
 
   test("save actions show localised progress labels without jumping width", async ({ page, request }) => {
@@ -118,7 +121,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
 
     await more.click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem", { name: "Data status" })).toBeVisible();
+    await expect(menu.getByRole("menuitem", { name: "Data status" })).toHaveCount(0);
     await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
     await page.keyboard.press("Escape");
 
@@ -127,7 +130,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     await expect(page.locator(".mx-mobile-dock")).toBeHidden();
     await expect(more).toBeHidden();
     await expect(appearance).toBeVisible();
-    await expect(sidebar.getByRole("link", { name: "Data status" })).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: "Data status" })).toHaveCount(0);
     await expect(sidebar.getByRole("link", { name: "Settings" })).toBeVisible();
   });
 
@@ -164,16 +167,26 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     test.skip(isMobile, "Pointer press hold check");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-    await page.goto("/health");
+    await page.route("**/api/backend/health/details", (route) => route.fulfill({ json: {
+      checkedAt: "2026-11-18T08:00:00Z",
+      health: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-run", queue: { queued: 0, running: 0 } },
+      refresh: {},
+      jobs: [],
+      errors: [],
+    } }));
+    await page.route("**/api/backend/refresh", (route) => route.fulfill({ status: 409, json: {} }));
+    await page.goto("/settings?tab=accounts");
 
-    const checkNow = page.getByRole("button", { name: "Check now", exact: true });
-    await expect(checkNow).toBeVisible();
-    const idleBox = (await checkNow.boundingBox())!;
+    const startUpdate = page.getByRole("button", { name: "Start update", exact: true });
+    await expect(startUpdate).toBeVisible();
+    await expect(page.locator("main :is(.mx-loading, [aria-busy=true])")).toHaveCount(0);
+    await startUpdate.scrollIntoViewIfNeeded();
+    const idleBox = (await startUpdate.boundingBox())!;
 
     await page.mouse.move(idleBox.x + idleBox.width / 2, idleBox.y + idleBox.height / 2);
     await page.mouse.down();
     try {
-      const pressed = await checkNow.evaluate((el) => {
+      const pressed = await startUpdate.evaluate((el) => {
         const s = getComputedStyle(el);
         const rect = el.getBoundingClientRect();
         return {

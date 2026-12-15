@@ -16,7 +16,6 @@ import {
   Globe,
   Grid2X2,
   History,
-  Layers2,
   Moon,
   PanelsTopLeft,
   Search,
@@ -197,13 +196,6 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       mobileLabel: t("复盘", "Review"),
       icon: History,
       group: 1,
-    },
-    {
-      href: "/health",
-      label: t("数据状态", "Data status"),
-      mobileLabel: t("数据状态", "Data status"),
-      icon: Layers2,
-      group: 2,
     },
     {
       href: "/settings",

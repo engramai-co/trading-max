@@ -16,7 +16,6 @@ const WORKSPACE_PAGES = new Set([
   "review",
   "account-analysis",
   "settings",
-  "health",
 ]);
 
 function isWorkspacePath(pathname: string) {

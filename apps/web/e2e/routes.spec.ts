@@ -12,7 +12,6 @@ const routes = [
   "/review?account=A",
   "/review?account=C",
   "/research",
-  "/health",
   "/settings",
 ];
 test.describe("portfolio workspace", () => {
@@ -89,9 +88,12 @@ test.describe("portfolio workspace", () => {
 
     for (const [source, expected] of [
       ["/desktop?range=1M", "/?range=1M"],
-      ["/desktop/activity?scope=cfd", "/health?scope=cfd"],
+      ["/desktop/activity?scope=cfd", "/settings?scope=cfd&tab=accounts"],
       ["/desktop/settings?tab=models", "/settings?tab=models"],
       ["/desktop/imports", "/settings?tab=accounts"],
+      ["/health", "/settings?tab=accounts"],
+      ["/health?scope=cfd", "/settings?tab=accounts&scope=cfd"],
+      ["/health?job=old-job", "/settings?tab=accounts&job=old-job"],
     ] as const) {
       await page.goto(source);
       await expect(page).toHaveURL((url) => url.pathname + url.search === expected);
@@ -349,27 +351,27 @@ test.describe("portfolio workspace", () => {
     await expect(assets.locator(".mx-overview-totals")).toBeVisible();
   });
 
-  test("data status retries in place after an error", async ({ page }) => {
+  test("settings data updates retry in place after an error", async ({ page }) => {
     let unavailable = true;
     await page.route("**/api/backend/health/details", (route) =>
       unavailable
         ? route.fulfill({ status: 503, json: {} })
-        : route.fulfill({ json: { checkedAt: "2026-10-20T12:00:00Z", health: null, readiness: null, refresh: null, jobs: [], errors: [] } }),
+        : route.fulfill({ json: { checkedAt: "2026-10-20T12:00:00Z", health: null, refresh: null, jobs: [], errors: [] } }),
     );
-    await page.goto("/health");
-    const main = page.getByRole("main");
-    await expect(main.getByRole("heading", { level: 2, name: /暂时无法读取数据|Data is temporarily unavailable/ })).toBeVisible();
-    const retry = main.getByRole("button", { name: /^(重新检查|Check now)$/ });
+    await page.goto("/settings?tab=accounts");
+    const updates = page.locator("#data-updates");
+    await expect(updates.getByRole("heading", { level: 3, name: /暂时无法读取数据|Data is temporarily unavailable/ })).toBeVisible();
+    const retry = updates.getByRole("button", { name: /^(重新加载|Try again)$/ });
     await expect(retry).toBeVisible();
-    await expect(main.getByRole("link", { name: /查看数据状态|Data status/ })).toHaveCount(0);
+    await expect(updates.getByRole("link", { name: /查看数据状态|Data status/ })).toHaveCount(0);
     const documentNavigations: string[] = [];
     page.on("request", (request) => {
       if (request.isNavigationRequest()) documentNavigations.push(request.url());
     });
     unavailable = false;
     await retry.click();
-    await expect(main.getByRole("heading", { name: /更新记录|Update history/ })).toBeVisible();
-    await expect(page).toHaveURL(/\/health$/);
+    await expect(updates.getByRole("heading", { name: /更新记录|Update history/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/settings\?tab=accounts$/);
     expect(documentNavigations).toEqual([]);
   });
 

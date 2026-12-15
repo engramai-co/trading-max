@@ -12,10 +12,8 @@ import type {
   HealthProbeError,
   HealthResponse,
   JobListResponse,
-  ReadinessResponse,
   RefreshState,
   RuntimeComponentStatus,
-  JobOutcomes,
 } from "@/lib/types";
 
 const SERVER_STARTED_AT = new Date(
@@ -117,59 +115,57 @@ async function probe<T>(
 }
 
 function unavailableDetails(checkedAt: string): HealthDetails {
-  const web = webComponentRuntimeStatus();
   return {
     checkedAt,
     health: null,
-    readiness: null,
     refresh: null,
     jobs: [],
-    ...(web ? { web } : {}),
     errors: [{ scope: "backend", status: null, detail: "Portfolio backend is not configured" }],
   };
 }
 
-export function probeHealthOutcomes(signal?: AbortSignal) {
-  return probe<JobOutcomes>("jobs", "/v1/jobs/outcomes?days=7", signal);
+function pickHealthSummary(raw: HealthResponse): HealthResponse {
+  return {
+    status: raw.status,
+    service: raw.service,
+    latestRunId: raw.latestRunId ?? null,
+    activeJobId: raw.activeJobId ?? null,
+    ...(raw.queue
+      ? {
+          queue: {
+            queued: raw.queue.queued ?? 0,
+            running: raw.queue.running ?? 0,
+          },
+        }
+      : {}),
+  };
 }
 
 export async function loadHealthDetails({
-  signal, includeOutcomes = true,
-}: { signal?: AbortSignal; includeOutcomes?: boolean } = {}): Promise<HealthDetails> {
+  signal,
+}: { signal?: AbortSignal } = {}): Promise<HealthDetails> {
   const checkedAt = new Date().toISOString();
   if (!backendUrl()) return unavailableDetails(checkedAt);
 
-  const [health, readiness, refresh, jobs, outcomes] = await Promise.all([
-    probe<HealthResponse>("health", "/health?include_freshness=true", signal),
-    probe<ReadinessResponse>("readiness", "/ready", signal),
+  const [health, refresh, jobs] = await Promise.all([
+    probe<HealthResponse>("health", "/health", signal),
     probe<RefreshState>("refresh", "/v1/refresh-state", signal),
     probe<JobListResponse>("jobs", "/v1/jobs?limit=12", signal),
-    includeOutcomes ? probeHealthOutcomes(signal) : undefined,
   ]);
   const jobsResult: Probe<JobListResponse> =
     jobs.ok && !Array.isArray(jobs.data.jobs)
       ? { ok: false, error: { scope: "jobs", status: 200, detail: "jobs returned an invalid response" } }
       : jobs;
-  const errors = [health, readiness, refresh, jobsResult]
+  const errors = [health, refresh, jobsResult]
     .filter((result): result is { ok: false; error: HealthProbeError } => !result.ok)
     .map((result) => result.error);
   const jobPayload = jobsResult.ok ? jobsResult.data : undefined;
-  const web = webComponentRuntimeStatus();
-  const healthData = health.ok
-    ? web
-      ? { ...health.data, web }
-      : health.data
-    : null;
-  const resolvedWeb = web ?? healthData?.web;
   return {
     checkedAt,
-    health: healthData,
-    readiness: readiness.ok ? readiness.data : null,
+    health: health.ok ? pickHealthSummary(health.data) : null,
     refresh: refresh.ok ? refresh.data : null,
     jobs: jobPayload?.jobs ?? [],
     latestTerminalJobs: Array.isArray(jobPayload?.latestTerminalJobs) ? jobPayload.latestTerminalJobs : undefined,
-    outcomes: outcomes && (outcomes.ok ? outcomes.data : null),
-    ...(resolvedWeb ? { web: resolvedWeb } : {}),
     errors,
   };
 }

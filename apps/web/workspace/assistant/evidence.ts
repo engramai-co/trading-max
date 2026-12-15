@@ -41,9 +41,9 @@ const destinations: Record<string, [string, Evidence["source"]]> = {
   selected_fx: ["/analytics","holdings"], sector_headline: ["/sectors","publisher"],
   selected_money: ["/analytics","account"], daily_returns: ["/analytics", "account"], holding_fx_split: ["/analytics","holdings"],
   dated_exposure: ["/holdings","exposure"], exposure_benchmark: ["/holdings","exposure"],
-  market_sector: ["/sectors","market"], global_map: ["/sectors","market"], update_issue: ["/health","health"],
-  news_and_events: ["/research","disclosure"], data_freshness: ["/health", "health"],
-  upcoming_events: ["/health", "calendar"],
+  market_sector: ["/sectors","market"], global_map: ["/sectors","market"], update_issue: ["/settings","health"],
+  news_and_events: ["/research","disclosure"], data_freshness: ["/settings", "health"],
+  upcoming_events: ["/research", "calendar"],
   decision_timing_and_habits: ["/review", "review"], review_patterns: ["/review", "review"],
 };
 const lensWords: Record<string, Evidence["source"]> = { technical: "technical", fundamentals: "financials", analyst: "analysts", ledger: "disclosure" };
@@ -172,6 +172,7 @@ function recordHref(ref: Evidence): string | null {
     if (a.observed) params.set("observed",a.observed);
     if (a.grouping) params.set("grouping",a.grouping);
   }
+  if (path === "/settings") params.set("tab", "accounts");
   if (ref.tool === "update_issue" && a.job) params.set("job",a.job);
   if (a.ticker && path === "/holdings") params.set("q", a.ticker);
   if (path === "/research") {
@@ -451,7 +452,7 @@ function canReopen(href: string) {
         : params.has("evidenceId") ||
       ((Boolean(citedEventKind(params.get("event"))) || ["actions", "events"].includes(params.get("analystView") ?? "")) &&
         (params.has("eventId") || params.has("calendarEventId"))));
-    case "/health": return tool === "update_issue" && params.has("job");
+    case "/settings": return tool === "update_issue" && params.get("tab") === "accounts" && params.has("job");
     case "/sectors": return false;
     default: return false;
   }

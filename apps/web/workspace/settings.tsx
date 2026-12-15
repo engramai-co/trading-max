@@ -24,6 +24,7 @@ import type {
   IntegrationSummary,
   LLMProviderDescriptor,
   LLMRoutePolicy,
+  RefreshJob,
 } from "@/lib/types";
 import { api, ApiError, jsonRequest } from "@/workspace/data";
 import {
@@ -52,6 +53,7 @@ import { OpenAIOAuthConnection } from "./settings-oauth";
 
 import { IndexMarketData } from "./settings-index-data";
 import { ReconstructionMarketData } from "./settings-market-data";
+import { DataUpdates } from "./settings-updates";
 
 import { LocalOnboarding } from "./local-onboarding";
 import { LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
@@ -141,6 +143,7 @@ export function SettingsWorkspace({
     retry: 1,
   });
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [startedJob, setStartedJob] = useState<RefreshJob | null>(null);
   const { cfdFile, setCfdFile } = useSettingsDrafts();
   useBuildNavigationGuard(Boolean(connection));
   const [saved, setSaved] = useState<SavedBanner | null>(null);
@@ -223,9 +226,9 @@ export function SettingsWorkspace({
                   {t("前往首次同步", "Go to first sync")}
                 </a>
               ) : (
-                <Link href="/health" className={textLinkClass}>
-                  {t("前往数据状态", "Go to Data status")}
-                </Link>
+                <a href="#data-updates" className={textLinkClass}>
+                  {t("前往更新数据", "Go to Update data")}
+                </a>
               )}
             </>
           ) : (
@@ -296,8 +299,8 @@ export function SettingsWorkspace({
                         title={name}
                         integration={existing}
                         nextStep={t(
-                          "连接后，前往数据状态开始更新。",
-                          "Once connected, start an update in Data status.",
+                          "连接后，在下方开始更新。",
+                          "Once connected, start an update below.",
                         )}
                         onOpen={(trigger) => {
                           connectionTrigger.current = trigger;
@@ -316,6 +319,7 @@ export function SettingsWorkspace({
               </Panel>
               {params.get("onboarding") !== "1" && (
                 <>
+                  <DataUpdates active={view === "accounts"} externalJob={startedJob} />
                   <Panel title={t("公开市场数据", "Public market data")}>
                     <div className={settingsRowClass}>
                       <div className="min-w-0">
@@ -347,7 +351,15 @@ export function SettingsWorkspace({
             </>
           ) : view === "accounts" && integrationFallback("accounts")}
           {data && params.get("onboarding") !== "1" && (
-            <CfdImports active={view === "accounts"} file={cfdFile} onFileChange={setCfdFile} />
+            <CfdImports
+              active={view === "accounts"}
+              file={cfdFile}
+              onFileChange={setCfdFile}
+              onRefreshStarted={(job) => {
+                setStartedJob(job);
+                void client.invalidateQueries({ queryKey: ["workspace-health"] });
+              }}
+            />
           )}
         </TabsContent>
         <TabsContent value="models" keepMounted className={settingsTabPanelClass}>
