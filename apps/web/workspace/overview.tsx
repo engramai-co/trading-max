@@ -1,7 +1,7 @@
 "use client";
 
 import { metricGridClass, periodControlClass } from "@/ui/workspace-primitives";
-import { dataBodyClass, freshnessGroupClass, loadingShapeClass } from "./read-styles";
+import { dataBodyClass, loadingShapeClass } from "./read-styles";
 import { ChartLine } from "lucide-react";
 import Link from "./link";
 import { Fragment, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -49,7 +49,7 @@ import { overviewLedgerRows, overviewScopedHoldings } from "./overview-holdings-
 import { OverviewSectors, retryOverviewMarket } from "./overview-sectors";
 import { useChartRuntime } from "@/ui/charts/use-echarts";
 import { useRetainedResult } from "./retained-result";
-import { DashboardRanges, InlineRetry, WaitingAsOf, rangeName } from "./dashboard-controls";
+import { DashboardRanges, InlineRetry, rangeName } from "./dashboard-controls";
 import { SelectPicker } from "./picker";
 
 const OverviewBrief = dynamic(() => import("./assistant/overview").then(module => module.OverviewBrief));
@@ -278,7 +278,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
           className={summaryPanel}
           aria-label={t("账户价值", "Account value")}
         >
-          <div className="mx-summary-top @container mb-[24px] grid grid-cols-[minmax(0,1fr)_auto] flex-wrap items-center justify-between gap-[14px] phone-viewport:mb-(--mx-space-heading) phone-viewport:gap-(--mx-space-group) [@media(max-width:400px)]:[&:lang(en)]:grid-cols-1">
+          <div className="mx-summary-top mb-[24px] grid grid-cols-[minmax(0,1fr)] items-center phone-viewport:mb-(--mx-space-heading)">
             <SelectPicker
               className="[&_.tm-select-trigger]:[contain:inline-size]"
               aria-label={t("组合账户", "Portfolio account")}
@@ -295,11 +295,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
               value={requestedScope}
               onChange={(v) => update({ scope: v === "total" ? null : v })}
             />
-            {initialWaiting && (
-              <span className={freshnessGroupClass + " [max-inline-size:60cqi] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[justify-self:start] [@media(max-width:400px)]:[.mx-summary-top:lang(en)>&]:[max-inline-size:100%]"}>
-                <WaitingAsOf label={t("正在读取账户价值…", "Loading account value…")} />
-              </span>
-            )}
           </div>
           {initialError ? (
             <div className="mx-overview-summary-failure flex flex-wrap items-center gap-x-mx-md gap-y-[8px]">
@@ -338,7 +333,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
                 value={currency(cash, "GBP", 2)}
               />
             </div>
-          </div> : <Pending shape="summary" className={summaryPending} quiet />}
+          </div> : <Pending shape="summary" className={summaryPending} label={t("正在读取账户价值…", "Loading account value…")} />}
           </>}
         </section>
         {!initialWaiting && data && scope !== "total" && !selected && (

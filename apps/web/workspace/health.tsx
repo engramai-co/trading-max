@@ -269,7 +269,13 @@ export function HealthWorkspace({ localWorkspace = false }: { localWorkspace?: b
         <QueryError error={query.error} />
       ) : (
         <>
-          {query.isError && <Notice tone="warn">{liveMessage}</Notice>}
+          {query.isError && <Notice tone="warn">
+            <div>{liveMessage}</div>
+            <div className="flex flex-wrap gap-x-4">
+              <Freshness date={new Date(query.errorUpdatedAt).toISOString()} label={t("检查失败", "Failed check")} />
+              <Freshness date={data.checkedAt} label={t("最近成功检查", "Last successful check")} />
+            </div>
+          </Notice>}
           <Card as="section" appearance="plain" className={[
             "mx-health-hero group/status flex items-center [min-inline-size:0]",
             statusCardClass,

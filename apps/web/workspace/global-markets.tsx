@@ -195,9 +195,15 @@ export function GlobalMarkets({ onMarket }: { onMarket: (market: MapMarket, from
     const svg = event.currentTarget;
     const transform = svg.getScreenCTM();
     if (!transform) return;
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(transform.inverse());
+    const inverse = transform.inverse();
     const shapes = [...svg.querySelectorAll<SVGGeometryElement>(".mx-global-shape, .mx-global-pin")];
-    const node = shapes.findLast((shape) => shape.isPointInFill?.(point))?.closest<SVGAElement>(".mx-global-region");
+    const hit = (x: number, y: number) => {
+      const point = new DOMPoint(x, y).matrixTransform(inverse);
+      return shapes.findLast((shape) => shape.isPointInFill?.(point))
+        ?? shapes.findLast((shape) => shape.isPointInStroke?.(point));
+    };
+    const node = (hit(event.clientX, event.clientY) ?? hit(event.clientX + 0.5, event.clientY + 0.5))
+      ?.closest<SVGAElement>(".mx-global-region");
     const market = node?.dataset.market as MapMarket | undefined;
     if (market && node) inspect(market, node, true);
   };

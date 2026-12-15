@@ -359,11 +359,11 @@ test("a failed health poll discloses interruption beside retained task stages", 
   await expect(dialog.locator(".mx-stage-list > li")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "Update history" })).toBeVisible();
-  await expect(page.getByRole("note").filter({ hasText: "Data is temporarily unavailable" })).toBeVisible();
+  await expect(page.getByText("Last successful check", { exact: false })).toBeVisible();
   await expect(page.getByRole("button", { name: "Check now" })).toBeFocused();
   failing = false;
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("note").filter({ hasText: "Data is temporarily unavailable" })).toHaveCount(0);
+  await expect(page.getByText("Last successful check", { exact: false })).toHaveCount(0);
 });
 
 const failedJob = {

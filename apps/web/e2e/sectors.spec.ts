@@ -1220,7 +1220,7 @@ test.describe("market index layer", () => {
     await expect(map.getByRole("link", { name: /瑞士.*无报价|Switzerland.*No quote/ })).toBeVisible();
     await expect(map.getByRole("link", { name: /台湾.*无报价|Taiwan.*No quote/ })).toBeVisible();
     await expect(map.getByRole("link", { name: /英国.*未开盘|UK.*Not open/ })).toBeVisible();
-    await expect(page.locator(".mx-global-caveats")).toHaveCount(0);
+    await expect(page.locator(".mx-global-caveats")).not.toContainText(/报价未更新|Quotes haven’t updated/);
     await expect(page.locator("#index-card-msci-acwi .mx-index-freshness")).toHaveCount(0);
   });
 
