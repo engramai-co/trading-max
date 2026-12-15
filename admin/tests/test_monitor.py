@@ -275,3 +275,128 @@ def test_partial_observations_do_not_hide_silent_or_unread_rounds(connection):
         {"started": NOW + 360, "fault": "silent", "ended": NOW + 480},
         {"started": NOW + 600, "fault": "readback", "ended": NOW + 720},
     ]
+
+
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("hostGuard", "Host 防护"),
+        ("apiSqlite", "SQLite · API"),
+        ("workerSqlite", "SQLite · Worker"),
+    ],
+)
+def test_runtime_safety_three_injections_and_recovery_clear(connection, tmp_path, field, label):
+    all_ok = {"hostGuard": "ok", "apiSqlite": "ok", "workerSqlite": "ok"}
+    degraded = {**all_ok, field: "degraded"}
+    clean_state = dict(STATE, activeIssues=[], cursor=BASE + "0", runtimeSafety=degraded)
+    clean_page = dict(PAGE, issues=[], nextCursor=BASE + "0")
+    assert probe.observe(connection, NOW, Mock(side_effect=[clean_state, clean_page])) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    assert "仍有影响" in html and "运行正常" not in html
+    assert f'<li><span class="tag bad">降级</span><strong>{label}</strong></li>' in html
+    assert html.count('<span class="tag bad">降级</span>') == 1
+    assert html.count('<span class="tag good">正常</span>') == 2
+
+    recovered_state = dict(clean_state, runtimeSafety=all_ok)
+    assert probe.observe(connection, NOW + 60, Mock(side_effect=[recovered_state, clean_page])) == (
+        2,
+        True,
+    )
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    cleared = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW + 60, dashboard.ZONE)
+    ).decode()
+    assert "运行正常" in cleared and "仍有影响" not in cleared
+    assert "降级" not in cleared
+    assert cleared.count('<span class="tag good">正常</span>') == 3
+
+
+def test_runtime_safety_unknown_and_fail_closed_when_stale(connection, tmp_path):
+    mixed = {"hostGuard": "unknown", "apiSqlite": "ok", "workerSqlite": "ok"}
+    clean_state = dict(STATE, activeIssues=[], cursor=BASE + "0", runtimeSafety=mixed)
+    clean_page = dict(PAGE, issues=[], nextCursor=BASE + "0")
+    assert probe.observe(connection, NOW, Mock(side_effect=[clean_state, clean_page])) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    assert "部分看不见" in html and "运行正常" not in html
+    assert '<li><span class="tag unknown">未知</span><strong>Host 防护</strong></li>' in html
+    assert '<li><span class="tag good">正常</span><strong>SQLite · API</strong></li>' in html
+    assert '<li><span class="tag good">正常</span><strong>SQLite · Worker</strong></li>' in html
+
+    ok_state = dict(
+        clean_state,
+        runtimeSafety={"hostGuard": "ok", "apiSqlite": "ok", "workerSqlite": "ok"},
+    )
+    assert probe.observe(connection, NOW + 60, Mock(side_effect=[ok_state, clean_page])) == (
+        2,
+        True,
+    )
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    stale = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW + 460, dashboard.ZONE)
+    ).decode()
+    assert "看不见" in stale
+    assert stale.count('<span class="tag unknown">未知</span>') == 3
+    assert '<span class="tag good">正常</span>' not in stale
+
+
+@pytest.mark.parametrize(
+    "bad_safety",
+    [
+        None,
+        {},
+        {"hostGuard": "broken", "apiSqlite": "ok", "workerSqlite": "ok"},
+        {"hostGuard": "ok", "apiSqlite": "ok"},
+    ],
+)
+def test_bad_runtime_safety_cannot_overwrite_last_observation(connection, bad_safety):
+    ok_state = dict(
+        STATE,
+        runtimeSafety={"hostGuard": "ok", "apiSqlite": "ok", "workerSqlite": "ok"},
+    )
+    assert probe.observe(connection, NOW, Mock(side_effect=[ok_state, PAGE])) == (1, True)
+    bad_state = dict(STATE, runtimeSafety=bad_safety)
+    assert probe.observe(connection, NOW + 60, Mock(side_effect=[bad_state, PAGE])) == (2, False)
+    latest = store.latest(connection)
+    assert latest["fault"] == "inconsistent"
+    assert (latest["host_guard"], latest["api_sqlite"], latest["worker_sqlite"]) == (
+        "ok",
+        "ok",
+        "ok",
+    )
+
+
+def test_legacy_admin_db_upgrades_rounds_with_unknown_safety(tmp_path):
+    db_path = tmp_path / "legacy.db"
+    with closing(sqlite3.connect(db_path)) as legacy:
+        legacy.executescript("""
+            CREATE TABLE rounds (
+                id INTEGER PRIMARY KEY, observed INTEGER NOT NULL, evaluated INTEGER,
+                cursor TEXT, fault TEXT, visible INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE issues (
+                id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
+                impact TEXT NOT NULL, started INTEGER NOT NULL, confirmed INTEGER NOT NULL,
+                ended INTEGER, lost INTEGER
+            );
+            INSERT INTO rounds(observed, evaluated, cursor, fault, visible)
+            VALUES (1800000000, 1800000000, 'v1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.0', NULL, 1);
+        """)
+    with closing(store.writer(db_path)) as upgraded:
+        row = store.latest(upgraded)
+        assert (row["host_guard"], row["api_sqlite"], row["worker_sqlite"]) == (
+            "unknown",
+            "unknown",
+            "unknown",
+        )
+    html = dashboard.render(db_path, datetime.fromtimestamp(NOW, dashboard.ZONE)).decode()
+    assert html.count('<span class="tag unknown">未知</span>') == 3

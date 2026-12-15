@@ -30,6 +30,7 @@ from trading_max.diagnostics import (
     ObservedIssue,
     PointInTimeEvent,
     RuleEvaluationResult,
+    RuntimeSafetyChecks,
     diagnostics_db_path,
     encode_cursor,
     evaluate_account_refresh_window,
@@ -44,6 +45,7 @@ from trading_max.diagnostics import (
     read_account_refresh_window,
     read_assistant_conversations_window,
     read_latest_jobs_by_trigger_readonly,
+    read_runtime_safety,
     read_volume_available_bytes,
     read_worker_snapshot_readonly,
     worker_start_instance_key,
@@ -584,7 +586,10 @@ class ManagedDiagnosticsStore:
         )
 
     def read_state(self, *, deadline: float | None = None) -> AdminStateResponse:
-        return self._readonly_query(read_state_on_connection, deadline=deadline)
+        state = self._readonly_query(read_state_on_connection, deadline=deadline)
+        return state.model_copy(
+            update={"runtime_safety": read_runtime_safety(self.data_root, deadline=deadline)}
+        )
 
     def read_issues(self, *, cursor: str | None = None, limit: int = 100) -> AdminIssuesResponse:
         return self._readonly_query(
@@ -1196,6 +1201,11 @@ class DiagnosticsMonitor:
             if isinstance(self.diagnostics_store, ManagedDiagnosticsStore)
             else None
         ) or now
+        runtime_safety = (
+            read_runtime_safety(self.diagnostics_store.data_root, now=now, deadline=deadline)
+            if hasattr(self.diagnostics_store, "data_root")
+            else RuntimeSafetyChecks()
+        )
         return AdminStateResponse(
             evaluated_at=now,
             evaluation_status="degraded",
@@ -1214,6 +1224,7 @@ class DiagnosticsMonitor:
                     resolved_at=None,
                 )
             ],
+            runtime_safety=runtime_safety,
         )
 
     def _handle_store_error(

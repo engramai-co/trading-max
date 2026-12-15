@@ -197,3 +197,274 @@ fetch_json "$API_BASE/ready"
     assert "--max-time 30 http://127.0.0.1:8421/v1/dashboard" in result.stderr
     assert "Smoke failed on /v1/dashboard" in result.stderr
     assert "unexpected" not in result.stdout
+
+
+def _brotli_compress(node: str, payload: bytes) -> bytes:
+    return subprocess.run(
+        [
+            node,
+            "-e",
+            "const f=require('node:fs'),z=require('node:zlib');process.stdout.write(z.brotliCompressSync(f.readFileSync(0)));",
+        ],
+        input=payload,
+        capture_output=True,
+        check=True,
+        timeout=15,
+    ).stdout
+
+
+_DEFAULT = object()
+
+
+def _run_production_smoke(
+    *,
+    overview_responder,
+    ready_payload: object = _DEFAULT,
+    health_payload: object = _DEFAULT,
+    dashboard_payload: object = _DEFAULT,
+) -> subprocess.CompletedProcess[str]:
+    import gzip
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    zsh = shutil.which("zsh")
+    node = shutil.which("node")
+    if zsh is None or node is None:
+        pytest.skip("zsh and node are required to run production-smoke.sh")
+
+    api_payloads: dict[str, object] = {
+        "/health": {"status": "ok", "latestRunId": "run-synthetic-1"}
+        if health_payload is _DEFAULT
+        else health_payload,
+        "/ready": {"status": "ready"} if ready_payload is _DEFAULT else ready_payload,
+        "/v1/dashboard": {
+            "generatedAt": "2026-12-15T00:00:00Z",
+            "brokerAsOf": "2026-12-15T00:00:00Z",
+            "researchAsOf": "",
+            "totalValueGbp": 0.0,
+            "accounts": [],
+            "holdings": [],
+        }
+        if dashboard_payload is _DEFAULT
+        else dashboard_payload,
+        "/v1/research/status": {"runId": "run-synthetic-1", "artifacts": []},
+        "/v1/snapshots/latest": {
+            "runId": "run-synthetic-1",
+            "artifacts": [{"key": "account/broker_snapshot_metrics.json"}],
+        },
+    }
+    web_routes = {"/", "/health", "/analytics", "/research", "/holdings", "/review", "/settings"}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args) -> None:
+            pass
+
+        def _send(
+            self, status: int, content_type: str, body: bytes, encoding: str | None = None
+        ) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            if encoding is not None:
+                self.send_header("Content-Encoding", encoding)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path in api_payloads:
+                raw = json.dumps(api_payloads[self.path]).encode("utf-8")
+                self._send(200, "application/json", raw)
+                return
+            if self.path in web_routes:
+                self._send(
+                    200, "text/html; charset=utf-8", b"<!doctype html><html><body>ok</body></html>"
+                )
+                return
+            if self.path == "/api/backend/dashboard/lens/overview?detail=summary":
+                status, encoding, body = overview_responder(
+                    self.headers.get("Accept-Encoding", ""), node, gzip
+                )
+                self._send(status, "application/json", body, encoding)
+                return
+            self.send_error(404)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        return subprocess.run(
+            [zsh, str(PRODUCTION_SMOKE_SCRIPT)],
+            cwd=ROOT,
+            env={
+                "PATH": os.environ.get("PATH", os.defpath),
+                "TRADING_MAX_API_BASE": base,
+                "TRADING_MAX_WEB_BASE": base,
+                "TRADING_MAX_NODE_BINARY": node,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _valid_empty_overview(*, omit_default_lists: bool = False) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "view": "overview",
+        "runId": "run-empty-1",
+        "generatedAt": "2026-12-15T00:00:00Z",
+        "brokerAsOf": "2026-12-15T00:00:00Z",
+        "researchAsOf": "",
+        "totalValueGbp": 0.0,
+        "totalCashGbp": 0.0,
+        "totalInvestedGbp": 0.0,
+        "totalUnrealizedPnlGbp": 0.0,
+    }
+    if not omit_default_lists:
+        payload["accounts"] = []
+        payload["holdings"] = []
+    return payload
+
+
+@pytest.mark.parametrize("omit_default_lists", [False, True])
+def test_production_smoke_accepts_valid_empty_portfolio_across_gzip_and_br(
+    omit_default_lists: bool,
+) -> None:
+    import json
+
+    raw_json = json.dumps(_valid_empty_overview(omit_default_lists=omit_default_lists)).encode()
+
+    def responder(accept: str, node: str, gzip_mod):
+        if "br" in accept and "gzip" not in accept:
+            return 200, "br", _brotli_compress(node, raw_json)
+        return 200, "gzip", gzip_mod.compress(raw_json)
+
+    result = _run_production_smoke(overview_responder=responder)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Trading Max read-only production smoke passed" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "fault_kind",
+    [
+        "double_gzip",
+        "double_br",
+        "br_over_gzip",
+        "stacked_header",
+        "unlabelled_gzip",
+        "unlabelled_br",
+        "corrupt_gzip",
+        "corrupt_br",
+        "corrupt_json",
+        "null_plain",
+        "null_gzip",
+        "null_br",
+        "empty_object",
+        "bad_view",
+        "null_holdings",
+    ],
+)
+def test_production_smoke_rejects_double_compressed_corrupt_and_null_responses(
+    fault_kind: str,
+) -> None:
+    import json
+    from functools import partial
+
+    marker = "synthetic-holding-marker"
+    valid = json.dumps(_valid_empty_overview()).encode()
+
+    def responder(accept: str, node: str, gzip_mod):
+        gz = gzip_mod.compress
+        br = partial(_brotli_compress, node)
+        target_accept = (
+            "br" if fault_kind.endswith("_br") or fault_kind == "br_over_gzip" else "gzip"
+        )
+        if accept != target_accept:
+            return (200, "br", br(valid)) if accept == "br" else (200, "gzip", gz(valid))
+        match fault_kind:
+            case "double_gzip":
+                return 200, "gzip", gz(gz(valid))
+            case "double_br":
+                return 200, "br", br(br(valid))
+            case "br_over_gzip":
+                return 200, "br", br(gz(valid))
+            case "stacked_header":
+                return 200, "gzip, gzip", gz(valid)
+            case "unlabelled_gzip":
+                return 200, None, gz(valid)
+            case "unlabelled_br":
+                return 200, None, br(valid)
+            case "corrupt_gzip":
+                return 200, "gzip", b"not-valid-gzip"
+            case "corrupt_br":
+                return 200, "br", b"\xff\xff\xffcorrupt-brotli"
+            case "corrupt_json":
+                return 200, "gzip", gz(f'{{"holdings":[{{"ticker":"{marker}"}}]broken'.encode())
+            case "null_plain":
+                return 200, None, b"null"
+            case "null_gzip":
+                return 200, "gzip", gz(b"null")
+            case "null_br":
+                return 200, "br", br(b"null")
+            case "empty_object":
+                return 200, "gzip", gz(b"{}")
+            case "bad_view":
+                bad = {**_valid_empty_overview(), "view": marker}
+                return 200, "gzip", gz(json.dumps(bad).encode())
+            case "null_holdings":
+                bad = {**_valid_empty_overview(), "accounts": [{"name": marker}], "holdings": None}
+                return 200, "gzip", gz(json.dumps(bad).encode())
+        raise AssertionError(fault_kind)
+
+    result = _run_production_smoke(overview_responder=responder)
+    assert result.returncode != 0, f"{fault_kind} unexpectedly passed:\n{result.stdout}"
+    assert marker not in (result.stdout + result.stderr)
+    assert "/api/backend/dashboard/lens/overview?detail=summary" in result.stderr
+    if fault_kind == "bad_view":
+        assert "view" in result.stderr
+    if fault_kind == "null_holdings":
+        assert "holdings" in result.stderr
+
+
+def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
+    import json
+
+    marker = "synthetic-holding-marker"
+    valid = json.dumps(_valid_empty_overview()).encode()
+
+    def ok_overview(accept: str, node: str, gzip_mod):
+        return (
+            (200, "br", _brotli_compress(node, valid))
+            if accept == "br"
+            else (200, "gzip", gzip_mod.compress(valid))
+        )
+
+    cases = [
+        ({"ready_payload": {"status": "not_ready", "detail": marker}}, "/ready", "status"),
+        ({"health_payload": None}, "/health", "object"),
+        ({"ready_payload": None}, "/ready", "object"),
+        ({"dashboard_payload": None}, "/v1/dashboard", "object"),
+        (
+            {
+                "dashboard_payload": {
+                    "totalValueGbp": 1250.0,
+                    "accounts": [{"accountId": "isa", "label": marker}],
+                    "holdings": [{"ticker": marker}, {"ticker": f"{marker}-2"}],
+                }
+            },
+            "/v1/dashboard",
+            "generatedAt",
+        ),
+    ]
+    for kwargs, route, expected_token in cases:
+        result = _run_production_smoke(overview_responder=ok_overview, **kwargs)
+        assert result.returncode != 0
+        assert marker not in (result.stdout + result.stderr)
+        assert route in result.stderr
+        assert expected_token in result.stderr

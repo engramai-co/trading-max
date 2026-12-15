@@ -267,7 +267,13 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "retentionDays",
         "cursor",
         "activeIssues",
+        "runtimeSafety",
     } == set(state_schema["properties"])
+    safety_schema = schemas["RuntimeSafetyChecks"]
+    assert safety_schema["additionalProperties"] is False
+    assert set(safety_schema["properties"]) == {"hostGuard", "apiSqlite", "workerSqlite"}
+    for field_name in ("hostGuard", "apiSqlite", "workerSqlite"):
+        assert safety_schema["properties"][field_name]["enum"] == ["ok", "degraded", "unknown"]
 
     issues_schema = schemas["AdminIssuesResponse"]
     assert issues_schema["additionalProperties"] is False

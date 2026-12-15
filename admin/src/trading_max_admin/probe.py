@@ -17,6 +17,9 @@ from pathlib import Path
 from .store import FRESH, latest, record, writer
 from .transport import CURSOR, ISSUES, STATE, Expired, Unavailable, heartbeat, read_hub
 
+SAFETY_STATES = ("ok", "degraded", "unknown")
+DEFAULT_SAFETY = ("unknown", "unknown", "unknown")
+
 
 @dataclass(frozen=True)
 class Batch:
@@ -25,6 +28,16 @@ class Batch:
     active: set[str]
     updates: dict[str, tuple]
     degraded: bool
+    runtime_safety: tuple[str, str, str] = DEFAULT_SAFETY
+
+
+def safety(raw) -> tuple[str, str, str]:
+    if not isinstance(raw, dict):
+        raise ValueError
+    values = tuple(raw[key] for key in ("hostGuard", "apiSqlite", "workerSqlite"))
+    if any(value not in SAFETY_STATES for value in values):
+        raise ValueError
+    return values
 
 
 def stamp(value):
@@ -68,6 +81,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
         raise Unavailable("stale")
     if not isinstance(state["activeIssues"], list):
         raise ValueError
+    runtime_safety = safety(state["runtimeSafety"]) if "runtimeSafety" in state else DEFAULT_SAFETY
     active = {}
     for raw in state["activeIssues"]:
         row = issue(raw, now)
@@ -104,6 +118,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 set(active),
                 updates | active,
                 state["evaluationStatus"] == "degraded",
+                runtime_safety,
             )
         if not page["issues"] or after == cursor:
             raise ValueError

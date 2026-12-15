@@ -3745,3 +3745,333 @@ def test_only_first_scheduled_diagnostics_round_can_use_cold_budget(tmp_path, mo
     monitor._initial_round.set()
     monitor.evaluate_once(respect_stop=True)
     assert limits == [24, 45, 24]
+
+
+def _write_web_runtime(
+    data_root: Path,
+    *,
+    now: datetime,
+    host_guard: str | None = "ok",
+    status: str = "running",
+    pid: int | None = None,
+    include_host_guard: bool = True,
+) -> Path:
+    import os
+    import socket
+
+    path = data_root / "runtime" / "web-runtime.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record: dict[str, Any] = {
+        "schema": 1,
+        "status": status,
+        "pid": os.getpid() if pid is None else pid,
+        "host": socket.gethostname(),
+        "started_at": (now - timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
+        "last_seen_at": now.isoformat().replace("+00:00", "Z"),
+        "version": "1.97.86",
+        "git_commit": "a" * 40,
+        "build_time": "2026-12-15T00:00:00Z",
+        "build_id": "synthetic-web-build",
+    }
+    if include_host_guard:
+        record["host_guard"] = host_guard
+    path.write_text(json.dumps(record), encoding="utf-8")
+    return path
+
+
+def _seed_ready_hub(
+    research_root: Path,
+    data_root: Path,
+    typed_fixture,
+    *,
+    monkeypatch,
+    api_sqlite_info,
+    worker_sqlite_info,
+) -> tuple[Any, dict[str, str]]:
+    from trading_max.infrastructure import sqlite_version
+    from trading_max_api import app as app_module
+    from trading_max_api.artifacts import ArtifactStore
+    from trading_max_api.routes import system as system_routes
+
+    ArtifactStore(data_root)
+    typed_fixture(research_root, ArtifactStore(data_root))
+    monkeypatch.setattr(sqlite_version, "get_sqlite_runtime_info", lambda: api_sqlite_info)
+    monkeypatch.setattr(app_module, "get_sqlite_runtime_info", lambda: api_sqlite_info)
+    monkeypatch.setattr(system_routes, "get_sqlite_runtime_info", lambda: api_sqlite_info)
+    app = _make_app(data_root, diagnostics_enabled=False)
+    queue = app.state.jobs.queue
+    queue.register_worker(
+        "synthetic-worker-main",
+        worker_version="durable-worker-v1",
+        pid=4321,
+        sqlite_info=worker_sqlite_info,
+    )
+    queue.heartbeat_worker("synthetic-worker-main", status="idle")
+    _, headers = _issue_admin_headers(app)
+    app.state.diagnostics.evaluate_once(now=datetime.now(UTC))
+    return app, headers
+
+
+def test_obs4_host_guard_injection_unknown_and_recovery_keep_ready_unchanged(
+    research_root: Path,
+    tmp_path: Path,
+    typed_fixture,
+    monkeypatch,
+) -> None:
+    from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
+
+    safe_sqlite = evaluate_sqlite_version("3.53.1", "2026-04-09 00:00:00 synthetic-safe")
+    data_root = tmp_path / "runtime"
+    app, headers = _seed_ready_hub(
+        research_root,
+        data_root,
+        typed_fixture,
+        monkeypatch=monkeypatch,
+        api_sqlite_info=safe_sqlite,
+        worker_sqlite_info=safe_sqlite,
+    )
+    now = datetime.now(UTC)
+
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+        initial = client.get("/admin/v1/state", headers=headers).json()
+        assert initial["runtimeSafety"] == {
+            "hostGuard": "unknown",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+        assert client.get("/ready").json()["status"] == "ready"
+
+        _write_web_runtime(data_root, now=now, host_guard="degraded")
+        degraded = client.get("/admin/v1/state", headers=headers).json()
+        assert degraded["runtimeSafety"] == {
+            "hostGuard": "degraded",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+        assert client.get("/ready").json()["status"] == "ready"
+
+        _write_web_runtime(data_root, now=now, host_guard="ok")
+        recovered = client.get("/admin/v1/state", headers=headers).json()
+        assert recovered["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+
+        _write_web_runtime(data_root, now=now, host_guard="ok", status="stopped")
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+        _write_web_runtime(data_root, now=now - timedelta(seconds=180), host_guard="ok")
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+        _write_web_runtime(data_root, now=now, host_guard="ok", pid=2_000_000_001)
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+        path = _write_web_runtime(data_root, now=now, include_host_guard=False)
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+        path.write_text("{corrupt", encoding="utf-8")
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+        outside = tmp_path / "outside.json"
+        outside.write_text(json.dumps({"schema": 1, "host_guard": "ok"}), encoding="utf-8")
+        path.unlink()
+        path.symlink_to(outside)
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["hostGuard"]
+            == "unknown"
+        )
+
+
+def test_obs4_api_sqlite_injection_unknown_and_recovery_keep_ready_unchanged(
+    research_root: Path,
+    tmp_path: Path,
+    typed_fixture,
+    monkeypatch,
+) -> None:
+    from trading_max.infrastructure import sqlite_version
+    from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
+    from trading_max_api.routes import system as system_routes
+
+    safe_sqlite = evaluate_sqlite_version("3.53.1", "2026-04-09 00:00:00 synthetic-safe")
+    backport_sqlite = evaluate_sqlite_version(
+        "3.50.7",
+        "2026-03-05 01:44:06 c7facf7ac58d2cdac619a2da838c5fd5c5270f52b3458c7881b5a4fca1ca4791",
+    )
+    affected_sqlite = evaluate_sqlite_version("3.50.4", "2025-07-30 19:33:53 synthetic-affected")
+    unparsable_sqlite = evaluate_sqlite_version("not-a-version", "2026-04-09 00:00:00 synthetic")
+
+    data_root = tmp_path / "runtime"
+    app, headers = _seed_ready_hub(
+        research_root,
+        data_root,
+        typed_fixture,
+        monkeypatch=monkeypatch,
+        api_sqlite_info=affected_sqlite,
+        worker_sqlite_info=safe_sqlite,
+    )
+    _write_web_runtime(data_root, now=datetime.now(UTC), host_guard="ok")
+
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+        degraded = client.get("/admin/v1/state", headers=headers).json()
+        assert degraded["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "degraded",
+            "workerSqlite": "ok",
+        }
+        ready = client.get("/ready")
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ready"
+        assert ready.json()["sqlite"]["status"] == "affected"
+
+        monkeypatch.setattr(sqlite_version, "get_sqlite_runtime_info", lambda: unparsable_sqlite)
+        monkeypatch.setattr(system_routes, "get_sqlite_runtime_info", lambda: unparsable_sqlite)
+        assert client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "unknown",
+            "workerSqlite": "ok",
+        }
+        assert client.get("/ready").json()["status"] == "ready"
+
+        monkeypatch.setattr(sqlite_version, "get_sqlite_runtime_info", lambda: backport_sqlite)
+        monkeypatch.setattr(system_routes, "get_sqlite_runtime_info", lambda: backport_sqlite)
+        assert client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+
+        monkeypatch.setattr(sqlite_version, "get_sqlite_runtime_info", lambda: safe_sqlite)
+        monkeypatch.setattr(system_routes, "get_sqlite_runtime_info", lambda: safe_sqlite)
+        assert client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+
+
+def test_obs4_worker_sqlite_injection_unknown_and_recovery_keep_ready_unchanged(
+    research_root: Path,
+    tmp_path: Path,
+    typed_fixture,
+    monkeypatch,
+) -> None:
+    from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
+
+    safe_sqlite = evaluate_sqlite_version("3.53.1", "2026-04-09 00:00:00 synthetic-safe")
+    affected_sqlite = evaluate_sqlite_version("3.50.4", "2025-07-30 19:33:53 synthetic-affected")
+
+    data_root = tmp_path / "runtime"
+    app, headers = _seed_ready_hub(
+        research_root,
+        data_root,
+        typed_fixture,
+        monkeypatch=monkeypatch,
+        api_sqlite_info=safe_sqlite,
+        worker_sqlite_info=affected_sqlite,
+    )
+    _write_web_runtime(data_root, now=datetime.now(UTC), host_guard="ok")
+
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+        degraded = client.get("/admin/v1/state", headers=headers).json()
+        assert degraded["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "degraded",
+        }
+        ready = client.get("/ready")
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ready"
+        assert ready.json()["worker"]["sqlite"]["status"] == "affected"
+
+        queue = app.state.jobs.queue
+        queue.register_worker(
+            "synthetic-worker-main",
+            worker_version="durable-worker-v1",
+            pid=4322,
+            sqlite_info=safe_sqlite,
+        )
+        queue.heartbeat_worker("synthetic-worker-main", status="idle")
+        recovered = client.get("/admin/v1/state", headers=headers).json()
+        assert recovered["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "ok",
+        }
+
+        state_file = data_root / "runtime" / "worker-sqlite.json"
+        state_file.write_text("{corrupt", encoding="utf-8")
+        assert client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "unknown",
+        }
+
+        state_file.unlink()
+        assert client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"] == {
+            "hostGuard": "ok",
+            "apiSqlite": "ok",
+            "workerSqlite": "unknown",
+        }
+
+        queue.register_worker(
+            "synthetic-worker-main",
+            worker_version="durable-worker-v1",
+            pid=4323,
+            sqlite_info=safe_sqlite,
+        )
+        queue.heartbeat_worker("synthetic-worker-main", status="idle")
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["workerSqlite"]
+            == "ok"
+        )
+
+        queue.unregister_worker("synthetic-worker-main")
+        assert (
+            client.get("/admin/v1/state", headers=headers).json()["runtimeSafety"]["workerSqlite"]
+            == "unknown"
+        )
+
+
+def test_obs4_worker_heartbeat_timestamp_overflow_returns_unknown(
+    research_root: Path,
+    tmp_path: Path,
+    typed_fixture,
+    monkeypatch,
+) -> None:
+    from trading_max.infrastructure.sqlite_version import evaluate_sqlite_version
+
+    safe_sqlite = evaluate_sqlite_version("3.53.1", "2026-04-09 00:00:00 synthetic-safe")
+    data_root = tmp_path / "runtime"
+    app, headers = _seed_ready_hub(
+        research_root,
+        data_root,
+        typed_fixture,
+        monkeypatch=monkeypatch,
+        api_sqlite_info=safe_sqlite,
+        worker_sqlite_info=safe_sqlite,
+    )
+    with app.state.jobs.queue.database.transaction(immediate=True) as conn:
+        conn.execute(
+            "UPDATE worker_heartbeats SET last_seen_at = ? WHERE worker_id = ?",
+            ("0001-01-01T00:00:00+01:00", "synthetic-worker-main"),
+        )
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+        response = client.get("/admin/v1/state", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["runtimeSafety"]["workerSqlite"] == "unknown"

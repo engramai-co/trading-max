@@ -45,6 +45,16 @@ FAULTS = {
     "readback": "管理页未确认最新一轮数据",
 }
 IMPACT = {"minor": "轻微", "degraded": "部分受影响", "outage": "不可用"}
+SAFETY_CHECKS = (
+    ("host_guard", "Host 防护"),
+    ("api_sqlite", "SQLite · API"),
+    ("worker_sqlite", "SQLite · Worker"),
+)
+SAFETY_LABELS = {
+    "ok": ("正常", "good"),
+    "degraded": ("降级", "bad"),
+    "unknown": ("未知", "unknown"),
+}
 
 
 def fmt(value):
@@ -77,6 +87,15 @@ def section(title, items, last, empty):
     <small>最后有效观测 {fmt(last)}</small></div>{content}</section>"""
 
 
+def safety_section(checks, last):
+    rows = "".join(
+        f'<li><span class="tag {tone}">{label}</span><strong>{title}</strong></li>'
+        for title, (label, tone) in checks
+    )
+    return f"""<section><div class="caption"><h2>运行防护</h2>
+    <small>最后有效观测 {fmt(last)}</small></div><ul class="checks">{rows}</ul></section>"""
+
+
 def render(path, now):
     last, issues, gaps = snapshot(path, now)
     evaluated = last and last["evaluated"]
@@ -93,10 +112,28 @@ def render(path, now):
     unknown = [row for row in issues if row["lost"]]
     severity = {"outage": 0, "degraded": 1, "minor": 2}
     active.sort(key=lambda r: severity[r["impact"]])
-    status, tone = ("仍有影响", "bad") if active else ("运行正常", "good")
+    blind = bool(fault and fault != "partial")
+    last_map = dict(last) if last else {}
+    raw_checks = [
+        (
+            title,
+            "unknown"
+            if blind
+            else last_map.get(column)
+            if last_map.get(column) in SAFETY_LABELS
+            else "unknown",
+        )
+        for column, title in SAFETY_CHECKS
+    ]
+    rendered_checks = [(title, SAFETY_LABELS[state]) for title, state in raw_checks]
+    degraded_safety = any(state == "degraded" for _, state in raw_checks)
+    unknown_safety = any(state == "unknown" for _, state in raw_checks)
+    status, tone = ("仍有影响", "bad") if active or degraded_safety else ("运行正常", "good")
     note = ""
-    if unknown and not active:
+    if unknown and not active and not degraded_safety:
         status, tone = "旧记录待确认", "unknown"
+    elif unknown_safety and not active and not degraded_safety:
+        status, tone = "部分看不见", "unknown"
     if fault == "partial":
         status, tone = "部分看不见", "unknown"
         note = f"<p>{FAULTS[fault]}。</p>"
@@ -114,6 +151,7 @@ def render(path, now):
     <title>{status} · Trading Max 运维</title><style>{STYLE}</style></head>
     <body><main><header><b>Trading Max <span>/ 运维</span></b><a href="/">刷新</a></header>
     <div class="state {tone}"><h1>{status}</h1><small>台北时间 · {fmt(int(now.timestamp()))}</small></div>{note}
+    {safety_section(rendered_checks, evaluated)}
     {section("上次仍在影响" if fault and fault != "partial" else "仍在影响", active, evaluated, "当前无法确认" if fault else "没有未解决的问题")}
     {section("历史缺口 · 无法确认是否恢复", unknown, evaluated, "") if unknown else ""}
     {section("今天已恢复", today, evaluated, "今天没有恢复记录")}

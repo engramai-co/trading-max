@@ -2303,6 +2303,7 @@ export interface components {
              * @default 90
              */
             retentionDays: number;
+            runtimeSafety?: components["schemas"]["RuntimeSafetyChecks"];
             /**
              * Schemaversion
              * @default 1
@@ -10116,6 +10117,30 @@ export interface components {
             startedAt?: string | null;
             /** Version */
             version?: string | null;
+        };
+        /**
+         * RuntimeSafetyChecks
+         * @description Tri-state runtime safety status for web Host guard and Hub SQLite libraries.
+         */
+        RuntimeSafetyChecks: {
+            /**
+             * Apisqlite
+             * @default unknown
+             * @enum {string}
+             */
+            apiSqlite: "ok" | "degraded" | "unknown";
+            /**
+             * Hostguard
+             * @default unknown
+             * @enum {string}
+             */
+            hostGuard: "ok" | "degraded" | "unknown";
+            /**
+             * Workersqlite
+             * @default unknown
+             * @enum {string}
+             */
+            workerSqlite: "ok" | "degraded" | "unknown";
         };
         /**
          * SavedModelReference

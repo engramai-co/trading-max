@@ -1189,6 +1189,9 @@
             "title": "Retentiondays",
             "type": "integer"
           },
+          "runtimeSafety": {
+            "$ref": "#/components/schemas/RuntimeSafetyChecks"
+          },
           "schemaVersion": {
             "const": 1,
             "default": 1,
@@ -25713,6 +25716,44 @@
         "title": "RuntimeComponentStatus",
         "type": "object"
       },
+      "RuntimeSafetyChecks": {
+        "additionalProperties": false,
+        "description": "Tri-state runtime safety status for web Host guard and Hub SQLite libraries.",
+        "properties": {
+          "apiSqlite": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Apisqlite",
+            "type": "string"
+          },
+          "hostGuard": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Hostguard",
+            "type": "string"
+          },
+          "workerSqlite": {
+            "default": "unknown",
+            "enum": [
+              "ok",
+              "degraded",
+              "unknown"
+            ],
+            "title": "Workersqlite",
+            "type": "string"
+          }
+        },
+        "title": "RuntimeSafetyChecks",
+        "type": "object"
+      },
       "SavedModelReference": {
         "additionalProperties": false,
         "description": "The saved version an editor starts from, with the inputs it keeps locked.",
@@ -32339,7 +32380,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.87"
+    "version": "1.97.88"
   },
   "openapi": "3.1.0",
   "paths": {
