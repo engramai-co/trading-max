@@ -1226,6 +1226,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/connected-ai": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connected Ai Status */
+        get: operations["connected_ai_status_v1_settings_connected_ai_get"];
+        put?: never;
+        /** Change Connected Ai */
+        post: operations["change_connected_ai_v1_settings_connected_ai_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/settings/integrations": {
         parameters: {
             query?: never;
@@ -3713,6 +3731,45 @@ export interface components {
             worstCloseDate?: string | null;
             /** Worstclosegbp */
             worstCloseGbp?: number | null;
+        };
+        /** ConnectedAIChange */
+        ConnectedAIChange: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "connect" | "cancel" | "pause" | "resume" | "disconnect";
+        };
+        /** ConnectedAIStatus */
+        ConnectedAIStatus: {
+            /** Agents */
+            agents?: components["schemas"]["ConnectedAgent"][] | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Since
+             * Format: date-time
+             */
+            since?: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unavailable" | "disconnected" | "connecting" | "awaiting_approval" | "connected" | "reconnecting" | "paused" | "revoked" | "replaced" | "outdated" | "error";
+            /** Usercode */
+            userCode?: string | null;
+            /** Verificationurl */
+            verificationUrl?: string | null;
+        };
+        /** ConnectedAgent */
+        ConnectedAgent: {
+            /**
+             * Disclosure
+             * @enum {string}
+             */
+            disclosure: "ratios" | "amounts";
+            /** Name */
+            name: string;
         };
         /**
          * ConsensusBaseline
@@ -14768,6 +14825,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CfdImportStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connected_ai_status_v1_settings_connected_ai_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAIStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_connected_ai_v1_settings_connected_ai_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectedAIChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectedAIStatus"];
                 };
             };
             /** @description Validation Error */

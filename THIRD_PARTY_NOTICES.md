@@ -21,6 +21,7 @@ SPDX SBOM is generated for every release.
 | [SEC EDGAR developer resources](https://www.sec.gov/about/developer-resources) | U.S. issuer name/ticker reference and public filing provenance | Trading Max uses public SEC endpoints with bounded requests and an identifying User-Agent. SEC responses are cached locally and are not committed to source. |
 | [iShares](https://www.ishares.com/uk/individual/en/products/340748), [Vanguard](https://www.vanguard.co.uk/uk-fund-directory/product/etf/equity/9679/ftse-all-world-ucits-etf-usd-accumulating), [Invesco](https://www.invesco.com/uk/en/financial-products/etfs/), and [HSBC Asset Management](https://www.assetmanagement.hsbc.co.uk/en/individual-investor/funds/ie000kcs7j59) | Published ETF holdings, country, and sector look-through for supported funds; iShares index-fund holdings also supply the Sectors constituents and weights | The adapters retrieve issuer-published files or responses for the local user's analysis. Provider documents and downloaded holdings are not included in source distributions. Issuer names and marks remain their owners' property. |
 | Hosted: [OpenAI](https://openai.com/), [Anthropic](https://www.anthropic.com/), [Google](https://ai.google.dev/), assistant-only [OpenRouter](https://openrouter.ai/) (plus legacy [OpenCode](https://opencode.ai/) and [DeepSeek](https://api-docs.deepseek.com/) compatibility). Local loopback (assistant-only): Ollama, LM Studio | Optional, user-configured assistant and synthesis of bounded portfolio or research context | Disabled unless the local user configures a route (and, for hosted providers, supplies a credential or sign-in; local loopback servers work with or without an API key). Hosted provider handling, retention, and training policies apply to context sent by that user. |
+| [Max Connect](https://connect.tradingmax.engramai.co/) | Optional gateway for user-authorised MCP agents, hosted on Cloudflare | [Connected AI](PRIVACY.md#connected-ai) describes the data shared, retention and controls. Each authorised agent's own terms also apply. |
 | [Exa](https://exa.ai/) | Optional last-resort public-web entity resolution through a configured model/tool route | Queries are sent only when local, OpenFIGI, and SEC resolution fail. Returned URLs are evidence, not security-identity truth. |
 | Parqet logo assets and Google favicon service | Best-effort company marks in the interface | Requests are proxied and bounded by the local server; cached files remain outside Git. Logos are decorative and never block financial data. Standalone cached logo assets are not redistributed; documentation screenshots may show company marks in their product context. |
 
@@ -34,7 +35,7 @@ dependencies include:
 | FastAPI, Keyring, TanStack Query, Next.js, React | MIT |
 | httpx, Uvicorn | BSD-3-Clause |
 | Lucide | ISC, with Feather-derived icons under MIT |
-| yfinance, Apache ECharts | Apache-2.0 |
+| yfinance, Apache ECharts, [Max Connector](https://github.com/engramai-co/max-connector) | Apache-2.0 |
 | NumPy, pandas, Pydantic, pypdf, xlrd and their transitive dependencies | See the exact version metadata and release SBOM |
 
 Their licences apply to those packages, not to broker or market data obtained

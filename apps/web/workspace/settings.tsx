@@ -86,6 +86,11 @@ const AssistantPreferences = dynamic(
   { loading: () => <SettingsLoading section="assistant" /> },
 );
 
+const ConnectedAISettings = dynamic(
+  () => import("./settings-connected-ai").then((module) => module.ConnectedAISettings),
+  { loading: () => <SettingsLoading section="connected-ai" /> },
+);
+
 type Connection =
   | {
       kind: "broker";
@@ -124,6 +129,7 @@ export function SettingsWorkspace({
     { value: "accounts", label: t("账户与数据", "Accounts & data") },
     { value: "models", label: t("模型连接", "Model connections") },
     { value: "assistant", label: ASSISTANT_NAME },
+    { value: "connected-ai", label: t("已连接的 AI", "Connected AI") },
     { value: "automation", label: t("更新计划", "Update schedule") },
     { value: "preferences", label: t("个人偏好", "Preferences") },
   ];
@@ -131,7 +137,7 @@ export function SettingsWorkspace({
     ? params.get("tab")!
     : "accounts";
   const client = useQueryClient();
-  const needsIntegrations = view !== "assistant" && view !== "automation";
+  const needsIntegrations = view === "accounts" || view === "models" || view === "preferences";
   const query = useQuery({
     queryKey: settingsKey,
     enabled: needsIntegrations,
@@ -418,6 +424,9 @@ export function SettingsWorkspace({
               }}
             />
           )}
+        </TabsContent>
+        <TabsContent value="connected-ai" keepMounted className={settingsTabPanelClass}>
+          {view === "connected-ai" && <ConnectedAISettings localWorkspace={localWorkspace} />}
         </TabsContent>
         <TabsContent value="automation" keepMounted className={settingsTabPanelClass}>
           <AutomationPreferences active={view === "automation"} />

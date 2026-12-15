@@ -14,6 +14,10 @@ asked to upgrade before a report is investigated.
   account is the access boundary.
 - Personal Tailnet: the web process may be published through Tailscale Serve;
   the API remains loopback-only and is called by the server-side proxy.
+- Connected AI is optional and controlled from the local workstation. Check the
+  device code in Settings before approving a link. Review the agent and its
+  permissions before granting access. Pause sharing in Settings or revoke the
+  agent at [Max Connect](https://connect.tradingmax.engramai.co/).
 
 Do not bind the API or web process to `0.0.0.0`, expose the internal API token
 to browser code, or put Trading 212, Alpaca or model-provider keys in Git, `.env.example`, logs,

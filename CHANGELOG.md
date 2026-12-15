@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.0] - 2026-12-15
+
+### Added
+
+- Connect a confirmed local workspace to Max Connect in Settings. Authorize agents to read portfolio percentages, verify a figure, pause access or disconnect without sharing broker credentials.
+
 ## [1.97.80] - 2026-12-13
 
 ### Changed
