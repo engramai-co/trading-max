@@ -646,6 +646,8 @@ export type LLMProviderDescriptor = {
 };
 
 export type LLMRoutePolicy = {
+  dailyLimitCents: number;
+  monthlyLimitCents: number;
   defaultRoute: string;
   overrides: Record<string, string>;
   revision: number;

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic_ai import CancellationToken
 from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
+from trading_max.llm.spend import DAILY_CENTS, MONTHLY_CENTS
 from trading_max.llm_defaults import (
     OPENAI_COMPLEX_MODEL,
     OPENAI_MIGRATABLE_PROVIDERS,
@@ -902,6 +903,12 @@ class SettingsRepository:
         ):
             raise RuntimeError("active LLM route policy has invalid overrides")
         return LLMRoutePolicy(
+            daily_limit_cents=DAILY_CENTS
+            if row["daily_limit_cents"] is None
+            else row["daily_limit_cents"],
+            monthly_limit_cents=MONTHLY_CENTS
+            if row["monthly_limit_cents"] is None
+            else row["monthly_limit_cents"],
             default_route=normalize_openai_route(row["default_route"]),
             overrides={key: normalize_openai_route(value) for key, value in overrides.items()},
             revision=row["revision"],
@@ -944,18 +951,32 @@ class SettingsRepository:
                 f"LLM route policy revision conflict: expected {request.expected_revision}, "
                 f"current {current.revision}"
             )
+        daily = (
+            current.daily_limit_cents
+            if request.daily_limit_cents is None
+            else request.daily_limit_cents
+        )
+        monthly = (
+            current.monthly_limit_cents
+            if request.monthly_limit_cents is None
+            else request.monthly_limit_cents
+        )
         revision = current.revision + 1
         now = _now()
         with self.database.transaction(immediate=True) as connection:
             updated = connection.execute(
                 """UPDATE llm_route_policy
-                   SET default_route = ?, overrides_json = ?, revision = ?, updated_at = ?
+                   SET default_route = ?, overrides_json = ?, revision = ?, updated_at = ?,
+                       daily_limit_cents = ?,
+                       monthly_limit_cents = ?
                    WHERE policy_id = 'active' AND revision = ?""",
                 (
                     default_route,
                     json.dumps(overrides, ensure_ascii=False, sort_keys=True),
                     revision,
                     _iso(now),
+                    daily,
+                    monthly,
                     current.revision,
                 ),
             )
@@ -975,6 +996,8 @@ class SettingsRepository:
         return LLMRoutePolicy(
             default_route=default_route,
             overrides=overrides,
+            daily_limit_cents=daily,
+            monthly_limit_cents=monthly,
             revision=revision,
             updated_at=now,
         )

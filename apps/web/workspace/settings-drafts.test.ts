@@ -46,11 +46,15 @@ describe("settings save reconciliation", () => {
 
   it("carries only in-flight routing edits onto the committed policy", () => {
     const submitted = {
+      dailyLimitCents: 300,
+      monthlyLimitCents: 3000,
       defaultRoute: "openai/legacy",
       overrides: { taxonomy: "openai/gpt-5", portfolio: "openai/legacy" },
       expectedRevision: 4,
     };
     const committed = {
+      dailyLimitCents: 300,
+      monthlyLimitCents: 3000,
       defaultRoute: "openai/gpt-5",
       overrides: { taxonomy: "openai/gpt-5", portfolio: "openai/gpt-5" },
       revision: 5,

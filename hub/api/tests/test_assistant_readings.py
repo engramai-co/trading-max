@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from pydantic_ai import CancellationToken
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
+from trading_max.llm.spend import MeteredModel
 from trading_max_api.agent.background import BriefWriter
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.agent.overview_roles import OverviewContext, overview_schedule
@@ -34,7 +35,7 @@ from trading_max_api.routes.assistant import router
 from tools.assistant_fixture import publication
 
 
-def sample(tmp_path):
+def sample(tmp_path, *, metered=False):
     db = SqliteDatabase(tmp_path / "state.db")
     store = ArtifactStore(tmp_path)
     publication(store)
@@ -44,7 +45,10 @@ def sample(tmp_path):
 
     async def bind(tier="complex"):
         calls.append(tier)
-        return BoundModel(TestModel(custom_output_args={"indices": [1, 0, 2, 3]}), {})
+        model = TestModel(custom_output_args={"indices": [1, 0, 2, 3]})
+        return BoundModel(
+            MeteredModel(model, db, "openai-codex", "gpt-6-luna") if metered else model, {}
+        )
 
     async def status():
         return {"ready": ready[0], "code": None if ready[0] else "assistant_disabled"}
@@ -55,8 +59,9 @@ def sample(tmp_path):
     return ReadingService(service, db), factory.for_run(), calls, ready
 
 
-def test_role_endpoint_pins_versions_links_and_refuses_scope_expansion(tmp_path):
-    service, deps, calls, ready = sample(tmp_path)
+@pytest.mark.parametrize("metered", [False, True])
+def test_role_endpoint_pins_versions_links_and_refuses_scope_expansion(tmp_path, metered):
+    service, deps, calls, ready = sample(tmp_path, metered=metered)
     app = FastAPI()
     app.state.settings = type("Settings", (), {"api_token": None})()
     app.state.assistant_readings = service

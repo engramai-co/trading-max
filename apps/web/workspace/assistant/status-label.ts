@@ -1,7 +1,16 @@
 import type { useCopy } from "../foundation";
 import { ASSISTANT_NAME } from "../assistant-settings";
 
+export function spendError(code: string | null | undefined, t: ReturnType<typeof useCopy>) {
+  if (code === "model_daily_limit") return t("已达到每日花费上限。", "Daily spend limit reached.");
+  if (code === "model_monthly_limit") return t("已达到每月花费上限。", "Monthly spend limit reached.");
+  if (code === "model_price_unknown") return t("找不到该模型的价格。", "Pricing is unavailable for this model.");
+  return undefined;
+}
+
 export function errorLabel(code: string, t: ReturnType<typeof useCopy>) {
+  const spending = spendError(code, t);
+  if (spending) return spending;
   if (code === "assistant_busy" || code === "provider_rate_limited") return t("服务繁忙，稍后重试。", "The service is busy. Try again shortly.");
   if (code === "assistant_consent_required" || code === "assistant_disabled") return t("请在设置中启用 {name} 并确认数据共享。", "Enable {name} and confirm data sharing in Settings.").replace("{name}", ASSISTANT_NAME);
   if (code === "provider_auth_failed" || code === "provider_not_configured") return t("请在设置中检查模型连接。", "Check the model connection in Settings.");

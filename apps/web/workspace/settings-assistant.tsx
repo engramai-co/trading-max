@@ -1,5 +1,7 @@
 "use client";
 
+import { spendError } from "./assistant/status-label";
+
 import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { Switch } from "@/components/ui/switch";
 import { hashKey, type QueryClient, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -324,7 +326,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
     {probeFailures?.map(({ model, error }) => <Notice key={model} tone="bad">
       <strong>{model}</strong>{" "}{error instanceof ApiError && error.code === "assistant_tools_unsupported"
         ? t("未能调用工具。请选择其他模型。", "could not call a tool. Choose another model.")
-        : t("工具测试失败。请检查模型连接后重试。", "failed the tool test. Check the model connection and try again.")}
+        : spendError(error instanceof ApiError ? error.code : undefined, t) ?? t("工具测试失败。请检查模型连接后重试。", "failed the tool test. Check the model connection and try again.")}
     </Notice>)}
     {preferences.map(({ key, label }) => <div key={key} className={settingsRowClass}>
       <Switch className={settingsSwitchRowClass} label={label} labelPosition="left"
@@ -358,7 +360,7 @@ function AssistantControls({ settings, openModels }: { settings: AssistantSettin
         {register.isError && <Notice tone="bad">{register.error instanceof ApiError &&
           register.error.code === "assistant_tools_unsupported"
           ? t("此模型未能调用工具。", "This model could not call a tool.")
-          : t("未能添加模型。请检查模型 ID 和连接后重试。", "Could not add the model. Check the model ID and connection.")}
+          : spendError(register.error instanceof ApiError ? register.error.code : undefined, t) ?? t("未能添加模型。请检查模型 ID 和连接后重试。", "Could not add the model. Check the model ID and connection.")}
         </Notice>}
         <div className="flex flex-wrap items-center justify-end gap-mx-md">
           <Button type="button" variant="secondary" disabled={busy} onClick={closeDialog}>{t("取消", "Cancel")}</Button>

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.89] - 2026-12-15
+
+### Changed
+
+- Hub model requests reserve against UTC daily and monthly spending limits before dispatch (defaults $3 and $30, editable in Settings); subscription routes count as $0 (SEC-3).
+
 ## [1.97.88] - 2026-12-15
 
 ### Changed

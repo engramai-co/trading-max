@@ -969,7 +969,7 @@ test("a routing draft survives tabs and a later revision supersedes the old save
     provider: "openai", label: "OpenAI", adapter: "openai", baseUrl: "https://example.invalid",
     models: ["gpt-5", "gpt-5-mini", "gpt-5-nano"], defaultModel: "gpt-5", authMethod: "api_key",
   }];
-  const initial = { defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
+  const initial = { dailyLimitCents: 300, monthlyLimitCents: 3000, defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
   server.llmRoutePolicy = initial;
   const save = gate();
   const reload = gate();
@@ -979,7 +979,7 @@ test("a routing draft survives tabs and a later revision supersedes the old save
   await page.route("**/api/backend/settings/llm/routes", async (route) => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({
-      defaultRoute: "openai/gpt-5-mini", overrides: {}, expectedRevision: 1,
+      dailyLimitCents: 250, monthlyLimitCents: 3000, defaultRoute: "openai/gpt-5-mini", overrides: {}, expectedRevision: 1,
     });
     await save.opened;
     server.llmRoutePolicy = { ...initial, defaultRoute: "openai/gpt-5-nano", revision: 3 };
@@ -999,6 +999,7 @@ test("a routing draft survives tabs and a later revision supersedes the old save
     await page.getByRole("option", { name: `OpenAI · ${model}`, exact: true }).click();
   }
   await selectModel("gpt-5-mini");
+  await page.getByRole("spinbutton", { name: "Daily spend limit (USD)" }).fill("2.50");
   await preferences.click();
   await expect(defaultModel).toBeHidden();
   await models.click();
@@ -1036,7 +1037,7 @@ test.describe("Settings review", () => {
       provider: "openai", label: "OpenAI", adapter: "openai", baseUrl: "https://example.invalid",
       models: ["gpt-5", "gpt-5-mini"], defaultModel: "gpt-5", authMethod: "api_key",
     }];
-    server.llmRoutePolicy = { defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
+    server.llmRoutePolicy = { dailyLimitCents: 300, monthlyLimitCents: 3000, defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
     await open(page, () => server);
     await page.getByRole("tab", { name: "Model connections" }).click();
     await page.getByRole("combobox", { name: "Default model", exact: true }).click();
@@ -1172,7 +1173,7 @@ test.describe("Settings review", () => {
       provider: "openai", label: "OpenAI", adapter: "openai", baseUrl: "https://example.invalid",
       models: ["gpt-5"], defaultModel: "gpt-5", authMethod: "api_key",
     }];
-    server.llmRoutePolicy = { defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
+    server.llmRoutePolicy = { dailyLimitCents: 300, monthlyLimitCents: 3000, defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
     await open(page, () => server);
     await page.getByRole("tab", { name: "Model connections" }).click();
     const form = page.getByRole("form", { name: "Model assignments" });

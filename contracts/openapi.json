@@ -8080,6 +8080,7 @@
               "disk_space_low",
               "backup_overdue",
               "assistant_turn_failed",
+              "model_spend_limit",
               "assistant_tool_partial_failure",
               "assistant_turn_recovered",
               "service_restart_loop",
@@ -16674,9 +16675,19 @@
       },
       "LLMRoutePolicy": {
         "properties": {
+          "dailyLimitCents": {
+            "minimum": 0.0,
+            "title": "Dailylimitcents",
+            "type": "integer"
+          },
           "defaultRoute": {
             "title": "Defaultroute",
             "type": "string"
+          },
+          "monthlyLimitCents": {
+            "minimum": 0.0,
+            "title": "Monthlylimitcents",
+            "type": "integer"
           },
           "overrides": {
             "additionalProperties": {
@@ -16697,6 +16708,8 @@
           }
         },
         "required": [
+          "dailyLimitCents",
+          "monthlyLimitCents",
           "defaultRoute",
           "revision",
           "updatedAt"
@@ -16706,6 +16719,19 @@
       },
       "LLMRoutePolicyUpdate": {
         "properties": {
+          "dailyLimitCents": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dailylimitcents"
+          },
           "defaultRoute": {
             "default": "openai/gpt-6-luna",
             "title": "Defaultroute",
@@ -16722,6 +16748,19 @@
               }
             ],
             "title": "Expectedrevision"
+          },
+          "monthlyLimitCents": {
+            "anyOf": [
+              {
+                "maximum": 100000000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthlylimitcents"
           },
           "overrides": {
             "additionalProperties": {
@@ -32380,7 +32419,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.97.88"
+    "version": "1.97.89"
   },
   "openapi": "3.1.0",
   "paths": {
