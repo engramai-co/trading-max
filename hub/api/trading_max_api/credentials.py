@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import hashlib
 import subprocess
+import sys
 import threading
 from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Protocol
 
 from trading_max.credentials import (
+    DEFAULT_CREDENTIAL_SERVICE,
     configured_credential_service,
     legacy_credential_lookup_enabled,
 )
+from trading_max.ingestion.brokers.trading212 import KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE
+
+LEGACY_DEEPSEEK = ("com.engram.trading-max.deepseek", "trading-max-api")
+
+
+def legacy_slots(reference: str) -> tuple[tuple[str, str], ...]:
+    if reference == "deepseek:default":
+        return (LEGACY_DEEPSEEK,)
+    if reference in {"trading212:invest", "trading212:isa"}:
+        profile = reference.split(":")[1]
+        return ((KEYCHAIN_SERVICE, profile), (LEGACY_KEYCHAIN_SERVICE, profile))
+    return ()
 
 
 class CredentialStoreError(RuntimeError):
@@ -117,9 +131,8 @@ class KeyringCredentialStore:
     def delete(self, reference: str) -> None:
         try:
             self._keyring.delete_password(self.service, reference)
-            return
         except self._keyring.errors.PasswordDeleteError:
-            return
+            pass
         except Exception as exc:
             try:
                 result = self._security(
@@ -133,29 +146,38 @@ class KeyringCredentialStore:
                 raise CredentialStoreError(
                     "operating-system credential store is unavailable"
                 ) from exc
-            if result.returncode == 0 or self._not_found(result):
-                return
-            raise CredentialStoreError("operating-system credential store is unavailable") from exc
+            if result.returncode != 0 and not self._not_found(result):
+                raise CredentialStoreError(
+                    "operating-system credential store is unavailable"
+                ) from exc
+        if self.get(reference) is not None:
+            raise CredentialStoreError("credential deletion failed")
+        if sys.platform == "darwin":
+            result = self._security("find-generic-password", "-a", reference, "-s", self.service)
+            if result.returncode == 0 or not self._not_found(result):
+                raise CredentialStoreError("cannot confirm Keychain deletion")
 
 
 class LegacyAwareCredentialStore:
-    """Read the previous DeepSeek item once while hosts complete migration."""
+    """Migrate reads and remove obsolete slots on disconnect."""
 
     def __init__(self, primary: KeyringCredentialStore) -> None:
         self.primary = primary
         self.service = primary.service
-        self.legacy_deepseek = KeyringCredentialStore(service="com.engram.trading-max.deepseek")
+        self.legacy_deepseek = KeyringCredentialStore(service=LEGACY_DEEPSEEK[0])
 
     def get(self, reference: str) -> str | None:
         value = self.primary.get(reference)
-        if value or reference != "deepseek:default":
+        if value or reference != "deepseek:default" or not legacy_credential_lookup_enabled():
             return value
-        return self.legacy_deepseek.get("trading-max-api")
+        return self.legacy_deepseek.get(LEGACY_DEEPSEEK[1])
 
     def put(self, reference: str, secret: str) -> None:
         self.primary.put(reference, secret)
 
     def delete(self, reference: str) -> None:
+        for service, account in legacy_slots(reference):
+            KeyringCredentialStore(service=service).delete(account)
         self.primary.delete(reference)
 
 
@@ -163,7 +185,7 @@ def default_credential_store() -> CredentialStore:
     """Create the native OS adapter; never silently fall back to plaintext."""
 
     primary = KeyringCredentialStore(service=configured_credential_service())
-    if legacy_credential_lookup_enabled():
+    if primary.service == DEFAULT_CREDENTIAL_SERVICE:
         return LegacyAwareCredentialStore(primary)
     return primary
 

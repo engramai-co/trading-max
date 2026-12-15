@@ -88,6 +88,18 @@ service status, queue counts and check status codes. Nothing is uploaded.
 5. **Confirm real broker totals** against Trading 212 in the **Settings → Accounts & data** setup panel before treating setup as complete.
 6. **First-sync recovery:** cash-only CSV export windows may legitimately omit ticker, quantity and price columns. Deterministic CSV/auth errors stop without automatic retries; transient network errors use bounded retries. Preserve the last valid snapshot; never delete the state directory to force a refresh.
 
+## Export and removal
+
+Use the absolute path of your local state directory for `STATE_ROOT`. Export to a new private directory outside the checkout and workspace.
+
+```bash
+uv run python deploy/local/workspace.py export --state-root "$STATE_ROOT" --output "$HOME/Trading Max export"
+```
+
+The latest published snapshot supplies one `portfolio.json` and separate CSV files for accounts, holdings, individual trade fills, external cash flows, daily values and CFD events. Unpublished categories are empty. The files contain private portfolio data and exclude credentials. Keep a separate backup for restoration.
+
+Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation. To erase the whole workspace, follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
+
 ## Upgrades, rollback and uninstall
 
 When moving from Pi login to native Python login, use the [target tag script](../../deploy/local/README.md) for that upgrade. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
@@ -95,6 +107,6 @@ When moving from Pi login to native Python login, use the [target tag script](..
 ## Removing a former Tauri desktop App
 
 1. Quit the App and move `Trading Max.app` to Trash.
-2. Keep or remove any user-selected desktop workspace folders manually.
+2. Keep the user-selected desktop folders or [erase each workspace](../../deploy/local/README.md#erase-a-workspace) using its original folder and manifest.
 3. To erase legacy desktop upgrade recovery files, remove `workspace-recovery/<workspace-UUID>` (and any pre-1.97.16 `repository` directory) under `~/Library/Application Support/com.engram.trading-max.desktop-preview`.
 4. Delete any `com.engram.trading-max.workspace.<UUID>` items in Keychain Access if no longer needed (deleting the App does not revoke broker API keys).

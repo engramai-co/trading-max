@@ -115,6 +115,20 @@ def test_personal_tailnet_profiles_remain_compatible(tmp_path):
         settings.close()
 
 
+def test_tailnet_disconnect_does_not_reenable_legacy_profiles_after_restart(tmp_path):
+    for _ in range(2):
+        settings = SettingsRepository(tmp_path)
+        try:
+            settings.remove_integration(provider="trading212", profile="invest")
+        finally:
+            settings.close()
+        settings = SettingsRepository(tmp_path)
+        try:
+            assert broker_profiles_loader(settings, deployment_mode="personal_tailnet")() == ()
+        finally:
+            settings.close()
+
+
 def test_legacy_keychain_source_install_continues_refreshing_after_upgrade(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
     monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)

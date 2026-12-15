@@ -135,11 +135,20 @@ Custom state root:
 uv run python deploy/local/install-macos-service.py uninstall --state-root "$STATE_ROOT"
 ```
 
-For full removal after confirming services are stopped:
+## Erase a workspace
+
+[Export published account data](../../docs/installation/local-installation.md#export-and-removal) first if needed. Stop all foreground processes and uninstall login services as above. Run as the service user with the OS credential manager unlocked.
 
 1. Before deleting the state root or checkout, inspect every location that may still hold account copies:
    - configured `TRADING_MAX_BACKUP_ROOT` (if used) and default `~/Backups/Trading Max` (including sibling `.<backup>.manifest.json` files);
    - `<state-root>/runtime/upgrade-history.jsonl`, `<git-dir>/trading-max-upgrade-history.jsonl` and any `upgrade-journal.json` / `trading-max-upgrade-journal.json` for recorded `backup_dir`, `online_backup_dir` and `preserved_failed_state` paths;
    - sibling `<state-root>.before-restore-*` directories beside `<state-root>` (left after every successful `--restore-backup`, even with default paths) and any interrupted `<state-root>.restoring-*` staging directory.
 2. Confirm individually which backup or preserved-state copy to keep or remove.
-3. Delete the checkout directory, the active state root (`~/Library/Application Support/Trading Max` or custom `TRADING_MAX_STATE_ROOT`), the confirmed backup/restore copies, and the relevant Trading Max entries in Keychain Access.
+3. Set `STATE_ROOT` to the absolute workspace path and review the printed directory and every service/account pair before typing `DELETE`. Anything else cancels.
+
+   ```bash
+   uv run python deploy/local/workspace.py erase --state-root "$STATE_ROOT"
+   ```
+
+   The command refuses directories containing a Git checkout or another workspace. It deletes and verifies the workspace’s credentials, including a native Keychain check on macOS, before removing **everything** inside the directory. It keeps workspace markers until the data is gone so an interrupted removal can be retried. It covers both Codex slots, the configured providers and broker profiles. Only the default source installation includes shared legacy DeepSeek and Trading 212 slots. Former desktop workspaces use their UUID manifest or desktop preview marker. If a credential cannot be removed, fix access and repeat the command. An absent workspace is a no-op.
+4. Separately remove any confirmed copies, exports, login-service logs and the checkout. Remove any externally configured environment keys and revoke keys at their providers as needed.
