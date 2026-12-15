@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.84] - 2026-12-15
+
+### Changed
+
+- Add workspace export to JSON and CSV and a confirmed erase that removes the workspace and every current and legacy keychain slot. Disconnecting DeepSeek or a broker no longer revives old credentials.
+
 ## [1.97.83] - 2026-12-15
 
 ### Changed
