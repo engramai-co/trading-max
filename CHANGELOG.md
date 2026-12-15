@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.97.82] - 2026-12-15
+
+### Changed
+
+- Typed MaxAI questions on an index page now carry the selected index, series and snapshot, and drop them when the selection, view or snapshot changes. End-to-end fixtures no longer depend on the current date.
+
 ## [1.97.81] - 2026-12-14
 
 ### Changed

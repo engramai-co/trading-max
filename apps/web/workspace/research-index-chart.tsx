@@ -6,6 +6,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import dynamic from "next/dynamic";
 import type { LineSeriesOption } from "echarts";
 import type { ECharts } from "echarts";
+import { useResearchChartWindow } from "./assistant/context";
 import { markerHeadroom } from "./assistant/marker-layout";
 import { MomentOverlay, useKeyMoments } from "./assistant/moment-controls";
 import { PositionReading } from "./assistant/research-entry";
@@ -29,8 +30,8 @@ import { SearchMultiPicker } from "./picker";
 
 const Plot = dynamic(() => import("./charts").then((module) => module.Plot));
 
-export const indexHistoryQuery = (id: string, period: IndexRange, enabled: boolean) => ({
-  queryKey: ["index-history", id, period, false],
+export const indexHistoryQuery = (id: string, period: IndexRange, enabled: boolean, snapshotId?: string) => ({
+  queryKey: ["index-history", id, period, false, ...(snapshotId ? [snapshotId] : [])],
   queryFn: ({ signal }: { signal: AbortSignal }) => api<IndexHistory>(
     `/indices/${id}/history?range=${period}&currency=local`, { signal },
   ),
@@ -118,7 +119,7 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
     const match = available.find((item) => item.id === id);
     return match ? [match] : [];
   });
-  const query = useQuery(indexHistoryQuery(index.id, period, hasRange));
+  const query = useQuery(indexHistoryQuery(index.id, period, hasRange, snapshotId));
   const requested = useQueries({ queries: peers.map((peer) => indexHistoryQuery(peer.id, period, hasRange)) });
   const history = query.data;
   const comparisons = requested.flatMap((peer, i) => {
@@ -182,6 +183,13 @@ export function ResearchIndexChart({ index, catalogue, snapshotId, preview = fal
   const chart = useRef<ECharts | null>(null);
   const security = history?.publishedSeriesId
     ? {ticker: index.symbol || "INDEX", index_id: index.id, published_series_id: history.publishedSeriesId} : null;
+  const displayedRange = snapshotId && security && !query.isError && dates.length > 1
+    && history?.index.id === index.id && history.range === period ? period : "";
+  useResearchChartWindow(index.id, preview ? "overview" : "technical", displayedRange, snapshotId, {
+    publishedSeriesId: security?.published_series_id,
+    start: dates[0]?.slice(0, 10),
+    end: dates.at(-1)?.slice(0, 10),
+  });
   const moments = useKeyMoments(!preview && daily ? security : null, dates[0]?.slice(0, 10), dates.at(-1)?.slice(0, 10) ?? "", snapshotId);
   const momentPoints = moments.items.flatMap(moment => {
     const i = dates.findIndex(d => d.slice(0, 10) === moment.date);

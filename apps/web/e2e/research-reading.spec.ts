@@ -157,7 +157,7 @@ test.describe("research section navigation", () => {
   });
 
   test("the research avatar contains a rectangular company logo", async ({ page }) => {
-    await page.route("**/api/logos/**", (route) => route.fulfill({
+    await page.route("**/api/company-logo/AAPL", (route) => route.fulfill({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="24"><rect width="64" height="24" fill="navy"/></svg>',
     }));

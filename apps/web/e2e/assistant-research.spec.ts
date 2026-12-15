@@ -284,7 +284,7 @@ test("cited calendar follow-ups use the rendered row and its output scope", asyn
   });
 });
 
-test("Research index uses page context unless a key moment is handed off", async ({page,isMobile}) => {
+test("Research index binds the selected index and series unless a key moment is handed off", async ({page,isMobile}) => {
   const id = "marketvector-semiconductor-screened";
   await fixtures(page);
   const index = {id, name:"MarketVector Semiconductor Screened", nameZh:"MarketVector Semiconductor Screened",
@@ -292,7 +292,8 @@ test("Research index uses page context unless a key moment is handed off", async
     basis:"price", aliases:[], symbol:null, ranges:["3M", "1Y"]};
   await page.route("**/api/backend/indices/catalog", route => route.fulfill({json:[index]}));
   await page.route("**/api/backend/indices/" + id + "/history?*", route => route.fulfill({json:{
-    index, currency:"USD", displayInterval:"1d", publishedSeriesId:series, gaps:[],
+    index, range: new URL(route.request().url()).searchParams.get("range"),
+    currency:"USD", displayInterval:"1d", publishedSeriesId:series, gaps:[],
     points:[{at:"2026-01-15T00:00:00Z", value:100}, {at:day + "T00:00:00Z", value:113},
       {at:"2026-01-30T00:00:00Z", value:120}],
   }}));
@@ -323,12 +324,17 @@ test("Research index uses page context unless a key moment is handed off", async
       await page.locator("[data-assistant-trigger]").click();
       await expect(page.locator(".mx-assistant-opening .mx-reading-line")).toContainText("指数收盘上涨。");
     }
-    await expect(page.locator(".mx-assistant-scope")).toHaveText("研究");
+    const lens = view === "price" ? "technical" : "overview";
+    const range = view === "price" ? "1Y" : "3M";
+    await expect(page.locator(".mx-assistant-scope")).toHaveText(`${id} · ${view === "price" ? "价格" : "概览"} · ${range}`);
     const composer = page.getByRole("textbox", {name:"消息"});
     await composer.fill("What changed in this index?");
     const sent = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/assistant/chat"));
     await composer.press("Enter");
-    expect((await sent).postDataJSON().context).toEqual({page:"research", timezone:expect.any(String)});
+    expect((await sent).postDataJSON().context).toEqual({
+      page: "research", timezone: expect.any(String), indexId: id, lens, snapshotId: snapshot,
+      range, publishedSeriesId: series, start: "2026-01-15", end: "2026-01-30",
+    });
     if (view === "price") {
       await expect(page.getByRole("button", {name:"重试", exact:true})).toBeVisible();
       await page.keyboard.press((await page.locator("[data-assistant-trigger]").getAttribute("aria-keyshortcuts")) === "Meta+J" ? "Meta+j" : "Control+j");

@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import { prepareHistory } from "../lib/portfolio/prepared";
+import { backendFixture } from "../tests/loading/fixtures";
 
 const routes = [
   "/",
@@ -24,6 +25,10 @@ test.describe("portfolio workspace", () => {
     test(`${route} has a usable heading, no horizontal overflow, and accessible controls`, async ({
       page,
     }) => {
+      if (route === "/sectors") {
+        await page.route(/\/api\/backend\/indices(?:\?scope=global|\/global-contribution)$/, (intercept) =>
+          intercept.fulfill({ json: backendFixture(new URL(intercept.request().url()), true) }));
+      }
       await page.goto(route);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       await expect(page.locator("main :is(.mx-loading, [aria-busy=true])")).toHaveCount(0);
