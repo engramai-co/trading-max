@@ -1,0 +1,50 @@
+name: CI-7 flaky check
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  flaky-check:
+    name: CI-7 flaky check (${{ matrix.variant }}, ${{ matrix.run }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fixed, baseline]
+        run: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Use the main versions of the tests for the baseline
+        if: matrix.variant == 'baseline'
+        run: |
+          git fetch --depth=1 origin main
+          git checkout FETCH_HEAD -- \
+            hub/api/tests/test_local_start.py \
+            hub/api/tests/test_admin_diagnostics_contract.py \
+            hub/api/tests/test_macos_release_manager.py
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync dependencies
+        run: uv sync --all-packages --group dev --frozen
+
+      - name: Core API test suite
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Backend tests (core)"
+          --durations=25
+          -- hub/api/tests
+          --ignore=hub/api/tests/maxai_it
+          --ignore=hub/api/tests/test_assistant_suite_a.py
+          --ignore=hub/api/tests/test_assistant_suite_b.py
+          --ignore=hub/api/tests/test_assistant_eval_harness.py
+          --ignore=hub/api/tests/test_local_upgrade.py
