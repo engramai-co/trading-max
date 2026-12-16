@@ -2,8 +2,10 @@ import csv
 import json
 import runpy
 import shutil
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -175,6 +177,29 @@ def test_erase_preview_failure_retry_and_isolation(state, monkeypatch, capsys):
     workspace["erase"](root)
     workspace["erase"](root)
     assert entries == {other} and not root.exists()
+
+
+@pytest.mark.parametrize("reference", ["connected-ai:" + "a" * 64, None, "unrelated"])
+def test_erase_only_removes_registered_machine_token(state, monkeypatch, reference):
+    machine = (DEFAULT_CREDENTIAL_SERVICE, "connected-ai:" + "a" * 64)
+    other = (DEFAULT_CREDENTIAL_SERVICE, "unrelated")
+    entries = {machine, other, (DEFAULT_CREDENTIAL_SERVICE, "trading212:invest")}
+    monkeypatch.setattr(
+        sys.modules["keyring"],
+        "get_password",
+        lambda *slot: "synthetic-secret" if slot in entries else None,
+    )
+    monkeypatch.setattr(
+        sys.modules["keyring"], "delete_password", lambda *slot: entries.discard(slot)
+    )
+    with closing(sqlite3.connect(state / "trading_max.db")) as db, db:
+        db.execute("CREATE TABLE connected_ai_link (singleton INTEGER, reference TEXT)")
+        if reference:
+            db.execute("INSERT INTO connected_ai_link VALUES (1, ?)", (reference,))
+    workspace["erase"](state)
+    workspace["erase"](state)
+    assert entries == ({other} if reference == machine[1] else {machine, other})
+    assert not state.exists()
 
 
 def test_workspace_namespaces(tmp_path):

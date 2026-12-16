@@ -137,7 +137,7 @@ uv run python deploy/local/install-macos-service.py uninstall --state-root "$STA
 
 ## Erase a workspace
 
-[Export published account data](../../docs/installation/local-installation.md#export-and-removal) first if needed. Stop all foreground processes and uninstall login services as above. Run as the service user with the OS credential manager unlocked.
+[Export published account data](../../docs/installation/local-installation.md#export-and-removal) first if needed. If Connected AI is linked, disconnect it in **Settings → Connected AI** while online to unlink the machine from Max Connect. Stop all foreground processes and uninstall login services as above. Run as the service user with the OS credential manager unlocked.
 
 1. Before deleting the state root or checkout, inspect every location that may still hold account copies:
    - configured `TRADING_MAX_BACKUP_ROOT` (if used) and default `~/Backups/Trading Max` (including sibling `.<backup>.manifest.json` files);
