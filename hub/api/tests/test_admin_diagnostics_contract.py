@@ -2121,10 +2121,13 @@ def _healthy_rule(_now: datetime) -> RuleEvaluationResult:
     return RuleEvaluationResult()
 
 
-def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Path) -> None:
+def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import threading
-    import time
+    from types import SimpleNamespace
 
+    from trading_max.diagnostics import store as store_module
     from trading_max_api.diagnostics import DiagnosticsMonitor
 
     app_default = create_app(
@@ -2141,15 +2144,29 @@ def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Pa
 
     app = _make_app(tmp_path / "bounded")
     release = threading.Event()
+    evaluator = threading.current_thread()
+    fast_rules = {"filing_cache", "disk_space", "assistant"}
+    fast_batch_size = len(fast_rules | {"backup"})
+    finished: set[threading.Thread] = set()
+
+    def elapsed() -> float:
+        return 0.12 if len(finished) >= fast_batch_size else 0.0
+
+    def monitor_clock() -> float:
+        current = threading.current_thread()
+        if current is not evaluator:
+            finished.add(current)
+        return elapsed()
 
     def slow_rule(_now: datetime) -> RuleEvaluationResult:
-        release.wait(timeout=5.0)
+        release.wait()
         return RuleEvaluationResult()
 
     t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
-    app.state.diagnostics_store.ensure_open(now=t0)
+    store = DiagnosticsStore(tmp_path / "bounded")
+    monkeypatch.setattr(store_module, "time", SimpleNamespace(monotonic=elapsed))
     monitor = DiagnosticsMonitor(
-        app.state.diagnostics_store,
+        store,
         settings=app.state.settings,
         store=app.state.store,
         jobs=app.state.jobs,
@@ -2159,6 +2176,7 @@ def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Pa
         interval_seconds=1.0,
         round_timeout_seconds=0.3,
         rule_timeout_seconds=0.12,
+        monotonic=monitor_clock,
         backup_policy_provider=lambda: BackupPolicy(
             configured=True,
             expected_interval_seconds=86400,
@@ -2168,22 +2186,20 @@ def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Pa
             "data_freshness": slow_rule,
             "worker": slow_rule,
             "account_refresh": slow_rule,
-            "filing_cache": _healthy_rule,
-            "disk_space": _healthy_rule,
-            "assistant": _healthy_rule,
+            **dict.fromkeys(fast_rules, _healthy_rule),
             "service_restarts": _healthy_rule,
         },
     )
     try:
-        started = time.monotonic()
         state = monitor.evaluate_once(now=t0)
-        elapsed = time.monotonic() - started
+        duration = elapsed()
     finally:
         release.set()
-        monitor.close(timeout=1.0)
+        store.close()
 
     assert state is not None
-    assert elapsed < 0.7
+    assert duration == monitor.rule_timeout_seconds
+    assert duration < monitor.round_timeout_seconds < monitor.interval_seconds
     assert state.evaluation_status == "degraded"
     pairs = {(item.issue_code, item.subject) for item in state.active_issues}
     assert ("diagnostics_rule_failed", "rule:data_freshness") in pairs
