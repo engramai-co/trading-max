@@ -82,8 +82,18 @@ def foreground_host(tmp_path: Path):
             "TRADING_MAX_NODE_BINARY": str(binaries / "node"),
             **overrides,
         }
+        command = ["/bin/bash", str(scripts / "start.sh")]
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            command = [
+                sys.executable,
+                "-c",
+                "import os, signal, sys\n"
+                "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+                "os.execv(sys.argv[1], sys.argv[1:])",
+                *command,
+            ]
         process = subprocess.Popen(
-            ["/bin/bash", str(scripts / "start.sh")],
+            command,
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
