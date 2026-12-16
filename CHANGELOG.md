@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.1] - 2026-12-16
+
+### Changed
+
+- Connected AI reconnects in the background so the Hub no longer waits for the keychain at startup, and erasing a workspace also removes its Max Connect machine token (CON-1b).
+
 ## [1.98.0] - 2026-12-15
 
 ### Added
