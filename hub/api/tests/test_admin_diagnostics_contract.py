@@ -18,6 +18,7 @@ from trading_max.diagnostics import (
     diagnostics_db_path,
     encode_cursor,
 )
+from trading_max.diagnostics.contracts import RuleEvaluationResult
 from trading_max.domain.freshness import (
     DataFreshnessReport,
     ExchangeSessionWindow,
@@ -2116,6 +2117,10 @@ def test_f13_readonly_preferences_matches_product_assistant_enabled_and_index_ne
     assert news_source.counts.expected > outdated_news.counts.expected
 
 
+def _healthy_rule(_now: datetime) -> RuleEvaluationResult:
+    return RuleEvaluationResult()
+
+
 def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Path) -> None:
     import threading
     import time
@@ -2137,11 +2142,12 @@ def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Pa
     app = _make_app(tmp_path / "bounded")
     release = threading.Event()
 
-    def slow_rule(_now: datetime) -> Any:
+    def slow_rule(_now: datetime) -> RuleEvaluationResult:
         release.wait(timeout=5.0)
-        raise AssertionError("slow rule should have timed out")
+        return RuleEvaluationResult()
 
     t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    app.state.diagnostics_store.ensure_open(now=t0)
     monitor = DiagnosticsMonitor(
         app.state.diagnostics_store,
         settings=app.state.settings,
@@ -2162,13 +2168,19 @@ def test_f14_round_budget_bounds_multiple_slow_rules_under_interval(tmp_path: Pa
             "data_freshness": slow_rule,
             "worker": slow_rule,
             "account_refresh": slow_rule,
+            "filing_cache": _healthy_rule,
+            "disk_space": _healthy_rule,
+            "assistant": _healthy_rule,
+            "service_restarts": _healthy_rule,
         },
     )
-    started = time.monotonic()
-    state = monitor.evaluate_once(now=t0)
-    elapsed = time.monotonic() - started
-    release.set()
-    monitor.close(timeout=1.0)
+    try:
+        started = time.monotonic()
+        state = monitor.evaluate_once(now=t0)
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        monitor.close(timeout=1.0)
 
     assert state is not None
     assert elapsed < 0.7
@@ -2554,79 +2566,44 @@ def test_r6_missing_trading_db_reports_missing_not_worker_recovery(tmp_path: Pat
 
 
 def test_r7_round_budget_bounds_diagnostics_write_lock_and_preserves_pending_starts(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import threading
     import time
-
-    from trading_max.infrastructure.job_queue import LIVE_LANE_WORKER_VERSION
-    from trading_max_api.diagnostics import DiagnosticsMonitor
+    from contextlib import closing
 
     app = _make_app(tmp_path)
     t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
     app.state.diagnostics_store.ensure_open(now=t0)
-    app.state.jobs.queue.register_worker(
-        "worker-r7",
-        worker_version=LIVE_LANE_WORKER_VERSION,
-        pid=7001,
-        lane="main",
-        started_at=t0,
-    )
-    app.state.jobs.queue.register_worker(
-        "worker-r7-live",
-        worker_version="durable-worker-v1",
-        pid=7001,
-        lane="live",
-        started_at=t0,
-    )
+    monitor = app.state.diagnostics
+    monitor._pending_api_start = (t0, 7000)
+    monitor._enqueue_worker_starts([("worker-r7", 7001, t0)])
+    monitor.rule_overrides = {
+        "data_freshness": _healthy_rule,
+        "worker": lambda _now: (RuleEvaluationResult(), []),
+        "account_refresh": _healthy_rule,
+        "filing_cache": _healthy_rule,
+        "disk_space": _healthy_rule,
+        "assistant": _healthy_rule,
+    }
 
-    monitor = DiagnosticsMonitor(
-        app.state.diagnostics_store,
-        settings=app.state.settings,
-        store=app.state.store,
-        jobs=app.state.jobs,
-        assistant_database=app.state.jobs.queue.database,
-        preferences=app.state.settings_repository,
-        enabled=True,
-        interval_seconds=1.0,
-        round_timeout_seconds=0.10,
-        rule_timeout_seconds=0.05,
-    )
-    monitor.schedule_api_start(started_at=t0)
-
-    lock_acquired = threading.Event()
-    release_lock = threading.Event()
-
-    def hold_write_lock() -> None:
-        conn = sqlite3.connect(diagnostics_db_path(tmp_path), isolation_level=None)
-        try:
-            conn.execute("BEGIN EXCLUSIVE")
-            lock_acquired.set()
-            release_lock.wait(timeout=2.0)
-        finally:
-            conn.rollback()
-            conn.close()
-
-    holder = threading.Thread(target=hold_write_lock, daemon=True)
-    holder.start()
-    assert lock_acquired.wait(timeout=2.0)
-
-    def release_after() -> None:
-        time.sleep(0.55)
-        release_lock.set()
-
-    releaser = threading.Thread(target=release_after, daemon=True)
-    releaser.start()
-
-    started = time.monotonic()
-    state_locked = monitor.evaluate_once(now=t0)
-    elapsed = time.monotonic() - started
-    holder.join(timeout=2.0)
-    releaser.join(timeout=2.0)
+    with (
+        closing(sqlite3.connect(diagnostics_db_path(tmp_path))) as locker,
+        monkeypatch.context() as locked,
+    ):
+        locked.setattr(monitor, "round_timeout_seconds", 0.10)
+        locked.setattr(monitor, "rule_timeout_seconds", 0.05)
+        locker.execute("BEGIN EXCLUSIVE")
+        started = time.monotonic()
+        state_locked = monitor.evaluate_once(now=t0)
+        elapsed = time.monotonic() - started
+        locker.rollback()
 
     assert state_locked is not None
     assert elapsed < 0.35
     assert state_locked.evaluation_status == "degraded"
+    assert state_locked.active_issues[0].issue_code == "diagnostics_store_unavailable"
+    assert monitor._pending_api_start is not None
+    assert monitor._pending_worker_starts
 
     state_recovered = monitor.evaluate_once(now=t0 + timedelta(seconds=30))
     assert state_recovered is not None
