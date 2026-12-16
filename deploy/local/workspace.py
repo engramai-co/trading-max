@@ -4,7 +4,10 @@ import argparse
 import csv
 import json
 import os
+import re
 import shutil
+import sqlite3
+from contextlib import closing
 from dataclasses import fields
 from pathlib import Path
 from uuid import UUID
@@ -171,6 +174,22 @@ def remove_contents(directory: Path, keep: set[str]) -> None:
             path.unlink()
 
 
+def connected_ai_reference(root: Path) -> str | None:
+    path = root / "trading_max.db"
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as db:
+            row = db.execute(
+                "SELECT reference FROM connected_ai_link WHERE singleton = 1"
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    if row and isinstance(row[0], str) and re.fullmatch(r"connected-ai:[a-f0-9]{64}", row[0]):
+        return row[0]
+    return None
+
+
 def erase(root: Path) -> None:
     if root.is_symlink() or not root.is_absolute():
         raise ValueError("Use an absolute workspace path without a symlink")
@@ -189,6 +208,8 @@ def erase(root: Path) -> None:
         ALTERNATE_REFERENCE,
         *(spec.credential_ref for spec in PROVIDER_REGISTRY.values()),
     ]
+    if reference := connected_ai_reference(root):
+        references.append(reference)
     slots = []
     for service in services(root):
         for reference in references:

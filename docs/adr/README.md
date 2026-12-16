@@ -186,3 +186,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0144](0144-transaction-identity.md) | Reconcile broker events across overlapping exports | Accepted |
 | [ADR-0145](0145-model-spending-limits.md) | Reserve model spending before dispatch | Accepted |
 | [ADR-0146](0146-decouple-operational-status-from-product-ui.md) | Keep operational status out of product UI | Accepted |
+| [ADR-0147](0147-connected-ai.md) | Bind Connected AI to one confirmed workspace | Accepted |

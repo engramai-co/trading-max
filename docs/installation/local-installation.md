@@ -127,7 +127,7 @@ The latest published snapshot supplies one `portfolio.json` and separate CSV fil
 
 Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation.
 
-If Max Connect is linked, choose **Settings → Connected AI → Disconnect** and wait for revocation before stopping the Hub. The offline erase command cannot revoke the link or remove its device credential. Then follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
+If Max Connect is linked, choose **Settings → Connected AI → Disconnect** and wait for revocation before stopping the Hub. Offline erase removes the local device credential if it can read the reference from the workspace database. Only an online disconnect can revoke the gateway link. Then follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
 
 ## Upgrades, rollback and uninstall
 

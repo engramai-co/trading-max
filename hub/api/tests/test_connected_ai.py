@@ -74,6 +74,29 @@ def seed(app, run_id, profiles=("invest", "isa")):
     app.state.jobs.worker_health = lambda: {"healthy": True}
 
 
+def test_blocked_restore_allows_health_check_and_is_cancelled_on_shutdown(tmp_path, monkeypatch):
+    app = create_app(
+        Settings(data_root=tmp_path, api_token="synthetic-api", diagnostics_enabled=False),
+        credential_store=InMemoryCredentialStore(),
+    )
+    started = cancelled = False
+
+    async def blocked_restore():
+        nonlocal started, cancelled
+        started = True
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr(app.state.connected_ai, "start", blocked_restore)
+    with local_client(app) as client:
+        assert client.get("/health").status_code == 200
+        assert started and not cancelled
+    assert cancelled
+
+
 def local_client(app):
     return TestClient(
         app, base_url="http://127.0.0.1:8421", client=("127.0.0.1", 1234), headers=HEADERS

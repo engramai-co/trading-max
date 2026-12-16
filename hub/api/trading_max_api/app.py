@@ -742,11 +742,14 @@ def create_app(
             lambda: completed_publications(assistant_database),
         )
         brief_task = asyncio.create_task(brief_writer.run())
-        await lifespan_app.state.connected_ai.start()
+        restore_task = asyncio.create_task(lifespan_app.state.connected_ai.start())
         try:
             yield
         finally:
             shutdown_event.set()
+            restore_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await restore_task
             await lifespan_app.state.connected_ai.close()
             logger.info("service stopping")
             dashboard_prewarm_stop.set()
