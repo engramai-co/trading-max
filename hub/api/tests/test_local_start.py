@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import shutil
 import signal
 import subprocess
@@ -57,8 +58,8 @@ def foreground_host(tmp_path: Path):
         "    child.wait(timeout=5)\n"
         "    raise SystemExit(0)\n"
         "signal.signal(signal.SIGTERM, stop)\n"
-        "(root / (name + '.pid')).write_text(str(os.getpid()))\n"
         "(root / (name + '.child')).write_text(str(child.pid))\n"
+        "(root / (name + '.pid')).write_text(str(os.getpid()))\n"
         "while not all((root / (component + '.pid')).exists()\n"
         "              for component in ('api', 'worker', 'web')):\n"
         "    time.sleep(0.01)\n"
@@ -81,8 +82,18 @@ def foreground_host(tmp_path: Path):
             "TRADING_MAX_NODE_BINARY": str(binaries / "node"),
             **overrides,
         }
+        command = ["/bin/bash", str(scripts / "start.sh")]
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            command = [
+                sys.executable,
+                "-c",
+                "import os, signal, sys\n"
+                "signal.signal(signal.SIGINT, signal.SIG_DFL)\n"
+                "os.execv(sys.argv[1], sys.argv[1:])",
+                *command,
+            ]
         process = subprocess.Popen(
-            ["/bin/bash", str(scripts / "start.sh")],
+            command,
             env=environment,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -90,7 +101,11 @@ def foreground_host(tmp_path: Path):
             start_new_session=True,
         )
         deadline = time.monotonic() + 10
-        while not all((state / f"{name}.pid").is_file() for name in ("api", "worker", "web")):
+        assert process.stdout is not None
+        assert select.select([process.stdout], [], [], 10)[0], "start.sh did not finish startup"
+        assert process.stdout.readline().startswith("Trading Max is starting at ")
+        pid_files = [state / f"{name}.pid" for name in ("api", "worker", "web")]
+        while not all(path.is_file() and path.read_text() for path in pid_files):
             if process.poll() is not None:
                 pytest.fail(str(process.communicate()))
             if time.monotonic() > deadline:
@@ -112,9 +127,19 @@ def foreground_host(tmp_path: Path):
 
 
 def assert_components_stopped(state: Path) -> None:
-    for path in [*state.glob("*.pid"), *state.glob("*.child")]:
-        with pytest.raises(ProcessLookupError):
-            os.kill(int(path.read_text()), 0)
+    deadline = time.monotonic() + 2
+    for name in ("api", "worker", "web"):
+        for suffix in ("pid", "child"):
+            path = state / f"{name}.{suffix}"
+            pid = int(path.read_text())
+            while True:
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                if time.monotonic() >= deadline:
+                    pytest.fail(f"{path.name} ({pid}) still exists after shutdown")
+                time.sleep(0.01)
 
 
 @pytest.mark.parametrize("component", ["api", "worker", "web"])
