@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.4] - 2026-12-17
+
+### Changed
+
+- When a diagnostics round runs out of time the Hub records diagnostics_round_timeout with its stage and skips the store call, instead of marking a healthy diagnostics database unavailable (DIAG-1).
+
 ## [1.98.3] - 2026-12-17
 
 ### Changed
