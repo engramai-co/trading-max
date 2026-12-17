@@ -2,7 +2,13 @@
 
 Admin 0.2.0 runs on Python 3.12 without Node, Hub imports or runtime dependencies.
 A two-minute systemd timer updates SQLite. A read-only web process serves a
-Chinese dashboard. All units ship from the same pinned repository revision, separate
+Chinese dashboard. The first item explains the likely impact and the next check.
+Loss of visibility takes precedence over old reports. Confirmed outages come
+before degraded sources. Among comparable problems, account and service
+failures and price alerts come before research data. Expand a row to see its
+diagnostic key and timestamps in Taipei time. Seven-day counts track new
+incidents, and the 30-day history separates service and monitoring recoveries.
+All units ship from the same pinned repository revision, separate
 from Hub releases. Run the checks in [AGENTS.md](AGENTS.md).
 
 ## Installation
@@ -54,9 +60,13 @@ readback even when the Hub is down. Only empty POST requests leave the VPS.
 
 Activation enables a persistent Monday 09:00 Europe/London timer. Without
 the encrypted credential the service skips delivery. The report covers the
-previous London Monday through Sunday. It lists open, new, resolved and
-lost issues, time without visibility and a private link. A quiet, observed
-week still sends 本周无问题 from `no-reply@notify.engramai.co`.
+previous London Monday through Sunday. The subject describes the week at
+close. HTML and plain text share the same summary and private link. It
+counts all new, recovered and unconfirmed events, highlights up to four
+open issues and two lost ones, groups the three most common recoveries
+and reports monitoring gaps separately. Earlier degraded or unknown
+runtime checks remain visible after recovery. A quiet, observed week still
+sends 上周未发现异常 from `no-reply@notify.engramai.co`.
 
 1. Set `DASHBOARD_URL` to the dashboard's private Serve address (https, port 8443),
    for example `https://ops.example.test:8443/`, and `REPORT_TO` to one test

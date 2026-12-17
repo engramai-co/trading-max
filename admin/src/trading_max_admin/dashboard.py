@@ -5,6 +5,7 @@ import binascii
 import hmac
 import os
 import sqlite3
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime
 from html import escape
@@ -13,157 +14,203 @@ from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
-from .store import FRESH, latest, reader, snapshot
+from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
+from .store import DAY, FRESH, latest, reader, snapshot
 from .transport import credential
 
 ZONE = ZoneInfo("Asia/Taipei")
 STYLE = Path(__file__).with_name("styles.css").read_text()
-NAMES = {
-    "data_source_stale": "数据更新滞后",
-    "data_source_partial": "数据缺了一部分",
-    "worker_stalled": "采集程序停止响应",
-    "account_refresh_failed": "账户同步失败",
-    "disk_space_low": "磁盘可用空间不足",
-    "backup_overdue": "备份逾期",
-    "model_spend_limit": "模型花费达到上限",
-    "assistant_turn_failed": "MaxAI 对话失败",
-    "assistant_tool_partial_failure": "MaxAI 部分工具失败",
-    "assistant_turn_recovered": "MaxAI 重试后恢复",
-    "service_restart_loop": "服务反复重启",
-    "diagnostics_rule_failed": "诊断检查未完成",
-    "diagnostics_store_unavailable": "诊断记录无法读取",
-    "diagnostics_round_timeout": "诊断轮次超时",
-    "diagnostics_monitoring_gap": "监控中断",
-}
-FAULTS = {
-    "network": "无法连接 Mac mini",
-    "service": "Mac mini 可达，Hub 无响应",
-    "auth": "Hub 拒绝了探针凭据",
-    "partial": "有检查未完成，已列出能够确认的问题",
-    "stale": "Hub 诊断数据过期",
-    "evaluation": "Hub 尚未完成诊断",
-    "inconsistent": "两路诊断数据无法核对",
-    "silent": "超过六分钟没有新观测",
-    "readback": "管理页未确认最新一轮数据",
-}
-IMPACT = {"minor": "轻微", "degraded": "部分受影响", "outage": "不可用"}
-SAFETY_CHECKS = (
-    ("host_guard", "Host 防护"),
-    ("api_sqlite", "SQLite · API"),
-    ("worker_sqlite", "SQLite · Worker"),
-)
+IMPACT = {"minor": "轻微影响", "degraded": "部分受影响", "outage": "功能不可用"}
 SAFETY_LABELS = {
     "ok": ("正常", "good"),
     "degraded": ("降级", "bad"),
     "unknown": ("未知", "unknown"),
 }
+BRAND = """<svg aria-hidden="true" viewBox="160 160 680 680" width="28" height="28">
+<path fill="currentColor" d="M180 250H820V348H558V750H442V348H180ZM180 366H280V750H180ZM720 366H820V750H720Z"/>
+<path fill="var(--accent)" d="M280 366L424 528V684L280 522ZM720 366L576 528V684L720 522Z"/></svg>"""
+REFRESH = """<svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none"
+stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M20 10a8.2 8.2 0 1 0-.9 6M20 4v6h-6"/></svg>"""
 
 
 def fmt(value):
     return datetime.fromtimestamp(value, ZONE).strftime("%m/%d %H:%M") if value else "尚无记录"
 
 
-def issue_title(code, subject):
-    title = NAMES.get(code, code)
-    if subject == "storage:filings" and code == "disk_space_low":
-        title = "披露文件缓存超过 64 MB"
-    if subject == "rule:data_freshness" and code == "diagnostics_rule_failed":
-        title = "数据新鲜度检查未完成"
-    return title
+def headline(fault, checks, active, lost, evaluated):
+    if fault and fault != "partial":
+        title, action = FAULTS[fault]
+        if not evaluated and fault == "silent":
+            return "看不见", "unknown", "还没有收到检查结果", "请确认 OVH 上的探针已启动。"
+        last_seen = f"上次有效检查在 {fmt(evaluated)}。" if evaluated else ""
+        return "看不见", "unknown", title, f"{action}{last_seen}"
+    degraded = [name for name, state in checks if state == "degraded"]
+    missing = [name for name, state in checks if state == "unknown"]
+    partial = fault == "partial" or missing
+    if active and (not degraded or active[0]["impact"] == "outage"):
+        info = guidance(active[0])
+        tone = "bad" if active[0]["impact"] == "outage" else "warn"
+        return (
+            "部分看不见" if fault == "partial" else "仍有影响",
+            tone,
+            info.headline,
+            info.advice,
+        )
+    if degraded:
+        return (
+            "仍有影响",
+            "bad",
+            "、".join(degraded) + "已降级",
+            "请先检查 Mac mini 上对应服务的启动记录和防护配置。",
+        )
+    if partial:
+        title = FAULTS["partial"][0] if fault else "、".join(missing) + "状态未知"
+        return "部分看不见", "unknown", title, "下一轮检查后再刷新，暂时无法确认所有项目是否正常。"
+    if lost:
+        return (
+            "旧记录待确认",
+            "unknown",
+            "有旧记录无法确认是否恢复",
+            "重新同步后没有收到这些问题的结果，请核对下方的记录。",
+        )
+    return "运行正常", "good", "运行正常", "当前没有待处理的问题。"
 
 
-def entry(item):
-    start, end = item["started"], item["ended"]
-    if "fault" in dict(item):
-        title, label, detail = FAULTS[item["fault"]], "观测中断", "OVH → Mac mini"
+def incident(row, now, blind, shared):
+    info = guidance(row)
+    lost = row["lost"]
+    if lost:
+        status = "失去跟踪"
+        timing = fmt(lost)
+    elif blind:
+        status = "上次确认"
+        timing = fmt(row["confirmed"])
     else:
-        title = issue_title(item["code"], item["subject"])
-        label = IMPACT[item["impact"]]
-        detail = f"{item['subject']} · 最后确认 {fmt(item['confirmed'])} · {item['id']}"
-    badge = "失去跟踪" if dict(item).get("lost") else "已恢复" if end else label
-    duration = f" 至 {fmt(end)}" if end else " 起"
-    return f"""<details><summary>
-    <span class="tag {"past" if end else ""}">{badge}</span>
-    <strong>{escape(title)}</strong><time>{fmt(start)}{duration}</time>
-    </summary><p>{escape(detail)}</p></details>"""
+        status = IMPACT[row["impact"]]
+        timing = elapsed(now - row["started"])
+    tone = "unknown" if lost or blind else row["impact"]
+    ident = escape(f"{row['code']} · {row['subject']} · {row['id']}")
+    note = "" if lost or blind else f"<p>{info.effect}{info.action}</p>"
+    label = "" if shared else f'<span class="severity {tone}">{status}</span>'
+    return f"""<li><details class="incident"><summary>{label}
+    <strong>{info.title}</strong><span class="when">{timing}</span>
+    </summary><div class="detail">{note}
+    <p>开始于 {fmt(row["started"])} · 最后确认 {fmt(row["confirmed"])}</p>
+    <code>{ident}</code></div></details></li>"""
 
 
-def section(title, items, last, empty):
-    content = "".join(map(entry, items)) or f'<p class="empty">{empty}</p>'
-    return f"""<section><div class="caption"><h2>{title} <span>{len(items)}</span></h2>
-    <small>最后有效观测 {fmt(last)}</small></div>{content}</section>"""
+def incidents(title, rows, now, blind):
+    if not rows:
+        return ""
+    impacts = {r["impact"] for r in rows}
+    shared = len(impacts) == 1 and not blind and not rows[0]["lost"]
+    if shared:
+        title = IMPACT[rows[0]["impact"]]
+    items = "".join(incident(r, now, blind, shared) for r in rows)
+    return f"""<section><h2>{title} <span>{len(rows)} 项</span></h2>
+    <ul role="list" class="ledger{" shared" if shared else ""}">{items}</ul></section>"""
 
 
-def safety_section(checks, last):
+def history(title, rows, *, gap=False):
+    if not rows:
+        return ""
+    groups = defaultdict(list)
+    for row in rows:
+        key = (row["fault"],) if gap else (row["code"], row["subject"])
+        groups[key].append(row)
+    entries = []
+    for key, occurrences in groups.items():
+        recent = occurrences[0]
+        name = FAULTS[key[0]][0] if gap else guidance(recent).title
+        context = "OVH → Mac mini" if gap else escape(" · ".join(key))
+        records = []
+        for row in occurrences:
+            meta = (
+                ""
+                if gap
+                else f"<code>最后确认 {fmt(row['confirmed'])} · {escape(row['id'])}</code>"
+            )
+            records.append(
+                f"""<li>{fmt(row["started"])} 至 {fmt(row["ended"])} · {elapsed(row["ended"] - row["started"])}{meta}</li>"""
+            )
+        label = f"{title}-{len(entries)}"
+        entries.append(f"""<li><details><summary><strong id="{label}">{name}</strong>
+        <span class="when">{len(occurrences)} 次 · 最近 {fmt(recent["ended"])}</span></summary>
+        <div class="detail"><code>{context}</code><ol role="list" tabindex="0" aria-labelledby="{label}">{"".join(records)}</ol></div></details></li>""")
+    return f"""<details class="archive"><summary><strong>{title}</strong>
+    <span class="when">{len(rows)} 次</span></summary><ul role="list">{"".join(entries)}</ul></details>"""
+
+
+def safety_section(checks):
     rows = "".join(
         f'<li><span class="tag {tone}">{label}</span><strong>{title}</strong></li>'
-        for title, (label, tone) in checks
+        for title, state in checks
+        for label, tone in (SAFETY_LABELS[state],)
     )
-    return f"""<section><div class="caption"><h2>运行防护</h2>
-    <small>最后有效观测 {fmt(last)}</small></div><ul class="checks">{rows}</ul></section>"""
+    return f"""<section><h2>运行防护</h2><ul role="list" class="checks">{rows}</ul></section>"""
+
+
+def recurring(issues, now):
+    counts = Counter(guidance(r).title for r in issues if r["started"] >= now - 7 * DAY)
+    top = [(name, n) for name, n in counts.most_common(3) if n > 1]
+    if not top:
+        return ""
+    rows = "".join(
+        f"""<li><span>{name}</span><b>{count} 次</b>
+        <i aria-hidden="true" style="--size:{count / top[0][1]:.2%}"></i></li>"""
+        for name, count in top
+    )
+    return f"""<section><h2>反复出现 <span>近 7 天</span></h2><ol role="list" class="frequency">{rows}</ol></section>"""
 
 
 def render(path, now):
     last, issues, gaps = snapshot(path, now)
+    current = int(now.timestamp())
     evaluated = last and last["evaluated"]
     fault = last and last["fault"]
-    if not last or now.timestamp() - last["observed"] > FRESH:
+    if not last or current - last["observed"] > FRESH:
         fault = "silent"
     elif not last["visible"]:
         fault = "readback"
-    elif fault in (None, "partial") and (
-        not evaluated or not -60 <= now.timestamp() - evaluated <= FRESH
-    ):
+    elif fault in (None, "partial") and (not evaluated or not -60 <= current - evaluated <= FRESH):
         fault = "stale"
-    active = [row for row in issues if row["ended"] is None and not row["lost"]]
-    unknown = [row for row in issues if row["lost"]]
-    severity = {"outage": 0, "degraded": 1, "minor": 2}
-    active.sort(key=lambda r: severity[r["impact"]])
-    blind = bool(fault and fault != "partial")
-    last_map = dict(last) if last else {}
-    raw_checks = [
-        (
-            title,
-            "unknown"
-            if blind
-            else last_map.get(column)
-            if last_map.get(column) in SAFETY_LABELS
-            else "unknown",
-        )
+    blind = fault not in (None, "partial")
+    active = sorted((r for r in issues if r["ended"] is None and not r["lost"]), key=priority)
+    lost = [row for row in issues if row["lost"]]
+    checks = [
+        (title, "unknown" if blind or last[column] not in SAFETY_LABELS else last[column])
         for column, title in SAFETY_CHECKS
     ]
-    rendered_checks = [(title, SAFETY_LABELS[state]) for title, state in raw_checks]
-    degraded_safety = any(state == "degraded" for _, state in raw_checks)
-    unknown_safety = any(state == "unknown" for _, state in raw_checks)
-    status, tone = ("仍有影响", "bad") if active or degraded_safety else ("运行正常", "good")
-    note = ""
-    if unknown and not active and not degraded_safety:
-        status, tone = "旧记录待确认", "unknown"
-    elif unknown_safety and not active and not degraded_safety:
-        status, tone = "部分看不见", "unknown"
-    if fault == "partial":
-        status, tone = "部分看不见", "unknown"
-        note = f"<p>{FAULTS[fault]}。</p>"
-    elif fault:
-        status, tone = "看不见", "unknown"
-        note = f"<p>{FAULTS[fault]}。以下保留上次确认的记录。</p>"
-    boundary = int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
-    history = sorted(
-        [r for r in [*issues, *gaps] if r["ended"]], key=lambda r: r["ended"], reverse=True
+    status, tone, title, action = headline(fault, checks, active, lost, evaluated)
+    notice = ""
+    if not blind and (active or any(state == "degraded" for _, state in checks)):
+        if fault == "partial":
+            notice = "<p class='unknown'>本轮有检查未完成，以下只列出已确认的问题。</p>"
+        elif any(state == "unknown" for _, state in checks):
+            notice = "<p class='unknown'>部分运行防护状态未知。</p>"
+    boundary = int(
+        now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
-    today = [r for r in history if r["ended"] >= boundary]
-    older = [r for r in history if r["ended"] < boundary]
+    closed = sorted((r for r in issues if r["ended"]), key=lambda r: r["ended"], reverse=True)
+    today = [r for r in closed if r["ended"] >= boundary]
+    older = closed[len(today) :]
+    past = history("今天已恢复", today) + history("此前已恢复", older)
+    past += history("监控恢复", gaps[::-1], gap=True)
     return f"""<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>{status} · Trading Max 运维</title><style>{STYLE}</style></head>
-    <body><main><header><b>Trading Max <span>/ 运维</span></b><a href="/">刷新</a></header>
-    <div class="state {tone}"><h1>{status}</h1><small>台北时间 · {fmt(int(now.timestamp()))}</small></div>{note}
-    {safety_section(rendered_checks, evaluated)}
-    {section("上次仍在影响" if fault and fault != "partial" else "仍在影响", active, evaluated, "当前无法确认" if fault else "没有未解决的问题")}
-    {section("历史缺口 · 无法确认是否恢复", unknown, evaluated, "") if unknown else ""}
-    {section("今天已恢复", today, evaluated, "今天没有恢复记录")}
-    {section("近 30 天 · 今天以前", older, evaluated, "没有更早的恢复记录")}
-    </main></body></html>""".encode()
+    <title>{status + " · " if status != title else ""}{title} · Trading Max 运维</title><style>{STYLE}</style></head>
+    <body><header><div class="brand">{BRAND}Trading Max <span>运维</span></div>
+    <div class="sync"><span>台北时间 · {fmt(current if blind else evaluated)}{" 查看" if blind else " 更新"}</span>
+    <a href="/">{REFRESH}刷新</a></div></header>
+    <main><div class="lead {tone}"><h1>{title}</h1><p>{action}</p>{notice}</div>
+    <div class="columns"><div>
+    {incidents("上次检查时未恢复" if blind else "当前问题", active, current, blind)}
+    {incidents("无法确认是否恢复", lost, current, blind)}
+    <section><h2>恢复记录 <span>近 30 天</span></h2>
+    {past or '<p class="muted">暂无恢复记录</p>'}</section></div>
+    <aside>{safety_section(checks)}{recurring(issues, current)}</aside>
+    </div></main></body></html>""".encode()
 
 
 def authenticated(headers, login: str, password: str) -> bool:

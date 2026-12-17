@@ -426,3 +426,49 @@ def test_round_timeout_renders_label_in_history_without_store_outage(connection,
     assert "诊断轮次超时" in html
     assert "round:readback" in html
     assert "诊断记录无法读取" not in html
+
+
+def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection, tmp_path):
+    path = tmp_path / "ops.db"
+    with connection:
+        connection.execute(
+            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok')", (NOW, NOW)
+        )
+        for subject in ("research_market", "research_technical", "alert_quotes_watchlist"):
+            connection.execute(
+                "INSERT INTO issues VALUES (?,'data_source_partial',?,'degraded',?,?,NULL,NULL)",
+                (subject, f"source:{subject}", NOW - 3600, NOW),
+            )
+        connection.executemany(
+            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            (
+                (f"done-{i}", NOW - 1800 - i * 180, NOW - 1750 - i * 180, NOW - 1700 - i * 180)
+                for i in range(5)
+            ),
+        )
+    html = dashboard.render(path, datetime.fromtimestamp(NOW, dashboard.ZONE)).decode()
+    assert "<h1>自选股提醒可能延迟或漏发</h1>" in html
+    assert html.index("在券商端核对现价") < html.index("自选股报价") < html.index("研究页行情")
+    assert "技术指标" in html and "数据缺了一部分" not in html
+    assert html.count("部分受影响") == 1 and "5 次 · 最近" in html
+    assert all(html.count(f"done-{i}") == 1 for i in range(5))
+    assert "反复出现" in html
+    stale = dashboard.render(path, datetime.fromtimestamp(NOW + 361, dashboard.ZONE)).decode()
+    assert "上次检查时未恢复" in stale and "上次有效检查" in stale
+    assert "在券商端核对现价" not in stale and "可能延迟或漏发" not in stale
+    assert "运行正常" not in stale
+
+
+def test_unfamiliar_event_stays_in_escaped_details(connection, tmp_path):
+    with connection:
+        connection.execute(
+            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok')", (NOW, NOW)
+        )
+        connection.execute(
+            "INSERT INTO issues VALUES ('event','new','<img src=x>','minor',?,?,NULL,NULL)",
+            (NOW - 50, NOW),
+        )
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    assert "未知问题" in html and "&lt;img src=x&gt;" in html and "<img" not in html
