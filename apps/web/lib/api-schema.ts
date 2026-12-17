@@ -4507,7 +4507,7 @@ export interface components {
              * Issuecode
              * @enum {string}
              */
-            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "model_spend_limit" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_monitoring_gap";
+            issueCode: "data_source_stale" | "data_source_partial" | "worker_stalled" | "account_refresh_failed" | "disk_space_low" | "backup_overdue" | "assistant_turn_failed" | "model_spend_limit" | "assistant_tool_partial_failure" | "assistant_turn_recovered" | "service_restart_loop" | "diagnostics_rule_failed" | "diagnostics_store_unavailable" | "diagnostics_round_timeout" | "diagnostics_monitoring_gap";
             /**
              * Lastconfirmedat
              * Format: date-time

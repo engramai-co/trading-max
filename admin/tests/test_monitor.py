@@ -400,3 +400,29 @@ def test_legacy_admin_db_upgrades_rounds_with_unknown_safety(tmp_path):
         )
     html = dashboard.render(db_path, datetime.fromtimestamp(NOW, dashboard.ZONE)).decode()
     assert html.count('<span class="tag unknown">未知</span>') == 3
+
+
+def test_round_timeout_renders_label_in_history_without_store_outage(connection, tmp_path):
+    timeout_issue = {
+        "eventId": "evt_" + "2" * 24,
+        "issueCode": "diagnostics_round_timeout",
+        "subject": "round:readback",
+        "impact": "degraded",
+        "status": "resolved",
+        "firstSeenAt": AT,
+        "lastConfirmedAt": AT,
+        "resolvedAt": AT,
+    }
+    ok_safety = {"hostGuard": "ok", "apiSqlite": "ok", "workerSqlite": "ok"}
+    state = dict(STATE, activeIssues=[], cursor=BASE + "1", runtimeSafety=ok_safety)
+    page = dict(PAGE, issues=[timeout_issue], nextCursor=BASE + "1")
+    assert probe.observe(connection, NOW, Mock(side_effect=[state, page])) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    assert "运行正常" in html
+    assert "诊断轮次超时" in html
+    assert "round:readback" in html
+    assert "诊断记录无法读取" not in html

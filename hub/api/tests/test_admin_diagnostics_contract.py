@@ -4072,3 +4072,463 @@ def test_obs4_worker_heartbeat_timestamp_overflow_returns_unknown(
         response = client.get("/admin/v1/state", headers=headers)
         assert response.status_code == 200
         assert response.json()["runtimeSafety"]["workerSqlite"] == "unknown"
+
+
+def _patch_diagnostics_clock(monkeypatch: pytest.MonkeyPatch, clock: Any) -> None:
+    import time as real_time
+    from types import SimpleNamespace
+
+    from trading_max.diagnostics import store as store_module
+    from trading_max.infrastructure import sqlite as sqlite_module
+    from trading_max_api import diagnostics as diagnostics_module
+
+    monkeypatch.setattr(diagnostics_module, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(store_module, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(
+        sqlite_module, "time", SimpleNamespace(monotonic=clock, sleep=real_time.sleep)
+    )
+
+
+def _make_controlled_monitor(
+    app: Any,
+    *,
+    monotonic: Any,
+    round_timeout_seconds: float = 0.30,
+    rule_timeout_seconds: float = 0.12,
+    backup_policy_provider: Any = None,
+    rule_overrides: dict[str, Any] | None = None,
+) -> Any:
+    from trading_max_api.diagnostics import DiagnosticsMonitor
+
+    overrides: dict[str, Any] = {
+        "data_freshness": _healthy_rule,
+        "worker": lambda _now: (RuleEvaluationResult(), []),
+        "account_refresh": _healthy_rule,
+        "filing_cache": _healthy_rule,
+        "disk_space": _healthy_rule,
+        "backup": lambda _now: (RuleEvaluationResult(), False),
+        "assistant": _healthy_rule,
+        "service_restarts": _healthy_rule,
+    }
+    if backup_policy_provider is not None:
+        overrides.pop("backup")
+    if rule_overrides:
+        overrides.update(rule_overrides)
+    return DiagnosticsMonitor(
+        app.state.diagnostics_store,
+        settings=app.state.settings,
+        store=app.state.store,
+        jobs=app.state.jobs,
+        assistant_database=app.state.jobs.queue.database,
+        preferences=app.state.settings_repository,
+        enabled=False,
+        interval_seconds=1.0,
+        round_timeout_seconds=round_timeout_seconds,
+        rule_timeout_seconds=rule_timeout_seconds,
+        monotonic=monotonic,
+        backup_policy_provider=backup_policy_provider,
+        rule_overrides=overrides,
+    )
+
+
+def test_diag1_round_timeout_before_write_preserves_healthy_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+    import threading
+
+    app = _make_app(tmp_path)
+    diagnostics_store = app.state.diagnostics_store
+    t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=30)
+    t2 = t1 + timedelta(seconds=30)
+    evaluator = threading.current_thread()
+    finished: set[threading.Thread] = set()
+    now_mono = [0.0]
+    inject_write_delay = [False]
+
+    def current_clock() -> float:
+        return now_mono[0]
+
+    def monitor_clock() -> float:
+        current = threading.current_thread()
+        if current is not evaluator:
+            finished.add(current)
+            return now_mono[0]
+        if inject_write_delay[0] and len(finished) >= 8:
+            now_mono[0] = 0.52
+        return now_mono[0]
+
+    _patch_diagnostics_clock(monkeypatch, current_clock)
+    diagnostics_store.ensure_open(now=t0)
+    monitor = _make_controlled_monitor(app, monotonic=monitor_clock)
+
+    try:
+        seed_state = monitor.evaluate_once(now=t0)
+        assert seed_state is not None
+        assert seed_state.evaluation_status == "ok"
+        assert seed_state.evaluated_at == t0
+
+        reconcile_calls = 0
+        read_calls = 0
+        original_reconcile = diagnostics_store.reconcile_rules
+        original_read_state = diagnostics_store.read_state
+
+        def counted_reconcile(*args: Any, **kwargs: Any) -> datetime:
+            nonlocal reconcile_calls
+            reconcile_calls += 1
+            return original_reconcile(*args, **kwargs)
+
+        def counted_read_state(*args: Any, **kwargs: Any) -> Any:
+            nonlocal read_calls
+            read_calls += 1
+            return original_read_state(*args, **kwargs)
+
+        monkeypatch.setattr(diagnostics_store, "reconcile_rules", counted_reconcile)
+        monkeypatch.setattr(diagnostics_store, "read_state", counted_read_state)
+
+        finished.clear()
+        now_mono[0] = 0.0
+        inject_write_delay[0] = True
+        with caplog.at_level(logging.WARNING, logger="trading_max_api.diagnostics"):
+            state_timeout = monitor.evaluate_once(now=t1)
+
+        assert reconcile_calls == 0
+        assert read_calls == 0
+        assert state_timeout is not None
+        assert state_timeout.evaluation_status == "degraded"
+        assert [
+            (item.issue_code, item.subject, item.impact) for item in state_timeout.active_issues
+        ] == [("diagnostics_round_timeout", "round:write", "degraded")]
+        assert not diagnostics_store.degraded
+        assert diagnostics_store.failure_since is None
+        assert any(
+            getattr(record, "error_code", None) == "diagnostics.round_timeout"
+            and getattr(record, "stage", None) == "write"
+            for record in caplog.records
+        )
+
+        persisted = original_read_state()
+        assert persisted.evaluated_at == t0
+        assert persisted.evaluation_status == "ok"
+
+        finished.clear()
+        now_mono[0] = 1.0
+        inject_write_delay[0] = False
+        state_next = monitor.evaluate_once(now=t2)
+
+        assert reconcile_calls == 1
+        assert read_calls == 1
+        assert state_next is not None
+        assert state_next.evaluation_status == "ok"
+        assert state_next.evaluated_at == t2
+        assert state_next.active_issues == []
+        issues = diagnostics_store.read_issues().issues
+        assert [item for item in issues if item.issue_code == "diagnostics_store_unavailable"] == []
+        round_timeouts = [item for item in issues if item.issue_code == "diagnostics_round_timeout"]
+        assert len(round_timeouts) == 1
+        assert round_timeouts[0].subject == "round:write"
+        assert round_timeouts[0].impact == "degraded"
+        assert round_timeouts[0].status == "resolved"
+        assert round_timeouts[0].first_seen_at == t1
+        assert round_timeouts[0].resolved_at == t1
+    finally:
+        diagnostics_store.close()
+
+
+def test_diag1_round_timeout_after_commit_before_readback_preserves_committed_alerts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+    import threading
+
+    app = _make_app(tmp_path)
+    diagnostics_store = app.state.diagnostics_store
+    t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=30)
+    release = threading.Event()
+    evaluator = threading.current_thread()
+    finished: set[threading.Thread] = set()
+    round_one = [True]
+    base_mono = [0.0]
+    extra_delay = [0.0]
+
+    def current_clock() -> float:
+        rule_elapsed = 0.12 if round_one[0] and len(finished) >= 4 else 0.0
+        return base_mono[0] + rule_elapsed + extra_delay[0]
+
+    def monitor_clock() -> float:
+        current = threading.current_thread()
+        if round_one[0] and current is not evaluator:
+            finished.add(current)
+        return current_clock()
+
+    def slow_rule(_now: datetime) -> RuleEvaluationResult:
+        release.wait()
+        return RuleEvaluationResult()
+
+    _patch_diagnostics_clock(monkeypatch, current_clock)
+    diagnostics_store.ensure_open(now=t0)
+
+    reconcile_calls = 0
+    read_calls = 0
+    original_reconcile = diagnostics_store.reconcile_rules
+    original_read_state = diagnostics_store.read_state
+
+    def delayed_after_commit(*args: Any, **kwargs: Any) -> datetime:
+        nonlocal reconcile_calls
+        reconcile_calls += 1
+        committed = original_reconcile(*args, **kwargs)
+        if reconcile_calls == 1:
+            extra_delay[0] = 0.40
+        return committed
+
+    def counted_read_state(*args: Any, **kwargs: Any) -> Any:
+        nonlocal read_calls
+        read_calls += 1
+        return original_read_state(*args, **kwargs)
+
+    monkeypatch.setattr(diagnostics_store, "reconcile_rules", delayed_after_commit)
+    monkeypatch.setattr(diagnostics_store, "read_state", counted_read_state)
+
+    monitor = _make_controlled_monitor(
+        app,
+        monotonic=monitor_clock,
+        backup_policy_provider=lambda: BackupPolicy(
+            configured=True,
+            expected_interval_seconds=86400,
+            last_success_at=t0 - timedelta(days=5),
+        ),
+        rule_overrides={
+            "data_freshness": slow_rule,
+            "worker": slow_rule,
+            "account_refresh": slow_rule,
+        },
+    )
+
+    try:
+        with caplog.at_level(logging.WARNING, logger="trading_max_api.diagnostics"):
+            state_timeout = monitor.evaluate_once(now=t0)
+
+        assert reconcile_calls == 1
+        assert read_calls == 0
+        assert state_timeout is not None
+        assert state_timeout.evaluation_status == "degraded"
+        assert [
+            (item.issue_code, item.subject, item.impact) for item in state_timeout.active_issues
+        ] == [("diagnostics_round_timeout", "round:readback", "degraded")]
+        assert not diagnostics_store.degraded
+        assert diagnostics_store.failure_since is None
+        assert any(
+            getattr(record, "error_code", None) == "diagnostics.round_timeout"
+            and getattr(record, "stage", None) == "readback"
+            for record in caplog.records
+        )
+
+        persisted = original_read_state()
+        assert persisted.evaluated_at == t0
+        assert persisted.evaluation_status == "degraded"
+        persisted_pairs = {(item.issue_code, item.subject) for item in persisted.active_issues}
+        assert ("diagnostics_rule_failed", "rule:data_freshness") in persisted_pairs
+        assert ("diagnostics_rule_failed", "rule:worker") in persisted_pairs
+        assert ("diagnostics_rule_failed", "rule:account_refresh") in persisted_pairs
+        assert ("backup_overdue", "backup:state") in persisted_pairs
+        assert all(
+            item.issue_code != "diagnostics_store_unavailable" for item in persisted.active_issues
+        )
+
+        release.set()
+        with monitor._inflight_lock:
+            inflight = list(monitor._inflight_rules.values())
+        for thread in inflight:
+            thread.join(timeout=2.0)
+
+        round_one[0] = False
+        base_mono[0] = 1.0
+        extra_delay[0] = 0.0
+        monitor.rule_overrides.update(
+            {
+                "data_freshness": _healthy_rule,
+                "worker": lambda _now: (RuleEvaluationResult(), []),
+                "account_refresh": _healthy_rule,
+            }
+        )
+        state_next = monitor.evaluate_once(now=t1)
+
+        assert reconcile_calls == 2
+        assert read_calls == 1
+        assert state_next is not None
+        assert state_next.evaluation_status == "ok"
+        assert state_next.evaluated_at == t1
+        assert [(item.issue_code, item.subject) for item in state_next.active_issues] == [
+            ("backup_overdue", "backup:state")
+        ]
+        issues = diagnostics_store.read_issues().issues
+        assert [item for item in issues if item.issue_code == "diagnostics_store_unavailable"] == []
+        round_timeouts = [item for item in issues if item.issue_code == "diagnostics_round_timeout"]
+        assert len(round_timeouts) == 1
+        assert round_timeouts[0].subject == "round:readback"
+        assert round_timeouts[0].impact == "degraded"
+        assert round_timeouts[0].status == "resolved"
+        assert round_timeouts[0].first_seen_at == t0
+        assert round_timeouts[0].resolved_at == t0
+    finally:
+        release.set()
+        diagnostics_store.close()
+
+
+def test_diag1_round_timeout_in_rules_skips_store_and_preserves_pending_starts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    app = _make_app(tmp_path)
+    diagnostics_store = app.state.diagnostics_store
+    t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=30)
+    evaluator = threading.current_thread()
+    finished: set[threading.Thread] = set()
+    now_mono = [0.0]
+    inject_rules_delay = [True]
+
+    def current_clock() -> float:
+        return now_mono[0]
+
+    def monitor_clock() -> float:
+        current = threading.current_thread()
+        if current is not evaluator:
+            finished.add(current)
+            return now_mono[0]
+        if inject_rules_delay[0] and len(finished) >= 7:
+            now_mono[0] = 0.40
+        return now_mono[0]
+
+    _patch_diagnostics_clock(monkeypatch, current_clock)
+    diagnostics_store.ensure_open(now=t0)
+
+    reconcile_calls = 0
+    read_calls = 0
+    original_reconcile = diagnostics_store.reconcile_rules
+    original_read_state = diagnostics_store.read_state
+
+    def counted_reconcile(*args: Any, **kwargs: Any) -> datetime:
+        nonlocal reconcile_calls
+        reconcile_calls += 1
+        return original_reconcile(*args, **kwargs)
+
+    def counted_read_state(*args: Any, **kwargs: Any) -> Any:
+        nonlocal read_calls
+        read_calls += 1
+        return original_read_state(*args, **kwargs)
+
+    monkeypatch.setattr(diagnostics_store, "reconcile_rules", counted_reconcile)
+    monkeypatch.setattr(diagnostics_store, "read_state", counted_read_state)
+
+    monitor = _make_controlled_monitor(app, monotonic=monitor_clock)
+    monitor._pending_api_start = (t0, 7100)
+    monitor._enqueue_worker_starts([("worker-diag1", 7101, t0)])
+
+    try:
+        state_timeout = monitor.evaluate_once(now=t0)
+        assert reconcile_calls == 0
+        assert read_calls == 0
+        assert state_timeout is not None
+        assert state_timeout.evaluation_status == "degraded"
+        assert [
+            (item.issue_code, item.subject, item.impact) for item in state_timeout.active_issues
+        ] == [("diagnostics_round_timeout", "round:rules", "degraded")]
+        assert not diagnostics_store.degraded
+        assert diagnostics_store.failure_since is None
+        assert monitor._pending_api_start is not None
+        assert monitor._pending_worker_starts
+
+        finished.clear()
+        now_mono[0] = 1.0
+        inject_rules_delay[0] = False
+        state_next = monitor.evaluate_once(now=t1)
+        assert reconcile_calls == 1
+        assert read_calls == 1
+        assert state_next is not None
+        assert state_next.evaluation_status == "ok"
+        assert len(diagnostics_store.recent_service_starts("api", now=t1)) == 1
+        assert len(diagnostics_store.recent_service_starts("worker", now=t1)) == 1
+        issues = diagnostics_store.read_issues().issues
+        assert [item for item in issues if item.issue_code == "diagnostics_store_unavailable"] == []
+        round_timeouts = [item for item in issues if item.issue_code == "diagnostics_round_timeout"]
+        assert len(round_timeouts) == 1
+        assert round_timeouts[0].subject == "round:rules"
+        assert round_timeouts[0].status == "resolved"
+    finally:
+        diagnostics_store.close()
+
+
+def test_diag1_real_sqlite_lock_timeout_still_reports_store_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    from contextlib import closing
+
+    app = _make_app(tmp_path)
+    diagnostics_store = app.state.diagnostics_store
+    t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+    t1 = t0 + timedelta(seconds=30)
+    evaluator = threading.current_thread()
+    finished: set[threading.Thread] = set()
+    now_mono = [0.0]
+    advance_for_lock = [True]
+
+    def current_clock() -> float:
+        return now_mono[0]
+
+    def monitor_clock() -> float:
+        current = threading.current_thread()
+        if current is not evaluator:
+            finished.add(current)
+            return now_mono[0]
+        if advance_for_lock[0] and len(finished) >= 8:
+            now_mono[0] = 0.04
+        return now_mono[0]
+
+    _patch_diagnostics_clock(monkeypatch, current_clock)
+    diagnostics_store.ensure_open(now=t0)
+    monitor = _make_controlled_monitor(
+        app,
+        monotonic=monitor_clock,
+        round_timeout_seconds=0.05,
+        rule_timeout_seconds=0.05,
+    )
+
+    try:
+        with closing(sqlite3.connect(diagnostics_db_path(tmp_path))) as locker:
+            locker.execute("BEGIN EXCLUSIVE")
+            state_locked = monitor.evaluate_once(now=t0)
+            locker.rollback()
+
+        assert state_locked is not None
+        assert state_locked.evaluation_status == "degraded"
+        assert [
+            (item.issue_code, item.subject, item.impact) for item in state_locked.active_issues
+        ] == [("diagnostics_store_unavailable", "store:diagnostics", "outage")]
+        assert diagnostics_store.degraded
+        assert diagnostics_store.failure_since == t0
+
+        finished.clear()
+        now_mono[0] = 1.0
+        advance_for_lock[0] = False
+        state_recovered = monitor.evaluate_once(now=t1)
+
+        assert state_recovered is not None
+        assert state_recovered.evaluation_status == "ok"
+        assert not diagnostics_store.degraded
+        assert diagnostics_store.failure_since is None
+        issues = diagnostics_store.read_issues().issues
+        assert [item for item in issues if item.issue_code == "diagnostics_round_timeout"] == []
+        store_events = [
+            item for item in issues if item.issue_code == "diagnostics_store_unavailable"
+        ]
+        assert len(store_events) == 1
+        assert store_events[0].subject == "store:diagnostics"
+        assert store_events[0].status == "resolved"
+        assert store_events[0].first_seen_at == t0
+    finally:
+        diagnostics_store.close()

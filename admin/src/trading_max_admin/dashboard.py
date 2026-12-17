@@ -32,6 +32,7 @@ NAMES = {
     "service_restart_loop": "服务反复重启",
     "diagnostics_rule_failed": "诊断检查未完成",
     "diagnostics_store_unavailable": "诊断记录无法读取",
+    "diagnostics_round_timeout": "诊断轮次超时",
     "diagnostics_monitoring_gap": "监控中断",
 }
 FAULTS = {
