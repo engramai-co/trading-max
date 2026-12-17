@@ -42,11 +42,11 @@ from pydantic_ai.providers.openai_codex import (
 )
 from pydantic_ai.providers.openrouter import OpenRouterProvider
 from pydantic_ai.retries import AsyncHTTPX2TenacityTransport, RetryConfig, wait_retry_after
-from tenacity import retry_if_exception_type, stop_after_attempt, stop_any, wait_exponential
+from tenacity import retry_if_exception, stop_after_attempt, stop_any, wait_exponential
 
 from trading_max.infrastructure.sqlite import SqliteDatabase
 
-from .spend import MeteredModel, SpendError, current_attempt
+from .spend import TURN_TTL_SECONDS, MeteredModel, SpendError, current_attempt
 
 REMOTE_BASE_URLS = MappingProxyType(
     {
@@ -65,6 +65,9 @@ _ERROR_CODES = frozenset(
         "model_price_unknown",
         "model_daily_limit",
         "model_monthly_limit",
+        "model_concurrency_limit",
+        "model_rate_limit",
+        "provider_circuit_open",
         "provider_not_configured",
         "provider_auth_failed",
         "provider_rate_limited",
@@ -218,12 +221,23 @@ class _CheckedTransport(httpx2.AsyncBaseTransport):
         request.extensions["trace"] = trace
         try:
             response = await self.transport.handle_async_request(request)
-            if attempt is not None and response.status_code >= 400:
-                attempt.rejected()
+            if attempt is not None:
+                code = response.status_code
+                attempt.finish(
+                    ok=code < 400, rejected=code >= 400, transient=code == 429 or code >= 500
+                )
             return response
         except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):
             if attempt is not None:
-                attempt.unsent()
+                attempt.finish(unsent=True, transient=True)
+            raise
+        except httpx2.TransportError:
+            if attempt is not None:
+                attempt.finish(transient=True)
+            raise
+        except BaseException:
+            if attempt is not None:
+                attempt.finish()
             raise
         finally:
             if previous_trace is None:
@@ -254,10 +268,19 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
             self._transport = _CheckedTransport(
                 self._transport, before_request or (lambda: None), metered
             )
-        attempts = 1 + max(0, min(max_retries, 2))
+        attempts = 1 + max(0, min(max_retries, 1))
+
+        def _can_retry(exc: BaseException) -> bool:
+            if not isinstance(exc, (httpx2.TransportError, httpx2.HTTPStatusError)):
+                return False
+            if not metered:
+                return True
+            attempt = current_attempt.get(None)
+            return not (attempt is not None and attempt.circuit_opened)
+
         self._retrying = AsyncHTTPX2TenacityTransport(
             RetryConfig(
-                retry=retry_if_exception_type((httpx2.TransportError, httpx2.HTTPStatusError)),
+                retry=retry_if_exception(_can_retry),
                 wait=wait_retry_after(
                     fallback_strategy=wait_exponential(multiplier=0.5, max=10),
                     max_wait=float("inf"),
@@ -504,7 +527,7 @@ def build_model(
     connection: ModelConnection,
     *,
     timeout_s: float = 180.0,
-    max_retries: int = 2,
+    max_retries: int = 1,
     require_finish_reason: bool = False,
 ) -> Model:
     """Build a model that uses only an explicit credential and the approved endpoint."""
@@ -539,7 +562,13 @@ def build_model(
             require_finish_reason=require_finish_reason,
         )
         if connection.database is not None:
-            return MeteredModel(model, connection.database, connection.provider, connection.model)
+            return MeteredModel(
+                model,
+                connection.database,
+                connection.provider,
+                connection.model,
+                ttl_s=max(TURN_TTL_SECONDS, timeout_s + 30.0),
+            )
         return model
     except (ImportError, OSError, TypeError, ValueError, UserError):
         raise ProviderError(
@@ -567,6 +596,8 @@ def _error_code(exc: Exception) -> str:
             if 400 <= status < 500:
                 return "provider_model_rejected"
             return "provider_unavailable"
+        if isinstance(cause, SpendError):
+            return str(cause)
         if isinstance(cause, ProviderError):
             return cause.code
         if isinstance(cause, (CredentialsRefreshError, CredentialsPersistenceError)):

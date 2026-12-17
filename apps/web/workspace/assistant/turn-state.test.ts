@@ -144,6 +144,9 @@ describe("recoverable interruption and per-turn terminal state", () => {
       expect(failed.store.turns.u1.frozenAssistant?.parts).toHaveLength(2);
     }
     expect(failureCode('{"detail":{"code":"provider_rate_limited"}}')).toBe("provider_rate_limited");
+    expect(failureCode('{"detail":{"code":"model_concurrency_limit"}}', 429)).toBe("model_concurrency_limit");
+    expect(failureCode('{"detail":{"code":"model_rate_limit"}}', 429)).toBe("model_rate_limit");
+    expect(failureCode('{"detail":{"code":"provider_circuit_open"}}', 503)).toBe("provider_circuit_open");
     expect(failureCode("Too Many Requests", 429)).toBe("provider_rate_limited");
     expect(failureCode('{"detail":{"code":"provider_not_configured"}}', 409)).toBe("provider_not_configured");
     expect(failureCode("Conflict", 409)).toBe("assistant_busy");
@@ -160,6 +163,20 @@ describe("recoverable interruption and per-turn terminal state", () => {
     expect(rateLimited.store.turns.u1.status).toBe("rate_limited");
     expect(turnAnnouncementText(rateLimited.announcement!, zh)).toBe(
       "服务繁忙，稍后重试。",
+    );
+    const hubLimited = settleTurnAttempt(started, {
+      attemptId: 1,
+      assistantMessage: null,
+      isAbort: false,
+      isDisconnect: false,
+      isError: true,
+      sawFinish: false,
+      sawAbort: false,
+      errorCode: "model_rate_limit",
+    });
+    expect(hubLimited.store.turns.u1.status).toBe("rate_limited");
+    expect(turnAnnouncementText(hubLimited.announcement!, en)).toBe(
+      "Model rate limit reached. Try again in a minute.",
     );
 
     const completed = settleTurnAttempt(started, {

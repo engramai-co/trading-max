@@ -77,6 +77,7 @@ export async function fetchReading(request: ReadingRequest, signal: AbortSignal,
     const known = ["assistant_role_unknown", "assistant_context_invalid", "assistant_snapshot_missing",
       "assistant_busy", "assistant_disabled", "assistant_consent_required", "assistant_settings_changed", "assistant_unavailable",
       "model_daily_limit", "model_monthly_limit", "model_price_unknown",
+      "model_concurrency_limit", "model_rate_limit", "provider_circuit_open",
       "request_too_large", "provider_not_configured", "provider_auth_failed", "provider_rate_limited"];
     throw new Error(known.includes(code) ? code : "assistant_unavailable");
   }

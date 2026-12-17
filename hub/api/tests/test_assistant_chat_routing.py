@@ -669,3 +669,190 @@ def test_exhausted_chat_makes_no_model_request(tmp_path, monkeypatch):
         with repo.database.read() as db:
             assert db.execute("SELECT count(*) FROM model_requests").fetchone()[0] == 0
             assert db.execute("SELECT count(*) FROM model_limit_events").fetchone()[0] == 1
+
+
+def test_api_and_worker_share_concurrency_rate_limit_and_circuit_breaker(tmp_path, monkeypatch):
+    import json
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    import httpx2
+    from trading_max.llm import model as llm_model
+    from trading_max.llm import spend
+    from trading_max.llm.spend import acquire_turn, release_turn
+
+    now = [datetime(2026, 12, 17, 15, 0, tzinfo=UTC)]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    def sse_body(text: str) -> bytes:
+        events = [
+            {
+                "type": "response.created",
+                "response": {
+                    "id": "resp_1",
+                    "object": "response",
+                    "created_at": 1,
+                    "status": "in_progress",
+                    "model": "gpt-6-luna",
+                    "output": [],
+                    "incomplete_details": None,
+                },
+                "sequence_number": 0,
+            },
+            {
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "item": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "in_progress",
+                    "content": [],
+                },
+                "sequence_number": 1,
+            },
+            {
+                "type": "response.content_part.added",
+                "item_id": "msg_1",
+                "output_index": 0,
+                "content_index": 0,
+                "part": {"type": "output_text", "text": "", "annotations": []},
+                "sequence_number": 2,
+            },
+            {
+                "type": "response.output_text.delta",
+                "item_id": "msg_1",
+                "output_index": 0,
+                "content_index": 0,
+                "delta": text,
+                "sequence_number": 3,
+            },
+            {
+                "type": "response.output_item.done",
+                "output_index": 0,
+                "item": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                },
+                "sequence_number": 4,
+            },
+            {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_1",
+                    "object": "response",
+                    "created_at": 1,
+                    "status": "completed",
+                    "model": "gpt-6-luna",
+                    "output": [
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": text, "annotations": []}],
+                        }
+                    ],
+                    "incomplete_details": None,
+                    "usage": {
+                        "input_tokens": 10,
+                        "input_tokens_details": {"cached_tokens": 0},
+                        "output_tokens": 4,
+                        "output_tokens_details": {"reasoning_tokens": 0},
+                        "total_tokens": 14,
+                    },
+                },
+                "sequence_number": 5,
+            },
+        ]
+        return "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()
+
+    mode = ["ok"]
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.path)
+        if mode[0] == "503":
+            return httpx2.Response(503, headers={"retry-after": "0"})
+        text = '{"ok": true}' if mode[0] == "json" else "Hello!"
+        return httpx2.Response(
+            200, content=sse_body(text), headers={"content-type": "text/event-stream"}
+        )
+
+    monkeypatch.setattr(llm_model, "_base_transport", lambda: httpx2.MockTransport(handler))
+    credentials = InMemoryCredentialStore()
+    app = create_app(Settings(data_root=tmp_path), credential_store=credentials)
+    repo = app.state.settings_repository
+    credentials.put("openai:default", "synthetic-secret")
+    repo.save_integration(
+        provider="openai",
+        profile=None,
+        enabled=True,
+        model="gpt-6-luna",
+        base_url="https://api.openai.com/v1",
+        credential_fingerprint=secret_fingerprint("synthetic-secret"),
+        test_status="succeeded",
+    )
+    repo.save_assistant_preferences(
+        AssistantPreferencesUpdate(
+            enabled=True,
+            visible=True,
+            route="openai/gpt-6-luna",
+            complex_route="openai/gpt-6.2-sol",
+            accepted_consent_revision=ASSISTANT_CONSENT_REVISION,
+            expected_consent_destination="https://api.openai.com/v1",
+        )
+    )
+    with TestClient(app) as client:
+        worker_turns = [acquire_turn(repo.database, "openai") for _ in range(2)]
+        busy = client.post("/v1/assistant/chat", json=_user_turn("c-busy"))
+        assert busy.status_code == 429
+        assert busy.json() == {"detail": {"code": "model_concurrency_limit"}}
+        assert not calls
+        for tid in worker_turns:
+            release_turn(repo.database, tid)
+
+        now[0] += timedelta(seconds=61)
+        provider = make_provider_factory(app.state.settings, repo, credentials)("taxonomy")
+        mode[0] = "json"
+        for _ in range(3):
+            assert provider.json(system="Synthetic", user="Example") == {"ok": True}
+        mode[0] = "ok"
+        for idx in range(3):
+            res = client.post("/v1/assistant/chat", json=_user_turn(f"c-rate-{idx}"))
+            assert res.status_code == 200
+        assert len(calls) == 6
+        rate_limited = client.post("/v1/assistant/chat", json=_user_turn("c-rate-7"))
+        assert rate_limited.status_code == 429
+        assert rate_limited.json() == {"detail": {"code": "model_rate_limit"}}
+        assert len(calls) == 6
+
+        now[0] += timedelta(seconds=61)
+        mode[0] = "503"
+        with pytest.raises(ProviderError, match="provider_unavailable"):
+            provider.json(system="Synthetic", user="Fail 1-2")
+        with pytest.raises(ProviderError, match="provider_unavailable"):
+            provider.json(system="Synthetic", user="Fail 3")
+        assert len(calls) == 9
+        tripped_chat = client.post("/v1/assistant/chat", json=_user_turn("c-circuit"))
+        assert tripped_chat.status_code == 503
+        assert tripped_chat.json() == {"detail": {"code": "provider_circuit_open"}}
+        tripped_probe = client.post(
+            "/v1/settings/llm/providers/openai/test",
+            json={"apiKey": "synthetic-secret", "model": "gpt-6-luna"},
+        )
+        assert tripped_probe.status_code == 503
+        assert tripped_probe.json()["detail"]["code"] == "provider_circuit_open"
+        assert len(calls) == 9
+
+        now[0] += timedelta(seconds=61)
+        mode[0] = "ok"
+        recovered = client.post("/v1/assistant/chat", json=_user_turn("c-recover"))
+        assert recovered.status_code == 200
+        mode[0] = "json"
+        assert provider.json(system="Synthetic", user="Recovered") == {"ok": True}

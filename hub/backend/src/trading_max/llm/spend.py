@@ -50,6 +50,82 @@ FREE = Price(0, 0, 0)
 DAILY_CENTS = 300
 MONTHLY_CENTS = 3000
 CENT = 10_000_000
+MAX_CONCURRENT_TURNS = 2
+MAX_TURNS_PER_MINUTE = 6
+RATE_WINDOW_SECONDS = 60.0
+TURN_TTL_SECONDS = 210.0
+CIRCUIT_FAILURE_LIMIT = 3
+CIRCUIT_WINDOW_SECONDS = 300.0
+CIRCUIT_OPEN_SECONDS = 60.0
+
+
+def _circuit_check(
+    db, provider: str, now: float, *, claim_probe: bool, probe_ttl: float = TURN_TTL_SECONDS
+) -> bool:
+    row = db.execute(
+        "SELECT open_until, probe_until FROM model_circuits WHERE provider=?", (provider,)
+    ).fetchone()
+    if row is None or row[0] is None:
+        return False
+    if now < row[0] or (row[1] is not None and now < row[1]):
+        raise SpendError("provider_circuit_open")
+    if not claim_probe:
+        return False
+    db.execute(
+        "UPDATE model_circuits SET probe_until=? WHERE provider=?", (now + probe_ttl, provider)
+    )
+    return True
+
+
+def _record_failure(db, provider: str, now: float, *, probe: bool) -> bool:
+    row = db.execute(
+        "SELECT failures_json, open_until, probe_until FROM model_circuits WHERE provider=?",
+        (provider,),
+    ).fetchone()
+    failures = [t for t in json.loads(row[0]) if t > now - CIRCUIT_WINDOW_SECONDS] if row else []
+    failures.append(now)
+    opened = probe or len(failures) >= CIRCUIT_FAILURE_LIMIT
+    open_until = now + CIRCUIT_OPEN_SECONDS if opened else (row[1] if row else None)
+    probe_until = None if (opened or probe) else (row[2] if row else None)
+    db.execute(
+        """INSERT INTO model_circuits(provider, failures_json, open_until, probe_until)
+           VALUES (?, ?, ?, ?) ON CONFLICT(provider) DO UPDATE SET
+           failures_json=excluded.failures_json, open_until=excluded.open_until, probe_until=excluded.probe_until""",
+        (provider, json.dumps(failures), open_until, probe_until),
+    )
+    return opened
+
+
+def acquire_turn(
+    database: SqliteDatabase, provider: str, *, ttl_s: float = TURN_TTL_SECONDS
+) -> int:
+    with database.transaction(immediate=True) as db:
+        now = datetime.now(UTC).timestamp()
+        _circuit_check(db, provider, now, claim_probe=False)
+        db.execute(
+            "DELETE FROM model_turns WHERE started_at <= ? AND (finished_at IS NOT NULL OR expires_at <= ?)",
+            (now - RATE_WINDOW_SECONDS, now),
+        )
+        active, recent = db.execute(
+            """SELECT count(*) FILTER (WHERE finished_at IS NULL AND expires_at > ?),
+               count(*) FILTER (WHERE started_at > ?) FROM model_turns""",
+            (now, now - RATE_WINDOW_SECONDS),
+        ).fetchone()
+        if active >= MAX_CONCURRENT_TURNS:
+            raise SpendError("model_concurrency_limit")
+        if recent >= MAX_TURNS_PER_MINUTE:
+            raise SpendError("model_rate_limit")
+        return db.execute(
+            "INSERT INTO model_turns(started_at, expires_at) VALUES (?, ?)", (now, now + ttl_s)
+        ).lastrowid
+
+
+def release_turn(database: SqliteDatabase, turn_id: int) -> None:
+    with database.transaction(immediate=True) as db:
+        db.execute(
+            "UPDATE model_turns SET finished_at=? WHERE turn_id=? AND finished_at IS NULL",
+            (datetime.now(UTC).timestamp(), turn_id),
+        )
 
 
 def price_for(provider: str, model: str, inputs: int, day: str) -> Price:
@@ -80,13 +156,24 @@ class Attempt:
     database: SqliteDatabase
     provider: str
     model: str
+    ttl_s: float = TURN_TTL_SECONDS
     request_id: int | None = None
     day: str = ""
     refusal: SpendError | None = None
+    probe: bool = False
+    circuit_opened: bool = False
 
     def reserve(self, body: bytes) -> None:
+        self.request_id = self.refusal = None
+        self.probe = self.circuit_opened = False
         with self.database.transaction(immediate=True) as db:
             now = datetime.now(UTC)
+            ts = now.timestamp()
+            try:
+                _circuit_check(db, self.provider, ts, claim_probe=False, probe_ttl=self.ttl_s)
+            except SpendError as exc:
+                self.refusal = exc
+                return
             self.day = now.date().isoformat()
             month = self.day[:7]
             inputs = len(body) + 1024
@@ -123,21 +210,49 @@ class Attempt:
                         )
                         self.refusal = SpendError(code)
                         return
+            self.probe = _circuit_check(
+                db, self.provider, ts, claim_probe=True, probe_ttl=self.ttl_s
+            )
             self.request_id = db.execute(
                 "INSERT INTO model_requests(day,provider,model,cost_nano_usd) VALUES (?,?,?,?)",
                 (self.day, self.provider, self.model, cost),
             ).lastrowid
 
-    def unsent(self) -> None:
+    def finish(
+        self,
+        *,
+        ok: bool = False,
+        unsent: bool = False,
+        rejected: bool = False,
+        transient: bool = False,
+    ) -> None:
+        probe, self.probe = self.probe, False
+        if not (unsent or rejected or transient or probe):
+            return
         with self.database.transaction(immediate=True) as db:
-            db.execute(
-                "DELETE FROM model_requests WHERE request_id=? AND input_tokens IS NULL",
-                (self.request_id,),
-            )
-        self.request_id = None
-
-    def rejected(self) -> None:
-        self._record(0, 0, 0)
+            if unsent and self.request_id is not None:
+                db.execute(
+                    "DELETE FROM model_requests WHERE request_id=? AND input_tokens IS NULL",
+                    (self.request_id,),
+                )
+            elif rejected and self.request_id is not None:
+                db.execute(
+                    """UPDATE model_requests SET cost_nano_usd=0, input_tokens=0, output_tokens=0
+                    WHERE request_id=? AND input_tokens IS NULL""",
+                    (self.request_id,),
+                )
+            if ok and probe:
+                db.execute("DELETE FROM model_circuits WHERE provider=?", (self.provider,))
+            elif transient:
+                self.circuit_opened = _record_failure(
+                    db, self.provider, datetime.now(UTC).timestamp(), probe=probe
+                )
+            elif probe:
+                db.execute(
+                    "UPDATE model_circuits SET probe_until=NULL WHERE provider=?", (self.provider,)
+                )
+        if unsent:
+            self.request_id = None
 
     def settle(self, usage: RequestUsage) -> None:
         if self.request_id is None or usage.unmeasured_requests or not usage.total_tokens:
@@ -159,14 +274,40 @@ current_attempt: ContextVar[Attempt] = ContextVar("model_attempt")
 
 
 class MeteredModel(WrapperModel):
-    def __init__(self, wrapped, database, provider, model):
+    def __init__(self, wrapped, database, provider, model, *, ttl_s: float = TURN_TTL_SECONDS):
         super().__init__(wrapped)
         self.database = database
         self.route = provider, model
+        self._ttl_s = max(1.0, ttl_s)
+        self._turn_id: int | None = None
+
+    def _release_turn(self) -> None:
+        turn_id, self._turn_id = self._turn_id, None
+        if turn_id is not None:
+            release_turn(self.database, turn_id)
+
+    async def __aenter__(self):
+        if self._turn_id is None:
+            self._turn_id = acquire_turn(self.database, self.route[0], ttl_s=self._ttl_s)
+        try:
+            await super().__aenter__()
+        except BaseException:
+            self._release_turn()
+            raise
+        return self
+
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return await super().__aexit__(exc_type, exc_val, exc_tb)
+        finally:
+            self._release_turn()
 
     @contextmanager
     def attempt(self):
-        attempt = Attempt(self.database, *self.route)
+        owned = None
+        if self._turn_id is None:
+            owned = acquire_turn(self.database, self.route[0], ttl_s=self._ttl_s)
+        attempt = Attempt(self.database, *self.route, ttl_s=self._ttl_s)
         current_attempt.set(attempt)
         try:
             yield attempt
@@ -174,6 +315,9 @@ class MeteredModel(WrapperModel):
             if attempt.refusal:
                 raise attempt.refusal from None
             raise
+        finally:
+            if owned is not None:
+                release_turn(self.database, owned)
 
     async def request(self, messages, model_settings, model_request_parameters):
         with self.attempt() as attempt:

@@ -900,7 +900,7 @@ def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provid
 
     def handler(request):
         calls.append(request.url.path)
-        if len(calls) < 3:
+        if len(calls) < 2:
             return httpx2.Response(status, headers={"retry-after": "0.01"})
         return httpx2.Response(
             200,
@@ -915,9 +915,9 @@ def test_metered_stream_retry_counts_wire_requests(monkeypatch, tmp_path, provid
         rows = conn.execute(
             "SELECT input_tokens,output_tokens,cost_nano_usd FROM model_requests ORDER BY request_id"
         ).fetchall()
-    assert len(calls) == 3
+    assert len(calls) == 2
     cost = 4200 if provider == "openai" else 0
-    assert list(map(tuple, rows)) == [(0, 0, 0)] * 2 + [(12, 6, cost)]
+    assert list(map(tuple, rows)) == [(0, 0, 0), (12, 6, cost)]
     db.close()
 
 

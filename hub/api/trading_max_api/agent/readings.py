@@ -236,8 +236,9 @@ class ReadingService:
         reservation = "reading:" + json.dumps(key)
         try:
             self.assistant.claim(reservation)
-        except HTTPException:
-            yield ReadingEvent(type="error", code="assistant_busy")
+        except HTTPException as exc:
+            code = exc.detail["code"] if isinstance(exc.detail, dict) else "assistant_busy"
+            yield ReadingEvent(type="error", code=code)
             return
         try:
             yield ReadingEvent(type="reading")

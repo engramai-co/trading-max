@@ -77,6 +77,7 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
+from trading_max.llm.spend import SpendError
 from trading_max.reference.indices import IndexScope
 
 from ..llm_routing import AssistantTier, ChatRoute
@@ -1335,7 +1336,7 @@ class AssistantService:
         if key in self._active:
             raise HTTPException(status_code=409, detail={"code": "assistant_busy"})
         if len(self._active) >= MAX_ACTIVE_RUNS:
-            raise HTTPException(status_code=429, detail={"code": "assistant_busy"})
+            raise HTTPException(status_code=429, detail={"code": "model_concurrency_limit"})
         self._active[key] = time.monotonic()
 
     async def status(self) -> dict[str, Any]:
@@ -1473,7 +1474,14 @@ class AssistantService:
                 )
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback
-                await model.__aenter__()
+                try:
+                    await model.__aenter__()
+                except SpendError as exc:
+                    code = str(exc)
+                    raise HTTPException(
+                        status_code=503 if code == "provider_circuit_open" else 429,
+                        detail={"code": code},
+                    ) from None
                 entered = True
                 context_summary = run_context(
                     now=self.clock(),

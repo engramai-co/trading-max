@@ -47,7 +47,7 @@ class ModelProvider:
         provider_name: str,
         base_url: str,
         timeout_seconds: float = 180,
-        max_attempts: int = 3,
+        max_attempts: int = 2,
         codex_credentials: OpenAICodexCredentialSource | None = None,
     ) -> None:
         self.connection = ModelConnection(
