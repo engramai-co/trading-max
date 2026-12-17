@@ -413,7 +413,7 @@ def build_dashboard_data(
         flows = (
             None
             if status.get(code, {}).get("baselineOnly")
-            else number_value(risk.get("net_external_flows_gbp"))
+            else nullable_number(risk.get("net_external_flows_gbp"))
         )
         accounts.append(
             {

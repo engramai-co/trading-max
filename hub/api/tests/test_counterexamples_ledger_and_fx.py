@@ -769,11 +769,6 @@ def test_invest_sell_with_documented_opening_buy_publishes_realized_and_twr(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason="AUD-4.4: leading FX gap discards pre-start quote and backfills from future FX quotes",
-)
 def test_holiday_opening_uses_prior_fx_and_ignores_future_fx_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -875,27 +870,17 @@ def test_holiday_opening_uses_prior_fx_and_ignores_future_fx_changes(
             hist = hist_resp.json()
             dec25_point = next(p for p in hist["nav"] if p["date"] == "2025-12-25")
 
-        with expect_defect("AUD-4.4"):
-            assert expected.daily[0].external_flow_gbp is not None
-            assert expected.daily[0].nav_gbp is not None
-            assert close_decimal(
-                dec25_point.get("investNetContributionsGbp"), expected.daily[0].external_flow_gbp
-            )
-            assert close_decimal(dec25_point.get("invest"), expected.daily[0].nav_gbp)
-            dec25_flows.append(float(dec25_point["investNetContributionsGbp"]))
+        assert expected.daily[0].external_flow_gbp is not None
+        assert expected.daily[0].nav_gbp is not None
+        assert close_decimal(
+            dec25_point.get("investNetContributionsGbp"), expected.daily[0].external_flow_gbp
+        )
+        assert close_decimal(dec25_point.get("invest"), expected.daily[0].nav_gbp)
+        dec25_flows.append(float(dec25_point["investNetContributionsGbp"]))
 
-    with expect_defect("AUD-4.4"):
-        assert dec25_flows[0] == pytest.approx(dec25_flows[1], abs=1e-6)
+    assert dec25_flows[0] == pytest.approx(dec25_flows[1], abs=1e-6)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.4: missing historical FX before first quote backfills from future FX instead of "
-        "suspending performance with explicit missing-FX evidence"
-    ),
-)
 def test_missing_prior_fx_never_backfills_from_future_quote(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1000,31 +985,25 @@ def test_missing_prior_fx_never_backfills_from_future_quote(
         job_log = api.get(f"/v1/jobs/{completed.job_id}/log").text
 
     jan2_point = next(p for p in hist["nav"] if p["date"] == "2026-01-02")
-    with expect_defect("AUD-4.4"):
-        assert dash["accounts"][0]["twr"] is expected.twr
-        assert dash["accounts"][0]["netExternalFlowsGbp"] is expected.external_flow_gbp
-        assert jan2_point["flowStatus"] != "daily_official"
-        assert jan2_point.get("investNetContributionsGbp") is None
-        assert hist["nav"][-1]["flowStatus"] != "daily_official"
-        assert hist["nav"][-1].get("investNetContributionsGbp") is None
-        assert hist["nav"][-1].get("investTwr") is None
+    assert dash["accounts"][0]["twr"] is expected.twr
+    assert dash["accounts"][0]["netExternalFlowsGbp"] is expected.external_flow_gbp
+    assert jan2_point["flowStatus"] != "daily_official"
+    assert jan2_point.get("investNetContributionsGbp") is None
+    assert hist["nav"][-1]["flowStatus"] != "daily_official"
+    assert hist["nav"][-1].get("investNetContributionsGbp") is None
+    assert hist["nav"][-1].get("investTwr") is None
 
-        _assert_fx_anomaly_evidence(
-            store,
-            manifest,
-            nav_rows,
-            job_log,
-            event_date="2026-01-02",
-            currency="USD",
-            status_tokens=_MISSING_FX_STATUS_TOKENS,
-        )
+    _assert_fx_anomaly_evidence(
+        store,
+        manifest,
+        nav_rows,
+        job_log,
+        event_date="2026-01-02",
+        currency="USD",
+        status_tokens=_MISSING_FX_STATUS_TOKENS,
+    )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason="AUD-4.4: FX quote older than 7 days is forward-filled instead of suspending performance",
-)
 def test_stale_prior_fx_beyond_age_limit_suspends_performance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1127,23 +1106,22 @@ def test_stale_prior_fx_beyond_age_limit_suspends_performance(
         job_log = api.get(f"/v1/jobs/{completed.job_id}/log").text
 
     jan15 = next(p for p in hist["nav"] if p["date"] == "2026-01-15")
-    with expect_defect("AUD-4.4"):
-        assert dash["accounts"][0]["twr"] is expected.twr
-        assert dash["accounts"][0]["netExternalFlowsGbp"] is expected.external_flow_gbp
-        assert jan15["flowStatus"] != "daily_official"
-        assert jan15.get("investNetContributionsGbp") is None
-        assert hist["nav"][-1]["flowStatus"] != "daily_official"
-        assert hist["nav"][-1].get("investNetContributionsGbp") is None
-        _assert_fx_anomaly_evidence(
-            store,
-            manifest,
-            nav_rows,
-            job_log,
-            event_date="2026-01-15",
-            currency="USD",
-            status_tokens=_STALE_FX_STATUS_TOKENS,
-            require_age_over_7=True,
-        )
+    assert dash["accounts"][0]["twr"] is expected.twr
+    assert dash["accounts"][0]["netExternalFlowsGbp"] is expected.external_flow_gbp
+    assert jan15["flowStatus"] != "daily_official"
+    assert jan15.get("investNetContributionsGbp") is None
+    assert hist["nav"][-1]["flowStatus"] != "daily_official"
+    assert hist["nav"][-1].get("investNetContributionsGbp") is None
+    _assert_fx_anomaly_evidence(
+        store,
+        manifest,
+        nav_rows,
+        job_log,
+        event_date="2026-01-15",
+        currency="USD",
+        status_tokens=_STALE_FX_STATUS_TOKENS,
+        require_age_over_7=True,
+    )
 
 
 def test_fx_anomaly_evidence_rejects_unbound_tokens() -> None:

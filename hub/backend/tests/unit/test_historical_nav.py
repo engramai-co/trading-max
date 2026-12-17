@@ -2782,3 +2782,85 @@ def test_same_day_buy_cannot_source_an_earlier_sale(tmp_path: Path) -> None:
         export_path=path, account=_account(), history_loader=_history, previous_nav=result.content
     )
     assert corrected.performance_eligible
+
+
+@pytest.mark.parametrize("currency", ["USD", "EUR"])
+@pytest.mark.parametrize("age", [7, 8])
+def test_event_uses_last_completed_fx_with_calendar_age_limit(tmp_path, currency, age):
+    export = _export(tmp_path / "fx.csv")
+    rows = pd.read_csv(export)
+    rows["Currency (Total)"] = currency
+    rows.loc[1, ["Total", "Currency (Price / share)", "Exchange rate"]] = [100, currency, 1]
+    rows.to_csv(export, index=False)
+    prior = pd.Timestamp("2026-01-02") - pd.Timedelta(days=age)
+    account = _account()
+    account["positions"][0]["price_currency"] = currency
+    account.update(cash_gbp=0, total_value_gbp=60)
+    for same_day in (2.0, 4.0):
+
+        def history(symbol, start, end, same_day=same_day):
+            if symbol == f"GBP{currency}=X":
+                return pd.DataFrame(
+                    {"Close": [1.25, 0.0, same_day, 2.0]},
+                    index=[
+                        prior,
+                        pd.Timestamp("2026-01-01"),
+                        pd.Timestamp("2026-01-02"),
+                        pd.Timestamp("2026-01-05"),
+                    ],
+                )
+            return _history(symbol, start, end)
+
+        result = reconstruct_historical_nav(
+            export_path=export, account=account, history_loader=history
+        )
+        first = next(csv.DictReader(io.StringIO(result.content.decode())))
+        assert first["ExternalFlowGBP"] == ("80.00000000" if age == 7 else "")
+        assert first["CashGBP"] == f"{100 / same_day:.8f}"
+        assert str(prior.date()) in first["FxEvidence"]
+        assert result.performance_eligible is (age == 7)
+        assert result.cash_flows.verified is (age == 7)
+
+
+@pytest.mark.parametrize("future_rate", [3, 4])
+def test_fx_gap_on_open_position_never_carries_converted_price_or_erases_prior_returns(
+    tmp_path, future_rate
+):
+    export = _export(tmp_path / "ledger.csv")
+    account = {**_account(), "fetched_at": "2026-01-16T20:00:00Z"}
+
+    def history(symbol, start, end):
+        if symbol == "GBPUSD=X":
+            return pd.DataFrame(
+                {"Close": [2, future_rate]}, index=pd.to_datetime(["2026-01-05", "2026-01-15"])
+            )
+        return _history(symbol, start, end)
+
+    result = reconstruct_historical_nav(export_path=export, account=account, history_loader=history)
+    rows = {r["Date"]: r for r in csv.DictReader(io.StringIO(result.content.decode()))}
+    assert rows["2026-01-12"]["TWRWealth"] == "1.100000000000"
+    assert rows["2026-01-13"]["SyntheticNAVGBP"] == ""
+    assert rows["2026-01-13"]["DailyReturn"] == ""
+    assert "USD FX stale" in rows["2026-01-13"]["FxEvidence"]
+    assert float(rows["2026-01-15"]["SyntheticNAVGBP"]) == 50 + 120 / future_rate
+    assert rows["2026-01-16"]["SyntheticNAVGBP"] == "110.00000000"
+    assert rows["2026-01-16"]["TWRWealth"] == ""
+    assert not result.performance_eligible
+
+
+def test_foreign_flow_uses_proven_sterling_settlement_before_daily_fx(tmp_path):
+    export = _export(tmp_path / "ledger.csv")
+    rows = pd.read_csv(export)
+    rows["Currency (Total)"] = "USD"
+    rows.loc[0, ["Currency (Price / share)", "Exchange rate"]] = ["GBp", 80]
+    rows.loc[1, ["Total", "Exchange rate"]] = [100, 1]
+    rows.to_csv(export, index=False)
+    account = {**_account(), "cash_gbp": 0, "total_value_gbp": 60}
+    result = reconstruct_historical_nav(
+        export_path=export, account=account, history_loader=_history
+    )
+    first = next(csv.DictReader(io.StringIO(result.content.decode())))
+    assert result.performance_eligible
+    assert first["ExternalFlowGBP"] == "80.00000000"
+    assert "broker quote=2026-01-02" in first["FxEvidence"]
+    assert result.cash_flows.events[0].amount_gbp == 80.0

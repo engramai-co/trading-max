@@ -187,4 +187,5 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0145](0145-model-spending-limits.md) | Reserve model spending before dispatch | Accepted |
 | [ADR-0146](0146-decouple-operational-status-from-product-ui.md) | Keep operational status out of product UI | Accepted |
 | [ADR-0147](0147-connected-ai.md) | Bind Connected AI to one confirmed workspace | Accepted |
+| [ADR-0148](0148-point-in-time-fx.md) | Use completed exchange rates in daily NAV replay | Accepted |
 | [ADR-0149](0149-unsourced-positions.md) | Suspend returns on unsourced negative positions | Accepted |

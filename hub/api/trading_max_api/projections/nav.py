@@ -159,11 +159,16 @@ def nav_series(
             for state in states.values()
             if state["started"] and state["nav"] is not None
         ]
-        stale = incomplete or (
-            unaligned_after is not None
-            and (
-                date > unaligned_after
-                or (date == unaligned_after and latest["isa"] == latest["invest"])
+        missing_nav = any(state["started"] and state["nav"] is None for state in states.values())
+        stale = (
+            incomplete
+            or missing_nav
+            or (
+                unaligned_after is not None
+                and (
+                    date > unaligned_after
+                    or (date == unaligned_after and latest["isa"] == latest["invest"])
+                )
             )
         )
         total = sum(active_navs) if active_navs and not stale else None

@@ -1038,3 +1038,13 @@ def test_holdings_mark_a_sessionless_listing_window_only(
     assert holdings["Unknown stock"].day_change_gbp == 0
     assert holdings["FX move"].day_change_closed_on is None
     assert holdings["FX move"].day_change_gbp == 1
+
+
+def test_missing_fx_in_one_account_withholds_partial_portfolio_valuation():
+    header = "Date,SyntheticNAVGBP,PerformanceStatus\n"
+    invest = header + "2026-01-02,,unavailable_fx\n"
+    isa = header + "2026-01-02,100,eligible\n"
+    point = nav_series(invest, isa)[0]
+    assert point["isa"] == 100
+    assert point["invest"] is point["total"] is point["household"] is None
+    assert point["flowStatus"] == "unverified"
