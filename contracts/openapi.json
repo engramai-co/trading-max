@@ -8233,6 +8233,7 @@
               "service_restart_loop",
               "diagnostics_rule_failed",
               "diagnostics_store_unavailable",
+              "diagnostics_round_timeout",
               "diagnostics_monitoring_gap"
             ],
             "title": "Issuecode",
@@ -32566,7 +32567,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.98.3"
+    "version": "1.98.4"
   },
   "openapi": "3.1.0",
   "paths": {

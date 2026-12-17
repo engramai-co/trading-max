@@ -249,6 +249,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "service_restart_loop",
         "diagnostics_rule_failed",
         "diagnostics_store_unavailable",
+        "diagnostics_round_timeout",
         "diagnostics_monitoring_gap",
     }
     assert issue["properties"]["impact"]["enum"] == ["outage", "degraded", "minor"]

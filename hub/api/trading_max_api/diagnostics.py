@@ -8,6 +8,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import replace
@@ -24,7 +25,9 @@ from trading_max.diagnostics import (
     BackupPolicy,
     CursorExpiredError,
     CursorInvalidError,
+    DiagnosticImpact,
     DiagnosticIssue,
+    DiagnosticIssueCode,
     DiagnosticsStore,
     DiagnosticsUnavailableError,
     IssuedAdminCredential,
@@ -101,6 +104,10 @@ def _acquire_bounded(
     if remaining > 0:
         return bool(lock.acquire(timeout=remaining))
     return bool(lock.acquire(blocking=False)) if try_when_expired else False
+
+
+def _budget_exhausted(deadline: float, monotonic: Callable[[], float] | None = None) -> bool:
+    return int(max(0.0, (deadline - (monotonic or time.monotonic)()) * 1000.0)) <= 0
 
 
 def _load_json_dict(path: Path) -> dict[str, Any]:
@@ -647,6 +654,8 @@ class ManagedDiagnosticsStore:
         window_seconds: int = 600,
         deadline: float | None = None,
     ) -> list[datetime]:
+        if deadline is not None and _budget_exhausted(deadline):
+            raise TimeoutError("diagnostic rule timed out")
         return self._run_open(
             lambda store: store.recent_service_starts(
                 service_name, now=now, window_seconds=window_seconds, deadline=deadline
@@ -792,6 +801,7 @@ class DiagnosticsMonitor:
         self._pending_api_start: tuple[datetime, int] | None = None
         self._pending_worker_starts: dict[str, tuple[str, int | None, datetime]] = {}
         self._recorded_worker_start_keys: set[str] = set()
+        self._pending_round_timeouts: deque[PointInTimeEvent] = deque(maxlen=64)
         self._last_backup_configured = False
 
     def schedule_api_start(self, *, started_at: datetime | None = None) -> None:
@@ -854,12 +864,12 @@ class DiagnosticsMonitor:
         now: datetime,
         deadline: float | None = None,
         include_workers: bool = True,
-    ) -> None:
+    ) -> bool:
         with self._start_lock:
             pending_api = self._pending_api_start
             pending_workers = dict(self._pending_worker_starts) if include_workers else {}
         if pending_api is None and not pending_workers:
-            return
+            return False
         batch: list[
             tuple[Literal["api", "worker"], datetime, int | None, str | None, str | None]
         ] = [("api", pending_api[0], pending_api[1], None, None)] if pending_api is not None else []
@@ -879,6 +889,7 @@ class DiagnosticsMonitor:
                 self._recorded_worker_start_keys.add(key)
             if len(self._recorded_worker_start_keys) > _MAX_RECORDED_WORKER_START_KEYS:
                 self._recorded_worker_start_keys.clear()
+        return True
 
     def _disk_roots(self) -> tuple[Path, ...]:
         roots: list[Path] = [Path(self.settings.data_root)]
@@ -1198,13 +1209,24 @@ class DiagnosticsMonitor:
         return outcomes
 
     def _degraded_snapshot(
-        self, now: datetime, *, deadline: float | None = None
+        self,
+        now: datetime,
+        *,
+        deadline: float | None = None,
+        issue_code: DiagnosticIssueCode = "diagnostics_store_unavailable",
+        subject: str = "store:diagnostics",
+        impact: DiagnosticImpact = "outage",
+        first_seen_at: datetime | None = None,
     ) -> AdminStateResponse:
         since = (
-            self.diagnostics_store.failure_since_bounded(deadline=deadline)
-            if isinstance(self.diagnostics_store, ManagedDiagnosticsStore)
-            else None
-        ) or now
+            first_seen_at
+            or (
+                self.diagnostics_store.failure_since_bounded(deadline=deadline)
+                if isinstance(self.diagnostics_store, ManagedDiagnosticsStore)
+                else None
+            )
+            or now
+        )
         runtime_safety = (
             read_runtime_safety(self.diagnostics_store.data_root, now=now, deadline=deadline)
             if hasattr(self.diagnostics_store, "data_root")
@@ -1219,9 +1241,9 @@ class DiagnosticsMonitor:
             active_issues=[
                 DiagnosticIssue(
                     event_id="evt_" + "0" * 24,
-                    issue_code="diagnostics_store_unavailable",
-                    subject="store:diagnostics",
-                    impact="outage",
+                    issue_code=issue_code,
+                    subject=subject,
+                    impact=impact,
                     status="active",
                     first_seen_at=since,
                     last_confirmed_at=now,
@@ -1253,6 +1275,36 @@ class DiagnosticsMonitor:
             if respect_stop and self._stop.is_set():
                 return None
 
+            def round_timeout(stage: Literal["rules", "write", "readback"]) -> AdminStateResponse:
+                subject = f"round:{stage}"
+                LOGGER.warning(
+                    "diagnostics round budget exhausted",
+                    extra={
+                        "component": "diagnostics",
+                        "source": subject,
+                        "stage": stage,
+                        "error_code": "diagnostics.round_timeout",
+                    },
+                )
+                self._pending_round_timeouts.append(
+                    PointInTimeEvent(
+                        "diagnostics_round_timeout",
+                        subject,
+                        "degraded",
+                        f"round_timeout:{stage}:{now_utc.isoformat(timespec='microseconds')}",
+                        now_utc,
+                        now_utc,
+                    )
+                )
+                return self._degraded_snapshot(
+                    now_utc,
+                    deadline=round_deadline,
+                    issue_code="diagnostics_round_timeout",
+                    subject=subject,
+                    impact="degraded",
+                    first_seen_at=now_utc,
+                )
+
             recovery_info: tuple[datetime, PointInTimeEvent] | None = None
             try:
                 if isinstance(self.diagnostics_store, ManagedDiagnosticsStore):
@@ -1261,6 +1313,8 @@ class DiagnosticsMonitor:
                     if recovery_info is not None:
                         with self._start_lock:
                             self._recorded_worker_start_keys.clear()
+                    if _budget_exhausted(round_deadline, self._monotonic):
+                        return round_timeout("rules")
                     active_refresh = self.diagnostics_store.active_issues_for_rule(
                         "account_refresh", now=now_utc, deadline=round_deadline
                     )
@@ -1271,8 +1325,10 @@ class DiagnosticsMonitor:
             except _STORE_ERRORS as exc:
                 return self._handle_store_error(exc, now=now_utc, deadline=round_deadline)
 
+            if _budget_exhausted(round_deadline, self._monotonic):
+                return round_timeout("rules")
+
             rule_results: dict[str, RuleEvaluationResult] = {}
-            backup_configured = self._last_backup_configured
 
             def unwrap(
                 rule_name: str, outcome: tuple[Any, BaseException | None, bool]
@@ -1343,13 +1399,17 @@ class DiagnosticsMonitor:
 
             ok_backup, backup_out = unwrap("backup", outcomes["backup"])
             if ok_backup:
-                rule_results["backup"], backup_configured = backup_out
-                self._last_backup_configured = backup_configured
+                rule_results["backup"], self._last_backup_configured = backup_out
+
+            if _budget_exhausted(round_deadline, self._monotonic):
+                return round_timeout("rules")
 
             try:
-                self._flush_pending_starts(now=now_utc, deadline=round_deadline)
+                flushed_starts = self._flush_pending_starts(now=now_utc, deadline=round_deadline)
             except _STORE_ERRORS as exc:
                 return self._handle_store_error(exc, now=now_utc, deadline=round_deadline)
+            if flushed_starts and _budget_exhausted(round_deadline, self._monotonic):
+                return round_timeout("write")
 
             restart_outcomes = self._run_batch_bounded(
                 {
@@ -1368,27 +1428,46 @@ class DiagnosticsMonitor:
             )
             if ok_restarts:
                 rule_results["service_restarts"] = restart_out
+            if isinstance(self.diagnostics_store, ManagedDiagnosticsStore) and (
+                self.diagnostics_store.degraded
+            ):
+                return self._degraded_snapshot(now_utc, deadline=round_deadline)
 
             if recovery_info is not None:
                 rule_results["diagnostics_store"] = RuleEvaluationResult(
                     succeeded=True, point_in_time=(recovery_info[1],)
                 )
+            if self._pending_round_timeouts:
+                rule_results["diagnostics_round"] = RuleEvaluationResult(
+                    succeeded=True, point_in_time=tuple(self._pending_round_timeouts)
+                )
             if respect_stop and self._stop.is_set():
                 return None
+            if _budget_exhausted(round_deadline, self._monotonic):
+                return round_timeout(
+                    "rules" if restart_outcomes["service_restarts"][2] else "write"
+                )
             try:
                 committed_at = self.diagnostics_store.reconcile_rules(
                     rule_results=rule_results,
                     now=now_utc,
-                    backup_configured=backup_configured,
+                    backup_configured=self._last_backup_configured,
                     gap_window=timedelta(hours=self.recent_window_hours),
                     deadline=round_deadline,
                 )
-                if (
-                    committed_at == now_utc
-                    and recovery_info is not None
-                    and isinstance(self.diagnostics_store, ManagedDiagnosticsStore)
+            except _STORE_ERRORS as exc:
+                return self._handle_store_error(exc, now=now_utc, deadline=round_deadline)
+            if committed_at == now_utc:
+                if recovery_info is not None and isinstance(
+                    self.diagnostics_store, ManagedDiagnosticsStore
                 ):
                     self.diagnostics_store.acknowledge_recovered_outage(recovery_info[0])
+                self._pending_round_timeouts.clear()
+            if respect_stop and self._stop.is_set():
+                return None
+            if _budget_exhausted(round_deadline, self._monotonic):
+                return round_timeout("readback")
+            try:
                 return self.diagnostics_store.read_state(deadline=round_deadline)
             except _STORE_ERRORS as exc:
                 return self._handle_store_error(exc, now=now_utc, deadline=round_deadline)

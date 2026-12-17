@@ -38,6 +38,7 @@ DiagnosticIssueCode = Literal[
     "service_restart_loop",
     "diagnostics_rule_failed",
     "diagnostics_store_unavailable",
+    "diagnostics_round_timeout",
     "diagnostics_monitoring_gap",
 ]
 
