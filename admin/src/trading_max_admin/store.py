@@ -138,4 +138,6 @@ def snapshot(path: Path, now: datetime):
             )
         )
         gaps = recovered_gaps(db)
-    return last, issues, gaps
+        current = int(now.timestamp())
+        coverage = recovered_gaps(db, window=(current - 7 * DAY, current + 1))
+    return last, issues, gaps, coverage

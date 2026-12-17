@@ -6,8 +6,10 @@ Chinese dashboard. The first item explains the likely impact and the next check.
 Loss of visibility takes precedence over old reports. Confirmed outages come
 before degraded sources. Among comparable problems, account and service
 failures and price alerts come before research data. Expand a row to see its
-diagnostic key and timestamps in Taipei time. Seven-day counts track new
-incidents, and the 30-day history separates service and monitoring recoveries.
+diagnostic key and timestamps in Taipei time. The trend shows the last 24 hours
+or seven Taipei dates including today. Bars count incident starts. Expand for
+recoveries and probe gaps per interval. Stripes mark incomplete checks, not
+service downtime. The 30-day history separates service and monitoring recoveries.
 All units ship from the same pinned repository revision, separate
 from Hub releases. Run the checks in [AGENTS.md](AGENTS.md).
 
@@ -61,8 +63,10 @@ readback even when the Hub is down. Only empty POST requests leave the VPS.
 Activation enables a persistent Monday 09:00 Europe/London timer. Without
 the encrypted credential the service skips delivery. The report covers the
 previous London Monday through Sunday. The subject describes the week at
-close. HTML and plain text share the same summary and private link. It
-counts all new, recovered and unconfirmed events, highlights up to four
+close. HTML and plain text share the same daily counts and private link.
+In both views, `*` marks counts from incomplete observations and `—` means
+unknown. A zero indicates complete observation with no recorded event.
+The report counts all new, recovered and unconfirmed events, highlights up to four
 open issues and two lost ones, groups the three most common recoveries
 and reports monitoring gaps separately. Earlier degraded or unknown
 runtime checks remain visible after recovery. A quiet, observed week still
