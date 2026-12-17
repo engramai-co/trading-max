@@ -4114,6 +4114,7 @@ def _make_controlled_monitor(
         overrides.pop("backup")
     if rule_overrides:
         overrides.update(rule_overrides)
+    overrides = {key: value for key, value in overrides.items() if value is not None}
     return DiagnosticsMonitor(
         app.state.diagnostics_store,
         settings=app.state.settings,
@@ -4377,87 +4378,113 @@ def test_diag1_round_timeout_after_commit_before_readback_preserves_committed_al
         diagnostics_store.close()
 
 
-def test_diag1_round_timeout_in_rules_skips_store_and_preserves_pending_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("rule_timeout_seconds", [0.30, 0.12])
+def test_diag1_service_restarts_second_query_timeout_preserves_healthy_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule_timeout_seconds: float
 ) -> None:
-    import threading
-
     app = _make_app(tmp_path)
     diagnostics_store = app.state.diagnostics_store
     t0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
     t1 = t0 + timedelta(seconds=30)
-    evaluator = threading.current_thread()
-    finished: set[threading.Thread] = set()
     now_mono = [0.0]
-    inject_rules_delay = [True]
+    inject_after_api = [True]
 
-    def current_clock() -> float:
-        return now_mono[0]
-
-    def monitor_clock() -> float:
-        current = threading.current_thread()
-        if current is not evaluator:
-            finished.add(current)
-            return now_mono[0]
-        if inject_rules_delay[0] and len(finished) >= 7:
-            now_mono[0] = 0.40
-        return now_mono[0]
-
-    _patch_diagnostics_clock(monkeypatch, current_clock)
+    _patch_diagnostics_clock(monkeypatch, lambda: now_mono[0])
     diagnostics_store.ensure_open(now=t0)
 
     reconcile_calls = 0
-    read_calls = 0
+    queried: list[str] = []
     original_reconcile = diagnostics_store.reconcile_rules
-    original_read_state = diagnostics_store.read_state
+    original_recent = diagnostics_store.recent_service_starts
 
     def counted_reconcile(*args: Any, **kwargs: Any) -> datetime:
         nonlocal reconcile_calls
         reconcile_calls += 1
         return original_reconcile(*args, **kwargs)
 
-    def counted_read_state(*args: Any, **kwargs: Any) -> Any:
-        nonlocal read_calls
-        read_calls += 1
-        return original_read_state(*args, **kwargs)
+    def timed_recent(service_name: str, *args: Any, **kwargs: Any) -> list[datetime]:
+        queried.append(service_name)
+        result = original_recent(service_name, *args, **kwargs)
+        if inject_after_api[0] and service_name == "api":
+            now_mono[0] = kwargs["deadline"] + 0.01
+        return result
 
     monkeypatch.setattr(diagnostics_store, "reconcile_rules", counted_reconcile)
-    monkeypatch.setattr(diagnostics_store, "read_state", counted_read_state)
+    monkeypatch.setattr(diagnostics_store, "recent_service_starts", timed_recent)
 
-    monitor = _make_controlled_monitor(app, monotonic=monitor_clock)
+    monitor = _make_controlled_monitor(
+        app,
+        monotonic=lambda: now_mono[0],
+        round_timeout_seconds=0.30,
+        rule_timeout_seconds=rule_timeout_seconds,
+        backup_policy_provider=lambda: BackupPolicy(
+            configured=True,
+            expected_interval_seconds=86400,
+            last_success_at=t0 - timedelta(days=5),
+        ),
+        rule_overrides={"service_restarts": None},
+    )
     monitor._pending_api_start = (t0, 7100)
-    monitor._enqueue_worker_starts([("worker-diag1", 7101, t0)])
 
     try:
-        state_timeout = monitor.evaluate_once(now=t0)
-        assert reconcile_calls == 0
-        assert read_calls == 0
-        assert state_timeout is not None
-        assert state_timeout.evaluation_status == "degraded"
-        assert [
-            (item.issue_code, item.subject, item.impact) for item in state_timeout.active_issues
-        ] == [("diagnostics_round_timeout", "round:rules", "degraded")]
+        state_first = monitor.evaluate_once(now=t0)
+        with monitor._inflight_lock:
+            inflight = list(monitor._inflight_rules.values())
+        for thread in inflight:
+            thread.join(timeout=2.0)
+
+        assert queried == ["api", "worker"]
         assert not diagnostics_store.degraded
         assert diagnostics_store.failure_since is None
-        assert monitor._pending_api_start is not None
-        assert monitor._pending_worker_starts
+        assert state_first is not None
+        assert state_first.evaluation_status == "degraded"
+        assert state_first.backup_configured is True
+        persisted = diagnostics_store.read_state()
 
-        finished.clear()
+        if rule_timeout_seconds == 0.30:
+            assert reconcile_calls == 0
+            assert [
+                (item.issue_code, item.subject, item.impact) for item in state_first.active_issues
+            ] == [("diagnostics_round_timeout", "round:rules", "degraded")]
+            assert persisted.evaluated_at is None
+        else:
+            assert reconcile_calls == 1
+            expected = {
+                ("diagnostics_rule_failed", "rule:service_restarts"),
+                ("backup_overdue", "backup:state"),
+            }
+            assert {(i.issue_code, i.subject) for i in state_first.active_issues} == expected
+            assert persisted.evaluated_at == t0
+            assert {(i.issue_code, i.subject) for i in persisted.active_issues} == expected
+
         now_mono[0] = 1.0
-        inject_rules_delay[0] = False
+        inject_after_api[0] = False
         state_next = monitor.evaluate_once(now=t1)
-        assert reconcile_calls == 1
-        assert read_calls == 1
         assert state_next is not None
         assert state_next.evaluation_status == "ok"
-        assert len(diagnostics_store.recent_service_starts("api", now=t1)) == 1
-        assert len(diagnostics_store.recent_service_starts("worker", now=t1)) == 1
+        assert [(i.issue_code, i.subject) for i in state_next.active_issues] == [
+            ("backup_overdue", "backup:state")
+        ]
         issues = diagnostics_store.read_issues().issues
-        assert [item for item in issues if item.issue_code == "diagnostics_store_unavailable"] == []
-        round_timeouts = [item for item in issues if item.issue_code == "diagnostics_round_timeout"]
-        assert len(round_timeouts) == 1
-        assert round_timeouts[0].subject == "round:rules"
-        assert round_timeouts[0].status == "resolved"
+        assert [i for i in issues if i.issue_code == "diagnostics_store_unavailable"] == []
+        round_timeouts = [i for i in issues if i.issue_code == "diagnostics_round_timeout"]
+        if rule_timeout_seconds == 0.30:
+            assert reconcile_calls == 1
+            assert len(round_timeouts) == 1
+            assert (round_timeouts[0].subject, round_timeouts[0].status) == (
+                "round:rules",
+                "resolved",
+            )
+            assert (round_timeouts[0].first_seen_at, round_timeouts[0].resolved_at) == (t0, t0)
+        else:
+            assert reconcile_calls == 2
+            assert round_timeouts == []
+            assert [
+                i.status
+                for i in issues
+                if i.issue_code == "diagnostics_rule_failed"
+                and i.subject == "rule:service_restarts"
+            ] == ["resolved"]
     finally:
         diagnostics_store.close()
 
