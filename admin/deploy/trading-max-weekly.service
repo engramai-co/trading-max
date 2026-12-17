@@ -1,0 +1,25 @@
+[Unit]
+Description=Trading Max weekly diagnostic email
+ConditionPathExists=/etc/credstore.encrypted/tm-resend
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tm-admin
+WorkingDirectory=/opt/trading-max-admin/current
+EnvironmentFile=/etc/trading-max-admin/monitor
+Environment=ADMIN_DB=/var/lib/trading-max-admin/ops.db
+LoadCredentialEncrypted=resend:/etc/credstore.encrypted/tm-resend
+ExecStart=/usr/bin/python3 -EBs -m trading_max_admin.weekly
+TimeoutStartSec=85
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/trading-max-admin
+UMask=0077
+MemoryMax=128M
+LimitFSIZE=64M
+TasksMax=12

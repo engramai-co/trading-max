@@ -11,8 +11,8 @@ test -f /etc/credstore.encrypted/tm-dashboard
 test -f /etc/credstore.encrypted/tm-hub
 grep -Eq '^OWNER_LOGIN=[^[:space:]]+$' /etc/trading-max-admin/monitor
 grep -Eq '^HUB_HOST=[A-Za-z0-9.-]+[.]ts[.]net$' /etc/trading-max-admin/monitor
-(cd "$release" && python3 -EBs -c 'import trading_max_admin.dashboard, trading_max_admin.probe')
-for name in trading-max-probe.timer trading-max-probe.service; do
+(cd "$release" && python3 -EBs -c 'import trading_max_admin.dashboard, trading_max_admin.probe, trading_max_admin.weekly')
+for name in trading-max-weekly.timer trading-max-weekly.service trading-max-probe.timer trading-max-probe.service; do
   if test -f "/etc/systemd/system/$name"; then
     systemctl stop "$name"
   fi
@@ -34,13 +34,14 @@ fi
 fi
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/current"
-for unit in trading-max-admin.service trading-max-probe.service trading-max-probe.timer; do
+for unit in trading-max-admin.service trading-max-probe.service trading-max-probe.timer trading-max-weekly.service trading-max-weekly.timer; do
   install -m 0644 "$release/deploy/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable trading-max-admin.service trading-max-probe.timer
+systemctl enable trading-max-admin.service trading-max-probe.timer trading-max-weekly.timer
 systemctl restart trading-max-admin.service
 test "$(curl --retry 4 --retry-connrefused --max-time 4 --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18422/)" = 401
 systemctl start trading-max-probe.timer
 systemctl start trading-max-probe.service
 curl -fsS --max-time 6 http://127.0.0.1:18422/round
+systemctl start trading-max-weekly.timer
