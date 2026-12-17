@@ -270,7 +270,35 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "cursor",
         "activeIssues",
         "runtimeSafety",
+        "dataVolume",
+        "installationSize",
     } == set(state_schema["properties"])
+    assert state_schema["required"] == ["cursor"]
+    for field, model, keys in (
+        ("dataVolume", "DataVolume", {"availableBytes", "capacityBytes"}),
+        (
+            "installationSize",
+            "InstallationSize",
+            {
+                "measuredAt",
+                "dataBytes",
+                "researchBytes",
+                "deploymentBytes",
+                "backupBytes",
+                "logBytes",
+            },
+        ),
+    ):
+        assert state_schema["properties"][field]["anyOf"] == [
+            {"$ref": f"#/components/schemas/{model}"},
+            {"type": "null"},
+        ]
+        schema = schemas[model]
+        assert schema["additionalProperties"] is False
+        assert set(schema["required"]) == set(schema["properties"]) == keys
+        for key in keys - {"measuredAt"}:
+            assert schema["properties"][key]["type"] == "integer"
+    assert schemas["InstallationSize"]["properties"]["measuredAt"]["format"] == "date-time"
     safety_schema = schemas["RuntimeSafetyChecks"]
     assert safety_schema["additionalProperties"] is False
     assert set(safety_schema["properties"]) == {"hostGuard", "apiSqlite", "workerSqlite"}
