@@ -675,6 +675,9 @@ class SupplementalCashEvent:
     external_flow: bool
 
 
+SettlementFX = tuple[float, pd.Timestamp | None, str]
+
+
 @dataclass(frozen=True)
 class LedgerEvent:
     """The same timestamped economics for daily and intraday valuation."""
@@ -687,7 +690,7 @@ class LedgerEvent:
     external: bool
     fill_side: Literal["buy", "sell"] | None = None
     fill_ticker: str | None = None
-    settlement: tuple[float, pd.Timestamp | None, str] | None = None
+    settlement: SettlementFX | None = None
 
 
 def ledger_events(
@@ -1155,9 +1158,7 @@ def _daily_rates(rates: pd.Series, days: pd.DatetimeIndex) -> pd.Series:
     return rates.reindex(days, method="ffill", tolerance=MAX_FX_AGE)
 
 
-def _event_rate(
-    rates: pd.Series, timestamp: pd.Timestamp
-) -> tuple[float, pd.Timestamp | None, str]:
+def _event_rate(rates: pd.Series, timestamp: pd.Timestamp) -> SettlementFX:
     day = timestamp.tz_convert("UTC").tz_localize(None).normalize()
     index = rates.index.searchsorted(day) - 1
     if index < 0:
@@ -1188,7 +1189,7 @@ def _cash_fx_series(
     history_loader: HistoryLoader,
 ) -> dict[str, pd.Series]:
     result = {}
-    for currency in sorted(currencies - {"GBP"}, key=lambda c: (c != "USD", c)):
+    for currency in ["USD", *sorted(currencies - {"GBP", "USD"})]:
         if currency == "GBX":
             raise HistoricalNavError("GBX is not a valid wallet cash currency")
         symbol = f"GBP{currency}=X"
@@ -1204,6 +1205,8 @@ def _cash_fx_series(
             raise HistoricalNavError(f"GBP{currency} history is unavailable") from exc
         rates = _fx_closes(frame)
         result[currency] = rates[rates.index < end_day]
+        if result[currency].empty and (frame.empty or currency in currencies or not rates.empty):
+            raise HistoricalNavError(f"GBP{currency} history is unavailable")
     return result
 
 
@@ -1428,14 +1431,16 @@ def reconstruct_historical_nav(
     wallet_currencies = set(transactions["TotalCurrency"].dropna().astype(str))
     wallet_currencies.update(event.currency for event in supplemental_events)
     valuation_currencies = set(wallet_currencies)
+    quotes = {}
     if not is_cash_only:
         valuation_currencies.update(
             value
             for value in transactions["TradeCurrency"].dropna().astype(str)
             if value and value != "GBX"
         )
-        valuation_currencies.add("USD")
-    quotes = _cash_fx_series(valuation_currencies, start_day, end_day, history_loader)
+        if (transactions["TradeCurrency"].eq("") & transactions["TradePrice"].notna()).any():
+            valuation_currencies.add("USD")
+        quotes = _cash_fx_series(valuation_currencies, start_day, end_day, history_loader)
     cash_fx = pd.DataFrame({"GBP": 1.0}, index=days)
     for code, rates in quotes.items():
         cash_fx[code] = _daily_rates(rates, days)
@@ -1559,17 +1564,13 @@ def reconstruct_historical_nav(
     evidence: dict[pd.Timestamp, list[str]] = {day: [] for day in days}
     fx_gaps: dict[pd.Timestamp, str] = {}
 
-    def record(
-        day: pd.Timestamp,
-        when: pd.Timestamp,
-        code: str,
-        rate: float,
-        quote_day: pd.Timestamp | None,
-        source: str,
-    ) -> None:
-        status = "available" if math.isfinite(rate) else "missing" if quote_day is None else "stale"
-        date_text = quote_day.date().isoformat() if quote_day is not None else "none"
-        message = f"{when.date()} {code} FX {status} {source} quote={date_text} max_age={MAX_FX_AGE.days}d"
+    def record(day: pd.Timestamp, code: str, fx: SettlementFX, when: date) -> None:
+        rate, quote_day, source = fx
+        status = (
+            "available" if math.isfinite(rate) else "missing" if pd.isna(quote_day) else "stale"
+        )
+        stamp = "none" if quote_day is None or pd.isna(quote_day) else quote_day.date().isoformat()
+        message = f"{when} {code} FX {status} {source} quote={stamp} max_age={MAX_FX_AGE.days}d"
         if status != "available":
             fx_gaps.setdefault(day, message)
         evidence[day].append(message)
@@ -1579,17 +1580,9 @@ def reconstruct_historical_nav(
         cash_delta.loc[valuation_day, event.currency] += event.cash
         rate = 1.0
         if event.currency != "GBP" and event.cash and (event.external or event.fill_side):
-            rate, quote_day, source = event.settlement or _event_rate(
-                quotes[event.currency], event.timestamp
-            )
-            record(
-                valuation_day,
-                event.timestamp.tz_convert("UTC"),
-                event.currency,
-                rate,
-                quote_day,
-                source,
-            )
+            fx = event.settlement or _event_rate(quotes[event.currency], event.timestamp)
+            record(valuation_day, event.currency, fx, event.timestamp.tz_convert("UTC").date())
+            rate = fx[0]
         if event.external:
             if not math.isfinite(rate):
                 external_flow.loc[valuation_day] = weighted_flow.loc[valuation_day] = np.nan
@@ -1624,15 +1617,8 @@ def reconstruct_historical_nav(
         if code in native_cash:
             used |= (native_cash[code] != 0) & (~days.isin(observed_days) | (days == end_day))
         for day in days[used]:
-            quote_day = rates.index.asof(day)
-            record(
-                day,
-                day,
-                code,
-                cash_fx.at[day, code],
-                None if pd.isna(quote_day) else quote_day,
-                "valuation",
-            )
+            fx = cash_fx.at[day, code], rates.index.asof(day), "valuation"
+            record(day, code, fx, day.date())
     modeled_nav = cash + market_value
     has_cash = account.get("cash_gbp") is not None
     has_invested = account.get("investments_value_gbp") is not None
@@ -1682,16 +1668,16 @@ def reconstruct_historical_nav(
             Decimal("0"),
         )
         cash_gap_dec = broker_cash_dec - modeled_cash_dec
-        cash_mismatch = abs(cash_gap_dec) > cash_tolerance_dec
+        cash_verified = abs(cash_gap_dec) <= cash_tolerance_dec
         cash_gap = float(cash_gap_dec)
     else:
         cash_gap = broker_cash - float(cash.iloc[-1])
-        cash_mismatch = (
-            math.isfinite(cash_gap) and abs(cash_gap) > float(cash_tolerance_dec) + 1e-12
-        )
+        cash_verified = abs(cash_gap) <= float(cash_tolerance_dec) + 1e-12
     positions_verified = not unsourced_positions(transactions)
-    prior_eligible = not cash_mismatch and valuation_timing_verified and positions_verified
-    performance_eligible = prior_eligible and math.isfinite(cash_gap) and not fx_gaps
+    prior_eligible = (
+        positions_verified and valuation_timing_verified and (cash_verified or pd.isna(cash_gap))
+    )
+    performance_eligible = prior_eligible and cash_verified and not fx_gaps
     cash.iloc[-1] = broker_cash
     market_value.iloc[-1] = broker_invested
     native_days = {days[-1]}
@@ -1820,7 +1806,7 @@ def reconstruct_historical_nav(
                     else "unavailable_fx"
                     if fx_suspended
                     else "missing_dated_cash_events"
-                    if cash_mismatch
+                    if not prior_eligible and not cash_verified
                     else "unverified_broker_observation_time"
                     if not valuation_timing_verified
                     else "eligible"

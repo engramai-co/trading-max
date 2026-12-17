@@ -6,28 +6,12 @@ Accepted
 
 ## Context
 
-Aligning rates to valuation dates before filling gaps discarded the last
-pre-ledger close. A later quote could then change an earlier deposit.
+Aligning rates to valuation dates discarded pre-ledger closes. Filling from later quotes then changed earlier deposits.
 
 ## Decision
 
-Use the broker's sterling settlement total or a rate with a proven GBP or
-GBX leg. A conversion between foreign currencies gives no sterling rate.
-Keep cash in its own wallet currency until valuation.
+Use sterling settlement totals or a broker rate with a proven GBP or GBX leg. Keep native wallet balances. FX closes become available at the following UTC midnight. Events use earlier closes even if posted later. Completed synthetic days include their own close. Allow seven calendar days from the close date, inclusive.
 
-Daily FX closes become available at the following UTC midnight. An event
-uses the latest valid close strictly before its UTC date, even when posted
-to a later interval. A completed synthetic day includes its own closing
-rate. Broker marks retain the reported values. The maximum age is seven
-calendar days from the closing date, inclusive.
+Compare native fills for matching currencies. Carry the native price across holidays and convert at the valuation day's rate. Decision review retains pending sessions within the same limit.
 
-For foreign listings, compare native fills when the quote currency matches.
-Carry the native price across non-trading days and convert at the valuation
-day's rate. Decision review keeps its pending-session rules within the same
-age limit.
-
-The NAV CSV records the source, currency, date and limit in `FxEvidence`.
-A missing or expired rate leaves affected amounts blank. From that interval
-`PerformanceStatus` is `unavailable_fx` and the cash-flow timeline is
-unverified. The next replay retries missing evidence and upgrades legacy
-reconstructions. Earlier verified intervals and broker valuations survive.
+With no completed FX history, fail reconstruction so the existing recovery path preserves prior valuations. For individual gaps, record source, currency, quote date and limit in `FxEvidence`. Leave affected amounts blank and mark returns `unavailable_fx` from that interval. Keep earlier verified returns and broker marks. Retry on refresh and rebuild legacy flows.

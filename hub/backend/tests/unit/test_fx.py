@@ -22,7 +22,7 @@ def test_units_and_explicit_broker_conversion_precede_provider() -> None:
     assert quote.observed_at == EVENT
 
 
-@pytest.mark.parametrize("age", [-1, 8])
+@pytest.mark.parametrize("age", [-1, 7, 8])
 def test_future_and_stale_quotes_are_unavailable(age: int) -> None:
     quote = FxQuote("USD", Decimal("1.25"), EVENT - timedelta(days=age), "fixture")
     assert resolve_fx("USD", EVENT, resolver=lambda *_args: quote) is None

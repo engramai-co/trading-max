@@ -2786,40 +2786,29 @@ def test_same_day_buy_cannot_source_an_earlier_sale(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("currency", ["USD", "EUR"])
 @pytest.mark.parametrize("age", [7, 8])
-def test_event_uses_last_completed_fx_with_calendar_age_limit(tmp_path, currency, age):
+@pytest.mark.parametrize("same_day", [2.0, 4.0])
+def test_event_uses_last_completed_fx_with_calendar_age_limit(tmp_path, currency, age, same_day):
     export = _export(tmp_path / "fx.csv")
     rows = pd.read_csv(export)
     rows["Currency (Total)"] = currency
     rows.loc[1, ["Total", "Currency (Price / share)", "Exchange rate"]] = [100, currency, 1]
     rows.to_csv(export, index=False)
     prior = pd.Timestamp("2026-01-02") - pd.Timedelta(days=age)
-    account = _account()
+    account = {**_account(), "cash_gbp": 0, "total_value_gbp": 60}
     account["positions"][0]["price_currency"] = currency
-    account.update(cash_gbp=0, total_value_gbp=60)
-    for same_day in (2.0, 4.0):
 
-        def history(symbol, start, end, same_day=same_day):
-            if symbol == f"GBP{currency}=X":
-                return pd.DataFrame(
-                    {"Close": [1.25, 0.0, same_day, 2.0]},
-                    index=[
-                        prior,
-                        pd.Timestamp("2026-01-01"),
-                        pd.Timestamp("2026-01-02"),
-                        pd.Timestamp("2026-01-05"),
-                    ],
-                )
-            return _history(symbol, start, end)
+    def history(symbol, start, end):
+        if symbol == f"GBP{currency}=X":
+            days = pd.to_datetime([prior, "2026-01-01", "2026-01-02", "2026-01-05"])
+            return pd.DataFrame({"Close": [1.25, 0.0, same_day, 2.0]}, index=days)
+        return _history(symbol, start, end)
 
-        result = reconstruct_historical_nav(
-            export_path=export, account=account, history_loader=history
-        )
-        first = next(csv.DictReader(io.StringIO(result.content.decode())))
-        assert first["ExternalFlowGBP"] == ("80.00000000" if age == 7 else "")
-        assert first["CashGBP"] == f"{100 / same_day:.8f}"
-        assert str(prior.date()) in first["FxEvidence"]
-        assert result.performance_eligible is (age == 7)
-        assert result.cash_flows.verified is (age == 7)
+    result = reconstruct_historical_nav(export_path=export, account=account, history_loader=history)
+    first = next(csv.DictReader(io.StringIO(result.content.decode())))
+    assert first["ExternalFlowGBP"] == ("80.00000000" if age == 7 else "")
+    assert first["CashGBP"] == f"{100 / same_day:.8f}"
+    assert str(prior.date()) in first["FxEvidence"]
+    assert result.performance_eligible is result.cash_flows.verified is (age == 7)
 
 
 @pytest.mark.parametrize("future_rate", [3, 4])
@@ -2864,3 +2853,48 @@ def test_foreign_flow_uses_proven_sterling_settlement_before_daily_fx(tmp_path):
     assert first["ExternalFlowGBP"] == "80.00000000"
     assert "broker quote=2026-01-02" in first["FxEvidence"]
     assert result.cash_flows.events[0].amount_gbp == 80.0
+
+
+def test_empty_fx_retains_prior_nav(tmp_path, monkeypatch):
+    from trading_max.application.nav_stages import AccountNavStage
+    from trading_max.application.stages import StageContext
+    from trading_max.infrastructure import SnapshotStore
+
+    store = SnapshotStore(tmp_path)
+    artifacts = store.artifacts
+    stage = AccountNavStage(artifacts, store, history_loader=_history)
+    export = _export(tmp_path / "export.csv")
+    monkeypatch.setattr(
+        stage, "_historical_export", lambda profile: export if profile == "invest" else None
+    )
+    inputs = {f"account/{p}.json": _account() for p in ("invest", "isa")}
+    inputs["account/broker_snapshot_metrics.json"] = {"accounts": dict.fromkeys("AB", _account())}
+    refs = [artifacts.put_json(key=k, payload=v).ref for k, v in inputs.items()]
+    context = StageContext(
+        job_id="fx", scope="accounts", upstream_artifact_ids=tuple(r.artifact_id for r in refs)
+    )
+    previous = stage.run(context).artifacts
+    store.publish(scope="accounts", source="fixture", artifacts=[*refs, *previous])
+    stage.history_loader = lambda s, a, b: pd.DataFrame() if s == "GBPUSD=X" else _history(s, a, b)
+    export.write_text(export.read_text() + "\n")
+    current = {r.key: r for r in stage.run(context).artifacts}
+    assert current["account/nav/daily_nav_a.csv"] in previous
+    assert (
+        artifacts.get_json(current["account/nav/status.json"].artifact_id).payload["A"]["status"]
+        == "retained"
+    )
+
+
+def test_missing_trade_currency_and_empty_fx_never_price_dollars_as_pounds(tmp_path):
+    export = _export(tmp_path / "ledger.csv")
+    rows = pd.read_csv(export).drop(columns="Currency (Price / share)")
+    rows.loc[1, ["Total", "Price / share"]] = [100, 13]
+    rows.to_csv(export, index=False)
+
+    def history(symbol, start, end):
+        if symbol == "AAA":
+            return pd.DataFrame({"Close": [13]}, index=pd.to_datetime(["2026-01-05"]))
+        return pd.DataFrame()
+
+    with pytest.raises(HistoricalNavError, match="GBPUSD history is unavailable"):
+        reconstruct_historical_nav(export_path=export, account=_account(), history_loader=history)

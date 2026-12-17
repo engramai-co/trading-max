@@ -94,7 +94,7 @@ def resolve_fx(
             or not isinstance(quote.native_per_gbp, Decimal)
             or not quote.native_per_gbp.is_finite()
             or quote.native_per_gbp <= 0
-            or not timedelta(0) <= occurred_at - quote.observed_at <= MAX_FX_AGE
+            or not timedelta(0) <= occurred_at - quote.observed_at < MAX_FX_AGE
         ):
             return None
         return quote
