@@ -364,3 +364,21 @@ def test_share_balance_respects_inclusive_broker_tolerance(tmp_path: Path) -> No
     )
     result = policy_metrics({"B": load_transactions([export])})
     assert result["b_policy"][0]["realized_net"] == 0
+
+
+def test_buy_after_split_changes_isin_fails_open_security_reconciliation(tmp_path: Path) -> None:
+    export = tmp_path / "split.csv"
+    _write_export_with_isin(
+        export,
+        [
+            "1,Market buy,2026-01-02T09:00:00Z,ISIN1,OLD,Alpha,10,10,100,0,",
+            "2,Stock split close,2026-01-05T09:00:00Z,ISIN1,OLD,Alpha,10,0,0,0,",
+            "3,Stock split open,2026-01-05T09:00:01Z,ISIN2,NEW,Alpha,20,0,0,0,",
+            "4,Market buy,2026-01-06T09:00:00Z,ISIN2,NEW,Alpha,5,6,30,0,",
+        ],
+    )
+    position = {"ticker": "NEW", "isin": "ISIN2", "quantity": 25, "current_value_gbp": 150}
+    _, checks = capital_recovery_rows("A", load_transactions([export]), [position])
+    assert checks[0]["check"] == "open_security_set"
+    assert checks[0]["status"] == "FAIL"
+    assert checks[0]["difference"] == ["isin:ISIN1"]

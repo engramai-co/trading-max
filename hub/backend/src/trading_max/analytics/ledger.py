@@ -584,7 +584,7 @@ def _reconstruct_campaigns_by_identity(
                     )
                 else:
                     current.distributions += float(row["TotalGBP"])
-        if current is not None and position > 1e-7:
+        if current is not None and (position > 1e-7 or not unsourced):
             opened[str(identity)] = (current, position)
     return closed, opened
 
