@@ -329,7 +329,7 @@ async def request_completion(
     max_tokens: int = 12_000,
     temperature: float = 0.1,
     timeout_s: float = 180,
-    max_retries: int = 2,
+    max_retries: int = 1,
 ) -> dict:
     """Use the selected provider's native SSE transport for a single bounded completion."""
 

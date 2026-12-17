@@ -213,7 +213,7 @@ export function settleTurnAttempt(
   } else if (!outcome && (isDisconnect || (!isError && !sawFinish))) {
     announcement = { kind: "failed", status: "disconnected" };
   } else if (outcome === "failed" || isError || finishReason === "error" || finishReason === "length" || finishReason === "content-filter") {
-    const status = errorCode === "provider_rate_limited" || errorCode === "assistant_busy" ? "rate_limited" : "failed";
+    const status = errorCode === "provider_rate_limited" || errorCode === "assistant_busy" || errorCode === "model_concurrency_limit" || errorCode === "model_rate_limit" ? "rate_limited" : "failed";
     announcement = { kind: "failed", status, errorCode };
   } else {
     const lines = assistantMessage ? verifiedLines(assistantMessage, locale, timeZone) : [];

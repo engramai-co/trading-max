@@ -273,11 +273,14 @@ def _safe_integration_error(exc: Exception) -> HTTPException:
     if code in {"assistant_consent_required", "assistant_disabled", "assistant_settings_changed"}:
         return HTTPException(status_code=403, detail={"code": code})
     status_code = (
-        503
+        429
+        if code in {"model_concurrency_limit", "model_rate_limit"}
+        else 503
         if code
         in {
             "provider_unavailable",
             "provider_rate_limited",
+            "provider_circuit_open",
             "provider_runtime_unavailable",
             "credential_store_unavailable",
         }

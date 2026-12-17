@@ -871,7 +871,7 @@ def test_layer2_429_exhausts_max_retries_and_reports_rate_limited(tmp_path: Path
         async with stub, MaxAIHarness(tmp_path, local_stub=stub) as harness:
             turn = await harness.chat("l2-429-exhaust", "Check retry cap exhaustion.")
             assert turn.status_code == 200
-            assert len(stub.requests) == 3
+            assert len(stub.requests) == 2
             errors = turn.errors()
             assert len(errors) == 1
             assert errors[0]["errorText"] == "provider_rate_limited"
@@ -1090,7 +1090,12 @@ def _assert_wire_tool_pairing(messages: list[dict[str, Any]]) -> dict[str, dict[
     return tool_msgs
 
 
-def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(tmp_path: Path) -> None:
+def test_layer2_ten_turn_tool_history_bounds_outbound_payload_growth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_max.llm import spend as llm_spend
+
+    monkeypatch.setattr(llm_spend, "MAX_TURNS_PER_MINUTE", 100)
     turn_words = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
     async def scenario() -> None:

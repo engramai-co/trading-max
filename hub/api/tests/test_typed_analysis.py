@@ -396,3 +396,173 @@ def test_embedded_shutdown_leaves_shared_connections_open_during_a_blocked_write
             assert jobs.close(deadline=time.monotonic() + 5)
             close_analysis()
             close_preferences()
+
+
+def test_seven_lens_typed_analysis_shares_single_minute_turn_and_keeps_concurrency_check(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import json
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    import httpx2
+    from trading_max.llm import REMOTE_BASE_URLS, spend
+    from trading_max.llm import model as llm_model
+    from trading_max.llm.spend import RATE_WINDOW_SECONDS, acquire_turn, release_turn
+    from trading_max.synthesis.providers.model import ModelProvider
+    from trading_max_api.analysis_context import TICKER_LENSES
+
+    state = tmp_path / "state"
+    _seed_snapshot(state)
+    now = [datetime(2026, 12, 17, 12, 0, tzinfo=UTC)]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    from trading_max.synthesis import AnalysisDefinition
+
+    payload_text = (
+        FakeProvider()
+        .analyze(
+            AnalysisDefinition(
+                analysis_id="technical_regime", title="Synthetic", prompt_version="v1"
+            ),
+            {"ticker": "AAPL"},
+        )
+        .response.model_dump_json(by_alias=True)
+    )
+    events = [
+        {
+            "type": "response.created",
+            "response": {
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "in_progress",
+                "model": "gpt-6-luna",
+                "output": [],
+                "incomplete_details": None,
+            },
+            "sequence_number": 0,
+        },
+        {
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "status": "in_progress",
+                "content": [],
+            },
+            "sequence_number": 1,
+        },
+        {
+            "type": "response.content_part.added",
+            "item_id": "msg_1",
+            "output_index": 0,
+            "content_index": 0,
+            "part": {"type": "output_text", "text": "", "annotations": []},
+            "sequence_number": 2,
+        },
+        {
+            "type": "response.output_text.delta",
+            "item_id": "msg_1",
+            "output_index": 0,
+            "content_index": 0,
+            "delta": payload_text,
+            "sequence_number": 3,
+        },
+        {
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "status": "completed",
+                "content": [{"type": "output_text", "text": payload_text, "annotations": []}],
+            },
+            "sequence_number": 4,
+        },
+        {
+            "type": "response.completed",
+            "response": {
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "completed",
+                "model": "gpt-6-luna",
+                "output": [
+                    {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [
+                            {"type": "output_text", "text": payload_text, "annotations": []}
+                        ],
+                    }
+                ],
+                "incomplete_details": None,
+                "usage": {
+                    "input_tokens": 10,
+                    "input_tokens_details": {"cached_tokens": 0},
+                    "output_tokens": 10,
+                    "output_tokens_details": {"reasoning_tokens": 0},
+                    "total_tokens": 20,
+                },
+            },
+            "sequence_number": 5,
+        },
+    ]
+    sse_body = "".join(f"data: {json.dumps(e)}\n\n" for e in events).encode()
+    calls = 0
+
+    def handler(_request):
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(200, content=sse_body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(llm_model, "_base_transport", lambda: httpx2.MockTransport(handler))
+    provider = ModelProvider(
+        api_key="synthetic-secret",
+        model="gpt-6-luna",
+        provider_name="openai",
+        base_url=REMOTE_BASE_URLS["openai"],
+        max_attempts=1,
+    )
+    manager = TypedAnalysisManager(
+        ArtifactStore(state),
+        WatchlistStore(state),
+        provider="openai",
+        model="gpt-6-luna",
+        context_builder=_FixtureContext(),  # type: ignore[arg-type]
+        synthesis_provider=provider,
+    )
+    try:
+        for _ in range(5):
+            release_turn(manager.database, acquire_turn(manager.database, "openai"))
+        run = manager.submit(lenses=list(TICKER_LENSES), ticker="AAPL", force=True)
+        manager.execute(run.run_id, force=True)
+        done = manager.get(run.run_id)
+        assert done.status.value == "succeeded"
+        assert len(done.artifact_ids) == 7
+        assert calls == 7
+        with manager.database.read() as db:
+            recent = db.execute(
+                "SELECT count(*) FROM model_turns WHERE started_at > ?",
+                (now[0].timestamp() - RATE_WINDOW_SECONDS,),
+            ).fetchone()[0]
+            assert recent == 6
+
+        now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
+        held = [acquire_turn(manager.database, "openai") for _ in range(2)]
+        blocked = manager.submit(lenses=[TICKER_LENSES[0]], ticker="AAPL", force=True)
+        manager.execute(blocked.run_id, force=True)
+        assert manager.get(blocked.run_id).status.value == "failed"
+        assert calls == 7
+        for tid in held:
+            release_turn(manager.database, tid)
+    finally:
+        manager.close()

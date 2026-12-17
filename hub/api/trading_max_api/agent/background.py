@@ -124,6 +124,7 @@ class BriefWriter:
                 target.context,
                 target.slot,
             ),
+            unreserve=lambda: self.readings.unreserve(role, target.context, target.slot),
         ):
             if event.type == "error":
                 LOGGER.info(

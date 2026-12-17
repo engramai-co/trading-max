@@ -283,6 +283,10 @@ def _make_budgeted_handler(
 def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_handles_branch_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from trading_max.llm import spend as llm_spend
+
+    monkeypatch.setattr(llm_spend, "MAX_TURNS_PER_MINUTE", 100)
+
     async def scenario() -> None:
         turns = _turn_specs()
 
@@ -484,8 +488,12 @@ def test_layer2_32_turns_mx27a_only_hits_400_while_compaction_completes_all_and_
 
 
 def test_layer2_unknown_window_completes_dual_symbol_32nd_turn_and_maps_provider_400(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from trading_max.llm import spend as llm_spend
+
+    monkeypatch.setattr(llm_spend, "MAX_TURNS_PER_MINUTE", 100)
+
     def _dual_fundamentals_row(ticker: str) -> dict[str, Any]:
         return {
             "ticker": ticker,

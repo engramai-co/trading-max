@@ -660,3 +660,330 @@ def test_reading_timeout_covers_model_binding_delay(tmp_path, monkeypatch):
     assert [(e.type, e.code) for e in out] == [("reading", None), ("error", "assistant_timeout")]
     assert service.assistant._active == {}
     assert service.cached(role, context, deps.snapshot_id) is None
+
+
+def test_scheduled_brief_retries_after_rate_limit_without_consuming_slot(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from trading_max.llm import spend
+    from trading_max.llm.spend import RATE_WINDOW_SECONDS, acquire_turn, release_turn
+
+    service, deps, calls, _ = sample(tmp_path, metered=True)
+    saturday = datetime(2026, 6, 13, 1, 5, tzinfo=UTC)
+    now = [saturday]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    friday = job(saturday - timedelta(hours=4), deps.snapshot_id)
+    role = role_registry()["weekly"]
+    slot = "2026-06-13"
+    writer = BriefWriter(service, lambda: True, lambda: [friday], lambda: now[0])
+
+    for _ in range(6):
+        release_turn(service.database, acquire_turn(service.database, "openai-codex"))
+
+    asyncio.run(writer.tick())
+    assert calls == ["complex"]
+    assert service.attempted(role, OverviewContext(), slot) is False
+    assert service.cached(role, OverviewContext(), None) is None
+
+    now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
+    asyncio.run(writer.tick())
+    assert calls == ["complex", "complex"]
+    assert service.attempted(role, OverviewContext(), slot) is True
+    assert service.cached(role, OverviewContext(), None) is not None
+
+
+def _responses_tool_sse(arguments: str, *, model: str = "gpt-6-luna") -> bytes:
+    import json
+
+    events = [
+        {
+            "type": "response.created",
+            "response": {
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "in_progress",
+                "model": model,
+                "output": [],
+                "incomplete_details": None,
+            },
+            "sequence_number": 0,
+        },
+        {
+            "type": "response.output_item.added",
+            "output_index": 0,
+            "item": {
+                "id": "fc_1",
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "final_result",
+                "arguments": "",
+                "status": "in_progress",
+            },
+            "sequence_number": 1,
+        },
+        {
+            "type": "response.function_call_arguments.delta",
+            "item_id": "fc_1",
+            "output_index": 0,
+            "delta": arguments,
+            "sequence_number": 2,
+        },
+        {
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {
+                "id": "fc_1",
+                "type": "function_call",
+                "call_id": "call_1",
+                "name": "final_result",
+                "arguments": arguments,
+                "status": "completed",
+            },
+            "sequence_number": 3,
+        },
+        {
+            "type": "response.completed",
+            "response": {
+                "id": "resp_1",
+                "object": "response",
+                "created_at": 1,
+                "status": "completed",
+                "model": model,
+                "output": [
+                    {
+                        "id": "fc_1",
+                        "type": "function_call",
+                        "call_id": "call_1",
+                        "name": "final_result",
+                        "arguments": arguments,
+                        "status": "completed",
+                    }
+                ],
+                "incomplete_details": None,
+                "usage": {
+                    "input_tokens": 12,
+                    "input_tokens_details": {"cached_tokens": 0},
+                    "output_tokens": 6,
+                    "output_tokens_details": {"reasoning_tokens": 0},
+                    "total_tokens": 18,
+                },
+            },
+            "sequence_number": 4,
+        },
+    ]
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+
+def test_scheduled_brief_revokes_slot_only_when_initial_admission_fails_before_dispatch(
+    tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+
+    import httpx2
+    from trading_max.llm import REMOTE_BASE_URLS, ModelConnection, build_model, spend
+    from trading_max.llm import model as llm_model
+    from trading_max.llm.spend import (
+        CIRCUIT_OPEN_SECONDS,
+        RATE_WINDOW_SECONDS,
+        Attempt,
+        acquire_turn,
+        release_turn,
+    )
+    from trading_max_api.agent.runtime import run_settings
+
+    service, deps, _, _ = sample(tmp_path)
+    saturday = datetime(2026, 6, 13, 1, 5, tzinfo=UTC)
+    now = [saturday]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    def _responses_text_sse(text: str, *, model: str = "gpt-6-luna") -> bytes:
+        import json
+
+        events = [
+            {
+                "type": "response.created",
+                "response": {
+                    "id": "resp_2",
+                    "object": "response",
+                    "created_at": 1,
+                    "status": "in_progress",
+                    "model": model,
+                    "output": [],
+                    "incomplete_details": None,
+                },
+                "sequence_number": 0,
+            },
+            {
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "item": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "in_progress",
+                    "content": [],
+                },
+                "sequence_number": 1,
+            },
+            {
+                "type": "response.content_part.added",
+                "item_id": "msg_1",
+                "output_index": 0,
+                "content_index": 0,
+                "part": {"type": "output_text", "text": "", "annotations": []},
+                "sequence_number": 2,
+            },
+            {
+                "type": "response.output_text.delta",
+                "item_id": "msg_1",
+                "output_index": 0,
+                "content_index": 0,
+                "delta": text,
+                "sequence_number": 3,
+            },
+            {
+                "type": "response.output_item.done",
+                "output_index": 0,
+                "item": {
+                    "id": "msg_1",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [{"type": "output_text", "text": text, "annotations": []}],
+                },
+                "sequence_number": 4,
+            },
+            {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp_2",
+                    "object": "response",
+                    "created_at": 1,
+                    "status": "completed",
+                    "model": model,
+                    "output": [
+                        {
+                            "id": "msg_1",
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [{"type": "output_text", "text": text, "annotations": []}],
+                        }
+                    ],
+                    "incomplete_details": None,
+                    "usage": {
+                        "input_tokens": 12,
+                        "input_tokens_details": {"cached_tokens": 0},
+                        "output_tokens": 4,
+                        "output_tokens_details": {"reasoning_tokens": 0},
+                        "total_tokens": 16,
+                    },
+                },
+                "sequence_number": 5,
+            },
+        ]
+        return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+    sent: list[httpx2.Request] = []
+    replies: list[tuple[bytes, object | None]] = [
+        (_responses_tool_sse('{"indices": [1, 0, 2, 3]}'), None)
+    ]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        body, hook = replies.pop(0)
+        if hook is not None:
+            hook()
+        return httpx2.Response(
+            200,
+            content=body,
+            headers={"content-type": "text/event-stream"},
+        )
+
+    monkeypatch.setattr(llm_model, "_base_transport", lambda: httpx2.MockTransport(handler))
+
+    async def bind_background():
+        model = build_model(
+            ModelConnection(
+                provider="openai",
+                model="gpt-6-luna",
+                base_url=REMOTE_BASE_URLS["openai"],
+                api_key="synthetic-secret",
+                database=service.database,
+            ),
+            require_finish_reason=True,
+        )
+        return BoundModel(model, run_settings(None))
+
+    service.assistant.bind_background_model = bind_background
+
+    errors: list[str] = []
+    original_events = service.events
+
+    async def tracked_events(*args, **kwargs):
+        async for event in original_events(*args, **kwargs):
+            if event.type == "error" and event.code:
+                errors.append(event.code)
+            yield event
+
+    monkeypatch.setattr(service, "events", tracked_events)
+
+    original_reserve = service.reserve
+    raced = [False]
+
+    def racing_reserve(*args, **kwargs):
+        reserved = original_reserve(*args, **kwargs)
+        if reserved and not raced[0]:
+            raced[0] = True
+            release_turn(service.database, acquire_turn(service.database, "openai"))
+        return reserved
+
+    monkeypatch.setattr(service, "reserve", racing_reserve)
+
+    friday = job(saturday - timedelta(hours=4), deps.snapshot_id)
+    role = role_registry()["weekly"]
+    slot = "2026-06-13"
+    writer = BriefWriter(service, lambda: True, lambda: [friday], lambda: now[0])
+
+    for _ in range(5):
+        release_turn(service.database, acquire_turn(service.database, "openai"))
+
+    asyncio.run(writer.tick())
+    assert errors == ["model_rate_limit"]
+    assert len(sent) == 0
+    assert service.attempted(role, OverviewContext(), slot) is False
+    assert service.cached(role, OverviewContext(), None) is None
+
+    now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
+    asyncio.run(writer.tick())
+    assert len(sent) == 1
+    assert service.attempted(role, OverviewContext(), slot) is True
+    assert service.cached(role, OverviewContext(), None) is not None
+
+    def trip_circuit() -> None:
+        for _ in range(3):
+            att = Attempt(service.database, "openai", "gpt-6-luna")
+            att.reserve(b'{"max_output_tokens":32}')
+            att.finish(rejected=True, transient=True)
+
+    errors.clear()
+    replies.append((_responses_text_sse("plain text retry"), trip_circuit))
+    daily_role = role_registry()["daily"]
+    daily_job = job(now[0], deps.snapshot_id)
+    daily_slot = overview_schedule(False, daily_job)[0].slot
+    daily_writer = BriefWriter(service, lambda: True, lambda: [daily_job], lambda: now[0])
+    asyncio.run(daily_writer.tick())
+    assert errors == ["provider_circuit_open"]
+    assert len(sent) == 2
+    assert service.attempted(daily_role, OverviewContext(), daily_slot) is True
+    assert service.cached(daily_role, OverviewContext(), None) is None
+
+    now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + RATE_WINDOW_SECONDS + 1)
+    asyncio.run(daily_writer.tick())
+    assert len(sent) == 2

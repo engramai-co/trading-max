@@ -27,6 +27,9 @@ from .service import (
 )
 
 DAILY_BRIEF_LIMIT = 12
+_ADMISSION_LIMITS = frozenset(
+    {"model_rate_limit", "model_concurrency_limit", "provider_circuit_open"}
+)
 
 
 class Selection(BaseModel):
@@ -139,6 +142,13 @@ class ReadingService:
                 ).rowcount
             )
 
+    def unreserve(self, role: PageRole, context: RoleContext, slot: str) -> None:
+        with self.database.transaction(immediate=True) as db:
+            db.execute(
+                "DELETE FROM assistant_brief_attempts WHERE role=? AND object_key=? AND slot=?",
+                (role.id, role.object_key(context), slot),
+            )
+
     def attempted(self, role: PageRole, context: RoleContext, slot: str) -> bool:
         with self.database.read() as db:
             return (
@@ -161,6 +171,7 @@ class ReadingService:
         match_data_version: bool = False,
         permitted: Callable[[], bool] = lambda: True,
         reserve: Callable[[], bool] = lambda: True,
+        unreserve: Callable[[], None] = lambda: None,
     ) -> AsyncIterator[ReadingEvent]:
         readiness_key = "quick_ready" if role.tier == "quick" and not scheduled else "ready"
 
@@ -236,8 +247,9 @@ class ReadingService:
         reservation = "reading:" + json.dumps(key)
         try:
             self.assistant.claim(reservation)
-        except HTTPException:
-            yield ReadingEvent(type="error", code="assistant_busy")
+        except HTTPException as exc:
+            code = exc.detail["code"] if isinstance(exc.detail, dict) else "assistant_busy"
+            yield ReadingEvent(type="error", code=code)
             return
         try:
             yield ReadingEvent(type="reading")
@@ -274,7 +286,7 @@ class ReadingService:
                 if bind_scope.cancelled_caught:
                     yield ReadingEvent(type="error", code="assistant_timeout")
                     return
-                if not permitted() or not reserve():
+                if not permitted():
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
                 if role.restate is None:
@@ -303,28 +315,37 @@ class ReadingService:
                         if isinstance(event, _MODEL_STREAM_EVENTS):
                             saw_model_event = True
 
-                async with (
-                    bound.model,
-                    agent.run_stream(
-                        prompt,
-                        model=bound.model,
-                        model_settings=bound.settings,
-                        cancellation_token=bound.cancellation_token,
-                        usage_limits=UsageLimits(request_limit=2),
-                        timeout=max(0.0, deadline - time.monotonic()),
-                        event_stream_handler=on_model_events,
-                    ) as stream,
-                ):
-                    emitted: list[ReadingLine] = []
-                    async for partial in stream.stream_output():
-                        complete = _chosen(role, facts, _settled(role, partial))
-                        if complete is not None and complete != emitted:
-                            if not permitted():
-                                yield ReadingEvent(type="error", code="assistant_disabled")
-                                return
-                            emitted = complete
-                            yield ReadingEvent(type="lines", lines=complete)
-                    lines = _chosen(role, facts, await stream.get_output())
+                async with bound.model:
+                    if not reserve():
+                        yield ReadingEvent(type="error", code="assistant_disabled")
+                        return
+                    try:
+                        async with agent.run_stream(
+                            prompt,
+                            model=bound.model,
+                            model_settings=bound.settings,
+                            cancellation_token=bound.cancellation_token,
+                            usage_limits=UsageLimits(request_limit=2),
+                            timeout=max(0.0, deadline - time.monotonic()),
+                            event_stream_handler=on_model_events,
+                        ) as stream:
+                            emitted: list[ReadingLine] = []
+                            async for partial in stream.stream_output():
+                                complete = _chosen(role, facts, _settled(role, partial))
+                                if complete is not None and complete != emitted:
+                                    if not permitted():
+                                        yield ReadingEvent(type="error", code="assistant_disabled")
+                                        return
+                                    emitted = complete
+                                    yield ReadingEvent(type="lines", lines=complete)
+                            lines = _chosen(role, facts, await stream.get_output())
+                    except Exception as exc:
+                        if (
+                            not getattr(bound.model, "admitted", False)
+                            and error_code(exc) in _ADMISSION_LIMITS
+                        ):
+                            unreserve()
+                        raise
                 if lines is None:
                     yield ReadingEvent(type="error", code="provider_invalid_output")
                     return

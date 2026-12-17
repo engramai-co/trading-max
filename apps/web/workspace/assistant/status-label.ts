@@ -5,6 +5,9 @@ export function spendError(code: string | null | undefined, t: ReturnType<typeof
   if (code === "model_daily_limit") return t("已达到每日花费上限。", "Daily spend limit reached.");
   if (code === "model_monthly_limit") return t("已达到每月花费上限。", "Monthly spend limit reached.");
   if (code === "model_price_unknown") return t("找不到该模型的价格。", "Pricing is unavailable for this model.");
+  if (code === "model_concurrency_limit") return t("同时运行的模型任务已达上限，请稍后重试。", "Concurrent model limit reached. Try again shortly.");
+  if (code === "model_rate_limit") return t("每分钟模型调用次数已达上限，请稍后重试。", "Model rate limit reached. Try again in a minute.");
+  if (code === "provider_circuit_open") return t("该模型服务暂时熔断，请稍后重试。", "This model provider is temporarily paused. Try again shortly.");
   return undefined;
 }
 

@@ -393,8 +393,9 @@ def test_new_provider_routes_use_approved_sse_endpoint(
 @pytest.mark.parametrize(
     ("statuses", "retries", "expected"),
     [
-        ([429, 500, 200], 2, 3),
-        ([429, 429, 429, 200], 9, 3),
+        ([429, 200], 1, 2),
+        ([429, 500, 200], 2, 2),
+        ([429, 429, 429, 200], 9, 2),
         ([401, 200], 2, 1),
     ],
 )
@@ -419,7 +420,11 @@ def test_retries_are_bounded_and_never_retry_auth_errors(monkeypatch, statuses, 
     else:
         with pytest.raises(ProviderError) as failure:
             _request(facade, fixture)
-        assert failure.value.code in {"provider_auth_failed", "provider_rate_limited"}
+        assert failure.value.code in {
+            "provider_auth_failed",
+            "provider_rate_limited",
+            "provider_unavailable",
+        }
     assert len(statuses) - len(remaining) == expected
 
 

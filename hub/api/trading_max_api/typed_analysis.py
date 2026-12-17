@@ -20,6 +20,7 @@ from trading_max.infrastructure import (
     default_migrations_dir,
     format_exception_summary,
 )
+from trading_max.llm.spend import shared_turn_budget
 from trading_max.synthesis import (
     AnalysisDefinition,
     SynthesisService,
@@ -405,6 +406,7 @@ class TypedAnalysisManager:
             updated_at=datetime.now(UTC),
         )
 
+    @shared_turn_budget()
     def execute(self, run_id: str, *, force: bool) -> None:
         run = self.get(run_id)
         run.status = AnalysisStatus.RUNNING
