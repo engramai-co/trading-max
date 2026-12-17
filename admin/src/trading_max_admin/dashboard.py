@@ -10,11 +10,13 @@ from contextlib import closing
 from datetime import datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import groupby, pairwise
 from pathlib import Path
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
+from .storage import GB, INVENTORY_FRESH, change, size
 from .store import DAY, FRESH, latest, reader, snapshot
 from .transport import credential
 from .trends import calendar_edges, intervals
@@ -230,8 +232,105 @@ def recurring(issues, start, now):
     return f"""<section><h2>反复出现 <span>近 7 天</span></h2><ol role="list" class="frequency">{rows}</ol></section>"""
 
 
+def daily_space(samples):
+    rows = []
+    for date, group in groupby(samples, key=lambda point: fmt(point.observed, "%m/%d")):
+        low = min(group, key=lambda point: point.available)
+        rows.append(f"""<tr><th scope="row">{date}</th><td>{size(low.available)}</td>
+        <td>{fmt(low.observed, "%H:%M")}</td></tr>""")
+    return f"""<details class="readings"><summary>每日最低余量</summary>
+    <table aria-label="有记录的日期与最低可用空间"><thead><tr>
+    <th scope="col">日期</th><th scope="col">最低余量</th><th scope="col">时间</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody></table></details>"""
+
+
+def space_chart(samples):
+    first, last = samples[0], samples[-1]
+    span = last.observed - first.observed
+    delta = f"自 {fmt(first.observed)} 起{change(last.available - first.available)}"
+    if len(samples) == 1:
+        return f"""<div class="capacity" aria-hidden="true"><i style="width:{last.available / last.capacity:.2%}"></i></div>
+        <p>{fmt(first.observed)} 首次记录</p>"""
+    low = min(samples, key=lambda s: s.available)
+    high = max(s.available for s in samples)
+    height = min(last.capacity, max(GB, high - low.available))
+    floor = min(last.capacity - height, max(0, (low.available + high - height) / 2))
+    line = []
+    gaps = {b.observed for a, b in pairwise(samples) if b.observed - a.observed > FRESH}
+    for _, group in groupby(samples, lambda s: (s.observed - first.observed) * 100 // span):
+        points = list(group)
+        visible = {
+            points[0],
+            points[-1],
+            min(points, key=lambda s: s.available),
+            max(points, key=lambda s: s.available),
+        }
+        for a, b in pairwise(points):
+            if b.observed in gaps:
+                visible.update((a, b))
+        for point in sorted(visible):
+            split = not line or point.observed in gaps
+            x = (point.observed - first.observed) * 300 / span
+            y = 74 - (point.available - floor) * 72 / height
+            line.append(f"M{x:.1f},{y:.1f}h0" if split else f"L{x:.1f},{y:.1f}")
+    if DAY <= span < 3 * DAY or span < 180:
+        ticks = (fmt(first.observed), fmt(last.observed))
+    else:
+        pattern = "%m/%d" if span >= 3 * DAY else "%H:%M"
+        ticks = (fmt(first.observed + span * i / 3, pattern) for i in range(4))
+    return f"""<div class="disk-plot" aria-hidden="true">
+    <div><span>{(floor + height) / GB:.1f}</span><span>{floor / GB:.1f}</span></div>
+    <svg viewBox="0 0 300 76" preserveAspectRatio="none">
+    <path d="{" ".join(line)}" fill="none" stroke="currentColor" stroke-width="2"
+      stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+    <div>{"".join(f"<span>{label}</span>" for label in ticks)}</div></div>
+    <p>{delta}<br>最低 {size(low.available)} · {fmt(low.observed)}{" · 有缺测" if gaps else ""}</p>
+    {daily_space(samples) if fmt(first.observed, "%d") != fmt(last.observed, "%d") else ""}"""
+
+
+def disk_section(storage, current, blind):
+    parts = []
+    if storage.volumes:
+        last = storage.volumes[-1]
+        stale = blind or current - last.observed > FRESH
+        label = "上次可用" if stale else "可用"
+        parts.append(f"""<div class="space"><strong>{label} {size(last.available)}</strong>
+        <span>共 {size(last.capacity)}</span></div>""")
+        if stale:
+            parts.append(f'<p class="old">读数已过期 · {fmt(last.observed)}</p>')
+        parts.append(space_chart(storage.volumes))
+    else:
+        parts.append("<p>近 7 天没有可用空间读数。</p>")
+    if storage.inventories:
+        latest = storage.inventories[-1]
+        old = blind or current - latest.measured > INVENTORY_FRESH
+        began = storage.inventories[0]
+        parts.append(f"""<div class="space usage"><strong>Trading Max 占用</strong>
+        <b>{size(latest.total)}</b></div>""")
+        if old:
+            parts.append('<p class="old">上次目录统计，当前未确认</p>')
+        if latest == began:
+            parts.append(f"<p>{fmt(latest.measured)} 首次统计</p>")
+        else:
+            parts.append(f"""<p>{fmt(began.measured)} 至 {fmt(latest.measured)}<br>
+            合计{change(latest.total - began.total)}{"<br>" + growth if (growth := storage.growth()) else ""}</p>""")
+        rows = []
+        for name, amount, delta in storage.breakdown():
+            diff = change(delta) if delta is not None else ""
+            rows.append(f"""<li><span>{name}</span><b>{size(amount)}</b><span>{diff}</span>
+            <i aria-hidden="true" style="--size:{amount / (latest.total or 1):.2%}"></i></li>""")
+        parts.append(f'<ul role="list" class="frequency allocation">{"".join(rows)}</ul>')
+    else:
+        parts.append('<p class="usage">暂未收到 Trading Max 目录统计。</p>')
+    return f"""<section class="disk"><h2>Hub 数据盘 <span>近 7 天</span></h2>{"".join(parts)}</section>"""
+
+
 def render(path, now):
-    last, issues, gaps, coverage = snapshot(path, now)
+    boundary = int(
+        now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    )
+    week_start = boundary - 6 * DAY
+    last, issues, gaps, coverage, storage = snapshot(path, now, week_start)
     current = int(now.timestamp())
     evaluated = last and last["evaluated"]
     fault = last and last["fault"]
@@ -255,10 +354,6 @@ def render(path, now):
             notice = "<p class='unknown'>本轮有检查未完成，以下只列出已确认的问题。</p>"
         elif any(state == "unknown" for _, state in checks):
             notice = "<p class='unknown'>部分运行防护状态未知。</p>"
-    boundary = int(
-        now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
-    )
-    week_start = boundary - 6 * DAY
     closed = sorted((r for r in issues if r["ended"]), key=lambda r: r["ended"], reverse=True)
     today = [r for r in closed if r["ended"] >= boundary]
     older = closed[len(today) :]
@@ -275,9 +370,11 @@ def render(path, now):
     {trends(issues, coverage, current, week_start) if last else ""}
     {incidents("上次检查时未恢复" if blind else "当前问题", active, current, blind)}
     {incidents("无法确认是否恢复", lost, current, blind)}
+    </div>
+    <aside>{disk_section(storage, current, blind) if last else ""}
+    {recurring(issues, week_start, current)}{safety_section(checks)}</aside>
     <section><h2>恢复记录 <span>近 30 天</span></h2>
-    {past or '<p class="muted">暂无恢复记录</p>'}</section></div>
-    <aside>{recurring(issues, week_start, current)}{safety_section(checks)}</aside>
+    {past or '<p class="muted">暂无恢复记录</p>'}</section>
     </div></main></body></html>""".encode()
 
 

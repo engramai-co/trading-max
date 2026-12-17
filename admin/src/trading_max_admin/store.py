@@ -6,6 +6,8 @@ from datetime import datetime
 from itertools import chain
 from pathlib import Path
 
+from .storage import read_storage
+
 DAY = 86400
 FRESH = 360
 SAFETY_COLUMNS = ("host_guard", "api_sqlite", "worker_sqlite")
@@ -32,6 +34,14 @@ def writer(path: Path) -> sqlite3.Connection:
         );
         CREATE TABLE IF NOT EXISTS weekly_reports (
             week TEXT PRIMARY KEY, attempts INTEGER NOT NULL, sent INTEGER
+        );
+        CREATE TABLE IF NOT EXISTS installation_sizes (
+            measured INTEGER PRIMARY KEY, received INTEGER NOT NULL,
+            data INTEGER NOT NULL, research INTEGER NOT NULL, deployment INTEGER NOT NULL,
+            logs INTEGER NOT NULL, backups INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS disk_samples (
+            observed INTEGER PRIMARY KEY, available INTEGER NOT NULL, capacity INTEGER NOT NULL
         );
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
@@ -73,6 +83,17 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 current -= missing
             if current != batch.active:
                 raise ValueError("inconsistent diagnostics")
+            if batch.volume:
+                db.execute(
+                    "INSERT OR REPLACE INTO disk_samples VALUES (?,?,?)", (now, *batch.volume)
+                )
+            if batch.inventory:
+                db.execute(
+                    "INSERT OR IGNORE INTO installation_sizes VALUES (?,?,?,?,?,?,?)",
+                    (batch.inventory.measured, now, *batch.inventory.sizes),
+                )
+        db.execute("DELETE FROM disk_samples WHERE observed < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM installation_sizes WHERE measured < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
         prev_map = dict(previous) if previous else {}
         host_guard, api_sqlite, worker_sqlite = (
@@ -128,7 +149,7 @@ def recovered_gaps(db, *, window=None):
     return recovered
 
 
-def snapshot(path: Path, now: datetime):
+def snapshot(path: Path, now: datetime, week_start: int):
     with closing(reader(path)) as db:
         last = latest(db)
         issues = list(
@@ -140,4 +161,5 @@ def snapshot(path: Path, now: datetime):
         gaps = recovered_gaps(db)
         current = int(now.timestamp())
         coverage = recovered_gaps(db, window=(current - 7 * DAY, current + 1))
-    return last, issues, gaps, coverage
+        storage = read_storage(db, week_start, current + 1)
+    return last, issues, gaps, coverage, storage

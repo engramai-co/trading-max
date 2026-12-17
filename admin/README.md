@@ -10,6 +10,13 @@ diagnostic key and timestamps in Taipei time. The trend shows the last 24 hours
 or seven Taipei dates including today. Bars count incident starts. Expand for
 recoveries and probe gaps per interval. Stripes mark incomplete checks, not
 service downtime. The 30-day history separates service and monitoring recoveries.
+
+The disk chart shows sampled free space on the Hub data volume for seven
+Taipei dates. Gaps over six minutes break the line. Expand to see observed
+daily lows. The separate application breakdown compares the first and last
+[complete directory measurements](../docs/operations/storage-maintenance.md#live-disk-readings)
+in the period. Repeated timestamps count once. Samples expire after 30 days.
+
 All units ship from the same pinned repository revision, separate
 from Hub releases. Run the checks in [AGENTS.md](AGENTS.md).
 
@@ -64,6 +71,8 @@ Activation enables a persistent Monday 09:00 Europe/London timer. Without
 the encrypted credential the service skips delivery. The report covers the
 previous London Monday through Sunday. The subject describes the week at
 close. HTML and plain text share the same daily counts and private link.
+Disk figures compare the first and last readings within that London week.
+They include the lowest observed free space and the largest directory increase.
 In both views, `*` marks counts from incomplete observations and `—` means
 unknown. A zero indicates complete observation with no recorded event.
 The report counts all new, recovered and unconfirmed events, highlights up to four

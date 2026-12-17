@@ -181,6 +181,24 @@ class RuntimeSafetyChecks(DomainModel):
     worker_sqlite: RuntimeSafetyStatus = "unknown"
 
 
+class DataVolume(DomainModel):
+    """Capacity and available bytes on the volume containing the Hub data."""
+
+    available_bytes: int = Field(ge=0)
+    capacity_bytes: int = Field(gt=0)
+
+
+class InstallationSize(DomainModel):
+    """Last complete, non-overlapping allocated sizes on the managed Mac."""
+
+    measured_at: datetime
+    data_bytes: int = Field(ge=0)
+    research_bytes: int = Field(ge=0)
+    deployment_bytes: int = Field(ge=0)
+    backup_bytes: int = Field(ge=0)
+    log_bytes: int = Field(ge=0)
+
+
 class AdminStateResponse(DomainModel):
     """Current active diagnostic snapshot and evaluation metadata."""
 
@@ -192,6 +210,8 @@ class AdminStateResponse(DomainModel):
     cursor: str = Field(pattern=DIAGNOSTIC_CURSOR_PATTERN)
     active_issues: list[DiagnosticIssue] = Field(default_factory=list)
     runtime_safety: RuntimeSafetyChecks = Field(default_factory=RuntimeSafetyChecks)
+    data_volume: DataVolume | None = None
+    installation_size: InstallationSize | None = None
 
 
 class AdminIssuesResponse(DomainModel):
@@ -308,6 +328,7 @@ __all__ = [
     "BackupPolicy",
     "CursorExpiredError",
     "CursorInvalidError",
+    "DataVolume",
     "DiagnosticEvaluationStatus",
     "DiagnosticImpact",
     "DiagnosticIssue",
@@ -315,6 +336,7 @@ __all__ = [
     "DiagnosticIssueStatus",
     "DiagnosticsUnavailableError",
     "IncidentSegment",
+    "InstallationSize",
     "IssuedAdminCredential",
     "ObservedIssue",
     "PointInTimeEvent",

@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .storage import CATEGORIES, INVENTORY_FRESH, Inventory, numbers
 from .store import FRESH, latest, record, writer
 from .transport import CURSOR, ISSUES, STATE, Expired, Unavailable, heartbeat, read_hub
 
@@ -29,6 +30,8 @@ class Batch:
     updates: dict[str, tuple]
     degraded: bool
     runtime_safety: tuple[str, str, str] = DEFAULT_SAFETY
+    volume: tuple[int, int] | None = None
+    inventory: Inventory | None = None
 
 
 def safety(raw) -> tuple[str, str, str]:
@@ -47,6 +50,22 @@ def stamp(value):
     if timestamp.tzinfo is None:
         raise ValueError
     return int(timestamp.timestamp())
+
+
+def inventory(raw, now):
+    sizes = numbers(raw, CATEGORIES)
+    if sizes is None:
+        return None
+    try:
+        measured = stamp(raw.get("measuredAt"))
+    except (ValueError, OverflowError, OSError):
+        return None
+    return Inventory(measured, sizes) if 0 <= now - measured <= INVENTORY_FRESH else None
+
+
+def volume(raw):
+    pair = numbers(raw, ("availableBytes", "capacityBytes"))
+    return pair if pair and pair[1] and pair[0] <= pair[1] else None
 
 
 def issue(raw, now):
@@ -119,6 +138,8 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 updates | active,
                 state["evaluationStatus"] == "degraded",
                 runtime_safety,
+                volume(state.get("dataVolume")),
+                inventory(state.get("installationSize"), now),
             )
         if not page["issues"] or after == cursor:
             raise ValueError

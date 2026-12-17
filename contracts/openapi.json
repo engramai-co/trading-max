@@ -1161,6 +1161,16 @@
             "title": "Cursor",
             "type": "string"
           },
+          "dataVolume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DataVolume"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evaluatedAt": {
             "anyOf": [
               {
@@ -1182,6 +1192,16 @@
             ],
             "title": "Evaluationstatus",
             "type": "string"
+          },
+          "installationSize": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InstallationSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "retentionDays": {
             "default": 90,
@@ -7387,6 +7407,28 @@
           }
         },
         "title": "DataFreshnessSummary",
+        "type": "object"
+      },
+      "DataVolume": {
+        "additionalProperties": false,
+        "description": "Capacity and available bytes on the volume containing the Hub data.",
+        "properties": {
+          "availableBytes": {
+            "minimum": 0.0,
+            "title": "Availablebytes",
+            "type": "integer"
+          },
+          "capacityBytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Capacitybytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "availableBytes",
+          "capacityBytes"
+        ],
+        "title": "DataVolume",
         "type": "object"
       },
       "DatasetClock": {
@@ -15755,6 +15797,52 @@
           "p90"
         ],
         "title": "IndexVixContext",
+        "type": "object"
+      },
+      "InstallationSize": {
+        "additionalProperties": false,
+        "description": "Last complete, non-overlapping allocated sizes on the managed Mac.",
+        "properties": {
+          "backupBytes": {
+            "minimum": 0.0,
+            "title": "Backupbytes",
+            "type": "integer"
+          },
+          "dataBytes": {
+            "minimum": 0.0,
+            "title": "Databytes",
+            "type": "integer"
+          },
+          "deploymentBytes": {
+            "minimum": 0.0,
+            "title": "Deploymentbytes",
+            "type": "integer"
+          },
+          "logBytes": {
+            "minimum": 0.0,
+            "title": "Logbytes",
+            "type": "integer"
+          },
+          "measuredAt": {
+            "format": "date-time",
+            "title": "Measuredat",
+            "type": "string"
+          },
+          "researchBytes": {
+            "minimum": 0.0,
+            "title": "Researchbytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "measuredAt",
+          "dataBytes",
+          "researchBytes",
+          "deploymentBytes",
+          "backupBytes",
+          "logBytes"
+        ],
+        "title": "InstallationSize",
         "type": "object"
       },
       "IntegrationOverview": {
@@ -32567,7 +32655,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.98.5"
+    "version": "1.98.6"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -32700,7 +32788,7 @@
     },
     "/admin/v1/state": {
       "get": {
-        "description": "Return active Hub diagnostic issues, evaluation freshness, and backup status.",
+        "description": "Return active Hub issues, evaluation freshness, protection and storage observations.",
         "operationId": "admin_state_admin_v1_state_get",
         "responses": {
           "200": {
