@@ -55,8 +55,9 @@ Owner decision decouples operational monitoring from the product UI: the Hub eva
    - The OVH probe stores the three states per round (defaulting to `unknown` for older Hubs and rejecting malformed `runtimeSafety` objects). The admin dashboard renders each check as `正常`, `降级`, or `未知`, fails closed to `未知` whenever visibility is lost or stale, elevates page state out of `运行正常` when any check is `degraded` or `unknown`, and clears back to `正常` on recovery.
 
 6. **Weekly OVH email** — A Monday 09:00 London timer reports the preceding
-   local calendar week. Only weeks without incidents or visibility gaps qualify
-   for 本周无问题. With no prior sample, a first sample over six minutes late
+   local calendar week. Only weeks without incidents, degraded or unknown
+   runtime checks, or visibility gaps qualify for 上周未发现异常.
+   With no prior sample, a first sample over six minutes late
    leaves the entire prefix unobserved. Otherwise silence beyond the probe's
    six-minute freshness limit counts as a gap, including at week end. Failed,
    partial or unconfirmed rounds count until a good read or the cutoff.

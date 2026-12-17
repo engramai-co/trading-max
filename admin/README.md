@@ -64,7 +64,8 @@ previous London Monday through Sunday. The subject describes the week at
 close. HTML and plain text share the same summary and private link. It
 counts all new, recovered and unconfirmed events, highlights up to four
 open issues and two lost ones, groups the three most common recoveries
-and reports monitoring gaps separately. A quiet, observed week still
+and reports monitoring gaps separately. Earlier degraded or unknown
+runtime checks remain visible after recovery. A quiet, observed week still
 sends 上周未发现异常 from `no-reply@notify.engramai.co`.
 
 1. Set `DASHBOARD_URL` to the dashboard's private Serve address (https, port 8443),

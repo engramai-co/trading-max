@@ -48,7 +48,7 @@ SOURCES = {
     "source:alert_quotes_watchlist": (
         "自选股报价",
         "自选股提醒可能延迟或漏发。",
-        "请在券商端核对现价。",
+        "如果正在等价格提醒，请先在券商端核对现价。",
     ),
     "source:sector_boards": (
         "板块行情",
@@ -125,6 +125,12 @@ ISSUES = {
     ),
 }
 SPECIAL = {
+    ("worker_stalled", "worker:live"): Guidance(
+        "实时采集程序停止响应", "盘中报价可能停止更新。", "先检查实时任务队列和进程心跳。"
+    ),
+    ("worker_stalled", "worker:analysis"): Guidance(
+        "分析任务停滞", "新的分析结果可能延迟。", "先检查分析任务的进度和队列。"
+    ),
     ("disk_space_low", "storage:filings"): Guidance(
         "披露文件缓存超过 64 MB",
         "缓存超过预算，未必是整机空间不足。",

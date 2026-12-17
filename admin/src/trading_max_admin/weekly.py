@@ -35,6 +35,32 @@ def stamp(timestamp):
     return london(timestamp).strftime("%m/%d %H:%M %Z")
 
 
+def guard_history(db, start, end, incomplete):
+    rows = db.execute(
+        """SELECT host_guard, api_sqlite, worker_sqlite FROM rounds
+           WHERE observed >= ? AND observed < ? AND visible = 1
+           AND (fault IS NULL OR fault = 'partial') ORDER BY id""",
+        (start, end),
+    ).fetchall()
+    lines, degraded, unknown = [], [], []
+    for key, name in SAFETY_CHECKS:
+        seen = {r[key] for r in rows}
+        if not seen - {"ok"}:
+            continue
+        if not incomplete and rows[-1][key] == "degraded":
+            degraded.append(name)
+            state = "周末仍处于降级状态"
+        elif not incomplete and rows[-1][key] == "unknown":
+            unknown.append(name)
+            state = "周末状态未知"
+        else:
+            state = "曾降级" if "degraded" in seen else "曾缺少检查结果"
+            if not incomplete:
+                state += "，周末检查已通过"
+        lines.append((name, state))
+    return lines, degraded, unknown
+
+
 def summary(db, start, end):
     active, lost, recovered = [], [], []
     new = 0
@@ -57,16 +83,11 @@ def summary(db, start, end):
     ]
     missing = sum(g["ended"] - max(start, g["started"]) for g in gaps)
     incomplete = bool(gaps and gaps[-1]["ended"] == end)
-    last = db.execute(
-        "SELECT host_guard, api_sqlite, worker_sqlite FROM rounds WHERE observed >= ? AND observed < ? ORDER BY id DESC LIMIT 1",
-        (start, end),
-    ).fetchone()
-    degraded = [name for key, name in SAFETY_CHECKS if last and last[key] == "degraded"]
-    unknown = [name for key, name in SAFETY_CHECKS if last and last[key] == "unknown"]
+    guards, degraded, unknown = guard_history(db, start, end, incomplete)
     if incomplete:
         headline = "周末状态待确认"
         lead = "周末最后一段时间缺少完整的检查结果，请打开看板核对最新状态。"
-    elif degraded:
+    elif degraded and not (active and active[0]["impact"] == "outage"):
         headline = "周末运行防护已降级"
         lead = "、".join(degraded) + " 未恢复。请核对看板上的运行防护状态。"
     elif active:
@@ -85,6 +106,9 @@ def summary(db, start, end):
     elif recovered:
         headline = f"{len(recovered)} 次异常已恢复"
         lead = "截至周末没有待处理的问题。"
+    elif guards:
+        headline = "运行防护曾有异常"
+        lead = "周末各项防护检查均已通过，无需处理。"
     else:
         headline = "上周未发现异常"
         lead = "检查记录完整，无需处理。"
@@ -108,6 +132,8 @@ def summary(db, start, end):
         if len(lost) > 2:
             lines.append((f"还有 {len(lost) - 2} 项待核实", "详见看板"))
         sections.append(("无法确认是否恢复", lines))
+    if guards:
+        sections.append(("运行防护", guards))
     if recovered:
         groups = defaultdict(list)
         for row in recovered:
@@ -116,7 +142,8 @@ def summary(db, start, end):
         lines = []
         for name, rows in frequent[:3]:
             longest = max(r["ended"] - max(start, r["started"]) for r in rows)
-            lines.append((name, f"{len(rows)} 次 · 最长 {elapsed(longest)}"))
+            prefix = "周内最长" if any(r["started"] < start for r in rows) else "最长"
+            lines.append((name, f"{len(rows)} 次 · {prefix} {elapsed(longest)}"))
         sections.append(("已恢复的问题" if len(frequent) <= 3 else "恢复次数最多的 3 项", lines))
     if gaps:
         longest_gap = max(gaps, key=lambda gap: gap["ended"] - max(start, gap["started"]))

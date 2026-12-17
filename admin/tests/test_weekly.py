@@ -268,6 +268,25 @@ def test_week_end_guard_status_prevents_false_all_clear(db, state):
     assert "无需处理" not in report.lead
 
 
+def test_guard_recovery_is_distinct_from_a_quiet_week(db):
+    observe(db, range(START, END, 120))
+    with db:
+        db.execute(
+            "UPDATE rounds SET host_guard='degraded',worker_sqlite='unknown' WHERE observed=?",
+            (START + DAY,),
+        )
+    report = weekly.summary(db, START, END)
+    assert report.headline == "运行防护曾有异常"
+    for body in weekly.bodies(WEEK, report, URL):
+        assert "曾降级，周末检查已通过" in body and "曾缺少检查结果，周末检查已通过" in body
+        assert "上周未发现异常" not in body
+    with db:
+        db.execute("UPDATE rounds SET fault='network' WHERE observed=?", (END - 120,))
+    report = weekly.summary(db, START, END)
+    assert report.headline == "周末状态待确认"
+    assert "周末检查已通过" not in weekly.bodies(WEEK, report, URL)[0]
+
+
 def test_unobserved_weekend_does_not_claim_old_problems_are_current(db):
     observe(db, range(START, END - 7200, 120))
     with db:
