@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.5] - 2026-12-17
+
+### Changed
+
+- Hub model runs share a concurrency limit of two and six runs per minute across the API and worker, background analyses count once per task, a provider with three transient failures in five minutes is paused for sixty seconds, and requests retry at most once before the stream opens (SEC-3b).
+
 ## [1.98.4] - 2026-12-17
 
 ### Changed
