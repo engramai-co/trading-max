@@ -471,8 +471,10 @@ class AccountNavStage:
             return False
         if not rows:
             return True
+        if any(row.get("PerformanceStatus") == "unavailable_fx" for row in rows):
+            return True
         if any(str(row.get("PerformanceStatus") or "") == "eligible" for row in rows):
-            return False
+            return "ExternalFlowGBP" in rows[0] and "FxEvidence" not in rows[0]
         if any(
             row.get("PerformanceStatus") == UNSOURCED_POSITION
             or (
@@ -692,6 +694,8 @@ class AccountNavStage:
             cash_anchor_warning = (
                 f"account {code} has an unsourced negative position; performance ratios are suppressed"
                 if reconstruction is not None and not reconstruction.positions_verified
+                else f"account {code} {reconstruction.fx_warning}; performance unavailable"
+                if reconstruction is not None and reconstruction.fx_warning
                 else f"account {code} retains broker valuations without observation timestamps; "
                 "same-date cash-flow ordering is unknown, so performance ratios are suppressed"
                 if reconstruction is not None and not reconstruction.valuation_timing_verified
@@ -699,7 +703,9 @@ class AccountNavStage:
                 f"{abs(reconstruction.broker_anchor_cash_adjustment_gbp):.2f}; "
                 "the broker-native terminal value is retained, but performance ratios "
                 "are suppressed rather than inferred"
-                if reconstruction is not None and not reconstruction.performance_eligible
+                if reconstruction is not None
+                and not reconstruction.performance_eligible
+                and reconstruction.broker_anchor_cash_adjustment_gbp is not None
                 else None
             )
             warning = reconstruction_warning if reconstruction is not None else baseline_warning

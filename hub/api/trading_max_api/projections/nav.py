@@ -166,6 +166,7 @@ def nav_series(
                 or (date == unaligned_after and latest["isa"] == latest["invest"])
             )
         )
+        stale |= any(state["started"] and state["nav"] is None for state in states.values())
         total = sum(active_navs) if active_navs and not stale else None
         total_net_contributions += daily_external_flow
         total_net_pnl = None if total is None else total - total_net_contributions

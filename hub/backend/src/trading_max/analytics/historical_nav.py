@@ -30,8 +30,10 @@ import pandas as pd
 import yfinance as yf
 
 from trading_max.analytics.cash_flow_history import AccountCashFlow, AccountCashFlowHistory
+from trading_max.analytics.fx import MAX_FX_AGE, normalized_currency
 from trading_max.analytics.ledger import (
     UNSOURCED_POSITION,
+    _broker_gbp_rate,
     is_buy,
     is_sell,
     load_transactions,
@@ -652,14 +654,15 @@ class ReconstructionResult:
     last_date: str
     symbols: dict[str, str]
     trade_only_symbols: list[str]
-    terminal_value_gap_gbp: float
-    terminal_cash_gap_gbp: float
-    broker_anchor_cash_adjustment_gbp: float
+    terminal_value_gap_gbp: float | None
+    terminal_cash_gap_gbp: float | None
+    broker_anchor_cash_adjustment_gbp: float | None
     performance_eligible: bool
     valuation_timing_verified: bool
     cash_flows: AccountCashFlowHistory
     terminal_broker_residual_gbp: float = 0.0
     positions_verified: bool = True
+    fx_warning: str | None = None
 
 
 @dataclass(frozen=True)
@@ -670,6 +673,9 @@ class SupplementalCashEvent:
     amount: float
     currency: str
     external_flow: bool
+
+
+SettlementFX = tuple[float, pd.Timestamp | None, str]
 
 
 @dataclass(frozen=True)
@@ -684,6 +690,7 @@ class LedgerEvent:
     external: bool
     fill_side: Literal["buy", "sell"] | None = None
     fill_ticker: str | None = None
+    settlement: SettlementFX | None = None
 
 
 def ledger_events(
@@ -720,6 +727,7 @@ def ledger_events(
                 external=action in EXTERNAL_FLOW_ACTIONS,
                 fill_side="buy" if is_buy(action) else "sell" if is_sell(action) else None,
                 fill_ticker=_identifier(row.Ticker) or None,
+                settlement=getattr(row, "SettlementFX", None),
             )
         )
     events.extend(
@@ -805,8 +813,7 @@ def _trade_columns(transactions: pd.DataFrame) -> pd.DataFrame:
     result["TradeCurrency"] = (
         result.get("Currency (Price / share)", pd.Series("", index=result.index))
         .fillna("")
-        .astype(str)
-        .str.upper()
+        .map(normalized_currency)
     )
     total_currency = result.get("Currency (Total)", pd.Series("GBP", index=result.index))
     fee_currency = result.get(
@@ -1130,49 +1137,59 @@ def _candidate_symbols_from_ledger(
     return tuple(dict.fromkeys(candidates))
 
 
-def _observed_trade_gbp(rows: pd.DataFrame, cash_fx: pd.DataFrame) -> pd.Series:
-    """Return broker-observed per-share prices in GBP.
-
-    ``Exchange rate`` is the quote-to-settlement rate, not necessarily a GBP
-    rate.  A USD security bought from a USD wallet legitimately reports 1.0;
-    treating that as USD/GBP makes a US$345 share look like a £345 share.  The
-    settlement total and its explicit currency are therefore the authoritative
-    observation, converted with that day's wallet FX series.
-    """
-
-    values = pd.Series(np.nan, index=rows.index, dtype=float)
+def _observed_trade_gbp(rows: pd.DataFrame) -> pd.Series:
     shares = pd.to_numeric(rows["Shares"], errors="coerce").abs()
     per_share = pd.to_numeric(rows["TotalN"], errors="coerce").abs() / shares
-    for index, row in rows.iterrows():
-        currency = str(row["TotalCurrency"])
-        business_day = row["BusinessDate"]
-        if currency not in cash_fx or business_day not in cash_fx.index:
-            continue
-        factor = float(cash_fx.loc[business_day, currency])
-        if factor > 0 and pd.notna(per_share.loc[index]):
-            values.loc[index] = float(per_share.loc[index]) / factor
-    return values
+    if "SettlementFX" in rows:
+        return per_share / rows["SettlementFX"].map(lambda fx: fx[0] if fx else 1.0).astype(float)
+    return per_share.where(rows["TotalCurrency"].eq("GBP"))
+
+
+def _fx_closes(frame: pd.DataFrame) -> pd.Series:
+    if frame.empty or "Close" not in frame:
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    rates = pd.to_numeric(frame["Close"], errors="coerce")
+    rates.index = pd.to_datetime(rates.index).tz_localize(None).normalize()
+    rates = rates[(rates > 0) & np.isfinite(rates)].sort_index()
+    return rates[~rates.index.duplicated(keep="last")]
+
+
+def _daily_rates(rates: pd.Series, days: pd.DatetimeIndex) -> pd.Series:
+    return rates.reindex(days, method="ffill", tolerance=MAX_FX_AGE)
+
+
+def _event_rate(rates: pd.Series, timestamp: pd.Timestamp) -> SettlementFX:
+    day = timestamp.tz_convert("UTC").tz_localize(None).normalize()
+    index = rates.index.searchsorted(day) - 1
+    if index < 0:
+        return np.nan, None, "event"
+    quote_day = rates.index[index]
+    rate = float(rates.iloc[index]) if day - quote_day <= MAX_FX_AGE else np.nan
+    return rate, quote_day, "event"
+
+
+def _settlement_fx(transactions: pd.DataFrame, quotes: Mapping[str, pd.Series]) -> None:
+    transactions["SettlementFX"] = None
+    for i, row in transactions.loc[transactions["TotalCurrency"] != "GBP"].iterrows():
+        code = row["TotalCurrency"]
+        broker_rate = _broker_gbp_rate(row, code)
+        if broker_rate:
+            fx = float(broker_rate), row["Time"], "broker"
+        elif code in quotes:
+            fx = _event_rate(quotes[code], row["Time"])
+        else:
+            fx = np.nan, None, "event"
+        transactions.at[i, "SettlementFX"] = fx
 
 
 def _cash_fx_series(
-    *,
     currencies: set[str],
-    days: pd.DatetimeIndex,
     start_day: pd.Timestamp,
     end_day: pd.Timestamp,
-    gbpusd: pd.Series,
     history_loader: HistoryLoader,
-) -> pd.DataFrame:
-    """Return foreign-currency units per GBP for every wallet currency."""
-
-    result = pd.DataFrame(index=days, dtype=float)
-    for currency in sorted(currencies):
-        if currency == "GBP":
-            result[currency] = 1.0
-            continue
-        if currency == "USD":
-            result[currency] = gbpusd
-            continue
+) -> dict[str, pd.Series]:
+    result = {}
+    for currency in ["USD", *sorted(currencies - {"GBP", "USD"})]:
         if currency == "GBX":
             raise HistoricalNavError("GBX is not a valid wallet cash currency")
         symbol = f"GBP{currency}=X"
@@ -1183,13 +1200,13 @@ def _cash_fx_series(
                 end_day.date(),
             )
         except Exception as exc:
-            if _is_control_or_queue_error(exc):
+            if _is_control_or_queue_error(exc) or isinstance(exc, HistoricalNavError):
                 raise
-            raise HistoricalNavError(f"{symbol} history is unavailable") from exc
-        series = _nominal_close(frame).reindex(days).ffill().bfill()
-        if series.isna().any() or (series <= 0).any():
-            raise HistoricalNavError(f"{symbol} history is unavailable")
-        result[currency] = series
+            raise HistoricalNavError(f"GBP{currency} history is unavailable") from exc
+        rates = _fx_closes(frame)
+        result[currency] = rates[rates.index < end_day]
+        if result[currency].empty and (frame.empty or currency in currencies or not rates.empty):
+            raise HistoricalNavError(f"GBP{currency} history is unavailable")
     return result
 
 
@@ -1220,10 +1237,9 @@ def _resolve_price_series(
         rows["TradePrice"].notna()
         & rows["Action"].astype(str).str.contains("buy|sell", case=False, regex=True)
     ].copy()
-    observed = _observed_trade_gbp(trades, cash_fx)
+    observed = _observed_trade_gbp(trades)
     failures: list[str] = []
-    left = observed.to_numpy(dtype=float)
-    comparable = np.isfinite(left) & (left > 0)
+    native_fills = "TradeCurrency" in trades and trades["TradeCurrency"].eq(currency).all()
 
     def evaluate(symbol: str) -> tuple[float, str, pd.Series, bool] | None:
         try:
@@ -1236,39 +1252,37 @@ def _resolve_price_series(
         if nominal.empty:
             failures.append(f"{symbol}: empty")
             return None
-        quote_modes: dict[str, pd.Series] = {
-            "GBP": nominal,
-            "GBX": nominal / 100.0,
-        }
-        for quote_currency in cash_fx.columns:
-            if quote_currency == "GBP":
-                continue
-            rate = cash_fx[quote_currency].reindex(nominal.index).ffill().bfill()
-            if rate.notna().all() and (rate > 0).all():
-                quote_modes[quote_currency] = nominal / rate
-        quote_modes.setdefault(
-            "USD",
-            nominal / gbpusd.reindex(nominal.index).ffill().bfill(),
-        )
+        quote_modes = {"GBP": nominal, "GBX": nominal / 100.0}
+        for code in sorted(set(cash_fx.columns) | {"USD"}):
+            if code != "GBP":
+                rate = cash_fx.get(code, gbpusd)
+                quote_modes[code] = nominal.reindex(rate.index, method="ffill") / rate
         best = None
         for mode, converted in quote_modes.items():
             confirmed = False
-            if trades.empty or observed.dropna().empty:
+            native = native_fills and mode == currency
+            left = (trades["TradePrice"] if native else observed).to_numpy(dtype=float)
+            comparable = np.isfinite(left) & (left > 0)
+            if not comparable.any():
                 score = 0.0 if mode == currency else 1.0
             else:
-                candidate_prices = converted.reindex(trades["BusinessDate"], method="ffill")
-                right = candidate_prices.to_numpy(dtype=float)
+                candidate = nominal if native else converted
+                right = candidate.reindex(trades["BusinessDate"], method="ffill").to_numpy(
+                    dtype=float
+                )
                 valid = comparable & np.isfinite(right) & (right > 0)
                 if not valid.any():
                     continue
                 score = float(np.median(np.abs(np.log(left[valid] / right[valid]))))
                 confirmed = (
                     valid.sum() == comparable.sum()
-                    and converted.index.max() >= trades.loc[valid, "BusinessDate"].max()
+                    and nominal.index.max() >= trades.loc[valid, "BusinessDate"].max()
                     and score <= math.log(1.10)
                 )
-            if best is None or score < best[0]:
-                best = (score, symbol, converted, confirmed)
+            if native and confirmed:
+                return score, symbol, converted.rename(mode), True
+            if best is None or score < best[0] or (score == best[0] and mode == currency):
+                best = (score, symbol, converted.rename(mode), confirmed)
         return best
 
     candidates = _candidate_symbols_from_ledger(ticker, currency, isin=isin, rows=rows)
@@ -1414,42 +1428,24 @@ def reconstruct_historical_nav(
     for day, observed in native_observation_times.items():
         valuation_times[days.get_loc(day)] = observed
 
-    try:
-        fx_start = (start_day - pd.Timedelta(days=14)).date()
-        fx_frame = (
-            pd.DataFrame() if is_cash_only else history_loader("GBPUSD=X", fx_start, end_day.date())
-        )
-    except HistoricalNavError:
-        raise
-    except Exception as exc:
-        if _is_control_or_queue_error(exc):
-            raise
-        raise HistoricalNavError("GBPUSD history is unavailable") from exc
-    gbpusd = (
-        pd.Series(dtype=float)
-        if is_cash_only
-        else _nominal_close(fx_frame).reindex(days).ffill().bfill()
-    )
-    if not is_cash_only and gbpusd.isna().any():
-        raise HistoricalNavError("GBPUSD history is unavailable")
-
     wallet_currencies = set(transactions["TotalCurrency"].dropna().astype(str))
     wallet_currencies.update(event.currency for event in supplemental_events)
     valuation_currencies = set(wallet_currencies)
+    quotes = {}
     if not is_cash_only:
         valuation_currencies.update(
             value
             for value in transactions["TradeCurrency"].dropna().astype(str)
             if value and value != "GBX"
         )
-    cash_fx = _cash_fx_series(
-        currencies=valuation_currencies,
-        days=days,
-        start_day=start_day,
-        end_day=end_day,
-        gbpusd=gbpusd,
-        history_loader=history_loader,
-    )
+        if (transactions["TradeCurrency"].eq("") & transactions["TradePrice"].notna()).any():
+            valuation_currencies.add("USD")
+        quotes = _cash_fx_series(valuation_currencies, start_day, end_day, history_loader)
+    cash_fx = pd.DataFrame({"GBP": 1.0}, index=days)
+    for code, rates in quotes.items():
+        cash_fx[code] = _daily_rates(rates, days)
+    gbpusd = cash_fx.get("USD", pd.Series(dtype=float))
+    _settlement_fx(transactions, quotes)
 
     events = ledger_events(transactions, supplemental_events)
     if any(event.timestamp > fetched_at for event in events):
@@ -1477,6 +1473,7 @@ def reconstruct_historical_nav(
             )
 
     price_gbp = pd.DataFrame(index=days, columns=identities, dtype=float)
+    fx_usage = pd.DataFrame(False, index=days, columns=list(quotes))
     symbols: dict[str, str] = {}
     trade_only_symbols: list[str] = []
     for identity in identities:
@@ -1539,15 +1536,20 @@ def reconstruct_historical_nav(
             if not full_symbol.startswith("broker-trades:"):
                 symbol, series = full_symbol, full_series
         if symbol.startswith("broker-trades:"):
-            observed_days = pd.DatetimeIndex(series.dropna().index).normalize()
-            unpriced_held_days = held_days.difference(observed_days)
+            trade_observations = pd.DatetimeIndex(series.dropna().index).normalize()
+            unpriced_held_days = held_days.difference(trade_observations)
             if not unpriced_held_days.empty:
                 raise HistoricalNavError(
                     f"{ticker}: no market history; broker trades cover only "
                     f"{len(held_days) - len(unpriced_held_days)}/{len(held_days)} held dates"
                 )
         aligned = series.reindex(days).ffill()
-        missing = (quantities[identity].abs() > 1e-7) & aligned.isna()
+        active = quantities[identity].abs() > 1e-7
+        if series.name in quotes:
+            fx_usage[series.name] |= active
+            aligned = aligned.where(cash_fx[series.name].notna())
+            active &= cash_fx[series.name].notna()
+        missing = active & aligned.isna()
         if missing.any():
             raise HistoricalNavError(f"{ticker}: missing prices on {int(missing.sum())} held dates")
         price_gbp[identity] = aligned
@@ -1559,17 +1561,33 @@ def reconstruct_historical_nav(
     external_flow = pd.Series(0.0, index=days)
     weighted_flow = pd.Series(0.0, index=days)
     flow_events: list[AccountCashFlow] = []
+    evidence: dict[pd.Timestamp, list[str]] = {day: [] for day in days}
+    fx_gaps: dict[pd.Timestamp, str] = {}
+
+    def record(day: pd.Timestamp, code: str, fx: SettlementFX, when: date) -> None:
+        rate, quote_day, source = fx
+        status = (
+            "available" if math.isfinite(rate) else "missing" if pd.isna(quote_day) else "stale"
+        )
+        stamp = "none" if quote_day is None or pd.isna(quote_day) else quote_day.date().isoformat()
+        message = f"{when} {code} FX {status} {source} quote={stamp} max_age={MAX_FX_AGE.days}d"
+        if status != "available":
+            fx_gaps.setdefault(day, message)
+        evidence[day].append(message)
+
     for event, index in zip(events, event_indices, strict=True):
         valuation_day = days[index]
         cash_delta.loc[valuation_day, event.currency] += event.cash
+        rate = 1.0
+        if event.currency != "GBP" and event.cash and (event.external or event.fill_side):
+            fx = event.settlement or _event_rate(quotes[event.currency], event.timestamp)
+            record(valuation_day, event.currency, fx, event.timestamp.tz_convert("UTC").date())
+            rate = fx[0]
         if event.external:
-            fx_day = days[
-                days.searchsorted(
-                    event.timestamp.tz_convert("UTC").tz_localize(None).normalize(), side="right"
-                )
-                - 1
-            ]
-            amount_gbp = event.cash / float(cash_fx.loc[fx_day, event.currency])
+            if not math.isfinite(rate):
+                external_flow.loc[valuation_day] = weighted_flow.loc[valuation_day] = np.nan
+                continue
+            amount_gbp = event.cash / rate
             flow_events.append(
                 AccountCashFlow(
                     occurred_at=event.timestamp.to_pydatetime(),
@@ -1585,8 +1603,22 @@ def reconstruct_historical_nav(
                 valuation_times[index],
             )
     native_cash = cash_delta.cumsum()
-    cash = (native_cash / cash_fx).sum(axis=1)
-    market_value = (quantities * price_gbp).sum(axis=1)
+    native_cash = native_cash.mask(
+        (native_cash.abs() < 1e-9) & cash_fx[native_cash.columns].isna(), 0.0
+    )
+    cash = (
+        (native_cash / cash_fx[native_cash.columns])
+        .where(native_cash != 0, 0.0)
+        .sum(axis=1, skipna=False)
+    )
+    market_value = (quantities * price_gbp).where(quantities != 0, 0.0).sum(axis=1, skipna=False)
+    for code, rates in quotes.items():
+        used = fx_usage[code] & ~days.isin(observed_days)
+        if code in native_cash:
+            used |= (native_cash[code] != 0) & (~days.isin(observed_days) | (days == end_day))
+        for day in days[used]:
+            fx = cash_fx.at[day, code], rates.index.asof(day), "valuation"
+            record(day, code, fx, day.date())
     modeled_nav = cash + market_value
     has_cash = account.get("cash_gbp") is not None
     has_invested = account.get("investments_value_gbp") is not None
@@ -1642,7 +1674,10 @@ def reconstruct_historical_nav(
         cash_gap = broker_cash - float(cash.iloc[-1])
         cash_verified = abs(cash_gap) <= float(cash_tolerance_dec) + 1e-12
     positions_verified = not unsourced_positions(transactions)
-    performance_eligible = cash_verified and valuation_timing_verified and positions_verified
+    prior_eligible = (
+        positions_verified and valuation_timing_verified and (cash_verified or pd.isna(cash_gap))
+    )
+    performance_eligible = prior_eligible and cash_verified and not fx_gaps
     cash.iloc[-1] = broker_cash
     market_value.iloc[-1] = broker_invested
     native_days = {days[-1]}
@@ -1708,7 +1743,10 @@ def reconstruct_historical_nav(
     wealth_level = 1.0
     peak = 1.0
     drawdown = pd.Series(0.0, index=days, dtype=float)
-    for index in range(1, len(days)) if performance_eligible else ():
+    first_gap = min(fx_gaps, default=None)
+    for index in range(1, len(days)) if prior_eligible else ():
+        if first_gap is not None and days[index] >= first_gap:
+            break
         prior = float(nav.iloc[index - 1])
         denominator = prior + float(weighted_flow.iloc[index])
         if prior <= 0 or denominator <= 0:
@@ -1721,7 +1759,12 @@ def reconstruct_historical_nav(
         drawdown.iloc[index] = wealth_level / peak - 1.0
 
     rows: list[dict[str, str]] = []
+
+    def money(amount: float) -> str:
+        return f"{amount:.8f}" if math.isfinite(amount) else ""
+
     for index, day in enumerate(days):
+        fx_suspended = first_gap is not None and day >= first_gap
         source = "broker_native" if day in native_days else "synthetic_reconstruction"
         if day in native_decimals:
             cash_dec, invested_dec, total_dec, residual_dec = native_decimals[day]
@@ -1730,9 +1773,9 @@ def reconstruct_historical_nav(
             nav_text = format_broker_decimal(total_dec)
             residual_text = format_broker_decimal(residual_dec)
         else:
-            cash_text = f"{cash.iloc[index]:.8f}"
-            invested_text = f"{market_value.iloc[index]:.8f}"
-            nav_text = f"{nav.iloc[index]:.8f}"
+            cash_text = money(cash.iloc[index])
+            invested_text = money(market_value.iloc[index])
+            nav_text = money(nav.iloc[index])
             residual_text = "0.00000000"
         rows.append(
             {
@@ -1741,24 +1784,29 @@ def reconstruct_historical_nav(
                 "MarketValueGBP": invested_text,
                 "SyntheticNAVGBP": nav_text,
                 "BrokerResidualGBP": residual_text,
-                "ExternalFlowGBP": f"{external_flow.iloc[index]:.8f}",
-                "WeightedExternalFlowGBP": f"{weighted_flow.iloc[index]:.8f}",
+                "ExternalFlowGBP": money(external_flow.iloc[index]),
+                "WeightedExternalFlowGBP": money(weighted_flow.iloc[index]),
                 "DailyReturn": (
                     f"{returns.iloc[index]:.12f}" if pd.notna(returns.iloc[index]) else ""
                 ),
                 "TWRWealth": (f"{wealth.iloc[index]:.12f}" if pd.notna(wealth.iloc[index]) else ""),
-                "Drawdown": (f"{drawdown.iloc[index]:.12f}" if performance_eligible else ""),
+                "Drawdown": (
+                    f"{drawdown.iloc[index]:.12f}" if not fx_suspended and prior_eligible else ""
+                ),
                 "ValuationSource": source,
                 "ObservedAt": (
                     native_observation_times[day].isoformat()
                     if day in native_observation_times
                     else ""
                 ),
+                "FxEvidence": " | ".join(dict.fromkeys(evidence[day])),
                 "PerformanceStatus": (
                     UNSOURCED_POSITION
                     if not positions_verified
+                    else "unavailable_fx"
+                    if fx_suspended
                     else "missing_dated_cash_events"
-                    if not cash_verified
+                    if not prior_eligible and not cash_verified
                     else "unverified_broker_observation_time"
                     if not valuation_timing_verified
                     else "eligible"
@@ -1776,9 +1824,9 @@ def reconstruct_historical_nav(
         last_date=rows[-1]["Date"],
         symbols=symbols,
         trade_only_symbols=sorted(trade_only_symbols),
-        terminal_value_gap_gbp=value_gap,
-        terminal_cash_gap_gbp=cash_gap,
-        broker_anchor_cash_adjustment_gbp=cash_gap,
+        terminal_value_gap_gbp=value_gap if math.isfinite(value_gap) else None,
+        terminal_cash_gap_gbp=cash_gap if math.isfinite(cash_gap) else None,
+        broker_anchor_cash_adjustment_gbp=cash_gap if math.isfinite(cash_gap) else None,
         performance_eligible=performance_eligible,
         positions_verified=positions_verified,
         valuation_timing_verified=valuation_timing_verified,
@@ -1789,6 +1837,7 @@ def reconstruct_historical_nav(
             events=flow_events,
         ),
         terminal_broker_residual_gbp=float(terminal_residual_dec),
+        fx_warning=fx_gaps.get(first_gap),
     )
 
 

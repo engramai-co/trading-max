@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.3] - 2026-12-17
+
+### Changed
+
+- Historical cash flows, NAV and returns use the broker settlement rate or the last FX quote published on or before the day, recording the quote date; quotes older than seven days suspend the affected returns instead of borrowing future rates (AUD-4.4).
+
 ## [1.98.2] - 2026-12-17
 
 ### Changed

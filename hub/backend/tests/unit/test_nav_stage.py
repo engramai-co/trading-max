@@ -53,6 +53,14 @@ def test_ineligible_old_reconstruction_is_retried_after_adapter_upgrade() -> Non
     )
 
 
+def test_legacy_flows_and_suspended_fx_are_replayed_until_verified():
+    legacy = b"Date,ExternalFlowGBP,PerformanceStatus\n2026-01-05,80,eligible\n"
+    current = b"Date,ExternalFlowGBP,PerformanceStatus,FxEvidence\n2026-01-05,80,eligible,\n"
+    assert AccountNavStage._needs_reconstruction(legacy)
+    assert not AccountNavStage._needs_reconstruction(current)
+    assert AccountNavStage._needs_reconstruction(current + b"2026-01-06,,unavailable_fx,\n")
+
+
 def test_account_nav_stage_appends_current_account_to_both_histories(
     tmp_path: Path,
 ) -> None:

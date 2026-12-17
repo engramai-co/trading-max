@@ -40,13 +40,16 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from trading_max.analytics.fx import MAX_FX_AGE
 from trading_max.analytics.historical_nav import (
     HistoricalNavError,
     HistoryLoader,
     _candidate_symbols_from_ledger,
-    _cash_fx_series,
+    _daily_rates,
+    _fx_closes,
     _nominal_close,
     _observed_trade_gbp,
+    _settlement_fx,
 )
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.calendar import (
@@ -372,7 +375,7 @@ def _converted(series: pd.Series, mode: str, cash_fx: pd.DataFrame, gbpusd: pd.S
         return series
     if mode == "GBX":
         return series / 100.0
-    rate = cash_fx.get(mode, gbpusd).reindex(series.index).ffill().bfill()
+    rate = cash_fx.get(mode, gbpusd).reindex(series.index)
     return series / rate
 
 
@@ -397,8 +400,8 @@ def final_rate_on(rates: pd.Series, days: pd.DatetimeIndex, now: pd.Timestamp) -
     over = due & np.asarray(span < today)
     later = np.cumsum(over[::-1])[::-1] - over
     settled = over & own.isna().to_numpy() & (later >= GAP_SESSIONS)
-    value = own.fillna(own.ffill().where(settled))
-    return value.where(due, value.ffill()).reindex(days)
+    carried = own.ffill(limit=MAX_FX_AGE.days)
+    return own.where(due & ~settled, carried).reindex(days)
 
 
 def _divisor(mode: str, final_fx: Mapping[str, pd.Series]) -> pd.Series | float:
@@ -478,12 +481,11 @@ def final_rates(
     until then, converting it at an earlier rate would change after midnight.
     """
 
-    rates = _nominal_close(
+    return _fx_closes(
         completed_daily_bars(
             history_loader(symbol, start.date(), end.date()), now=now, ticker=symbol
         )
     )
-    return rates[(rates > 0) & np.isfinite(rates)]
 
 
 def resolve_decision_prices(
@@ -525,7 +527,7 @@ def resolve_decision_prices(
     )
     days = pd.bdate_range(start_day, end_day)
     usd_rates = final_rates(history_loader, "GBPUSD=X", start_day, end_day, now)
-    gbpusd = usd_rates.reindex(days).ffill().bfill()
+    gbpusd = _daily_rates(usd_rates, days)
     if not allow_missing_usd and gbpusd.isna().all():
         raise HistoricalNavError("GBPUSD history is unavailable")
     currencies = {"GBP", "USD"} | {
@@ -535,34 +537,20 @@ def resolve_decision_prices(
         .astype(str)
         if value and value not in {"GBX", "NAN", "<NA>"}
     }
-    try:
-        cash_fx = _cash_fx_series(
-            currencies=currencies,
-            days=days,
-            start_day=start_day,
-            end_day=end_day,
-            gbpusd=gbpusd,
-            history_loader=history_loader,
-        )
-    except HistoricalNavError:
-        cash_fx = _cash_fx_series(
-            currencies={"GBP", "USD"},
-            days=days,
-            start_day=start_day,
-            end_day=end_day,
-            gbpusd=gbpusd,
-            history_loader=history_loader,
-        )
+    cash_fx = pd.DataFrame({"GBP": 1.0, "USD": gbpusd}, index=days)
     calendar_days = pd.date_range(start_day, end_day, freq="D")
     published_rates = {"USD": usd_rates}
     final_fx = {"USD": final_rate_on(usd_rates, calendar_days, now)}
-    for code in cash_fx.columns:
+    for code in sorted(currencies):
         if code in {"GBP", "USD"}:
             continue
         with suppress(Exception):
             rates = final_rates(history_loader, f"GBP{code}=X", start_day, end_day, now)
+            cash_fx[code] = _daily_rates(rates, days)
             final_fx[code] = final_rate_on(rates, calendar_days, now)
             published_rates[code] = rates
+    fills = fills.copy()
+    _settlement_fx(fills, published_rates)
     observed_fx = {
         code: values.where(
             ~fx_rate_due(calendar_days) | calendar_days.isin(published_rates[code].index)
@@ -580,7 +568,7 @@ def resolve_decision_prices(
         )
         currency_values = rows["TradeCurrency"].replace("", pd.NA).dropna()
         currency = str(currency_values.iloc[-1] if not currency_values.empty else "USD").upper()
-        observed = _observed_trade_gbp(rows, cash_fx)
+        observed = _observed_trade_gbp(rows)
         best: tuple[float, str, pd.Series, pd.DataFrame, str, str | None] | None = None
         candidates = _candidate_symbols_from_ledger(
             ticker,

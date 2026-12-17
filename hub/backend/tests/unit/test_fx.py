@@ -22,7 +22,7 @@ def test_units_and_explicit_broker_conversion_precede_provider() -> None:
     assert quote.observed_at == EVENT
 
 
-@pytest.mark.parametrize("age", [-1, 8])
+@pytest.mark.parametrize("age", [-1, 7, 8])
 def test_future_and_stale_quotes_are_unavailable(age: int) -> None:
     quote = FxQuote("USD", Decimal("1.25"), EVENT - timedelta(days=age), "fixture")
     assert resolve_fx("USD", EVENT, resolver=lambda *_args: quote) is None
@@ -51,6 +51,8 @@ def test_cached_daily_rates_are_available_only_after_their_close_date(tmp_path) 
     assert monday.observed_at == datetime(2026, 1, 3, tzinfo=UTC)
     assert tuesday.native_per_gbp == Decimal("1.2")
     assert tuesday.source == "yahoo-daily-close:GBPUSD=X"
+    assert resolver("USD", datetime(2026, 1, 12, 23, 59, tzinfo=UTC)) == tuesday
+    assert resolver("USD", datetime(2026, 1, 13, tzinfo=UTC)) is None
     assert len(calls) == 1
 
     def offline(*_args):

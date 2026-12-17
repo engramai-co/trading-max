@@ -489,6 +489,15 @@ def test_a_holiday_keeps_the_last_final_rate_and_a_gap_settles_after_three() -> 
     assert settled.tolist() == [1.25, 1.25, 1.25, 1.25, 1.25, 1.27, 1.28]
 
 
+def test_decision_rate_stays_pending_beyond_seven_calendar_days() -> None:
+    days = pd.date_range("2026-01-05", "2026-01-14")
+    rates = pd.Series([1.25, 2.00], index=days[[0, -1]])
+    result = final_rate_on(rates, days, pd.Timestamp("2026-01-23T12:00:00Z"))
+    assert result.iloc[7] == 1.25
+    assert pd.isna(result.iloc[8])
+    assert result.iloc[9] == 2.00
+
+
 def test_a_rate_the_provider_never_publishes_settles_after_three_business_days() -> None:
     sessions = pd.bdate_range("2017-06-01", "2017-07-14").drop(pd.Timestamp("2017-07-04"))
     quotes = pd.Series(125.0, index=sessions)

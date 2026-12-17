@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
 
+from trading_max.analytics.ledger import UNSOURCED_POSITION
 from trading_max.analytics.performance import (
     PerformancePoint,
     calculate_performance,
@@ -89,9 +90,15 @@ def _performance_suppressed(rows: list[dict[str, str]]) -> bool:
     return any(row.get("PerformanceStatus", "") not in {"", "eligible"} for row in rows)
 
 
-def _series(text: str) -> tuple[list[PerformancePoint], float]:
+def _series(text: str) -> tuple[list[PerformancePoint], float | None]:
     rows = list(csv.DictReader(io.StringIO(text)))
-    net_external_flows = sum(float(row.get("ExternalFlowGBP") or 0.0) for row in rows)
+    net_external_flows: float | None = sum(float(row.get("ExternalFlowGBP") or 0.0) for row in rows)
+    if any(
+        row.get("PerformanceStatus") in {"unavailable_fx", UNSOURCED_POSITION}
+        and not row.get("ExternalFlowGBP")
+        for row in rows
+    ):
+        net_external_flows = None
     if _performance_suppressed(rows):
         rows = rows[-1:]
         rows = [{**row, "TWRWealth": ""} for row in rows]
@@ -188,7 +195,7 @@ def _benchmark_returns(
 def _payload(
     account: str,
     points: list[PerformancePoint],
-    net_external_flows: float,
+    net_external_flows: float | None,
     benchmark_returns: list[float] | None = None,
 ) -> dict[str, Any]:
     metrics = calculate_performance(points, benchmark_returns=benchmark_returns)
