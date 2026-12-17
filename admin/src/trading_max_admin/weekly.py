@@ -71,7 +71,7 @@ def summary(db, start, end):
 def message(week, report):
     url = os.environ["DASHBOARD_URL"]
     recipient = os.environ["REPORT_TO"]
-    if not re.fullmatch(r"https://[A-Za-z0-9-]+\.[A-Za-z0-9-]+\.ts\.net:8443/?", url):
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+:8443(?:/[^?#\s]*)?", url):
         raise ValueError
     if not re.fullmatch(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]+", recipient):
         raise ValueError

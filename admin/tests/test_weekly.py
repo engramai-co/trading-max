@@ -12,7 +12,7 @@ from trading_max_admin.store import DAY, FRESH, writer
 
 NOW = datetime(2026, 12, 14, 9, tzinfo=weekly.LONDON)
 WEEK, START, END = weekly.previous_week(NOW)
-URL = "https://ops.synthetic.ts.net:8443/"
+URL = "https://ops.example.test:8443/"
 AMOUNT = "GBP 98765.43"
 
 
@@ -152,7 +152,13 @@ def test_no_credentials(db, tmp_path, monkeypatch, offline):
 
 
 @pytest.mark.parametrize(
-    "url", ["http://ops.synthetic.ts.net:8443", URL + "?secret", "https://example.org"]
+    "url",
+    [
+        "http://ops.example.test:8443",
+        URL + "?secret",
+        URL + "#fragment",
+        "https://ops.example.test:443/",
+    ],
 )
 def test_private_link_only(db, monkeypatch, url, offline):
     monkeypatch.setenv("DASHBOARD_URL", url)

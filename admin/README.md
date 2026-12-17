@@ -58,8 +58,9 @@ previous London Monday through Sunday. It lists open, new, resolved and
 lost issues, time without visibility and a private link. A quiet, observed
 week still sends 本周无问题 from `no-reply@notify.engramai.co`.
 
-1. Set `DASHBOARD_URL=https://ops.example.ts.net:8443/` (substitute the
-   private Serve address) and `REPORT_TO` (one test mailbox) in root-only
+1. Set `DASHBOARD_URL` to the dashboard's private Serve address (https, port 8443),
+   for example `https://ops.example.test:8443/`, and `REPORT_TO` to one test
+   mailbox in root-only
    `/etc/trading-max-admin/monitor`.
 2. Create a send-only Resend key restricted to `notify.engramai.co`. In a
    private Bash terminal substitute the VPS SSH alias, then enter the key
