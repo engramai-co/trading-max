@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.2] - 2026-12-17
+
+### Changed
+
+- Invest and ISA suspend the affected security's returns and realized profit when shares go negative without a sourced opening position, instead of clamping lots and reporting profit (AUD-4.3).
+
 ## [1.98.1] - 2026-12-16
 
 ### Changed
