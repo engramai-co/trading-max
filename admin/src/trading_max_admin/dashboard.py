@@ -62,16 +62,21 @@ def fmt(value):
     return datetime.fromtimestamp(value, ZONE).strftime("%m/%d %H:%M") if value else "尚无记录"
 
 
+def issue_title(code, subject):
+    title = NAMES.get(code, code)
+    if subject == "storage:filings" and code == "disk_space_low":
+        title = "披露文件缓存超过 64 MB"
+    if subject == "rule:data_freshness" and code == "diagnostics_rule_failed":
+        title = "数据新鲜度检查未完成"
+    return title
+
+
 def entry(item):
     start, end = item["started"], item["ended"]
     if "fault" in dict(item):
         title, label, detail = FAULTS[item["fault"]], "观测中断", "OVH → Mac mini"
     else:
-        title = NAMES.get(item["code"], item["code"])
-        if item["subject"] == "storage:filings" and item["code"] == "disk_space_low":
-            title = "披露文件缓存超过 64 MB"
-        if item["subject"] == "rule:data_freshness" and item["code"] == "diagnostics_rule_failed":
-            title = "数据新鲜度检查未完成"
+        title = issue_title(item["code"], item["subject"])
         label = IMPACT[item["impact"]]
         detail = f"{item['subject']} · 最后确认 {fmt(item['confirmed'])} · {item['id']}"
     badge = "失去跟踪" if dict(item).get("lost") else "已恢复" if end else label

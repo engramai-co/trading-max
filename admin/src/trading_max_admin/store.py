@@ -3,6 +3,7 @@
 import sqlite3
 from contextlib import closing
 from datetime import datetime
+from itertools import chain
 from pathlib import Path
 
 DAY = 86400
@@ -28,6 +29,9 @@ def writer(path: Path) -> sqlite3.Connection:
             host_guard TEXT NOT NULL DEFAULT 'unknown',
             api_sqlite TEXT NOT NULL DEFAULT 'unknown',
             worker_sqlite TEXT NOT NULL DEFAULT 'unknown'
+        );
+        CREATE TABLE IF NOT EXISTS weekly_reports (
+            week TEXT PRIMARY KEY, attempts INTEGER NOT NULL, sent INTEGER
         );
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
@@ -94,17 +98,24 @@ def record(db, now, *, batch=None, fault=None, resync=False):
     return seq
 
 
-def recovered_gaps(db):
+def recovered_gaps(db, *, window=None):
     recovered = []
     gap = None
     previous = None
-    for observed, fault, visible in db.execute(
-        "SELECT observed, fault, visible FROM rounds ORDER BY id"
-    ):
+    query = "SELECT observed, fault, visible FROM rounds"
+    if window:
+        start, end = window
+        rows = db.execute(query + " WHERE observed < ? ORDER BY id", (end,))
+        rounds = chain(rows, [(end, None, True)])
+    else:
+        rounds = db.execute(query + " ORDER BY id")
+    for observed, fault, visible in rounds:
+        if window and previous is None and observed > start + FRESH:
+            gap = {"started": start, "fault": "silent"}
         if gap is None and previous is not None and observed - previous > FRESH:
             gap = {"started": previous + FRESH, "fault": "silent"}
         previous = observed
-        if fault == "partial":
+        if fault == "partial" and not window:
             fault = None
         if not visible and not fault:
             fault = "readback"

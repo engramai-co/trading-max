@@ -53,6 +53,16 @@ Owner decision decouples operational monitoring from the product UI: the Hub eva
    - `apps/web` publishes `host_guard` (`ok` when `resolveHostPolicy(process.env).enforced`, `degraded` when failing open) alongside its 30-second `runtime/web-runtime.json` heartbeat. The Hub reads `web-runtime.json` with `O_NOFOLLOW` and bounded size/PID/freshness checks, classifies API SQLite via `get_sqlite_runtime_info()`, and reads live fresh `worker_heartbeats` read-only plus `runtime/worker-sqlite.json` (`ok`/`backport` -> `ok`, `affected` -> `degraded`, missing/stale/stopped/corrupt/`unparsable` -> `unknown`), never acquiring product locks or failing `/admin/v1/state`.
    - The OVH probe stores the three states per round (defaulting to `unknown` for older Hubs and rejecting malformed `runtimeSafety` objects). The admin dashboard renders each check as `正常`, `降级`, or `未知`, fails closed to `未知` whenever visibility is lost or stale, elevates page state out of `运行正常` when any check is `degraded` or `unknown`, and clears back to `正常` on recovery.
 
+6. **Weekly OVH email** — A Monday 09:00 London timer reports the preceding
+   local calendar week. Only weeks without incidents or visibility gaps qualify
+   for 本周无问题. With no prior sample, a first sample over six minutes late
+   leaves the entire prefix unobserved. Otherwise silence beyond the probe's
+   six-minute freshness limit counts as a gap, including at week end. Failed,
+   partial or unconfirmed rounds count until a good read or the cutoff.
+   Before each Resend call SQLite reserves one of two attempts per ISO week.
+   This bounds duplicates even if writing the successful receipt fails, at
+   the cost of missing a report after two failed attempts.
+
 ## Consequences
 
 - Each Hub maintains a simple, stateless-window operational fault ledger that degrades cleanly without blocking product startup or locks, preserves transient fault history across restarts and bursts, stays inside a sub-minute round budget, and exposes a strict OpenAPI contract (`contracts/openapi.json` and `apps/web/lib/api-schema.ts`).

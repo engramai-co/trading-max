@@ -2,7 +2,7 @@
 
 Admin 0.2.0 runs on Python 3.12 without Node, Hub imports or runtime dependencies.
 A two-minute systemd timer updates SQLite. A read-only web process serves a
-Chinese dashboard. Both ship from the same pinned repository revision, separate
+Chinese dashboard. All units ship from the same pinned repository revision, separate
 from Hub releases. Run the checks in [AGENTS.md](AGENTS.md).
 
 ## Installation
@@ -35,7 +35,7 @@ Basic user `admin` and a separate random password.
    confirmed issues. A failed connection cannot distinguish power loss from a
    network outage. A relay response can identify a service failure.
 
-Each service has a 128 MiB memory limit. The writer limits SQLite to 16,384
+Each service has a 128 MiB memory limit. Each writer limits SQLite to 16,384
 pages (64 MiB at 4 KiB) and each output file to 64 MiB. Thirty days of closed
 incidents and gaps are kept. The web process cannot write to the state path.
 
@@ -50,12 +50,43 @@ under `/etc/systemd/system/trading-max-probe.service.d/`, then daemon-reload.
 The first check reports coherent Hub reads. The second reports successful
 readback even when the Hub is down. Only empty POST requests leave the VPS.
 
+## Weekly summary email
+
+Activation enables a persistent Monday 09:00 Europe/London timer. Without
+the encrypted credential the service skips delivery. The report covers the
+previous London Monday through Sunday. It lists open, new, resolved and
+lost issues, time without visibility and a private link. A quiet, observed
+week still sends 本周无问题 from `no-reply@notify.engramai.co`.
+
+1. Set `DASHBOARD_URL=https://ops.example.ts.net:8443/` (substitute the
+   private Serve address) and `REPORT_TO` (one test mailbox) in root-only
+   `/etc/trading-max-admin/monitor`.
+2. Create a send-only Resend key restricted to `notify.engramai.co`. In a
+   private Bash terminal substitute the VPS SSH alias, then enter the key
+   at the hidden prompt. Use a new credential path only on first setup.
+
+   ```bash
+   (IFS= read -rs -p 'Resend key: ' key && printf '%s' "$key" | ssh root@vps 'systemd-creds encrypt --name=resend - /etc/credstore.encrypted/tm-resend')
+   ```
+
+3. Run `systemctl start trading-max-weekly.service` twice on OVH. Verify one
+   delivery in the inbox and none in spam, then change `REPORT_TO` to the
+   owner. The test uses that week's delivery. The owner gets the next report.
+
+Resend receives the ISO week as its idempotency key. After success the
+`weekly_reports` row blocks repeat sends. On failure check delivery before
+one manual retry. A missing receipt write can lead to one duplicate after
+Resend's idempotency window. There is no automatic retry.
+
 ## Rollback
 
-Activation snapshots the previous SQLite database to
-`/opt/trading-max-admin/previous.db` before switching releases. Stop the timer,
-probe and web service. Restore the snapshot using owner `tm-admin` and mode 0600
-if the schema changed. Activate the revision recorded by the `previous` symlink.
+Before switching back, run `systemctl disable --now trading-max-weekly.timer`
+and `systemctl stop trading-max-weekly.service`. Stop the probe timer, probe
+and web service. Keep the live `ops.db`. The previous revision ignores the
+added table. Restoring `/opt/trading-max-admin/previous.db` would discard
+new probe history and delivery records. Use the **previous revision's**
+`deploy/activate <commit>` with the commit named by the `previous` symlink.
+
 On Mac unload the bridge and bootstrap the prior revision using the same
 addresses. On the first install disable only the two new 8443 mappings and
 units if rollback is necessary. Never reset Serve or revoke unrelated credentials.
