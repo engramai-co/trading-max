@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.6] - 2026-12-17
+
+### Added
+
+- The authenticated diagnostics feed reports data volume headroom and periodic application sizes on managed Mac installations. The operations dashboard and weekly email show storage trends separately from incident counts.
+
 ## [1.98.5] - 2026-12-17
 
 ### Changed

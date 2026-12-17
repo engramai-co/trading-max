@@ -15,6 +15,21 @@ Each retains at most 2 datasets within a 64 MiB budget; misses rebuild from the 
 
 Scheduled diagnostics sum the larger of logical and allocated bytes for each recognized file under `research-cache/disclosures`. Above 64,000,000 bytes, each round tries up to 512 hash-named HTML documents, least recently used first, stopping at the budget. Cache hits refresh the modification time. Evicted documents download again on demand. If usage remains high, check `storage:filings` and the API logs.
 
+## Live disk readings
+
+The authenticated `/admin/v1/state` response includes optional `dataVolume`
+(capacity and available bytes) and `installationSize` (measurement time and
+allocated bytes). Free space reflects every application sharing the volume.
+
+On the standard managed Mac layout, the diagnostics loop starts a read-only
+`du -kx -d 1` one minute after startup and about every six hours thereafter.
+It counts the Trading Max state, service and log directories, breaking out
+`research-cache` and service `backups` from their parents. It skips symlinks
+and nested volumes. No request walks directories. A failed or timed-out scan
+keeps the last complete result and retries after an hour. The dashboard marks
+directory readings over eight hours old. No paths, file contents or names
+are sent. This measurement does not run the budget census or delete files.
+
 ## Installation budget census
 
 Default budget: `5,000,000,000` bytes (override with `TRADING_MAX_STORAGE_BUDGET_BYTES`, minimum `100_000_000`). Measures both `fileBytes` and `allocatedBytes`, deduplicates hard links by `(st_dev, st_ino)` and skips directory symlinks. Includes live state, retained releases, `backups`, `legacyBackups` (`--legacy-backups`, default `~/Backups/Trading Max`), `logs` (`--logs-root`, default `~/Library/Logs/Trading Max`) and unclassified service files.

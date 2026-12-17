@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Admin State
-         * @description Return active Hub diagnostic issues, evaluation freshness, and backup status.
+         * @description Return active Hub issues, evaluation freshness, protection and storage observations.
          */
         get: operations["admin_state_admin_v1_state_get"];
         put?: never;
@@ -2308,6 +2308,7 @@ export interface components {
             backupConfigured: boolean;
             /** Cursor */
             cursor: string;
+            dataVolume?: components["schemas"]["DataVolume"] | null;
             /** Evaluatedat */
             evaluatedAt?: string | null;
             /**
@@ -2316,6 +2317,7 @@ export interface components {
              * @enum {string}
              */
             evaluationStatus: "never" | "ok" | "degraded";
+            installationSize?: components["schemas"]["InstallationSize"] | null;
             /**
              * Retentiondays
              * @default 90
@@ -4234,6 +4236,16 @@ export interface components {
              * @default 0
              */
             total: number;
+        };
+        /**
+         * DataVolume
+         * @description Capacity and available bytes on the volume containing the Hub data.
+         */
+        DataVolume: {
+            /** Availablebytes */
+            availableBytes: number;
+            /** Capacitybytes */
+            capacityBytes: number;
         };
         /** DatasetClock */
         DatasetClock: {
@@ -6818,6 +6830,27 @@ export interface components {
             sampleStart: string;
             /** Source */
             source: string;
+        };
+        /**
+         * InstallationSize
+         * @description Last complete, non-overlapping allocated sizes on the managed Mac.
+         */
+        InstallationSize: {
+            /** Backupbytes */
+            backupBytes: number;
+            /** Databytes */
+            dataBytes: number;
+            /** Deploymentbytes */
+            deploymentBytes: number;
+            /** Logbytes */
+            logBytes: number;
+            /**
+             * Measuredat
+             * Format: date-time
+             */
+            measuredAt: string;
+            /** Researchbytes */
+            researchBytes: number;
         };
         /** IntegrationOverview */
         IntegrationOverview: {

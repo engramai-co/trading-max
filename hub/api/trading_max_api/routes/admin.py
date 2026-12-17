@@ -18,6 +18,7 @@ from trading_max.diagnostics import (
     DiagnosticsUnavailableError,
 )
 
+from ..storage_observation import data_volume
 from .dependencies import app_service
 
 router = APIRouter(prefix="/admin/v1", tags=["admin"])
@@ -121,12 +122,18 @@ def require_admin_auth(
     },
 )
 def admin_state(request: Request, response: Response) -> AdminStateResponse:
-    """Return active Hub diagnostic issues, evaluation freshness, and backup status."""
+    """Return active Hub issues, evaluation freshness, protection and storage observations."""
 
     response.headers["Cache-Control"] = "private, no-store"
     diagnostics_store = app_service(request, "diagnostics_store")
     try:
-        return diagnostics_store.read_state()
+        state = diagnostics_store.read_state()
+        return state.model_copy(
+            update={
+                "data_volume": data_volume(diagnostics_store.data_root),
+                "installation_size": app_service(request, "diagnostics").installation.latest,
+            }
+        )
     except DiagnosticsUnavailableError:
         raise _admin_http_error(
             status.HTTP_503_SERVICE_UNAVAILABLE,

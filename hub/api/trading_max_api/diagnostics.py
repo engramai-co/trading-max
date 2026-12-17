@@ -73,6 +73,7 @@ from .config import APP_ROOT
 from .freshness import evaluate_runtime_freshness
 from .research import ResearchLedger
 from .sector_models import SectorBoard
+from .storage_observation import InstallationSampler
 
 LOGGER = logging.getLogger(__name__)
 DEFAULT_DIAGNOSTICS_INTERVAL_SECONDS = 30.0
@@ -755,6 +756,7 @@ class DiagnosticsMonitor:
         self.watchlist = watchlist
         self.preferences = preferences
         self.service_root = service_root
+        self.installation = InstallationSampler(Path(settings.data_root), APP_ROOT)
         self.enabled = enabled
         self.interval_seconds = max(
             1.0, min(float(interval_seconds), MAX_DIAGNOSTICS_INTERVAL_SECONDS)
@@ -1476,6 +1478,12 @@ class DiagnosticsMonitor:
         return self._stop.wait(delay)
 
     def _loop(self) -> None:
+        try:
+            self._run_loop()
+        finally:
+            self.installation.close()
+
+    def _run_loop(self) -> None:
         next_run = self._monotonic()
         while not self._stop.is_set():
             delay = next_run - self._monotonic()
@@ -1496,6 +1504,8 @@ class DiagnosticsMonitor:
                 )
             finally:
                 self._initial_round.set()
+            with suppress(OSError, ValueError, KeyError):
+                self.installation.tick()
             after_mono = self._monotonic()
             next_run += self.interval_seconds
             if next_run <= after_mono:

@@ -18,7 +18,7 @@ from trading_max.diagnostics import (
     diagnostics_db_path,
     encode_cursor,
 )
-from trading_max.diagnostics.contracts import RuleEvaluationResult
+from trading_max.diagnostics.contracts import InstallationSize, RuleEvaluationResult
 from trading_max.domain.freshness import (
     DataFreshnessReport,
     ExchangeSessionWindow,
@@ -126,6 +126,25 @@ def test_empty_db_contract_and_health_untouched(tmp_path: Path) -> None:
         assert state["retentionDays"] == RESOLVED_ISSUE_RETENTION_DAYS
         assert state["activeIssues"] == []
         assert state["evaluatedAt"] is not None
+        assert set(state["dataVolume"]) == {"availableBytes", "capacityBytes"}
+        assert state["installationSize"] is None
+        app.state.diagnostics.installation.latest = InstallationSize(
+            measured_at=now,
+            data_bytes=101,
+            research_bytes=12,
+            deployment_bytes=3,
+            backup_bytes=0,
+            log_bytes=4,
+        )
+        storage = client.get("/admin/v1/state", headers=headers).json()["installationSize"]
+        assert storage == {
+            "measuredAt": "2026-12-08T09:00:00Z",
+            "dataBytes": 101,
+            "researchBytes": 12,
+            "deploymentBytes": 3,
+            "backupBytes": 0,
+            "logBytes": 4,
+        }
 
         issues_resp = client.get("/admin/v1/issues", headers=headers)
         assert issues_resp.status_code == 200

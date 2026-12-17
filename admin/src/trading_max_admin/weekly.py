@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
+from .storage import Storage, change, read_storage, size
 from .store import reader, recovered_gaps, writer
 from .transport import credential
 from .trends import Interval, calendar_edges, intervals
@@ -176,6 +177,7 @@ def summary(db, start, end):
         "　".join(counts) if new or active or lost or recovered else "",
         sections,
         days,
+        read_storage(db, start, end),
     )
 
 
@@ -187,6 +189,7 @@ class Digest:
     counts: str
     sections: list[tuple[str, list[tuple[str, str]]]]
     days: list[Interval]
+    storage: Storage
 
 
 def daily_chart(days):
@@ -227,9 +230,60 @@ def daily_chart(days):
     return text, html
 
 
+def storage_chart(storage):
+    def when(moment):
+        return f"{london(moment):%m/%d %H:%M}"
+
+    heading = "磁盘空间"
+    volume = ["本周没有磁盘余量记录。"]
+    if storage.volumes:
+        first, last = storage.volumes[0], storage.volumes[-1]
+        volume = [f"数据盘可用 {size(last.available)}，共 {size(last.capacity)}"]
+        if first != last:
+            low = min(storage.volumes, key=lambda s: s.available)
+            volume.extend(
+                (
+                    f"{when(first.observed)} 至 {when(last.observed)}",
+                    f"余量{change(last.available - first.available)}",
+                    f"最低 {size(low.available)} · {when(low.observed)}",
+                )
+            )
+        else:
+            volume.append(f"{when(last.observed)} 仅一次记录")
+    rows = []
+    app = ["本周没有 Trading Max 目录统计。"]
+    if storage.inventories:
+        start, end = storage.inventories[0], storage.inventories[-1]
+        if start == end:
+            app = [f"Trading Max 占用 {size(end.total)}", f"{when(end.measured)} 仅一次统计"]
+        else:
+            app = [f"Trading Max 占用{change(end.total - start.total)}"]
+            if growth := storage.growth():
+                app.append(growth)
+            for record in (start, end):
+                width = record.total / max(start.total, end.total, 1)
+                rows.append((when(record.measured), size(record.total), width))
+    text = "\n".join(
+        [heading, *volume, "", *app, *(f"{date}　{amount}" for date, amount, _ in rows)]
+    )
+    html = f'<h2 style="margin:26px 0 8px;font-size:16px;color:#44546a">{heading}</h2>'
+    for title, *details in (volume, app):
+        html += f"""<div style="padding:9px 0;border-top:1px solid #e1e6ed">
+        <strong>{title}</strong><div style="font-size:14px;color:#526176">{"<br>".join(details)}</div></div>"""
+    if rows:
+        html += '<table aria-label="Trading Max 占用变化" style="width:100%;font-size:14px;border-spacing:0 6px">'
+        for date, amount, width in rows:
+            html += f"""<tr><th scope="row" style="text-align:left;font-weight:400">{date}</th>
+            <td style="width:36%"><div style="height:8px;width:{width:.2%};background:#316bbb"></div></td>
+            <td style="text-align:right">{amount}</td></tr>"""
+        html += "</table>"
+    return text, html
+
+
 def bodies(week, report, url):
     label = f"Trading Max 运维周报 · {week}"
     daily_text, chart = daily_chart(report.days)
+    space_text, space = storage_chart(report.storage)
     text = [
         label,
         report.dates,
@@ -253,6 +307,7 @@ def bodies(week, report, url):
             <span style="display:inline-block;font-size:14px;color:#526176">{escape(description)}</span></div>""")
         blocks.append(f"""<h2 style="margin:26px 0 8px;font-size:16px;color:#44546a">{escape(heading)}</h2>
         {"".join(rows)}""")
+    text.extend(("", space_text))
     html = f"""<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{escape(label)}</title></head><body style="margin:0;background:#ffffff">
@@ -263,7 +318,7 @@ def bodies(week, report, url):
     <p style="margin:0 0 16px">{escape(report.lead)}</p>
     <div style="font-size:14px;color:#526176">{report.counts}</div>
     <p style="margin:16px 0;font-size:13px;color:#526176"><a href="{escape(url)}" style="display:inline-block;padding:10px 16px;margin-right:12px;background:#165ccc;color:#ffffff;border-radius:8px;font-size:15px;font-weight:bold;text-decoration:none">查看当前状态</a>需连接 Tailscale</p>
-    {chart}{"".join(blocks)}
+    {chart}{"".join(blocks)}{space}
     </div></body></html>"""
     return "\n".join(text), html
 
