@@ -1477,11 +1477,8 @@ class AssistantService:
                 try:
                     await model.__aenter__()
                 except SpendError as exc:
-                    code = str(exc)
-                    raise HTTPException(
-                        status_code=503 if code == "provider_circuit_open" else 429,
-                        detail={"code": code},
-                    ) from None
+                    status = 503 if str(exc) == "provider_circuit_open" else 429
+                    raise HTTPException(status, detail={"code": str(exc)}) from None
                 entered = True
                 context_summary = run_context(
                     now=self.clock(),

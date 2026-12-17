@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 from trading_max.application import RawTaxonomyCatalogProvider
 from trading_max.domain import ArtifactQuality, InstrumentId
 from trading_max.infrastructure import ContentAddressedArtifactStore
+from trading_max.llm.spend import SpendError, shared_turn_budget
 from trading_max.research import (
     GrowingTaxonomy,
     TaxonomyCatalog,
@@ -39,6 +40,9 @@ def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
     except Exception:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+_LIMITS = {"model_rate_limit", "model_concurrency_limit", "provider_circuit_open"}
 
 
 class ConfiguredTaxonomyJudge:
@@ -111,6 +115,8 @@ class ConfiguredTaxonomyJudge:
                 timeout=self.timeout,
             )
         except (ProviderError, KeyError, TypeError, ValueError) as exc:
+            if isinstance(exc, ProviderError) and exc.code in _LIMITS:
+                raise
             return {
                 "verdict": "manual_review",
                 "confidence": 0,
@@ -217,6 +223,7 @@ class TaxonomyWorkflowManager:
             rationale=message,
         )
 
+    @shared_turn_budget()
     def execute(self, context: Mapping[str, Any], provider: Any | None) -> list[str]:
         artifact_ids: list[str] = []
         provider_available = provider is not None and not bool(getattr(provider, "fake", False))
@@ -294,6 +301,10 @@ class TaxonomyWorkflowManager:
                     catalog.model_dump(mode="json", by_alias=True),
                 )
             except Exception as exc:
+                if (isinstance(exc, ProviderError) and exc.code in _LIMITS) or (
+                    isinstance(exc, SpendError) and str(exc) in _LIMITS
+                ):
+                    break
                 decision = self._failure_decision(
                     decision_id=decision_id,
                     instrument=instrument,

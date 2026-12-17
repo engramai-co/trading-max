@@ -383,3 +383,253 @@ def test_resolver_replays_encrypted_reasoning_with_matching_call_id_for_62(
     assert replay_input[r_idx]["encrypted_content"] == ciphertext
     assert replay_input[c_idx]["call_id"] == call_id
     assert replay_input[o_idx]["call_id"] == call_id
+
+
+def test_resolver_shares_single_minute_turn_and_checks_concurrency_on_second_call(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime, timedelta
+    from unittest.mock import Mock
+
+    import httpx2
+    from trading_max.infrastructure import SqliteDatabase
+    from trading_max.llm import REMOTE_BASE_URLS, spend
+    from trading_max.llm import model as llm_model_module
+    from trading_max.llm.spend import RATE_WINDOW_SECONDS, acquire_turn, release_turn
+    from trading_max.synthesis.providers.model import ModelProvider
+
+    now = [datetime(2026, 12, 17, 12, 0, tzinfo=UTC)]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    def sse(events: list[dict]) -> bytes:
+        return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
+
+    args_json = json.dumps({"query": "Alphabet ticker"})
+    final_json = json.dumps(
+        {
+            "resolved": True,
+            "companyName": "Alphabet Inc.",
+            "searchQueries": ["GOOGL"],
+            "evidenceUrls": ["https://abc.xyz/"],
+        }
+    )
+    llm_calls = 0
+    web_calls = 0
+    on_web = [None]
+
+    def llm_handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal llm_calls
+        llm_calls += 1
+        if llm_calls % 2 == 1:
+            events = [
+                {
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp_1",
+                        "object": "response",
+                        "created_at": 1,
+                        "status": "in_progress",
+                        "model": "gpt-6-luna",
+                        "output": [],
+                        "incomplete_details": None,
+                    },
+                    "sequence_number": 0,
+                },
+                {
+                    "type": "response.output_item.added",
+                    "output_index": 0,
+                    "item": {
+                        "id": "fc_1",
+                        "type": "function_call",
+                        "call_id": "call_1",
+                        "name": "websearch",
+                        "arguments": "",
+                        "status": "in_progress",
+                    },
+                    "sequence_number": 1,
+                },
+                {
+                    "type": "response.function_call_arguments.delta",
+                    "item_id": "fc_1",
+                    "output_index": 0,
+                    "delta": args_json,
+                    "sequence_number": 2,
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 0,
+                    "item": {
+                        "id": "fc_1",
+                        "type": "function_call",
+                        "call_id": "call_1",
+                        "name": "websearch",
+                        "arguments": args_json,
+                        "status": "completed",
+                    },
+                    "sequence_number": 3,
+                },
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_1",
+                        "object": "response",
+                        "created_at": 1,
+                        "status": "completed",
+                        "model": "gpt-6-luna",
+                        "output": [
+                            {
+                                "id": "fc_1",
+                                "type": "function_call",
+                                "call_id": "call_1",
+                                "name": "websearch",
+                                "arguments": args_json,
+                                "status": "completed",
+                            }
+                        ],
+                        "incomplete_details": None,
+                        "usage": {
+                            "input_tokens": 10,
+                            "input_tokens_details": {"cached_tokens": 0},
+                            "output_tokens": 6,
+                            "output_tokens_details": {"reasoning_tokens": 0},
+                            "total_tokens": 16,
+                        },
+                    },
+                    "sequence_number": 4,
+                },
+            ]
+        else:
+            events = [
+                {
+                    "type": "response.created",
+                    "response": {
+                        "id": "resp_2",
+                        "object": "response",
+                        "created_at": 2,
+                        "status": "in_progress",
+                        "model": "gpt-6-luna",
+                        "output": [],
+                        "incomplete_details": None,
+                    },
+                    "sequence_number": 0,
+                },
+                {
+                    "type": "response.output_item.added",
+                    "output_index": 0,
+                    "item": {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "in_progress",
+                        "content": [],
+                    },
+                    "sequence_number": 1,
+                },
+                {
+                    "type": "response.output_text.delta",
+                    "item_id": "msg_1",
+                    "output_index": 0,
+                    "content_index": 0,
+                    "delta": final_json,
+                    "sequence_number": 2,
+                },
+                {
+                    "type": "response.output_item.done",
+                    "output_index": 0,
+                    "item": {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "status": "completed",
+                        "content": [{"type": "output_text", "text": final_json, "annotations": []}],
+                    },
+                    "sequence_number": 3,
+                },
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_2",
+                        "object": "response",
+                        "created_at": 2,
+                        "status": "completed",
+                        "model": "gpt-6-luna",
+                        "output": [
+                            {
+                                "id": "msg_1",
+                                "type": "message",
+                                "role": "assistant",
+                                "status": "completed",
+                                "content": [
+                                    {"type": "output_text", "text": final_json, "annotations": []}
+                                ],
+                            }
+                        ],
+                        "incomplete_details": None,
+                        "usage": {
+                            "input_tokens": 14,
+                            "input_tokens_details": {"cached_tokens": 0},
+                            "output_tokens": 6,
+                            "output_tokens_details": {"reasoning_tokens": 0},
+                            "total_tokens": 20,
+                        },
+                    },
+                    "sequence_number": 4,
+                },
+            ]
+        return httpx2.Response(
+            200, content=sse(events), headers={"content-type": "text/event-stream"}
+        )
+
+    def mcp_handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal web_calls
+        web_calls += 1
+        if on_web[0] is not None:
+            on_web[0]()
+        return httpx.Response(
+            200,
+            json={"result": {"content": [{"type": "text", "text": "Alphabet Inc. GOOGL"}]}},
+        )
+
+    monkeypatch.setattr(
+        llm_model_module, "_base_transport", lambda: httpx2.MockTransport(llm_handler)
+    )
+    db = SqliteDatabase(tmp_path / "trading_max.db")
+    provider = ModelProvider(
+        api_key="synthetic-secret",
+        model="gpt-6-luna",
+        provider_name="openai",
+        base_url=REMOTE_BASE_URLS["openai"],
+        max_attempts=1,
+    )
+    provider.connection = replace(provider.connection, database=db)
+    resolver = OpenCodeWebSearchResolver(
+        lambda _: provider,
+        http_client=httpx.Client(transport=httpx.MockTransport(mcp_handler)),
+    )
+
+    for _ in range(5):
+        release_turn(db, acquire_turn(db, "openai"))
+    resolved = resolver.resolve("google")
+    assert resolved is not None and resolved.search_queries == ("GOOGL",)
+    assert llm_calls == 2 and web_calls == 1
+    with db.read() as conn:
+        recent = conn.execute(
+            "SELECT count(*) FROM model_turns WHERE started_at > ?",
+            (now[0].timestamp() - RATE_WINDOW_SECONDS,),
+        ).fetchone()[0]
+        assert recent == 6
+
+    assert resolver.resolve("google") is None
+    assert llm_calls == 2 and web_calls == 1
+
+    now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
+    held: list[int] = []
+    on_web[0] = lambda: held.extend(acquire_turn(db, "openai") for _ in range(2))
+    assert resolver.resolve("google") is None
+    assert llm_calls == 3 and web_calls == 2
+    for tid in held:
+        release_turn(db, tid)
+    db.close()

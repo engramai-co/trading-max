@@ -660,3 +660,36 @@ def test_reading_timeout_covers_model_binding_delay(tmp_path, monkeypatch):
     assert [(e.type, e.code) for e in out] == [("reading", None), ("error", "assistant_timeout")]
     assert service.assistant._active == {}
     assert service.cached(role, context, deps.snapshot_id) is None
+
+
+def test_scheduled_brief_retries_after_rate_limit_without_consuming_slot(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from trading_max.llm import spend
+    from trading_max.llm.spend import RATE_WINDOW_SECONDS, acquire_turn, release_turn
+
+    service, deps, calls, _ = sample(tmp_path, metered=True)
+    saturday = datetime(2026, 6, 13, 1, 5, tzinfo=UTC)
+    now = [saturday]
+    clock = Mock()
+    clock.now.side_effect = lambda zone: now[0].astimezone(zone)
+    monkeypatch.setattr(spend, "datetime", clock)
+
+    friday = job(saturday - timedelta(hours=4), deps.snapshot_id)
+    role = role_registry()["weekly"]
+    slot = "2026-06-13"
+    writer = BriefWriter(service, lambda: True, lambda: [friday], lambda: now[0])
+
+    for _ in range(6):
+        release_turn(service.database, acquire_turn(service.database, "openai-codex"))
+
+    asyncio.run(writer.tick())
+    assert calls == ["complex"]
+    assert service.attempted(role, OverviewContext(), slot) is False
+    assert service.cached(role, OverviewContext(), None) is None
+
+    now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
+    asyncio.run(writer.tick())
+    assert calls == ["complex", "complex"]
+    assert service.attempted(role, OverviewContext(), slot) is True
+    assert service.cached(role, OverviewContext(), None) is not None

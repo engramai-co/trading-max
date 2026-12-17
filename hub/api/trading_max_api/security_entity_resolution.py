@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from trading_max.llm.spend import shared_turn_budget
 from trading_max.synthesis.providers.model import ProviderError, decode_json, user_message
 
 from .provider_runtime import ProviderRuntimeError
@@ -104,6 +105,7 @@ class OpenCodeWebSearchResolver:
             },
         }
 
+    @shared_turn_budget()
     def resolve(self, query: str) -> WebEntityResolution | None:
         """Return a web-grounded proposal, or ``None`` on any optional-path failure."""
 

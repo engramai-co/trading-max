@@ -275,7 +275,7 @@ class ReadingService:
                 if bind_scope.cancelled_caught:
                     yield ReadingEvent(type="error", code="assistant_timeout")
                     return
-                if not permitted() or not reserve():
+                if not permitted():
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
                 if role.restate is None:
@@ -304,9 +304,11 @@ class ReadingService:
                         if isinstance(event, _MODEL_STREAM_EVENTS):
                             saw_model_event = True
 
-                async with (
-                    bound.model,
-                    agent.run_stream(
+                async with bound.model:
+                    if not reserve():
+                        yield ReadingEvent(type="error", code="assistant_disabled")
+                        return
+                    async with agent.run_stream(
                         prompt,
                         model=bound.model,
                         model_settings=bound.settings,
@@ -314,18 +316,17 @@ class ReadingService:
                         usage_limits=UsageLimits(request_limit=2),
                         timeout=max(0.0, deadline - time.monotonic()),
                         event_stream_handler=on_model_events,
-                    ) as stream,
-                ):
-                    emitted: list[ReadingLine] = []
-                    async for partial in stream.stream_output():
-                        complete = _chosen(role, facts, _settled(role, partial))
-                        if complete is not None and complete != emitted:
-                            if not permitted():
-                                yield ReadingEvent(type="error", code="assistant_disabled")
-                                return
-                            emitted = complete
-                            yield ReadingEvent(type="lines", lines=complete)
-                    lines = _chosen(role, facts, await stream.get_output())
+                    ) as stream:
+                        emitted: list[ReadingLine] = []
+                        async for partial in stream.stream_output():
+                            complete = _chosen(role, facts, _settled(role, partial))
+                            if complete is not None and complete != emitted:
+                                if not permitted():
+                                    yield ReadingEvent(type="error", code="assistant_disabled")
+                                    return
+                                emitted = complete
+                                yield ReadingEvent(type="lines", lines=complete)
+                        lines = _chosen(role, facts, await stream.get_output())
                 if lines is None:
                     yield ReadingEvent(type="error", code="provider_invalid_output")
                     return

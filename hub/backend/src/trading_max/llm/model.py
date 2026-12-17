@@ -46,7 +46,7 @@ from tenacity import retry_if_exception, stop_after_attempt, stop_any, wait_expo
 
 from trading_max.infrastructure.sqlite import SqliteDatabase
 
-from .spend import TURN_TTL_SECONDS, MeteredModel, SpendError, current_attempt
+from .spend import MeteredModel, SpendError, current_attempt
 
 REMOTE_BASE_URLS = MappingProxyType(
     {
@@ -80,6 +80,7 @@ _ERROR_CODES = frozenset(
 _SAFE_PROVIDER_NAMES = REMOTE_BASE_URLS.keys() | LOCAL_PROVIDERS
 _CODEX_GRANT_URL = "https://auth.openai.com/oauth/token"
 _TOKEN_TTL: ContextVar[float | None] = ContextVar("trading_max_codex_ttl", default=None)
+_UNSENT = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
 
 
 @dataclass
@@ -189,6 +190,23 @@ def _base_transport() -> httpx2.AsyncBaseTransport:
     return httpx2.AsyncHTTPTransport(trust_env=False)
 
 
+class _TrackedStream(httpx2.AsyncByteStream):
+    def __init__(self, stream: httpx2.AsyncByteStream, attempt: Any) -> None:
+        self._stream, self._attempt = stream, attempt
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        try:
+            async for chunk in self._stream:
+                yield chunk
+        except httpx2.TransportError:
+            self._attempt.finish(transient=True)
+            raise
+        self._attempt.finish(ok=True)
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
+
+
 class _CheckedTransport(httpx2.AsyncBaseTransport):
     """Check current authorisation before each wire attempt, including retries and OAuth refresh."""
 
@@ -222,22 +240,15 @@ class _CheckedTransport(httpx2.AsyncBaseTransport):
         try:
             response = await self.transport.handle_async_request(request)
             if attempt is not None:
-                code = response.status_code
-                attempt.finish(
-                    ok=code < 400, rejected=code >= 400, transient=code == 429 or code >= 500
-                )
+                if response.status_code < 400 and not hasattr(response, "_content"):
+                    response.stream = _TrackedStream(response.stream, attempt)
+                else:
+                    attempt.finish(status=response.status_code)
             return response
-        except (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout):
+        except BaseException as exc:
             if attempt is not None:
-                attempt.finish(unsent=True, transient=True)
-            raise
-        except httpx2.TransportError:
-            if attempt is not None:
-                attempt.finish(transient=True)
-            raise
-        except BaseException:
-            if attempt is not None:
-                attempt.finish()
+                unsent, transient = isinstance(exc, _UNSENT), isinstance(exc, httpx2.TransportError)
+                attempt.finish(unsent=unsent, transient=transient)
             raise
         finally:
             if previous_trace is None:
@@ -271,12 +282,9 @@ class _ModelTransport(httpx2.AsyncBaseTransport):
         attempts = 1 + max(0, min(max_retries, 1))
 
         def _can_retry(exc: BaseException) -> bool:
-            if not isinstance(exc, (httpx2.TransportError, httpx2.HTTPStatusError)):
-                return False
-            if not metered:
-                return True
-            attempt = current_attempt.get(None)
-            return not (attempt is not None and attempt.circuit_opened)
+            return isinstance(exc, (httpx2.TransportError, httpx2.HTTPStatusError)) and not (
+                metered and getattr(current_attempt.get(None), "no_retry", False)
+            )
 
         self._retrying = AsyncHTTPX2TenacityTransport(
             RetryConfig(
@@ -563,11 +571,7 @@ def build_model(
         )
         if connection.database is not None:
             return MeteredModel(
-                model,
-                connection.database,
-                connection.provider,
-                connection.model,
-                ttl_s=max(TURN_TTL_SECONDS, timeout_s + 30.0),
+                model, connection.database, connection.provider, connection.model, timeout_s
             )
         return model
     except (ImportError, OSError, TypeError, ValueError, UserError):

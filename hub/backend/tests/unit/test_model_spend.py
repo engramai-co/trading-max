@@ -581,3 +581,205 @@ def test_synthetic_stress_concurrency_rate_limit_and_circuit_recovery(monkeypatc
     release_turn(stores[1], tid)
     for store in stores:
         store.close()
+
+
+@pytest.mark.parametrize("provider", ["openai", "openai-codex"])
+def test_mid_stream_errors_trip_circuit_and_probe_waits_for_body(monkeypatch, tmp_path, provider):
+    now = _install_clock(monkeypatch, datetime(2026, 12, 17, 16, 0, tzinfo=UTC))
+    db = SqliteDatabase(tmp_path / "trading_max.db")
+    messages = [{"role": "user", "content": "Synthetic"}]
+    created = b'data: {"type":"response.created","response":{"id":"r1","object":"response","created_at":1,"status":"in_progress","model":"gpt-6-luna","output":[]},"sequence_number":0}\n\n'
+    mode = ["drop"]
+    calls = 0
+    seen_mid_stream_circuit = []
+
+    class _Stream(httpx2.AsyncByteStream):
+        async def __aiter__(self):
+            if mode[0] == "drop":
+                yield created
+                raise httpx2.ReadError("synthetic mid-stream drop")
+            if mode[0] == "cancel":
+                yield created
+                raise asyncio.CancelledError()
+            payload = _sse_ok()
+            split = payload.index(b"\n\n") + 2
+            yield payload[:split]
+            with db.read() as conn:
+                seen_mid_stream_circuit.append(
+                    conn.execute(
+                        "SELECT open_until, probe_until FROM model_circuits WHERE provider=?",
+                        (provider,),
+                    ).fetchone()
+                )
+            yield payload[split:]
+
+        async def aclose(self):
+            return None
+
+    def handler(_request):
+        nonlocal calls
+        calls += 1
+        return httpx2.Response(200, stream=_Stream(), headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(llm_model, "_base_transport", lambda: httpx2.MockTransport(handler))
+
+    for _ in range(3):
+        with pytest.raises(ProviderError, match="provider_unavailable"):
+            asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+        now[0] += timedelta(seconds=5)
+    assert calls == 3
+
+    with pytest.raises(ProviderError, match="provider_circuit_open"):
+        asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    assert calls == 3
+
+    now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + 1)
+    with pytest.raises(ProviderError, match="provider_unavailable"):
+        asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    assert calls == 4
+    with db.read() as conn:
+        row = conn.execute(
+            "SELECT open_until, probe_until FROM model_circuits WHERE provider=?", (provider,)
+        ).fetchone()
+        assert row is not None and row[0] > now[0].timestamp() and row[1] is None
+
+    with pytest.raises(ProviderError, match="provider_circuit_open"):
+        asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    assert calls == 4
+
+    now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + 1)
+    mode[0] = "cancel"
+    with db.read() as conn:
+        fails_before = json.loads(
+            conn.execute(
+                "SELECT failures_json FROM model_circuits WHERE provider=?", (provider,)
+            ).fetchone()[0]
+        )
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    assert calls == 5
+    with db.read() as conn:
+        row = conn.execute(
+            "SELECT failures_json, open_until, probe_until FROM model_circuits WHERE provider=?",
+            (provider,),
+        ).fetchone()
+        assert row is not None
+        assert json.loads(row[0]) == fails_before
+        assert row[1] is not None and row[2] is None
+
+    mode[0] = "ok"
+    result = asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    assert result["text"] == "OK"
+    assert calls == 6
+    assert seen_mid_stream_circuit and seen_mid_stream_circuit[0] is not None
+    assert seen_mid_stream_circuit[0][1] is not None
+    with db.read() as conn:
+        assert (
+            conn.execute("SELECT 1 FROM model_circuits WHERE provider=?", (provider,)).fetchone()
+            is None
+        )
+
+    mode[0] = "cancel"
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(request_completion(_conn(db, provider), messages=messages, max_tokens=32))
+    with db.read() as conn:
+        assert (
+            conn.execute("SELECT 1 FROM model_circuits WHERE provider=?", (provider,)).fetchone()
+            is None
+        )
+    db.close()
+
+
+def test_half_open_probe_never_retries_and_transaction_count_stays_bounded(monkeypatch, tmp_path):
+    now = _install_clock(monkeypatch, datetime(2026, 12, 17, 17, 0, tzinfo=UTC))
+    db = SqliteDatabase(tmp_path / "trading_max.db")
+    messages = [{"role": "user", "content": "Synthetic"}]
+
+    for _ in range(3):
+        attempt = Attempt(db, "openai", "gpt-6-luna")
+        attempt.reserve(b'{"max_output_tokens":32}')
+        attempt.finish(rejected=True, transient=True)
+    now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + 1)
+
+    probe_calls = 0
+
+    def conflict_handler(_request):
+        nonlocal probe_calls
+        probe_calls += 1
+        return httpx2.Response(409, headers={"retry-after": "0"})
+
+    monkeypatch.setattr(
+        llm_model, "_base_transport", lambda: httpx2.MockTransport(conflict_handler)
+    )
+    with pytest.raises(ProviderError, match="provider_model_rejected"):
+        asyncio.run(
+            request_completion(_conn(db, "openai"), messages=messages, max_tokens=32, max_retries=1)
+        )
+    assert probe_calls == 1
+    with db.read() as conn:
+        row = conn.execute(
+            "SELECT open_until, probe_until FROM model_circuits WHERE provider='openai'"
+        ).fetchone()
+        assert row is not None and row[1] is None
+
+    with db.transaction(immediate=True) as conn:
+        conn.execute("DELETE FROM model_circuits")
+        conn.execute("DELETE FROM model_turns")
+
+    class _OkStream(httpx2.AsyncByteStream):
+        async def __aiter__(self):
+            yield _sse_ok()
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(
+        llm_model,
+        "_base_transport",
+        lambda: httpx2.MockTransport(
+            lambda _req: httpx2.Response(
+                200, stream=_OkStream(), headers={"content-type": "text/event-stream"}
+            )
+        ),
+    )
+
+    sql_log: list[str] = []
+    db.connection.set_trace_callback(sql_log.append)
+    try:
+        asyncio.run(request_completion(_conn(db, "openai"), messages=messages, max_tokens=32))
+    finally:
+        db.connection.set_trace_callback(None)
+
+    begin_immediates = [s for s in sql_log if s.strip().upper() == "BEGIN IMMEDIATE"]
+    assert len(begin_immediates) == 3
+    first_tx_start = sql_log.index(begin_immediates[0])
+    first_tx_end = next(
+        i for i in range(first_tx_start + 1, len(sql_log)) if sql_log[i].strip().upper() == "COMMIT"
+    )
+    circuit_selects = [
+        s
+        for s in sql_log[first_tx_start:first_tx_end]
+        if "SELECT" in s.upper() and "model_circuits" in s
+    ]
+    assert len(circuit_selects) == 1
+
+    sql_log.clear()
+    db.connection.set_trace_callback(sql_log.append)
+
+    async def two_requests():
+        model = build_model(_conn(db, "openai"), max_retries=0)
+        req = [ModelRequest(parts=[UserPromptPart("Synthetic")])]
+        async with model:
+            for _ in range(2):
+                async with model.request_stream(
+                    req, {"max_tokens": 32}, ModelRequestParameters()
+                ) as stream:
+                    async for _ in stream:
+                        pass
+
+    try:
+        asyncio.run(two_requests())
+    finally:
+        db.connection.set_trace_callback(None)
+    assert sum(1 for s in sql_log if s.strip().upper() == "BEGIN IMMEDIATE") == 5
+    db.close()
