@@ -42,7 +42,7 @@ def db(tmp_path, monkeypatch):
 def observe(db, times):
     with db:
         db.executemany(
-            "INSERT INTO rounds(observed,visible,cursor) VALUES (?,1,?)",
+            "INSERT INTO rounds(observed,visible,cursor,host_guard,api_sqlite,worker_sqlite) VALUES (?,1,?,'ok','ok','ok')",
             ((t, AMOUNT) for t in times),
         )
 
@@ -61,7 +61,8 @@ def test_complete_week_and_rerun(db, offline):
     assert payload["from"] == "no-reply@notify.engramai.co"
     assert payload["to"] == ["owner@example.org"]
     for field in ("text", "html"):
-        assert "本周无问题" in payload[field]
+        assert "上周未发现异常" in payload[field]
+        assert "无需处理" in payload[field]
         assert URL in payload[field]
         assert AMOUNT not in payload[field]
     assert db.execute("SELECT sent FROM weekly_reports").fetchone()[0] == int(NOW.timestamp())
@@ -88,13 +89,15 @@ def test_incidents_at_week_boundaries(db, offline):
     weekly.deliver(NOW)
     payload = json.loads(offline.call_args.args[0].data)
     for body in (payload["text"], payload["html"]):
-        assert "仍未恢复（3）" in body and "本周新增（3）" in body
-        assert "本周已恢复（2）" in body and "失去跟踪（1）" in body
-        assert "备份逾期 (backup_overdue)" in body and "已持续 8 天" in body
-        assert "不足 1 天" in body and "未知问题" in body
-        assert body.count("worker_stalled") == 2
-        assert "model_spend_limit" not in body and "account_refresh_failed" not in body
-        assert AMOUNT not in body and "本周无问题" not in body
+        assert "3 项未恢复" in body and "新增 3 次" in body
+        assert "已恢复 2 次" in body and "待核实 1 项" in body
+        assert "备份逾期" in body and "已持续 8 天" in body
+        assert "不到 1 分钟" in body and "未知问题" in body
+        assert body.count("采集程序停止响应") == 1
+        assert "worker_stalled" not in body and "模型花费" not in body
+        assert "账户同步失败" not in body and "失去跟踪" in body
+        assert AMOUNT not in body and "上周未发现异常" not in body
+    assert AMOUNT not in payload["subject"]
 
 
 @pytest.mark.parametrize(
@@ -110,8 +113,8 @@ def test_incidents_at_week_boundaries(db, offline):
 def test_blind_time(db, times, minutes):
     observe(db, times)
     report = weekly.summary(db, START, END)
-    assert "本周无问题" not in report
-    assert f"· {minutes} 分钟" in report
+    assert "上周未发现异常" not in report.headline
+    assert f"合计 {weekly.elapsed(minutes * 60)}" in report.sections[-1][1][0][0]
 
 
 @pytest.mark.parametrize("fault", ["network", "partial", "readback"])
@@ -123,8 +126,9 @@ def test_gaps_spanning_week_edges(db, fault):
             (None if fault == "readback" else fault, fault != "readback", START, END - 120),
         )
     report = weekly.summary(db, START, END)
-    assert "观测中断（2）" in report
-    assert report.count("· 2 分钟") == 2
+    title, detail = report.sections[-1][1][0]
+    assert "2 段检查不完整，合计 4 分钟" in title
+    assert "持续 2 分钟" in detail
 
 
 @pytest.mark.parametrize(
@@ -193,3 +197,86 @@ def test_receipt_write_failure_limits_resends(db, offline):
     weekly.deliver(NOW)
     assert offline.call_count == 2
     assert all(c.args[0].get_header("Idempotency-key") == WEEK for c in offline.call_args_list)
+
+
+def test_prioritises_effect_and_bounds_a_noisy_week(db, offline):
+    observe(db, range(START, END, 120))
+    rows = [
+        ("disk_space_low", "storage:filings", "minor"),
+        ("data_source_partial", "source:research_technical", "degraded"),
+        ("data_source_partial", "source:research_market", "degraded"),
+        ("data_source_stale", "source:alert_quotes_watchlist", "degraded"),
+        ("data_source_stale", "source:broker_live", "outage"),
+    ]
+    with db:
+        db.executemany(
+            "INSERT INTO issues VALUES (?,?,?,?,?,?,NULL,NULL)",
+            (
+                (str(i), code, subject, impact, START + i, END - 1)
+                for i, (code, subject, impact) in enumerate(rows)
+            ),
+        )
+        db.executemany(
+            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            (
+                (f"worker-{i}", START + i * 600, START + i * 600 + 10, START + i * 600 + 300)
+                for i in range(70)
+            ),
+        )
+    weekly.deliver(NOW)
+    payload = json.loads(offline.call_args.args[0].data)
+    assert "截至周末，5 项未恢复" in payload["subject"]
+    for body in (payload["html"], payload["text"]):
+        assert "新增 75 次" in body and "已恢复 70 次" in body
+        assert "另有 1 项未恢复" in body
+        assert body.index("核对余额和持仓") < body.index(URL) < body.index("周末仍在影响")
+        assert (
+            body.index("账户余额和持仓更新滞后")
+            < body.index("自选股报价更新滞后")
+            < body.index("技术指标")
+        )
+        assert "研究页行情" in body and "披露文件" not in body
+        assert body.count("采集程序停止响应") == 1 and "70 次 · 最长 5 分钟" in body
+        assert "source:" not in body and "worker-" not in body
+        assert len(body.encode()) < 10000
+    assert payload["html"].count("<a ") == 1
+    assert "https://" not in payload["html"].replace(URL, "")
+
+
+def test_ended_issue_can_cross_summer_time_without_inventing_an_hour(db):
+    start = int(datetime(2026, 3, 29, 0, 30, tzinfo=weekly.LONDON).timestamp())
+    end = start + 3600
+    observe(db, range(start, end, 120))
+    with db:
+        db.execute(
+            "INSERT INTO issues VALUES ('x','worker_stalled','worker:main','outage',?,?,?,NULL)",
+            (start - 600, start, end - 60),
+        )
+    report = weekly.summary(db, start, end)
+    assert report.headline == "1 次异常已恢复"
+    assert "新增 0 次" in report.counts and "已恢复 1 次" in report.counts
+    assert "最长 59 分钟" in report.sections[0][1][0][1]
+
+
+@pytest.mark.parametrize("state", ["unknown", "degraded"])
+def test_week_end_guard_status_prevents_false_all_clear(db, state):
+    observe(db, range(START, END + 120, 120))
+    with db:
+        db.execute("UPDATE rounds SET api_sqlite=? WHERE observed=?", (state, END - 120))
+    report = weekly.summary(db, START, END)
+    assert "SQLite · API" in report.lead and "防护" in report.headline
+    assert "无需处理" not in report.lead
+
+
+def test_unobserved_weekend_does_not_claim_old_problems_are_current(db):
+    observe(db, range(START, END - 7200, 120))
+    with db:
+        db.execute(
+            "INSERT INTO issues VALUES ('x','worker_stalled','worker:main','outage',?,?,NULL,NULL)",
+            (START, START),
+        )
+    report = weekly.summary(db, START, END)
+    assert report.headline == "周末状态待确认"
+    for body in weekly.bodies(WEEK, report, URL):
+        assert "尚未收到恢复记录" in body and "采集程序停止响应" in body
+        assert "已持续" not in body and "周末仍在影响" not in body

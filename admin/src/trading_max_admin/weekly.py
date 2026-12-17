@@ -4,14 +4,16 @@ import json
 import os
 import re
 import sys
+from collections import defaultdict
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import escape
 from pathlib import Path
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
-from .dashboard import FAULTS, NAMES, issue_title
+from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
 from .store import reader, recovered_gaps, writer
 from .transport import credential
 
@@ -34,38 +36,155 @@ def stamp(timestamp):
 
 
 def summary(db, start, end):
-    groups = {"仍未恢复": [], "本周新增": [], "本周已恢复": [], "失去跟踪": [], "观测中断": []}
-    for code, subject, began, ended, lost in db.execute(
-        """SELECT code, subject, started, ended, lost FROM issues
+    active, lost, recovered = [], [], []
+    new = 0
+    for row in db.execute(
+        """SELECT code, subject, impact, started, ended, lost FROM issues
            WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
         (end, end, start),
     ):
-        name = f"{issue_title(code, subject)} ({code})" if code in NAMES else "未知问题"
-        line = f"{name} · {stamp(began)} 起"
-        if began >= start:
-            groups["本周新增"].append(line)
-        if ended is not None and ended < end:
-            groups["本周已恢复"].append(f"{line} · {stamp(ended)} 恢复")
-        elif lost is not None and lost < end:
-            groups["失去跟踪"].append(f"{line} · {stamp(lost)} 失去跟踪")
+        new += row["started"] >= start
+        if row["ended"] is not None and row["ended"] < end:
+            recovered.append(row)
+        elif row["lost"] is not None and row["lost"] < end:
+            lost.append(row)
         else:
-            days = (london(end) - london(began)).days
-            duration = f"已持续 {days} 天" if days else "不足 1 天"
-            groups["仍未恢复"].append(f"{line} · {duration}")
+            active.append(row)
+    active.sort(key=priority)
+    lost.sort(key=priority)
+    gaps = [
+        g for g in recovered_gaps(db, window=(start, end)) if g["ended"] > max(start, g["started"])
+    ]
+    missing = sum(g["ended"] - max(start, g["started"]) for g in gaps)
+    incomplete = bool(gaps and gaps[-1]["ended"] == end)
+    last = db.execute(
+        "SELECT host_guard, api_sqlite, worker_sqlite FROM rounds WHERE observed >= ? AND observed < ? ORDER BY id DESC LIMIT 1",
+        (start, end),
+    ).fetchone()
+    degraded = [name for key, name in SAFETY_CHECKS if last and last[key] == "degraded"]
+    unknown = [name for key, name in SAFETY_CHECKS if last and last[key] == "unknown"]
+    if incomplete:
+        headline = "周末状态待确认"
+        lead = "周末最后一段时间缺少完整的检查结果，请打开看板核对最新状态。"
+    elif degraded:
+        headline = "周末运行防护已降级"
+        lead = "、".join(degraded) + " 未恢复。请核对看板上的运行防护状态。"
+    elif active:
+        first = guidance(active[0])
+        headline = f"截至周末，{len(active)} 项未恢复"
+        lead = f"{first.headline}。{first.advice}"
+    elif lost:
+        headline = f"{len(lost)} 项无法确认是否恢复"
+        lead = "监控失去了这些记录的后续状态，请在看板核对。"
+    elif unknown:
+        headline = "部分防护状态待核实"
+        lead = "、".join(unknown) + " 缺少检查结果，请在看板核对。"
+    elif gaps:
+        headline = "上周监控有缺口"
+        lead = "周末没有未恢复的记录。缺少观测时，无法判断服务是否正常。"
+    elif recovered:
+        headline = f"{len(recovered)} 次异常已恢复"
+        lead = "截至周末没有待处理的问题。"
+    else:
+        headline = "上周未发现异常"
+        lead = "检查记录完整，无需处理。"
 
-    for gap in recovered_gaps(db, window=(start, end)):
-        left, right = max(start, gap["started"]), gap["ended"]
-        if right > left:
-            reason = FAULTS.get(gap["fault"], "观测异常")
-            minutes = (right - left + 59) // 60
-            groups["观测中断"].append(
-                f"{reason} · {stamp(left)} 至 {stamp(right)} · {minutes} 分钟"
+    sections = []
+    if active:
+        lines = [
+            (
+                guidance(r).title,
+                f"始于 {stamp(r['started'])}"
+                if incomplete
+                else f"已持续 {elapsed(end - r['started'])}",
             )
-    lines = []
-    for title, entries in groups.items():
-        if entries:
-            lines.extend(["", f"{title}（{len(entries)}）", *entries])
-    return "\n".join(lines).strip() or "本周无问题"
+            for r in active[:4]
+        ]
+        if len(active) > 4:
+            lines.append((f"另有 {len(active) - 4} 项未恢复", "完整记录见运维看板"))
+        sections.append(("尚未收到恢复记录" if incomplete else "周末仍在影响", lines))
+    if lost:
+        lines = [(guidance(r).title, f"{stamp(r['lost'])} 后失去跟踪") for r in lost[:2]]
+        if len(lost) > 2:
+            lines.append((f"还有 {len(lost) - 2} 项待核实", "详见看板"))
+        sections.append(("无法确认是否恢复", lines))
+    if recovered:
+        groups = defaultdict(list)
+        for row in recovered:
+            groups[guidance(row).title].append(row)
+        frequent = sorted(groups.items(), key=lambda pair: (-len(pair[1]), pair[0]))
+        lines = []
+        for name, rows in frequent[:3]:
+            longest = max(r["ended"] - max(start, r["started"]) for r in rows)
+            lines.append((name, f"{len(rows)} 次 · 最长 {elapsed(longest)}"))
+        sections.append(("已恢复的问题" if len(frequent) <= 3 else "恢复次数最多的 3 项", lines))
+    if gaps:
+        longest_gap = max(gaps, key=lambda gap: gap["ended"] - max(start, gap["started"]))
+        reason = FAULTS.get(longest_gap["fault"], ("观测异常",))[0]
+        gap_start = max(start, longest_gap["started"])
+        detail = f"始于 {stamp(gap_start)}，{reason}。"
+        if len(gaps) > 1:
+            detail = f"最长一段持续 {elapsed(longest_gap['ended'] - gap_start)}，{detail}"
+        sections.append(
+            ("监控覆盖", [(f"{len(gaps)} 段检查不完整，合计 {elapsed(missing)}", detail)])
+        )
+    counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
+    if lost:
+        counts.append(f"待核实 {len(lost)} 项")
+    return Digest(
+        f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
+        headline,
+        lead,
+        "　".join(counts) if new or active or lost or recovered else "",
+        sections,
+    )
+
+
+@dataclass(frozen=True)
+class Digest:
+    dates: str
+    headline: str
+    lead: str
+    counts: str
+    sections: list[tuple[str, list[tuple[str, str]]]]
+
+
+def bodies(week, report, url):
+    label = f"Trading Max 运维周报 · {week}"
+    text = [
+        label,
+        report.dates,
+        "",
+        report.headline,
+        report.lead,
+        report.counts,
+        "",
+        f"查看当前状态（需连接 Tailscale） {url}",
+    ]
+    blocks = []
+    for heading, lines in report.sections:
+        text.extend(("", heading))
+        rows = []
+        for name, description in lines:
+            text.append(f"• {name}　{description}")
+            rows.append(f"""<div style="padding:9px 0;border-top:1px solid #e1e6ed">
+            <strong style="display:inline-block;margin-right:10px">{escape(name)}</strong>
+            <span style="display:inline-block;font-size:14px;color:#526176">{escape(description)}</span></div>""")
+        blocks.append(f"""<h2 style="margin:26px 0 8px;font-size:16px;color:#44546a">{escape(heading)}</h2>
+        {"".join(rows)}""")
+    html = f"""<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>{escape(label)}</title></head><body style="margin:0;background:#ffffff">
+    <div style="display:none;max-height:0;overflow:hidden">{escape(report.lead)}</div>
+    <div style="max-width:540px;margin:0 auto;padding:24px 5%;font:16px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif;color:#172030">
+    <div style="font-size:14px;color:#526176"><b style="color:#172030">{label}</b><br>{report.dates}</div>
+    <h1 style="margin:24px 0 8px;font-size:26px;line-height:1.3">{escape(report.headline)}</h1>
+    <p style="margin:0 0 16px">{escape(report.lead)}</p>
+    <div style="font-size:14px;color:#526176">{report.counts}</div>
+    <p style="margin:16px 0;font-size:13px;color:#526176"><a href="{escape(url)}" style="display:inline-block;padding:10px 16px;margin-right:12px;background:#165ccc;color:#ffffff;border-radius:8px;font-size:15px;font-weight:bold;text-decoration:none">查看当前状态</a>需连接 Tailscale</p>
+    {"".join(blocks)}
+    </div></body></html>"""
+    return "\n".join(text), html
 
 
 def message(week, report):
@@ -75,15 +194,13 @@ def message(week, report):
         raise ValueError
     if not re.fullmatch(r"[a-zA-Z0-9_.+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]+", recipient):
         raise ValueError
-    subject = f"Trading Max 运维周报 · {week}"
-    body = f"{subject}（伦敦时间）\n\n{report}"
-    html = escape(body).replace("\n", "<br>")
+    text, html = bodies(week, report, url)
     return {
         "from": "no-reply@notify.engramai.co",
         "to": [recipient],
-        "subject": subject,
-        "text": f"{body}\n\n私有管理页 {url}",
-        "html": f'<div lang="zh-Hans">{html}<br><br><a href="{escape(url)}">私有管理页</a></div>',
+        "subject": f"Trading Max 周报 · {report.headline} · {week}",
+        "text": text,
+        "html": html,
     }
 
 
