@@ -110,7 +110,7 @@ def load_transactions(paths: Iterable[Path]) -> pd.DataFrame:
         raw = combined.get(source, pd.Series(0.0, index=combined.index))
         absent = raw.isna() | raw.astype(str).str.strip().eq("")
         combined[target] = pd.to_numeric(raw, errors="coerce").where(~absent, 0.0)
-    return combined.sort_values("Time").reset_index(drop=True)
+    return combined.sort_values("Time", kind="stable").reset_index(drop=True)
 
 
 def _currency(value: object) -> str:
@@ -385,12 +385,12 @@ class Campaign:
     sell_fees: float = 0.0
     distributions: float = 0.0
     corporate_actions: int = 0
-    fx_issues: list[str] = field(default_factory=list)
+    issues: list[str] = field(default_factory=list)
     fee_issues: list[str] = field(default_factory=list)
 
     @property
     def available(self) -> bool:
-        return not self.fx_issues
+        return not self.issues
 
     @property
     def buy_cash_out(self) -> float | None:
@@ -454,13 +454,6 @@ def _security_identity(*, isin: object, ticker: object) -> str | None:
     return None
 
 
-def _transaction_identity(row: pd.Series) -> str | None:
-    return _security_identity(
-        isin=row.get("ISIN"),
-        ticker=row.get("Ticker"),
-    )
-
-
 def _position_identity(position: dict[str, Any]) -> str | None:
     return _security_identity(
         isin=position.get("isin"),
@@ -468,31 +461,50 @@ def _position_identity(position: dict[str, Any]) -> str | None:
     )
 
 
+UNSOURCED_POSITION = "unsourced_negative_position"
+
+
+def _share_history(transactions: pd.DataFrame) -> pd.DataFrame:
+    rows = transactions.sort_values("Time", kind="stable")
+    identities = []
+    balances = []
+    positions: dict[str, Decimal] = defaultdict(Decimal)
+    for row in rows.itertuples(index=False):
+        identity = _security_identity(isin=getattr(row, "ISIN", None), ticker=row.Ticker)
+        identities.append(identity)
+        if identity and pd.notna(row.Shares):
+            if is_buy(row.Action) or is_stock_split_open(row.Action):
+                positions[identity] += Decimal(str(row.Shares))
+            elif is_sell(row.Action) or is_stock_split_close(row.Action):
+                positions[identity] -= Decimal(str(row.Shares))
+        balances.append(float(positions[identity]) if identity else 0.0)
+    return rows.assign(SecurityIdentity=identities, ShareBalance=balances)
+
+
+def unsourced_positions(transactions: pd.DataFrame) -> dict[str, pd.Timestamp]:
+    if transactions.empty or not {"Action", "Shares", "Ticker", "Time"} <= set(transactions):
+        return {}
+    rows = _share_history(transactions)
+    negative = rows[rows["ShareBalance"] < -1e-7]
+    return negative.groupby("SecurityIdentity")["Time"].first().to_dict()
+
+
 def _reconstruct_campaigns_by_identity(
     transactions: pd.DataFrame,
 ) -> tuple[list[dict[str, Any]], dict[str, tuple[Campaign, float]]]:
-    """Reconstruct campaigns using ISIN-first durable security identity.
-
-    Split close/open rows are treated as a corporate action inside one
-    campaign. Initial sells without an in-window buy are treated as the close
-    of pre-window opening inventory and excluded from campaign metrics; any
-    remaining live position still has to reconcile to an open campaign later.
-    """
-
     closed: list[dict[str, Any]] = []
     opened: dict[str, tuple[Campaign, float]] = {}
-    security_rows = normalize_transactions_gbp(transactions).copy()
-    security_rows["_SecurityIdentity"] = security_rows.apply(
-        _transaction_identity,
-        axis=1,
-    )
-    security_rows = security_rows[security_rows["_SecurityIdentity"].notna()]
-    for identity, group in security_rows.groupby("_SecurityIdentity", sort=False):
-        position = 0.0
+    security_rows = _share_history(normalize_transactions_gbp(transactions))
+    for identity, group in security_rows.groupby("SecurityIdentity", sort=False):
         current: Campaign | None = None
-        for _, row in group.sort_values("Time").iterrows():
+        unsourced = False
+        for _, row in group.iterrows():
             action = str(row["Action"])
-            shares = float(row["Shares"]) if pd.notna(row["Shares"]) else 0.0
+            position = row["ShareBalance"]
+            if position < -1e-7 and not unsourced:
+                unsourced = True
+                if current is not None:
+                    current.issues.append(UNSOURCED_POSITION)
             row_ticker = _normalized_security_value(row.get("Ticker"))
             row_name = str(row.get("Name") or "").strip()
             if current is not None:
@@ -500,16 +512,8 @@ def _reconstruct_campaigns_by_identity(
                     current.ticker = row_ticker
                 if row_name:
                     current.name = row_name
-            if is_stock_split_close(action):
+            if is_stock_split_close(action) or is_stock_split_open(action):
                 if current is not None:
-                    position -= shares
-                    current.corporate_actions += 1
-                    if abs(position) <= 1e-7:
-                        position = 0.0
-                continue
-            if is_stock_split_open(action):
-                if current is not None:
-                    position += shares
                     current.corporate_actions += 1
                 continue
             if is_buy(action):
@@ -518,12 +522,12 @@ def _reconstruct_campaigns_by_identity(
                         ticker=row_ticker or str(identity),
                         name=row_name or row_ticker or str(identity),
                         start=row["Time"],
+                        issues=[UNSOURCED_POSITION] if unsourced else [],
                     )
-                position += shares
                 current.buy_orders += 1
                 for column, target in (("TotalGBP", "buy_settlement_cash"), ("FeeGBP", "buy_fees")):
                     if row[column] is None:
-                        issues = current.fx_issues if column == "TotalGBP" else current.fee_issues
+                        issues = current.issues if column == "TotalGBP" else current.fee_issues
                         issues.extend(
                             issue for issue in row["GbpIssues"] if issue.startswith(column + ":")
                         )
@@ -533,14 +537,13 @@ def _reconstruct_campaigns_by_identity(
             if is_sell(action):
                 if current is None:
                     continue
-                position -= shares
                 current.sell_orders += 1
                 for column, target in (
                     ("TotalGBP", "sell_settlement_cash"),
                     ("FeeGBP", "sell_fees"),
                 ):
                     if row[column] is None:
-                        issues = current.fx_issues if column == "TotalGBP" else current.fee_issues
+                        issues = current.issues if column == "TotalGBP" else current.fee_issues
                         issues.extend(
                             issue for issue in row["GbpIssues"] if issue.startswith(column + ":")
                         )
@@ -564,8 +567,7 @@ def _reconstruct_campaigns_by_identity(
                             else None,
                             "NetResult": current.realized_net if current.available else None,
                             "status": "available" if current.available else "unavailable",
-                            "unavailable_reason": "; ".join(dict.fromkeys(current.fx_issues))
-                            or None,
+                            "unavailable_reason": "; ".join(dict.fromkeys(current.issues)) or None,
                             "fee_status": "available" if current.fees_available else "unavailable",
                             "fee_unavailable_reason": "fee_breakdown_unavailable"
                             if current.fee_issues
@@ -574,16 +576,15 @@ def _reconstruct_campaigns_by_identity(
                         }
                     )
                     current = None
-                    position = 0.0
                 continue
             if is_dividend(action) and current is not None:
                 if row["TotalGBP"] is None:
-                    current.fx_issues.extend(
+                    current.issues.extend(
                         issue for issue in row["GbpIssues"] if issue.startswith("TotalGBP:")
                     )
                 else:
                     current.distributions += float(row["TotalGBP"])
-        if current is not None:
+        if current is not None and (position > 1e-7 or not unsourced):
             opened[str(identity)] = (current, position)
     return closed, opened
 
@@ -640,6 +641,8 @@ def summarize_campaigns(
 
     normalized = normalize_transactions_gbp(transactions)
     issues = transaction_gbp_issues(normalized)
+    if unsourced_positions(normalized):
+        issues.append(UNSOURCED_POSITION)
     issues.extend(
         str(row["unavailable_reason"]) for row in closed if row.get("status") == "unavailable"
     )
@@ -776,7 +779,7 @@ def diluted_cost_rows(
                 "name": str(position.get("name") or campaign.name),
                 "quantity": quantity,
                 "status": "available" if campaign.available else "unavailable",
-                "unavailable_reason": "; ".join(dict.fromkeys(campaign.fx_issues)) or None,
+                "unavailable_reason": "; ".join(dict.fromkeys(campaign.issues)) or None,
                 "diluted_cost_gbp": diluted,
                 "diluted_cost_per_share_gbp": (
                     diluted / quantity if diluted is not None and quantity > 1e-7 else None
@@ -853,7 +856,7 @@ def capital_recovery_rows(
                 "BuyOrders": campaign.buy_orders,
                 "SellOrders": campaign.sell_orders,
                 "status": "available" if campaign.available else "unavailable",
-                "unavailable_reason": "; ".join(dict.fromkeys(campaign.fx_issues)) or None,
+                "unavailable_reason": "; ".join(dict.fromkeys(campaign.issues)) or None,
                 "NetBuyCashOutGBP": campaign.buy_cash_out if campaign.available else None,
                 "NetSellCashInGBP": campaign.sell_settlement_cash if campaign.available else None,
                 "DistributionsGBP": campaign.distributions if campaign.available else None,
@@ -876,7 +879,9 @@ def capital_recovery_rows(
                     else None
                 ),
                 "CapitalRecoveryStatus": (
-                    "汇率证据不足"
+                    "持仓来源不足"
+                    if UNSOURCED_POSITION in campaign.issues
+                    else "汇率证据不足"
                     if not campaign.available
                     else "本金已收回（现金回收口径）"
                     if gap <= 0.01

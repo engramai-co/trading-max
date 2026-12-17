@@ -23,11 +23,13 @@ import pandas as pd
 
 from .allocation import concentration
 from .ledger import (
+    UNSOURCED_POSITION,
     normalize_transactions_gbp,
     reconstruct_campaigns,
     summarize_campaigns,
     transaction_fee_issues,
     transaction_gbp_issues,
+    unsourced_positions,
 )
 
 AccountKind = Literal["invest", "isa"]
@@ -352,6 +354,8 @@ def _trade_quality(
         for row in campaigns
         if row.get("status") == "unavailable"
     ]
+    if transactions is not None and unsourced_positions(transactions):
+        rejected.append(UNSOURCED_POSITION)
     if rejected:
         return _unavailable("; ".join(dict.fromkeys(rejected)), trade_count=len(campaigns)), []
     trades = [_campaign_detail(row, account_kind) for row in campaigns]
