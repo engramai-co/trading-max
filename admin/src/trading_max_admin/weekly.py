@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
 from .store import reader, recovered_gaps, writer
 from .transport import credential
+from .trends import Interval, calendar_edges, intervals
 
 LONDON = ZoneInfo("Europe/London")
 
@@ -71,13 +72,11 @@ def guard_history(db, start, end, incomplete):
 
 def summary(db, start, end):
     active, lost, recovered = [], [], []
-    new = 0
     for row in db.execute(
         """SELECT code, subject, impact, started, ended, lost FROM issues
            WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
         (end, end, start),
     ):
-        new += row["started"] >= start
         if row["ended"] is not None and row["ended"] < end:
             recovered.append(row)
         elif row["lost"] is not None and row["lost"] < end:
@@ -165,6 +164,8 @@ def summary(db, start, end):
         sections.append(
             ("监控覆盖", [(f"{len(gaps)} 段检查不完整，合计 {elapsed(missing)}", detail)])
         )
+    days = intervals(active + lost + recovered, gaps, calendar_edges(start, end, LONDON))
+    new = sum(d.opened for d in days)
     counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
@@ -174,6 +175,7 @@ def summary(db, start, end):
         lead,
         "　".join(counts) if new or active or lost or recovered else "",
         sections,
+        days,
     )
 
 
@@ -184,10 +186,50 @@ class Digest:
     lead: str
     counts: str
     sections: list[tuple[str, list[tuple[str, str]]]]
+    days: list[Interval]
+
+
+def daily_chart(days):
+    heading = "每日新增异常"
+    peak = max(day.opened for day in days)
+    values, labels, cells = [], [], []
+    for day in days:
+        name = "周" + "一二三四五六日"[london(day.start).weekday()]
+        value = day.count(day.opened)
+        values.append(f"{name} {value}")
+        labels.append(f'<th scope="col" style="font-weight:normal">{name}</th>')
+        color = "#165ccc" if day.opened == peak else "#517ebf"
+        height = max(2, round(74 * day.opened / peak)) if day.opened else 0
+        bar = (
+            f'<div style="margin:4px auto 0;width:58%;height:{height}px;background:{color};border-radius:3px 3px 0 0"></div>'
+            if height
+            else ""
+        )
+        cells.append(
+            f'<td valign="bottom" style="padding:0;color:#172030;word-wrap:break-word">{value}{bar}</td>'
+        )
+    note = "　".join(
+        filter(
+            None,
+            (
+                "* 当天检查不完整，只计已知次数。" if any(d.gap and d.opened for d in days) else "",
+                "— 缺少记录，次数未知。" if any(d.gap and not d.opened for d in days) else "",
+            ),
+        )
+    )
+    text = "\n".join(filter(None, (heading, "　".join(values), note)))
+    html = f"""<h2 style="margin:26px 0 8px;font-size:16px;color:#44546a">{heading}</h2>
+    <table width="100%" cellspacing="0" cellpadding="0" style="table-layout:fixed;text-align:center;font-size:14px;color:#526176;border-bottom:1px solid #c3ccda">
+    <thead><tr>{"".join(labels)}</tr></thead>
+    <tbody><tr height="{106 if peak else 32}">{"".join(cells)}</tr></tbody></table>"""
+    if note:
+        html += f'<p style="margin:8px 0;font-size:13px;color:#526176">{note}</p>'
+    return text, html
 
 
 def bodies(week, report, url):
     label = f"Trading Max 运维周报 · {week}"
+    daily_text, chart = daily_chart(report.days)
     text = [
         label,
         report.dates,
@@ -197,6 +239,8 @@ def bodies(week, report, url):
         report.counts,
         "",
         f"查看当前状态（需连接 Tailscale） {url}",
+        "",
+        daily_text,
     ]
     blocks = []
     for heading, lines in report.sections:
@@ -219,7 +263,7 @@ def bodies(week, report, url):
     <p style="margin:0 0 16px">{escape(report.lead)}</p>
     <div style="font-size:14px;color:#526176">{report.counts}</div>
     <p style="margin:16px 0;font-size:13px;color:#526176"><a href="{escape(url)}" style="display:inline-block;padding:10px 16px;margin-right:12px;background:#165ccc;color:#ffffff;border-radius:8px;font-size:15px;font-weight:bold;text-decoration:none">查看当前状态</a>需连接 Tailscale</p>
-    {"".join(blocks)}
+    {chart}{"".join(blocks)}
     </div></body></html>"""
     return "\n".join(text), html
 

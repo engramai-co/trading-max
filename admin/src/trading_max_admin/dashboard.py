@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
 from .store import DAY, FRESH, latest, reader, snapshot
 from .transport import credential
+from .trends import calendar_edges, intervals
 
 ZONE = ZoneInfo("Asia/Taipei")
 STYLE = Path(__file__).with_name("styles.css").read_text()
@@ -34,8 +35,8 @@ stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="r
 <path d="M20 10a8.2 8.2 0 1 0-.9 6M20 4v6h-6"/></svg>"""
 
 
-def fmt(value):
-    return datetime.fromtimestamp(value, ZONE).strftime("%m/%d %H:%M") if value else "尚无记录"
+def fmt(value, pattern="%m/%d %H:%M"):
+    return datetime.fromtimestamp(value, ZONE).strftime(pattern) if value else "尚无记录"
 
 
 def headline(fault, checks, active, lost, evaluated):
@@ -151,8 +152,73 @@ def safety_section(checks):
     return f"""<section><h2>运行防护</h2><ul role="list" class="checks">{rows}</ul></section>"""
 
 
-def recurring(issues, now):
-    counts = Counter(guidance(r).title for r in issues if r["started"] >= now - 7 * DAY)
+def plot(data, *, daily):
+    peak = max(r.opened for r in data)
+    total = sum(r.opened for r in data)
+    missing = sum(r.gap for r in data)
+    bars, rows, peaks = [], [], []
+    for r in data:
+        label = (
+            fmt(r.start, "%m/%d")
+            if daily
+            else f"{fmt(r.start, '%H:%M')}–{fmt(r.start + 3600, '%H:%M')}"
+        )
+        added, resolved = r.count(r.opened), r.count(r.recovered)
+        gap = elapsed(r.gap) if r.gap else "无"
+        if r.opened == peak:
+            peaks.append(label)
+        height = r.opened / (peak or 1)
+        marker = "" if not peak or (not daily and peak >= 100) else f"<b>{added}</b>"
+        bars.append(f"""<div class="slot{" gap" if r.gap else ""}"
+            title="{label} · 新增 {added} · 恢复 {resolved} · 监控缺口 {gap}">
+            <i class="{"peak" if height == 1 else ""}" style="height:{height:.3%}">{marker}</i></div>""")
+        rows.append(f"""<tr><th scope="row">{label}</th><td>{added}</td>
+            <td>{resolved}</td><td>{gap}</td></tr>""")
+    if daily:
+        ticks = [fmt(r.start, "%m/%d") for r in data[:-1]] + ["今天"]
+        step = "每日"
+    else:
+        ticks = [fmt(r.start, "%H:%M") for r in data[::6]] + ["现在"]
+        step = "每小时"
+    if total:
+        summary = f"记录到 {total} 次" if missing else f"共 {total} 次"
+        if len(peaks) == 1:
+            summary += f" · {peaks[0]} 最多，{peak} 次"
+        elif len(peaks) < len(data):
+            summary += f" · {step}最多 {peak} 次（{len(peaks)} 个时段并列）"
+    else:
+        summary = "监控不完整，暂无新增记录" if missing else "未发现新增异常"
+    legend = (
+        f'<span class="incomplete">监控缺口 {elapsed(missing)}</span>'
+        if missing
+        else '<span class="complete">监控记录完整</span>'
+    )
+    note = "<p>斜纹表示检查不完整。* 为已知次数，— 表示次数未知。</p>" if missing else ""
+    return f"""<div class="series {"days" if daily else "hours"}">
+    <p>{summary}</p>
+    <div class="plot{" flat" if not peak else ""}" aria-hidden="true">{"".join(bars)}</div>
+    <div class="ticks" aria-hidden="true">{"".join(f"<span>{t}</span>" for t in ticks)}</div>
+    <details><summary>{legend}<span>{step}明细</span></summary>{note}
+    <table aria-label="{step}异常与监控记录"><thead><tr>
+    <th scope="col">{"日期" if daily else "时段"}</th><th scope="col">新增</th>
+    <th scope="col">恢复</th><th scope="col">监控缺口</th></tr></thead>
+    <tbody>{"".join(rows)}</tbody></table></details></div>"""
+
+
+def trends(issues, coverage, current, week_start):
+    hours = [current - i * 3600 for i in range(24, 0, -1)] + [current + 1]
+    days = calendar_edges(week_start, current + 1, ZONE)
+    return f"""<section class="trend" aria-labelledby="trend-title">
+    <h2 id="trend-title">新增异常</h2>
+    <input id="hourly" type="radio" name="range" checked><label for="hourly">24 小时</label>
+    <input id="daily" type="radio" name="range"><label for="daily">7 天</label>
+    {plot(intervals(issues, coverage, hours), daily=False)}
+    {plot(intervals(issues, coverage, days), daily=True)}
+    </section>"""
+
+
+def recurring(issues, start, now):
+    counts = Counter(guidance(r).title for r in issues if start <= r["started"] <= now)
     top = [(name, n) for name, n in counts.most_common(3) if n > 1]
     if not top:
         return ""
@@ -165,7 +231,7 @@ def recurring(issues, now):
 
 
 def render(path, now):
-    last, issues, gaps = snapshot(path, now)
+    last, issues, gaps, coverage = snapshot(path, now)
     current = int(now.timestamp())
     evaluated = last and last["evaluated"]
     fault = last and last["fault"]
@@ -192,6 +258,7 @@ def render(path, now):
     boundary = int(
         now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
+    week_start = boundary - 6 * DAY
     closed = sorted((r for r in issues if r["ended"]), key=lambda r: r["ended"], reverse=True)
     today = [r for r in closed if r["ended"] >= boundary]
     older = closed[len(today) :]
@@ -205,11 +272,12 @@ def render(path, now):
     <a href="/">{REFRESH}刷新</a></div></header>
     <main><div class="lead {tone}"><h1>{title}</h1><p>{action}</p>{notice}</div>
     <div class="columns"><div>
+    {trends(issues, coverage, current, week_start) if last else ""}
     {incidents("上次检查时未恢复" if blind else "当前问题", active, current, blind)}
     {incidents("无法确认是否恢复", lost, current, blind)}
     <section><h2>恢复记录 <span>近 30 天</span></h2>
     {past or '<p class="muted">暂无恢复记录</p>'}</section></div>
-    <aside>{safety_section(checks)}{recurring(issues, current)}</aside>
+    <aside>{recurring(issues, week_start, current)}{safety_section(checks)}</aside>
     </div></main></body></html>""".encode()
 
 

@@ -48,6 +48,34 @@ def feed(path):
     return STATE if path == transport.STATE else PAGE
 
 
+def test_taipei_trend_separates_recoveries_and_incomplete_hours(connection, tmp_path):
+    now = datetime(2026, 12, 14, 1, tzinfo=dashboard.ZONE)
+    midnight = int(now.timestamp()) - 3600
+    with connection:
+        connection.executemany(
+            "INSERT INTO rounds(observed,evaluated,visible,fault) VALUES (?,?,1,?)",
+            (
+                (t, t, "partial" if midnight - 120 <= t < midnight + 240 else None)
+                for t in range(midnight - 7 * store.DAY, midnight + 3601, 120)
+            ),
+        )
+        connection.executemany(
+            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            [
+                ("old", midnight - store.DAY, midnight - 1, midnight),
+                ("today", midnight, midnight + 1, None),
+                ("now", midnight + 3600, midnight + 3600, None),
+            ],
+        )
+    html = dashboard.render(tmp_path / "ops.db", now).decode()
+    assert "00:00–01:00 最多，2 次" in html and "12/14 最多，2 次" in html
+    assert "监控缺口 6 分钟" in html and "监控记录完整" not in html
+    assert "23:00–00:00 · 新增 — · 恢复 — · 监控缺口 2 分钟" in html
+    assert "12/14 · 新增 2* · 恢复 1* · 监控缺口 4 分钟" in html
+    assert html.count('<th scope="row">') == 24 + 7
+    assert "<script" not in html
+
+
 def test_atomic_cursor_expiry_catchup_and_recovery(connection):
     db = connection
     assert probe.observe(db, NOW, feed) == (1, True)

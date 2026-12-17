@@ -139,11 +139,39 @@ def test_gaps_spanning_week_edges(db, fault):
         ((2027, 1, 4), "2026-W53", 168),
     ],
 )
-def test_london_midnights(date, key, hours):
+def test_london_midnights(db, date, key, hours):
     week, start, end = weekly.previous_week(datetime(*date, 9, tzinfo=weekly.LONDON))
     assert week == key and end - start == hours * 3600
     for t in (start, end):
         assert weekly.london(t).weekday() == weekly.london(t).hour == 0
+    days = weekly.summary(db, start, end).days
+    assert len(days) == 7 and all(weekly.london(d.start).hour == 0 for d in days)
+    assert days[-1].end - days[-1].start == (hours - 144) * 3600
+    assert sum(d.gap for d in days) == hours * 3600
+
+
+def test_daily_counts_preserve_backfilled_events_and_distinguish_unknown_from_zero(db):
+    observe(db, range(START + 2 * DAY, END, 120))
+    with db:
+        db.executemany(
+            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            [
+                ("earlier", START - 1, START, START + 30),
+                ("backfilled", START, START, START + DAY),
+                ("sunday", END - 1, END - 1, END),
+                ("next-week", END, END, None),
+            ],
+        )
+    report = weekly.summary(db, START, END)
+    assert [d.opened for d in report.days] == [1, 0, 0, 0, 0, 0, 1]
+    assert [d.recovered for d in report.days] == [1, 1, 0, 0, 0, 0, 0]
+    assert "新增 2 次" in report.counts and "已恢复 2 次" in report.counts
+    text, html = weekly.bodies(WEEK, report, URL)
+    assert "周一 1*　周二 —　周三 0" in text and "周日 1" in text
+    assert html.count('<th scope="col"') == 7 and ">—</td>" in html and ">0</td>" in html
+    assert "<img" not in html and "<svg" not in html and html.count("<a ") == 1
+    for body in (text, html):
+        assert "只计已知次数" in body and "次数未知" in body
 
 
 def test_no_credentials(db, tmp_path, monkeypatch, offline):
