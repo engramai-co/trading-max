@@ -52,7 +52,7 @@ from trading_max.analytics.intraday_reconstruction import (
     IntradayPriceLoader,
     reconstruct_intraday_account,
 )
-from trading_max.analytics.ledger import is_buy, is_sell, load_transactions
+from trading_max.analytics.ledger import UNSOURCED_POSITION, is_buy, is_sell, load_transactions
 from trading_max.analytics.nav import append_valuation
 from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import (
@@ -410,7 +410,7 @@ class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v7"
+    version = "nav-v8"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
@@ -474,9 +474,12 @@ class AccountNavStage:
         if any(str(row.get("PerformanceStatus") or "") == "eligible" for row in rows):
             return False
         if any(
-            str(row.get("ValuationSource") or "") == "synthetic_reconstruction"
-            and str(row.get("PerformanceStatus") or "")
-            in {"missing_dated_cash_events", "unverified_broker_observation_time"}
+            row.get("PerformanceStatus") == UNSOURCED_POSITION
+            or (
+                str(row.get("ValuationSource") or "") == "synthetic_reconstruction"
+                and str(row.get("PerformanceStatus") or "")
+                in {"missing_dated_cash_events", "unverified_broker_observation_time"}
+            )
             for row in rows
         ):
             return True
@@ -687,7 +690,9 @@ class AccountNavStage:
                 "Yahoo-compatible closes; the latest point is broker-native"
             )
             cash_anchor_warning = (
-                f"account {code} retains broker valuations without observation timestamps; "
+                f"account {code} has an unsourced negative position; performance ratios are suppressed"
+                if reconstruction is not None and not reconstruction.positions_verified
+                else f"account {code} retains broker valuations without observation timestamps; "
                 "same-date cash-flow ordering is unknown, so performance ratios are suppressed"
                 if reconstruction is not None and not reconstruction.valuation_timing_verified
                 else f"account {code} reconstructed cash differs from the broker by GBP "
@@ -853,7 +858,7 @@ class AccountNavStage:
                         + (
                             "cash-flow-complete performance series"
                             if reconstruction.performance_eligible
-                            else "performance unavailable because cash-flow timing is unverified"
+                            else "performance unavailable because ledger evidence is incomplete"
                         )
                         if reconstruction is not None
                         else "initial broker valuation baseline; no return interval yet"

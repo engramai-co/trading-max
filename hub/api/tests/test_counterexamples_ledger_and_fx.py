@@ -308,14 +308,6 @@ def _assert_fx_anomaly_evidence(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.3: intermediate negative share balance without source buy clamps lots in "
-        "capital_recovery and fails instead of suspending performance"
-    ),
-)
 def test_intermediate_negative_position_suspends_performance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -417,13 +409,7 @@ def test_intermediate_negative_position_suspends_performance(
 
     assert_stage_succeeded(completed, "broker.sync")
     assert_stage_succeeded(completed, "portfolio.lookthrough")
-    assert_job_succeeded_or_known_defect(
-        completed,
-        defect_id="AUD-4.3",
-        expected_stage_errors={
-            "accounts.capital_recovery": ("ledger and broker holdings do not reconcile",),
-        },
-    )
+    assert completed.status.value == "succeeded", completed.error
     with api_client(tmp_path) as api:
         dash_resp = api.get("/v1/dashboard")
         assert dash_resp.status_code == 200, dash_resp.text
@@ -432,22 +418,16 @@ def test_intermediate_negative_position_suspends_performance(
         assert hist_resp.status_code == 200, hist_resp.text
         hist = hist_resp.json()
 
-    with expect_defect("AUD-4.3"):
-        acct = dash["accounts"][0]
-        assert expected.cash_gbp is not None
-        assert expected.nav_gbp is not None
-        assert acct["twr"] is expected.twr
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
-        assert hist["nav"][-1]["flowStatus"] != "daily_official"
-        assert hist["nav"][-1].get("investTwr") is None
+    acct = dash["accounts"][0]
+    assert expected.cash_gbp is not None
+    assert expected.nav_gbp is not None
+    assert acct["twr"] is expected.twr
+    assert close_decimal(acct["cashGbp"], expected.cash_gbp)
+    assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
+    assert hist["nav"][-1]["flowStatus"] != "daily_official"
+    assert hist["nav"][-1].get("investTwr") is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason="AUD-4.3: selling more shares than bought fabricates realized net profit and eligible TWR",
-)
 def test_oversell_more_shares_than_bought_suspends_realized_profit_and_twr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -555,19 +535,10 @@ def test_oversell_more_shares_than_bought_suspends_realized_profit_and_twr(
         assert dash_resp.status_code == 200, dash_resp.text
         dash = dash_resp.json()
 
-    with expect_defect("AUD-4.3"):
-        assert dash["accounts"][0]["twr"] is expected.twr
-        assert dash["accountReport"]["policy"]["a_campaign"]["status"] != "available"
+    assert dash["accounts"][0]["twr"] is expected.twr
+    assert dash["accountReport"]["policy"]["a_campaign"]["status"] != "available"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.3: selling an unowned security with zero buys still passes reconciliation and "
-        "publishes eligible TWR"
-    ),
-)
 def test_unsourced_sell_without_any_buy_suspends_performance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -664,9 +635,8 @@ def test_unsourced_sell_without_any_buy_suspends_performance(
         assert hist_resp.status_code == 200, hist_resp.text
         hist = hist_resp.json()
 
-    with expect_defect("AUD-4.3"):
-        assert dash["accounts"][0]["twr"] is expected.twr
-        assert hist["nav"][-1]["flowStatus"] != "daily_official"
+    assert dash["accounts"][0]["twr"] is expected.twr
+    assert hist["nav"][-1]["flowStatus"] != "daily_official"
 
 
 def test_invest_sell_with_documented_opening_buy_publishes_realized_and_twr(

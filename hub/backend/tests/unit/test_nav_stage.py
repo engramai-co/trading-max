@@ -44,6 +44,10 @@ def test_ineligible_old_reconstruction_is_retried_after_adapter_upgrade() -> Non
     assert AccountNavStage._needs_reconstruction(eligible, producer_version="nav-v4")
     assert AccountNavStage._needs_reconstruction(eligible, producer_version="nav-v5")
     assert AccountNavStage._needs_reconstruction(eligible, producer_version="nav-v6")
+    assert AccountNavStage._needs_reconstruction(eligible, producer_version="nav-v7")
+    assert AccountNavStage._needs_reconstruction(
+        eligible.replace(b"eligible", b"unsourced_negative_position")
+    )
     assert not AccountNavStage._needs_reconstruction(
         eligible, producer_version=AccountNavStage.version
     )

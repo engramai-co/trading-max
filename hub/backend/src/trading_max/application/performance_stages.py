@@ -275,7 +275,7 @@ class AccountPerformanceStage:
                 )
             has_return_interval = len(points) >= 2
             warning = (
-                f"account {account_code} NAV has unverified cash-flow timing; "
+                f"account {account_code} NAV has unverified cash-flow timing or share balances; "
                 "return and risk metrics are unavailable"
                 if suppressed
                 else f"account {account_code} has only an initial NAV baseline; "

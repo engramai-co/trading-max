@@ -30,7 +30,13 @@ import pandas as pd
 import yfinance as yf
 
 from trading_max.analytics.cash_flow_history import AccountCashFlow, AccountCashFlowHistory
-from trading_max.analytics.ledger import is_buy, is_sell, load_transactions
+from trading_max.analytics.ledger import (
+    UNSOURCED_POSITION,
+    is_buy,
+    is_sell,
+    load_transactions,
+    unsourced_positions,
+)
 from trading_max.domain.broker_balance import (
     BROKER_BALANCE_RELATIVE_TOLERANCE,
     BROKER_BALANCE_TOLERANCE_GBP,
@@ -653,6 +659,7 @@ class ReconstructionResult:
     valuation_timing_verified: bool
     cash_flows: AccountCashFlowHistory
     terminal_broker_residual_gbp: float = 0.0
+    positions_verified: bool = True
 
 
 @dataclass(frozen=True)
@@ -1634,7 +1641,8 @@ def reconstruct_historical_nav(
     else:
         cash_gap = broker_cash - float(cash.iloc[-1])
         cash_verified = abs(cash_gap) <= float(cash_tolerance_dec) + 1e-12
-    performance_eligible = cash_verified and valuation_timing_verified
+    positions_verified = not unsourced_positions(transactions)
+    performance_eligible = cash_verified and valuation_timing_verified and positions_verified
     cash.iloc[-1] = broker_cash
     market_value.iloc[-1] = broker_invested
     native_days = {days[-1]}
@@ -1747,7 +1755,9 @@ def reconstruct_historical_nav(
                     else ""
                 ),
                 "PerformanceStatus": (
-                    "missing_dated_cash_events"
+                    UNSOURCED_POSITION
+                    if not positions_verified
+                    else "missing_dated_cash_events"
                     if not cash_verified
                     else "unverified_broker_observation_time"
                     if not valuation_timing_verified
@@ -1770,6 +1780,7 @@ def reconstruct_historical_nav(
         terminal_cash_gap_gbp=cash_gap,
         broker_anchor_cash_adjustment_gbp=cash_gap,
         performance_eligible=performance_eligible,
+        positions_verified=positions_verified,
         valuation_timing_verified=valuation_timing_verified,
         cash_flows=AccountCashFlowHistory(
             covered_from=events[0].timestamp.to_pydatetime(),

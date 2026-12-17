@@ -2756,3 +2756,29 @@ def test_cash_only_ignores_empty_price_currency_and_non_monetary_text_columns(
             history_loader=lambda *_args: (_ for _ in ()).throw(AssertionError("unexpected FX")),
         )
     assert price_exc.value.code == "account.nav_cash_only_foreign_currency_unsupported"
+
+
+def test_same_day_buy_cannot_source_an_earlier_sale(tmp_path: Path) -> None:
+    path = _export(tmp_path / "ledger.csv")
+    rows = pd.read_csv(path)
+    sale = rows.iloc[[1]].assign(
+        Action="Market sell", ID="sell", **{"Time (UTC)": "2026-01-05T14:00:00Z"}
+    )
+    purchase = rows.iloc[[1]].assign(ID="second-buy")
+    pd.concat([rows, sale, purchase]).to_csv(path, index=False)
+    result = reconstruct_historical_nav(
+        export_path=path, account=_account(), history_loader=_history
+    )
+    assert not result.performance_eligible
+    assert not result.cash_flows.verified
+    assert all(
+        row["PerformanceStatus"] == "unsourced_negative_position" and not row["TWRWealth"]
+        for row in csv.DictReader(io.StringIO(result.content.decode()))
+    )
+
+    purchase["Time (UTC)"] = "2026-01-05T13:00:00Z"
+    pd.concat([rows, sale, purchase]).to_csv(path, index=False)
+    corrected = reconstruct_historical_nav(
+        export_path=path, account=_account(), history_loader=_history, previous_nav=result.content
+    )
+    assert corrected.performance_eligible
