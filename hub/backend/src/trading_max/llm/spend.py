@@ -265,6 +265,10 @@ class MeteredModel(WrapperModel):
         self._ttl_s = max(TURN_TTL_SECONDS, timeout_s + 30.0)
         self._turn: list[int | None] | None = None
 
+    @property
+    def admitted(self) -> bool:
+        return bool(self._turn and self._turn[0] is not None)
+
     async def __aenter__(self):
         if self._turn is None:
             with self.database.read() as db:
