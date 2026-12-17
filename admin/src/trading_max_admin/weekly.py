@@ -42,7 +42,8 @@ def guard_history(db, start, end, incomplete):
            AND (fault IS NULL OR fault = 'partial') ORDER BY id""",
         (start, end),
     ).fetchall()
-    lines, degraded, unknown = [], [], []
+    grouped = defaultdict(list)
+    degraded, unknown = [], []
     for key, name in SAFETY_CHECKS:
         seen = {r[key] for r in rows}
         if not seen - {"ok"}:
@@ -57,7 +58,14 @@ def guard_history(db, start, end, incomplete):
             state = "曾降级" if "degraded" in seen else "曾缺少检查结果"
             if not incomplete:
                 state += "，周末检查已通过"
-        lines.append((name, state))
+        grouped[state].append(name)
+    lines = [
+        (
+            f"全部 {len(names)} 项检查" if len(names) == len(SAFETY_CHECKS) else "、".join(names),
+            state,
+        )
+        for state, names in grouped.items()
+    ]
     return lines, degraded, unknown
 
 
@@ -148,6 +156,8 @@ def summary(db, start, end):
     if gaps:
         longest_gap = max(gaps, key=lambda gap: gap["ended"] - max(start, gap["started"]))
         reason = FAULTS.get(longest_gap["fault"], ("观测异常",))[0]
+        if longest_gap["fault"] == "silent":
+            reason = "缺少连续的探针记录，当时的服务状态无法确认"
         gap_start = max(start, longest_gap["started"])
         detail = f"始于 {stamp(gap_start)}，{reason}。"
         if len(gaps) > 1:

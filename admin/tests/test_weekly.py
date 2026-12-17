@@ -287,6 +287,19 @@ def test_guard_recovery_is_distinct_from_a_quiet_week(db):
     assert "周末检查已通过" not in weekly.bodies(WEEK, report, URL)[0]
 
 
+def test_first_week_distinguishes_missing_observations_from_service_failure(db):
+    observe(db, range(END - DAY, END, 120))
+    with db:
+        db.execute(
+            "UPDATE rounds SET host_guard='unknown',api_sqlite='unknown',worker_sqlite='unknown'"
+        )
+    report = weekly.summary(db, START, END)
+    for body in weekly.bodies(WEEK, report, URL):
+        assert "全部 3 项检查" in body and body.count("周末状态未知") == 1
+        assert "合计 6 天" in body and "当时的服务状态无法确认" in body
+        assert "超过六分钟" not in body
+
+
 def test_unobserved_weekend_does_not_claim_old_problems_are_current(db):
     observe(db, range(START, END - 7200, 120))
     with db:
