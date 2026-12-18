@@ -73,9 +73,8 @@ def test_exact_listing_match_uses_immutable_security_and_fund_evidence(tmp_path:
     assert calendars.name({"ticker": "SYN", "broker_ticker": "SYNl_EQ", "isin": fund_isin}) is None
     assert calendars.name({"ticker": "ONLY", "isin": stock_isin, "mic": "XAMS"}) is None
 
-    assert calendars.name({"ticker": "SYN", "broker_ticker": "SYN_US_EQ"}) == "XNYS"
-    for exchange in ("OTC Markets OTCPK", "Unverified venue"):
-        assert (
-            calendars.name({"ticker": "SYN", "broker_ticker": "SYN_US_EQ", "exchange": exchange})
-            is None
-        )
+    us_listing = {"ticker": "SYN", "broker_ticker": "SYN_US_EQ"}
+    assert calendars.name(us_listing) == "XNYS"
+    assert calendars.name({**us_listing, "exchange": "OTC Markets OTCPK"}) == "XNYS"
+    for exchange in ("Cboe BYX U.S. Equities Exchange", "Unverified venue"):
+        assert calendars.name({**us_listing, "exchange": exchange}) is None

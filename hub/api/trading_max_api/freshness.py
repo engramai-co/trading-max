@@ -51,6 +51,7 @@ from trading_max.research.held_funds import (
     BROKER_SNAPSHOT_KEY,
     LOOKTHROUGH_KEY,
     SECURITY_MASTER_KEY,
+    FundListingIdentity,
     held_fund_positions,
     known_fund,
 )
@@ -66,7 +67,7 @@ from .models import ArtifactInfo, SnapshotManifest
 from .projections.broker import broker_observed_at, overlay_live_broker_snapshot
 from .sector_monitor import OPEN_GRACE
 from .sector_sessions import COMPLETE_AFTER, GIVE_UP_AFTER, MARKETS
-from .typed_jobs import load_scheduled_research_universe
+from .typed_jobs import load_scheduled_research_universe, position_research_ticker
 from .watchlist import TICKER_PATTERN
 
 NEWS_CACHE_INTERVAL_SECONDS = 6 * 3600
@@ -401,6 +402,17 @@ def _read_scheduler_latest_attempt(
     return getattr(scheduler, "last_job", None)
 
 
+def _publication_grace(
+    scheduler: Any, now: datetime, *, live: bool = False, reconciliation_only: bool = False
+) -> int:
+    job = _read_scheduler_latest_attempt(scheduler, reconciliation_only=reconciliation_only)
+    if _job_status_text(job) not in _ACTIVE_JOB_STATUSES:
+        return 0
+    slot = parse_utc_timestamp(getattr(job, "scheduled_for", None))
+    limit = 90 if live else 900
+    return limit if slot is not None and slot <= now <= slot + timedelta(seconds=limit) else 0
+
+
 def _scheduler_attempt_outcome(
     scheduler: Any,
     *,
@@ -689,17 +701,56 @@ def _row_is_fund(row: Any) -> bool:
     return asset_type == "MUTUALFUND" or is_fund_instrument(quote_type=asset_type)
 
 
+def _market_tickers(
+    expected: list[str],
+    watchlist: list[str],
+    broker: dict[str, Any],
+    funds: Sequence[FundListingIdentity],
+    market: dict[str, Any] | None,
+) -> list[str]:
+    published = (market or {}).get("fund_listings")
+    if not isinstance(published, dict):
+        return expected
+    aliases = {}
+    for symbol in set(expected) - set(watchlist):
+        if "." in symbol or us_fund(symbol):
+            continue
+        matches = [fund for fund in funds if fund.symbol == symbol]
+        if len(matches) != 1:
+            continue
+        fund = matches[0]
+        row = published.get(fund.ticker)
+        if not fund.isin or not fund.mic or not isinstance(row, dict):
+            continue
+        if (row.get("isin"), row.get("mic")) != (fund.isin, fund.mic):
+            continue
+        positions = [
+            position
+            for account in broker["accounts"].values()
+            for position in account.get("positions") or ()
+            if position_research_ticker(position) == symbol
+        ]
+        if positions and all(
+            isinstance(position, dict)
+            and position.get("isin") == fund.isin
+            and (position.get("mic") or fund.mic) == fund.mic
+            for position in positions
+        ):
+            aliases[symbol] = fund.ticker
+    return sorted({aliases.get(ticker, ticker) for ticker in expected})
+
+
 def _non_equity_tickers(
     store: Any,
     latest: SnapshotManifest | None,
     refs: dict[str, ArtifactInfo],
     market_payload: dict[str, Any] | None,
     candidate_tickers: Iterable[str],
-) -> set[str]:
+) -> tuple[set[str], list[FundListingIdentity]]:
     candidates = {str(t).strip().upper() for t in candidate_tickers if str(t).strip()}
     non_equities = {ticker for ticker in candidates if us_fund(ticker)}
     if latest is None:
-        return non_equities
+        return non_equities, []
 
     if isinstance(market_payload, dict):
         fund_listings = market_payload.get("fund_listings")
@@ -734,6 +785,7 @@ def _non_equity_tickers(
                     if ticker:
                         non_equities.add(ticker)
 
+    listings: list[FundListingIdentity] = []
     catalog: CatalogSecurityMaster | None = None
     master_ref = refs.get(SECURITY_MASTER_KEY)
     if master_ref is not None:
@@ -770,12 +822,13 @@ def _non_equity_tickers(
                     )
                 except (KeyError, TypeError, ValueError):
                     funds = {}
+                listings = list(funds)
                 for listing in funds:
                     non_equities.add(listing.ticker.upper())
                     if listing.symbol and not us_fund(listing.symbol):
                         non_equities.add(listing.symbol.upper())
 
-    return non_equities
+    return non_equities, listings
 
 
 def _read_preferences_metadata(
@@ -848,6 +901,7 @@ def _eval_broker_live(
 ) -> SourceFreshness:
     spec = SourceFreshnessSpec(
         source_id="broker_live",
+        grace_seconds=_publication_grace(scheduler, now, live=True) if enabled else 0,
         channel="live",
         tier="core",
         enabled=enabled,
@@ -1023,6 +1077,9 @@ def _eval_broker_reconciliation(
 ) -> SourceFreshness:
     spec = SourceFreshnessSpec(
         source_id="broker_reconciliation",
+        grace_seconds=_publication_grace(scheduler, now, reconciliation_only=True)
+        if enabled
+        else 0,
         channel="main",
         tier="core",
         enabled=enabled,
@@ -1156,6 +1213,7 @@ def _eval_performance(
 ) -> SourceFreshness:
     spec = SourceFreshnessSpec(
         source_id="performance",
+        grace_seconds=_publication_grace(scheduler, now) if enabled else 0,
         channel="main",
         tier="core",
         enabled=enabled,
@@ -1458,6 +1516,7 @@ def _eval_research_dataset(
 ) -> SourceFreshness:
     spec = SourceFreshnessSpec(
         source_id=source_id,
+        grace_seconds=_publication_grace(scheduler, now) if enabled else 0,
         channel="main",
         tier="core" if tier == "core" else "optional",
         enabled=enabled,
@@ -2738,9 +2797,17 @@ def evaluate_runtime_freshness(
         )
         expected_tickers = sorted(scheduled_universe.tickers)
         research_broker_known = scheduled_universe.broker_known
-        non_equities = _non_equity_tickers(
+        non_equities, listings = _non_equity_tickers(
             store, latest, refs, market_payload, expected_tickers
-        ) | set(scheduled_universe.held_funds)
+        )
+        non_equities.update(scheduled_universe.held_funds)
+        market_tickers = _market_tickers(
+            expected_tickers,
+            watchlist_tickers,
+            scheduled_universe.effective_broker,
+            listings,
+            market_payload,
+        )
         if watchlist_known:
             expected_fundamentals = [t for t in expected_tickers if t not in non_equities]
             fundamentals_universe_known = True
@@ -2774,6 +2841,7 @@ def evaluate_runtime_freshness(
             fundamentals_universe_known = False
     else:
         expected_tickers = []
+        market_tickers = []
         research_broker_known = False
         non_equities = set()
         expected_fundamentals = []
@@ -2880,7 +2948,7 @@ def evaluate_runtime_freshness(
             store=store,
             latest=latest,
             refs=refs,
-            expected_tickers=expected_tickers,
+            expected_tickers=market_tickers,
             enabled=research_enabled,
             timezone=research_tz,
             local_times=research_times,
@@ -2899,7 +2967,7 @@ def evaluate_runtime_freshness(
             store=store,
             latest=latest,
             refs=refs,
-            expected_tickers=expected_tickers,
+            expected_tickers=market_tickers,
             enabled=research_enabled,
             timezone=research_tz,
             local_times=research_times,

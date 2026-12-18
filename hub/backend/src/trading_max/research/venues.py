@@ -333,7 +333,7 @@ _CALENDARS = {
         "XWAR",
     ]
 }
-_CALENDARS.update(dict.fromkeys(["XNYS", *_NASDAQ, "XASE", "ARCX", "BATS"], "XNYS"))
+_CALENDARS.update(dict.fromkeys(["XNYS", *_NASDAQ, "XASE", "ARCX", "BATS", *_MICS["OTCM"]], "XNYS"))
 _CALENDARS["XMCE"] = "XMAD"
 _CALENDARS["XKOS"] = "XKRX"
 
