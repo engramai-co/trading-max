@@ -42,4 +42,5 @@ per hour within the synthetic response budget. Both histograms use 10, 30,
 Use the ledger's UTC dates (today and seven preceding days), provider and
 model names, settled request counts, input and output tokens and nano USD.
 Null input tokens denote unsettled reservations. Subscription logins can
-record zero cost. Keep daily costs in UTC even during London summer time.
+record zero cost. The admin stores the UTC report date with blank provider and
+model to distinguish a successful eight-day read from unavailable history.

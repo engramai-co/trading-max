@@ -14,9 +14,10 @@ service downtime. The 30-day history separates service and monitoring recoveries
 Performance history retains 30 days of optional admin state aggregates.
 Hourly API p95 uses the upper edge of each latency bucket. Streams measure
 response start. Seven-day group and Worker summaries flag higher p95 buckets
-against the prior seven days. Settled model costs use UTC dates and flag
-increases of at least 25% and $1 per provider/model. Missing readings stay
-unknown. The weekly digest uses London weeks for latency and corresponding
+with at least 20 API or 3 Worker samples per group in each week. Costs flag
+increases of at least 25% and $1 per provider/model. Empty UTC days in a
+successful eight-day ledger read count as zero. Missing history stays unknown.
+The digest uses London weeks for latency and corresponding
 Monday–Sunday UTC dates for spending. See [ADR-0151](../docs/adr/0151-performance.md).
 
 The disk chart shows sampled free space on the Hub data volume for seven

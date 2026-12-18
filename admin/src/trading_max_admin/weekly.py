@@ -14,8 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
-from .performance import bars, read_performance
-from .performance import sections as performance_sections
+from .performance import money, read_performance
 from .storage import Storage, change, read_storage, size
 from .store import reader, recovered_gaps, writer
 from .transport import credential
@@ -173,19 +172,14 @@ def summary(db, start, end):
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
     report = read_performance(db, start, end)
-    lines = [(alert, "") for alert in report.alerts]
-    for headers, rows in performance_sections(report):
-        if not rows:
-            lines.append((headers[0], "未知"))
-        for name, *data in rows:
-            lines.append(
-                (
-                    f"{headers[0]} · {name}",
-                    " · ".join(
-                        f"{key} {value}" for key, value in zip(headers[1:], data, strict=True)
-                    ),
-                )
-            )
+    lines = report.alerts or [
+        "和前 7 天相比没有明显变慢或变贵" if report.compared else "前 7 天对比未知"
+    ]
+    total = money(sum(report.days.values()))
+    leader = "，最多为 " + " ".join(report.models[0][:2]) if report.models else ""
+    lines = [*lines, f"本周模型花费合计 {total}{leader}" if report.days else "本周花费未知"]
+    if report.compared:
+        lines.append(f"其余 {report.compared - len(report.alerts)} 组和前 7 天持平")
     return Digest(
         f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
         headline,
@@ -194,8 +188,7 @@ def summary(db, start, end):
         sections,
         days,
         read_storage(db, start, end),
-        lines,
-        bars(report, end, email=True),
+        [(line, "") for line in lines],
     )
 
 
@@ -209,7 +202,6 @@ class Digest:
     days: list[Interval]
     storage: Storage
     performance: list[tuple[str, str]]
-    spending: tuple[str, str]
 
 
 def daily_chart(days):
@@ -327,8 +319,7 @@ def bodies(week, report, url):
             <span style="display:inline-block;font-size:14px;color:#526176">{escape(description)}</span></div>""")
         blocks.append(f"""<h2 style="margin:26px 0 8px;font-size:16px;color:#44546a">{escape(heading)}</h2>
         {"".join(rows)}""")
-    spending_text, spending = report.spending
-    text.extend(("", spending_text, "", space_text))
+    text.extend(("", space_text))
     html = f"""<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{escape(label)}</title></head><body style="margin:0;background:#ffffff">
@@ -339,7 +330,7 @@ def bodies(week, report, url):
     <p style="margin:0 0 16px">{escape(report.lead)}</p>
     <div style="font-size:14px;color:#526176">{report.counts}</div>
     <p style="margin:16px 0;font-size:13px;color:#526176"><a href="{escape(url)}" style="display:inline-block;padding:10px 16px;margin-right:12px;background:#165ccc;color:#ffffff;border-radius:8px;font-size:15px;font-weight:bold;text-decoration:none">查看当前状态</a>需连接 Tailscale</p>
-    {chart}{"".join(blocks)}<strong>每日花费 · UTC</strong>{spending}{space}
+    {chart}{"".join(blocks)}{space}
     </div></body></html>"""
     return "\n".join(text), html
 

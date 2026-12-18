@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
-from .performance import bars, bound, percentile, sections
+from .performance import bars, bound, percentile
 from .storage import GB, INVENTORY_FRESH, change, size
 from .store import DAY, FRESH, latest, reader, snapshot
 from .transport import credential
@@ -335,31 +335,30 @@ def performance_table(headers, rows):
     for name, *data in rows:
         cells = "".join(f"<td>{escape(value)}</td>" for value in data)
         body.append(f'<tr><th scope="row">{escape(name)}</th>{cells}</tr>')
-    return f"""<div class="readings metrics" tabindex="0" role="region" aria-label="{label}">
+    return f"""<div class="readings metrics">
     <table aria-label="{label}"><thead><tr>{columns}</tr></thead><tbody>{"".join(body)}</tbody></table></div>"""
 
 
 def latency(hours, current, count):
     end = current // 3600 * 3600
     start = end - (count - 1) * 3600
-    points = []
-    rows = []
-    gap = True
-    for i in range(count):
+    values = [percentile(hours.get(h, [])) for h in range(start, end + 1, 3600)]
+    known = [v for v in values if v is not None]
+    if not known:
+        return "<p>未知</p>"
+    low, high = max(0, min(known) - 1), min(9, max(known) + 1)
+    points, rows = [], []
+    for i, value in enumerate(values):
         hour = start + i * 3600
-        value = percentile(hours.get(hour, []))
         rows.append((fmt(hour), bound(value)))
         if value is None:
-            gap = True
             continue
         x = i * 300 / (count - 1)
-        y = 74 - value * 8
-        points.append(f"M{x:.1f},{y}h0" if gap else f"L{x:.1f},{y}")
-        gap = False
-    if not points:
-        return "<p>未知</p>"
+        y = 74 - (value - low) * 72 / (high - low)
+        gap = not i or values[i - 1] is None
+        points.append(f"M{x:.1f},{y:.1f}h0" if gap else f"L{x:.1f},{y:.1f}")
     return f"""<div class="disk-plot" aria-hidden="true">
-    <div><span>&gt; 30 s</span><span>≤ 50 ms</span></div>
+    <div><span>{escape(bound(high))}</span><span>{bound(low)}</span></div>
     <svg viewBox="0 0 300 76" preserveAspectRatio="none">
     <path d="{" ".join(points)}" fill="none" stroke="currentColor" stroke-width="2"
     stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
@@ -370,7 +369,6 @@ def latency(hours, current, count):
 
 def performance_section(report, current):
     alerts = "".join(f'<p class="increase">{escape(line)}</p>' for line in report.alerts)
-    tables = "".join(performance_table(*section) for section in sections(report))
     return f"""<section class="performance"><h2>性能和花费 <span>近 7 天</span></h2>
     {alerts}
     <div class="trend"><h2>API p95</h2>
@@ -378,7 +376,10 @@ def performance_section(report, current):
     <input id="long" type="radio" name="latency"><label for="long">7 天</label>
     <div class="hours">{latency(report.hours, current, 24)}</div>
     <div class="days">{latency(report.hours, current, 168)}</div></div>
-    {tables}<h2>每日花费 <span>UTC</span></h2>{bars(report, current + 1)[1]}</section>"""
+    {performance_table(("API", "p50", "p95", "p99", "前 7 天 p95", "5xx"), report.api)}
+    {performance_table(("Worker", "运行 p95", "前 7 天 p95", "失败"), report.jobs)}
+    {performance_table(("模型", "花费", "前 7 天"), report.models)}
+    <h2>每日花费 <span>UTC</span></h2>{bars(report, current + 1)}</section>"""
 
 
 def render(path, now):

@@ -90,7 +90,7 @@ class PerformanceMeter:
             row[1] += 500 <= status < 600
             row[2 + bisect_left(API, milliseconds)] += 1
 
-    def snapshot(self, root: Path) -> Performance:
+    def snapshot(self, root: Path) -> Performance | None:
         now = datetime.now(UTC)
         hour = int(now.timestamp()) // 3600
         api = defaultdict(list)
@@ -99,8 +99,6 @@ class PerformanceMeter:
                 if 0 <= hour - h < 48:
                     for group, (count, failed, *bins) in groups.items():
                         api[group].append([hour - h, count, failed, *bins])
-        jobs = {}
-        models = []
         with (
             suppress(sqlite3.Error, OSError, TimeoutError, ValueError, TypeError),
             open_readonly_sqlite(
@@ -119,4 +117,7 @@ class PerformanceMeter:
                         ((now.date() - timedelta(days=7)).isoformat(), now.date().isoformat()),
                     )
                 ]
-        return Performance(instance=self.instance, hour=hour, api=api, jobs=jobs, models=models)
+                return Performance(
+                    instance=self.instance, hour=hour, api=api, jobs=jobs, models=models
+                )
+        return None

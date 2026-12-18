@@ -4599,7 +4599,11 @@ def test_performance_state_budget(tmp_path):
         meter.record("/v1/assistant/chat", 503, 50)
         meter.record("/v1/research/{ticker}/valuation-draft", 200, 30001)
         assert list(meter.hours[hour]["stream"]) == [2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
-        groups = [*GROUPS, "other"]
+        groups = {*GROUPS, "other"}
+        for prefixes in GROUPS.values():
+            meter.record(prefixes[0], 200, 10)
+        meter.record("/unmatched/{private}", 200, 10)
+        assert set(meter.hours[hour]) == groups
         meter.hours = {hour - i: {name: [10, 1, *([1] * 10)] for name in groups} for i in range(49)}
         db = sqlite3.connect(tmp_path / "trading_max.db")
         with db:
@@ -4633,7 +4637,7 @@ def test_performance_state_budget(tmp_path):
         db.close()
         response = client.get("/admin/v1/state", headers=headers)
         data = response.json()["performance"]
-        assert len(data["api"]) == 10 and all(len(rows) == 48 for rows in data["api"].values())
+        assert set(data["api"]) == groups and all(len(rows) == 48 for rows in data["api"].values())
         assert len(data["jobs"]) == 56 and all(len(rows) == 48 for rows in data["jobs"].values())
         assert [0, 1, 1, -10, 12] in data["jobs"]["all/nightly"]
         assert len(data["models"]) == 32
