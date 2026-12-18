@@ -110,8 +110,8 @@ def test_security_master_and_quote_symbols_use_the_provider_venue_mapping():
     [
         ("SYN.IL", [("mic", "XNYS")], set(), True, None),
         ("SYN.IL", [("yahoo", "IOB"), ("mic", "XLOM")], {"XLOM"}, False, None),
-        ("SYN", [("yahoo", "OQB")], {"OTCB"}, False, None),
-        ("SYN", [("yahoo", "OQX")], {"OTCQ"}, False, None),
+        ("SYN", [("yahoo", "OQB")], {"OTCB"}, False, "XNYS"),
+        ("SYN", [("yahoo", "OQX")], {"OTCQ"}, False, "XNYS"),
         ("SYN", [("yahoo", "OQX"), ("yahoo", "OQB")], set(), True, None),
         ("SYN.TWO", [("openfigi", "TT (Taiwan Stock Exchange)")], set(), True, None),
         ("SYN", [("openfigi", "TT (Taipei Exchange)")], {"ROCO"}, False, None),
@@ -160,3 +160,14 @@ def test_joining_two_complete_observations_requires_an_authorised_symbol():
         assert resolve_venue("SYN.L", *claims).conflict
     assert resolve_venue("SYN.L", *legacy).conflict
     assert resolve_venue("SYN.L", *legacy, aliases=("SYN",)).venues == {"XLON"}
+
+
+def test_otc_session_requires_a_recognised_venue():
+    region = VenueClaim("market", "US")
+    assert resolve_venue("SYNF", region).calendar is None
+    assert (
+        resolve_venue(
+            "SYNF", region, VenueClaim("yahoo", "PNK"), VenueClaim("yahoo", "OTC Markets OTCPK")
+        ).calendar
+        == "XNYS"
+    )

@@ -1120,7 +1120,13 @@ def evaluate_source_freshness(
         not_yet_due = True
         due = False
         reasons = _dedupe_reasons(code for item in evaluated for code in item.reason_codes)
-    elif failed_active and good_active:
+    elif failed_active and (
+        good_active
+        or (
+            spec.source_id in {"alert_quotes_watchlist", "alert_quotes_held"}
+            and all("unknown_exchange" in item.reason_codes for item in failed_active)
+        )
+    ):
         status = "partial"
         partially_succeeded = True
         failed = True

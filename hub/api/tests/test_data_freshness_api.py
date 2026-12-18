@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from trading_max.application import StageContext, TypedWorkerRuntime, event_stages
 from trading_max.domain import (
@@ -5268,3 +5269,186 @@ def test_freshness_reuses_intact_json_only_across_snapshots(tmp_path: Path) -> N
     assert values[0] is values[1]
     store.immutable_artifacts.path_for(ref.artifact_id).unlink()
     assert _read_cached_json(store, manifest, manifest.artifacts[0]) == (None, False)
+
+
+def test_otc_watchlist_accepts_session_quotes_and_reports_stale_prices(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 16, 15, tzinfo=UTC)
+    manifest = SnapshotManifest(
+        run_id="otc", created_at=now, scope="all", source="synthetic", artifacts=[]
+    )
+    store = SimpleNamespace(latest_manifest=lambda: manifest)
+    triggered = []
+    items = [
+        SimpleNamespace(
+            ticker="SYNF", exchange="PNK", bloomberg_ticker="SYNF US Equity", held=False
+        )
+    ]
+    monitor = AlertMonitor(
+        store,
+        SimpleNamespace(
+            instruments=lambda _: items, alerts=lambda ticker, _: triggered.append(ticker) or []
+        ),
+        LiveAlertStore(tmp_path),
+        enabled=True,
+        quote_provider=SequencedQuotes(
+            [
+                {
+                    "SYNF": {
+                        "price": 10.0,
+                        "currency": "USD",
+                        "asOf": now.isoformat(),
+                        "exchangeName": "PNK",
+                        "fullExchangeName": "OTC Markets OTCPK",
+                    }
+                }
+            ]
+        ),
+        now=lambda: now,
+    )
+    state = monitor.run_once()
+    assert state["tickerStates"]["SYNF"]["calendar"] == "XNYS"
+    assert triggered == ["SYNF"]
+
+    def watchlist(at):
+        report = evaluate_runtime_freshness(
+            store=store,
+            latest=manifest,
+            settings=Settings(data_root=tmp_path, alert_monitor_enabled=True),
+            alert_monitor=monitor,
+            now=at,
+        )
+        return next(s for s in report.sources if s.source_id == "alert_quotes_watchlist")
+
+    assert watchlist(now).status == "fresh"
+    assert watchlist(now + timedelta(hours=1)).status == "stale"
+    items.append(SimpleNamespace(ticker="SYNUNK", exchange="", bloomberg_ticker="", held=False))
+    closed = watchlist(now + timedelta(hours=7))
+    assert closed.counts.closed == 1
+    assert closed.status == "partial"
+    assert "unknown_exchange" in closed.reason_codes
+
+
+@pytest.mark.parametrize(
+    "case", ["duplicate", "bare", "missing", "watchlist", "conflict", "ambiguous"]
+)
+def test_research_clocks_use_unique_held_fund_listing(tmp_path: Path, case: str) -> None:
+    missing = case == "missing"
+    now = datetime(2026, 12, 16, 15, tzinfo=UTC)
+    store = ArtifactStore(tmp_path)
+    identity = {"isin": "IE0000000099", "mic": "XLON"}
+    position = {"ticker": "SYNF", "quantity": "2", **identity}
+    clocks = (
+        {} if missing else {"SYNF.L": {"state": "available", "lastSuccessfulAt": now.isoformat()}}
+    )
+    technical = {"rowClocks": clocks, "tickers": ["SYNF.L"]}
+    payloads = {
+        "account/broker_snapshot_metrics.json": {
+            "accounts": {"A": {"fetched_at": now.isoformat(), "positions": [position]}}
+        },
+        "account/lookthrough_metrics.json": {"fundPositions": [position]},
+        "account/etf_summary.json": {},
+        "reference/security_master.json": {},
+        "research/market_snapshot.json": {
+            "technical": technical,
+            "fund_listings": {"SYNF.L": identity},
+        },
+        "research/technical.json": technical,
+    }
+    if case == "bare":
+        payloads["raw/trading212/invest.json"] = {
+            "fetched_at": now.isoformat(),
+            "positions": [{"ticker": "SYNF", "isin": identity["isin"], "quantity": "2"}],
+        }
+    if case == "conflict":
+        payloads["research/market_snapshot.json"]["fund_listings"]["SYNF.L"] = {
+            **identity,
+            "mic": "XAMS",
+        }
+    if case == "ambiguous":
+        payloads["account/broker_snapshot_metrics.json"]["accounts"]["A"]["positions"].append(
+            {**position, "mic": "XAMS"}
+        )
+    store.immutable_snapshots.publish(
+        scope="research",
+        source="synthetic",
+        artifacts=[
+            _put_json(store, key=key, payload=payload, generated_at=now)
+            for key, payload in payloads.items()
+        ],
+        created_at=now,
+    )
+    report = evaluate_runtime_freshness(
+        store=store,
+        latest=store.latest_manifest(),
+        settings=Settings(data_root=tmp_path, research_enabled=True),
+        watchlist=SimpleNamespace(
+            peek_items=lambda: [SimpleNamespace(ticker="SYNF")] if case == "watchlist" else []
+        ),
+        broker_profiles=("invest",),
+        now=now,
+    )
+    sources = {source.source_id: source for source in report.sources}
+    for name in ("research_market", "research_technical"):
+        source = sources[name]
+        if case in {"watchlist", "conflict", "ambiguous"}:
+            assert "SYNF" in {line.key for line in source.lines}
+            assert source.failed
+        else:
+            assert [line.key for line in source.lines] == ["SYNF.L"]
+            assert source.failed == missing
+
+
+def test_publication_grace_is_limited_to_active_scheduled_jobs(tmp_path: Path) -> None:
+    slot = datetime(2026, 12, 16, 22, 30, tzinfo=UTC)
+    store = ArtifactStore(tmp_path)
+    live = slot - timedelta(minutes=10)
+    canonical = slot - timedelta(hours=1)
+    refs = [
+        _put_json(
+            store,
+            key=key,
+            payload={"accounts": {"A": {"fetched_at": timestamp.isoformat()}}},
+            generated_at=timestamp,
+        )
+        for key, timestamp in [
+            ("account/broker_snapshot_metrics.json", canonical),
+            ("account/intraday/broker_values.json", live),
+        ]
+    ]
+    refs.append(
+        _put_json(
+            store,
+            key="account/synthetic_nav_metrics.json",
+            payload={"A": {"twr": 0.1}},
+            generated_at=slot - timedelta(minutes=30),
+        )
+    )
+    store.immutable_snapshots.publish(
+        scope="all", source="synthetic", artifacts=refs, created_at=slot
+    )
+
+    def statuses(seconds, status):
+        scheduler = SimpleNamespace(
+            enabled=True,
+            last_job=SimpleNamespace(status=status, scheduled_for=slot),
+            window_label=("00:00", "00:00"),
+        )
+        report = evaluate_runtime_freshness(
+            store=store,
+            latest=store.latest_manifest(),
+            settings=Settings(data_root=tmp_path),
+            intraday_scheduler=scheduler,
+            performance_scheduler=scheduler,
+            scheduler=scheduler,
+            broker_profiles=("invest",),
+            now=slot + timedelta(seconds=seconds),
+        )
+        sources = {source.source_id: source for source in report.sources}
+        return [
+            sources[key].status for key in ("broker_live", "broker_reconciliation", "performance")
+        ]
+
+    assert statuses(32, "running") == ["due"] * 3
+    assert statuses(760, "queued") == ["stale", "due", "due"]
+    assert statuses(901, "running") == ["stale"] * 3
+    assert statuses(32, "failed") == ["stale"] * 3
