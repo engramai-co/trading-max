@@ -261,6 +261,28 @@ def test_failed_upgrade_restores_complete_runtime_without_rebuilding(tmp_path: P
         assert "compatible migration" in (host.state / "trading_max.db").read_text()
 
 
+def test_final_protected_main_smoke_fails_inside_cutover(tmp_path: Path, monkeypatch):
+    host = SimulatedHost(tmp_path)
+    monkeypatch.setattr(manager, "__file__", str(tmp_path / "release-manager.py"))
+    monkeypatch.setattr(SimulatedHost, "smoke", manager.Deployment.smoke)
+    for root, name in ((host.app, "old"), (host.candidate, "new")):
+        script = root / "deploy/macos/production-smoke.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(f"#!/bin/sh\necho {name} >> ../smokes\n")
+        script.chmod(0o700)
+    final = tmp_path / "production-smoke.sh"
+    final.write_text("#!/bin/sh\necho final >> ../smokes\nexit 42\n")
+    final.chmod(0o700)
+
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        host.execute()
+    assert failure.value.returncode == 42
+    assert (host.candidate.parent / "smokes").read_text().splitlines() == ["new", "final", "old"]
+    assert host.running and host.app.resolve() == host.previous
+    assert host.env_file.read_text() == "SYNTHETIC_SETTING=before\n"
+    assert json.loads(host.record.read_text())["phase"] == "rolled-back"
+
+
 def test_success_retains_old_build_and_recovery_uses_it(tmp_path: Path):
     host = SimulatedHost(tmp_path)
     host.execute()

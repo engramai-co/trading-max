@@ -2977,7 +2977,12 @@ class Deployment:
             raise RuntimeError("worker is not running")
 
     def smoke(self) -> None:
-        self.run(self.app / "deploy/macos/production-smoke.sh", cwd=self.app)
+        installed = self.app / "deploy/macos/production-smoke.sh"
+        self.run(installed, cwd=self.app)
+        if self.phase == "checking":
+            final = Path(__file__).with_name("production-smoke.sh")
+            if final.read_bytes() != installed.read_bytes():
+                self.run(final, cwd=self.app)
 
     def rollback(self) -> None:
         previous_phase = self.phase

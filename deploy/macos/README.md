@@ -55,7 +55,7 @@ Cutover sequence:
 1. Capture service definitions and env under `state/secrets/deployment-backups`.
 2. Stop the three services (and legacy backup agent), rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
-4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes.
+4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (pinned to the ops fetch when supplied). Either failure triggers rollback.
 5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
 
 ## Configuration and schedules
@@ -88,6 +88,8 @@ Services write directly to LaunchAgent files (`O_APPEND`, no pipe wrapper); foll
 See [log redaction](../../docs/operations/logging-redaction.md) for the redaction contract and `0600` log rules.
 
 ## Rollback and recovery
+
+Ops holds implicit upgrades after an explicit downgrade until a manual dispatch with `resume` enabled and `ref` empty. Direct controller recovery does not set this runner hold. See [ADR-0152](../../docs/adr/0152-rollback-hold-and-smoke.md).
 
 **Before deploying:** verify backward compatibility of schema migrations, configuration and model-tier settings during release acceptance before upgrading (preflight target SHA reachability with `TRADING_MAX_DEPLOY_VALIDATE_ONLY=true deploy/macos/deploy.sh <sha>`). Because this profile keeps no state backup and never rewinds the database, keep retained release directories and private configuration backups under `state/secrets/deployment-backups` until acceptance and the rollback retention period end.
 
