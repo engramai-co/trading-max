@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.8] - 2026-12-19
+
+### Changed
+
+- The authenticated diagnostics feed reports hourly API latency buckets by route group, worker queue and run durations, and daily model usage. The operations dashboard and weekly email show what became slower or more expensive than the previous seven days (OBS-9).
+
 ## [1.98.7] - 2026-12-18
 
 ### Changed
