@@ -16,6 +16,7 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
+from .performance import bars, bound, percentile
 from .storage import GB, INVENTORY_FRESH, change, size
 from .store import DAY, FRESH, latest, reader, snapshot
 from .transport import credential
@@ -325,12 +326,68 @@ def disk_section(storage, current, blind):
     return f"""<section class="disk"><h2>Hub 数据盘 <span>近 7 天</span></h2>{"".join(parts)}</section>"""
 
 
+def performance_table(headers, rows):
+    label = headers[0]
+    if not rows:
+        return f"<p>{label} · 未知</p>"
+    columns = "".join(f'<th scope="col">{name}</th>' for name in headers)
+    body = []
+    for name, *data in rows:
+        cells = "".join(f"<td>{escape(value)}</td>" for value in data)
+        body.append(f'<tr><th scope="row">{escape(name)}</th>{cells}</tr>')
+    return f"""<div class="readings metrics">
+    <table aria-label="{label}"><thead><tr>{columns}</tr></thead><tbody>{"".join(body)}</tbody></table></div>"""
+
+
+def latency(hours, current, count):
+    end = current // 3600 * 3600
+    start = end - (count - 1) * 3600
+    values = [percentile(hours.get(h, [])) for h in range(start, end + 1, 3600)]
+    known = [v for v in values if v is not None]
+    if not known:
+        return "<p>未知</p>"
+    low, high = max(0, min(known) - 1), min(9, max(known) + 1)
+    points, rows = [], []
+    for i, value in enumerate(values):
+        hour = start + i * 3600
+        rows.append((fmt(hour), bound(value)))
+        if value is None:
+            continue
+        x = i * 300 / (count - 1)
+        y = 74 - (value - low) * 72 / (high - low)
+        gap = not i or values[i - 1] is None
+        points.append(f"M{x:.1f},{y:.1f}h0" if gap else f"L{x:.1f},{y:.1f}")
+    return f"""<div class="disk-plot" aria-hidden="true">
+    <div><span>{escape(bound(high))}</span><span>{bound(low)}</span></div>
+    <svg viewBox="0 0 300 76" preserveAspectRatio="none">
+    <path d="{" ".join(points)}" fill="none" stroke="currentColor" stroke-width="2"
+    stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+    <div><span>{fmt(start)}</span><span>{fmt(end)}</span></div></div>
+    <details class="readings"><summary>每小时 p95 · 按耗时分桶</summary>
+    {performance_table(("台北时间", "API p95"), rows)}</details>"""
+
+
+def performance_section(report, current):
+    alerts = "".join(f'<p class="increase">{escape(line)}</p>' for line in report.alerts)
+    return f"""<section class="performance"><h2>性能和花费 <span>近 7 天</span></h2>
+    {alerts}
+    <div class="trend"><h2>API p95</h2>
+    <input id="short" type="radio" name="latency" checked><label for="short">24 小时</label>
+    <input id="long" type="radio" name="latency"><label for="long">7 天</label>
+    <div class="hours">{latency(report.hours, current, 24)}</div>
+    <div class="days">{latency(report.hours, current, 168)}</div></div>
+    {performance_table(("API", "p50", "p95", "p99", "前 7 天 p95", "5xx"), report.api)}
+    {performance_table(("Worker", "运行 p95", "前 7 天 p95", "失败"), report.jobs)}
+    {performance_table(("模型", "花费", "前 7 天"), report.models)}
+    <h2>每日花费 <span>UTC</span></h2>{bars(report, current + 1)}</section>"""
+
+
 def render(path, now):
     boundary = int(
         now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
     week_start = boundary - 6 * DAY
-    last, issues, gaps, coverage, storage = snapshot(path, now, week_start)
+    last, issues, gaps, coverage, storage, perf = snapshot(path, now, week_start)
     current = int(now.timestamp())
     evaluated = last and last["evaluated"]
     fault = last and last["fault"]
@@ -370,6 +427,7 @@ def render(path, now):
     {trends(issues, coverage, current, week_start) if last else ""}
     {incidents("上次检查时未恢复" if blind else "当前问题", active, current, blind)}
     {incidents("无法确认是否恢复", lost, current, blind)}
+    {performance_section(perf, current)}
     </div>
     <aside>{disk_section(storage, current, blind) if last else ""}
     {recurring(issues, week_start, current)}{safety_section(checks)}</aside>

@@ -190,3 +190,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0148](0148-point-in-time-fx.md) | Use completed exchange rates in daily NAV replay | Accepted |
 | [ADR-0149](0149-unsourced-positions.md) | Suspend returns on unsourced negative positions | Accepted |
 | [ADR-0150](0150-monitoring-sessions-and-publication.md) | Use regular OTC sessions and bounded publication grace | Accepted |
+| [ADR-0151](0151-performance.md) | Export aggregate latency and settled model usage | Accepted |

@@ -6,6 +6,7 @@ from datetime import datetime
 from itertools import chain
 from pathlib import Path
 
+from .performance import read_performance, save
 from .storage import read_storage
 
 DAY = 86400
@@ -39,6 +40,18 @@ def writer(path: Path) -> sqlite3.Connection:
             measured INTEGER PRIMARY KEY, received INTEGER NOT NULL,
             data INTEGER NOT NULL, research INTEGER NOT NULL, deployment INTEGER NOT NULL,
             logs INTEGER NOT NULL, backups INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS api_hours (
+            observed INTEGER, name TEXT, instance TEXT, count INTEGER, failed INTEGER, bins TEXT,
+            PRIMARY KEY(observed,name,instance)
+        );
+        CREATE TABLE IF NOT EXISTS job_hours (
+            observed INTEGER, name TEXT, count INTEGER, failed INTEGER, queue TEXT, run TEXT,
+            PRIMARY KEY(observed,name)
+        );
+        CREATE TABLE IF NOT EXISTS model_days (
+            observed INTEGER, provider TEXT, model TEXT, requests INTEGER,
+            inputs INTEGER, outputs INTEGER, cost INTEGER, PRIMARY KEY(observed,provider,model)
         );
         CREATE TABLE IF NOT EXISTS disk_samples (
             observed INTEGER PRIMARY KEY, available INTEGER NOT NULL, capacity INTEGER NOT NULL
@@ -83,6 +96,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 current -= missing
             if current != batch.active:
                 raise ValueError("inconsistent diagnostics")
+            save(db, batch.performance)
             if batch.volume:
                 db.execute(
                     "INSERT OR REPLACE INTO disk_samples VALUES (?,?,?)", (now, *batch.volume)
@@ -92,6 +106,9 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                     "INSERT OR IGNORE INTO installation_sizes VALUES (?,?,?,?,?,?,?)",
                     (batch.inventory.measured, now, *batch.inventory.sizes),
                 )
+        db.execute("DELETE FROM api_hours WHERE observed < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM job_hours WHERE observed < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM model_days WHERE observed < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM disk_samples WHERE observed < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM installation_sizes WHERE measured < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
@@ -162,4 +179,5 @@ def snapshot(path: Path, now: datetime, week_start: int):
         current = int(now.timestamp())
         coverage = recovered_gaps(db, window=(current - 7 * DAY, current + 1))
         storage = read_storage(db, week_start, current + 1)
-    return last, issues, gaps, coverage, storage
+        perf = read_performance(db, current // 3600 * 3600 - 167 * 3600, current + 1)
+    return last, issues, gaps, coverage, storage, perf

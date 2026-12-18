@@ -14,6 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
+from .performance import money, read_performance
 from .storage import Storage, change, read_storage, size
 from .store import reader, recovered_gaps, writer
 from .transport import credential
@@ -170,6 +171,13 @@ def summary(db, start, end):
     counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
+    report = read_performance(db, start, end)
+    lines = report.alerts or [
+        "和前 7 天相比没有明显变慢或变贵" if report.compared else "前 7 天对比未知"
+    ]
+    total = money(sum(report.days.values()))
+    leader = "，最多为 " + " ".join(report.models[0][:2]) if report.models else ""
+    lines = [*lines, f"本周模型花费合计 {total}{leader}" if report.days else "本周花费未知"]
     return Digest(
         f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
         headline,
@@ -178,6 +186,7 @@ def summary(db, start, end):
         sections,
         days,
         read_storage(db, start, end),
+        [(line, "") for line in lines],
     )
 
 
@@ -190,6 +199,7 @@ class Digest:
     sections: list[tuple[str, list[tuple[str, str]]]]
     days: list[Interval]
     storage: Storage
+    performance: list[tuple[str, str]]
 
 
 def daily_chart(days):
@@ -297,7 +307,7 @@ def bodies(week, report, url):
         daily_text,
     ]
     blocks = []
-    for heading, lines in report.sections:
+    for heading, lines in [*report.sections, ("什么变慢了、钱花在哪", report.performance)]:
         text.extend(("", heading))
         rows = []
         for name, description in lines:

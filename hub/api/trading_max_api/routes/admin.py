@@ -130,6 +130,9 @@ def admin_state(request: Request, response: Response) -> AdminStateResponse:
         state = diagnostics_store.read_state()
         return state.model_copy(
             update={
+                "performance": app_service(request, "performance").snapshot(
+                    diagnostics_store.data_root
+                ),
                 "data_volume": data_volume(diagnostics_store.data_root),
                 "installation_size": app_service(request, "diagnostics").installation.latest,
             }

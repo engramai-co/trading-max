@@ -32,6 +32,7 @@ class Batch:
     runtime_safety: tuple[str, str, str] = DEFAULT_SAFETY
     volume: tuple[int, int] | None = None
     inventory: Inventory | None = None
+    performance: dict | None = None
 
 
 def safety(raw) -> tuple[str, str, str]:
@@ -140,6 +141,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 runtime_safety,
                 volume(state.get("dataVolume")),
                 inventory(state.get("installationSize"), now),
+                state.get("performance"),
             )
         if not page["issues"] or after == cursor:
             raise ValueError

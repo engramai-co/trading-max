@@ -293,3 +293,15 @@ main,.trend { container-type: inline-size; }
   .shared .when { grid-area: 2/1/3/3; }
   .shared .incident summary::after { grid-area: 1/3/3/4; }
 }
+
+.performance .trend,.performance > h2:last-of-type { margin-top: 1.25rem; }
+.performance .increase { color: var(--warn); font-weight: 600; }
+.performance .trend > div { grid-column: 1 / -1; min-width: 0; }
+#short:checked ~ .days,#long:checked ~ .hours { display: none; }
+.metrics { container-type: inline-size; margin-bottom: 1rem; font-size: .88rem; }
+.metrics.readings :is(th,td) { padding-inline: .35rem; }
+.metrics.readings th:first-child { padding-left: 0; }
+
+@container (max-width: 34rem) {
+  .metrics table[aria-label="API"] tr > :is(:nth-child(2), :nth-child(4), :nth-child(6)) { display: none; }
+}

@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from trading_max_api.app import create_app
+from trading_max_api.performance import GROUPS
 
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "contracts" / "openapi.json"
@@ -272,8 +273,15 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "runtimeSafety",
         "dataVolume",
         "installationSize",
+        "performance",
     } == set(state_schema["properties"])
     assert state_schema["required"] == ["cursor"]
+    performance = schemas["Performance"]
+    assert performance["additionalProperties"] is False
+    keys = {"instance", "hour", "api", "jobs", "models"}
+    assert set(performance["properties"]) == set(performance["required"]) == keys
+    groups = "stream holdings overview analysis review research sectors settings jobs other"
+    assert {*GROUPS, "other"} == set(groups.split())
     for field, model, keys in (
         ("dataVolume", "DataVolume", {"availableBytes", "capacityBytes"}),
         (
