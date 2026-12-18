@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.7] - 2026-12-18
+
+### Changed
+
+- Freshness checks use the NYSE session for OTC Markets listings, report a watchlist quote source whose only failures are unsupported venues as partial, match held London fund listings in research coverage, and give running scheduled jobs a bounded publication grace (MON-6).
+
 ## [1.98.6] - 2026-12-17
 
 ### Added
