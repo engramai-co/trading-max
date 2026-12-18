@@ -2983,7 +2983,7 @@ class Deployment:
             if final.read_bytes() != installed.read_bytes():
                 self.run(final, cwd=self.app)
 
-    def _record_failure(self, phase: str) -> bool:
+    def _try_save_record(self, phase: str) -> bool:
         try:
             self.save_record(phase)
         except OSError as error:
@@ -3018,7 +3018,7 @@ class Deployment:
             self.save_record("rolling-back")
             link = self._stage_rollback_link()
         else:
-            self._record_failure("rolling-back")
+            self._try_save_record("rolling-back")
         if previous_phase not in {
             "stopping",
             "activating",
@@ -3122,7 +3122,6 @@ class Deployment:
             self.save_record("checking")
             self.health()
             self.smoke()
-            self.save_record("healthy")
         except BaseException as error:
             failure = f"{_error_code(error)} during {self.phase}"
             if rollback_link is not None:
@@ -3130,19 +3129,23 @@ class Deployment:
                     self.rollback(rollback_link)
                 except BaseException as rollback_error:
                     detail = f"{_error_code(rollback_error)} during {self.phase}"
-                    if not self._record_failure("rollback-failed"):
+                    if not self._try_save_record("rollback-failed"):
                         detail += ", ENOSPC during rollback-failed"
                     raise RuntimeError(
                         f"{failure}, rollback failed ({detail}). "
                         f"Free space if needed and use --recover {self.record}"
                     ) from rollback_error
             else:
-                self._record_failure("failed-before-cutover")
+                self._try_save_record("failed-before-cutover")
             if isinstance(error, OSError) and error.errno == errno.ENOSPC:
                 raise RuntimeError(failure) from error
             raise
         with suppress(OSError):
             rollback_link.unlink(missing_ok=True)
+        if not self._try_save_record("healthy"):
+            raise RuntimeError(
+                f"ENOSPC during healthy, new release serving, journal at checking: {self.record}"
+            )
         try:
             self.cleanup_old_releases()
         except Exception as exc:

@@ -361,6 +361,11 @@ def test_persistent_enospc_keeps_previous_runtime_or_recovers_after_freeing_spac
     assert full
     assert not list(host.service.glob(".app-*"))
     assert (host.candidate / "build").read_text() == "new installed runtime"
+    if phase == "healthy":
+        assert host.running and host.app.resolve() == host.candidate
+        assert host.events[-2:] == ["health", "smoke"]
+        assert json.loads(host.record.read_text())["phase"] == "checking"
+        return
     if operation == "replace":
         assert not host.app.exists() and not host.app.is_symlink()
         assert (host.previous / "build").read_text() == "old installed runtime"
