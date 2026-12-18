@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -155,6 +156,48 @@ def test_deploy_accepts_only_commits_reachable_from_main(
     rejected = _run_deploy_validation(checkout, untrusted)
     assert rejected.returncode == 65
     assert "is not reachable from origin/main" in rejected.stdout
+
+
+def test_deploy_stages_pinned_protected_smoke(deployment_checkout, tmp_path: Path):
+    zsh = shutil.which("zsh")
+    if zsh is None:
+        pytest.skip("zsh is required to exercise the macOS deploy contract")
+    checkout, _, untrusted = deployment_checkout
+    source = tmp_path / "source"
+    scripts = source / "deploy/macos"
+    scripts.mkdir(parents=True)
+    (scripts / "release-manager.py").write_text(
+        "from pathlib import Path\nprint(Path(__file__).with_name('production-smoke.sh').read_text())"
+    )
+    python = checkout / ".venv/bin/python"
+    python.parent.mkdir(parents=True)
+    python.symlink_to(sys.executable)
+    revisions = []
+    for name in ("candidate", "pinned", "newest"):
+        (scripts / "production-smoke.sh").write_text(name)
+        _git("add", "deploy", cwd=source)
+        _git("commit", "-m", name, cwd=source)
+        revisions.append(_git("rev-parse", "HEAD", cwd=source))
+    _git("push", "origin", "main", cwd=source)
+    for ref, status, message in (
+        (untrusted, 65, "smoke revision must be reachable"),
+        (revisions[1], 0, "pinned"),
+        ("", 0, "newest"),
+    ):
+        result = subprocess.run(
+            [zsh, str(DEPLOY_SCRIPT), revisions[0]],
+            env={
+                **_isolated_git_env(),
+                "TRADING_MAX_APP_ROOT": str(checkout),
+                "TRADING_MAX_DEPLOY_VALIDATE_ONLY": "false",
+                "TRADING_MAX_SMOKE_SHA": ref,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == status, result.stderr
+        assert message in result.stdout
 
 
 def test_production_smoke_checks_dynamic_web_routes() -> None:

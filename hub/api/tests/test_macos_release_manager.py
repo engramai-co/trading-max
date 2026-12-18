@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib.util
 import io
 import json
@@ -259,6 +260,136 @@ def test_failed_upgrade_restores_complete_runtime_without_rebuilding(tmp_path: P
     )
     if failure in {"migrate", "start", "health", "smoke"}:
         assert "compatible migration" in (host.state / "trading_max.db").read_text()
+
+
+def test_final_protected_main_smoke_fails_inside_cutover(tmp_path: Path, monkeypatch):
+    host = SimulatedHost(tmp_path)
+    monkeypatch.setattr(manager, "__file__", str(tmp_path / "release-manager.py"))
+    monkeypatch.setattr(SimulatedHost, "smoke", manager.Deployment.smoke)
+    for root, name in ((host.app, "old"), (host.candidate, "new")):
+        script = root / "deploy/macos/production-smoke.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(f"#!/bin/sh\necho {name} >> ../smokes\n")
+        script.chmod(0o700)
+    final = tmp_path / "production-smoke.sh"
+    final.write_text("#!/bin/sh\necho final >> ../smokes\nexit 42\n")
+    final.chmod(0o700)
+
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        host.execute()
+    assert failure.value.returncode == 42
+    assert (host.candidate.parent / "smokes").read_text().splitlines() == ["new", "final", "old"]
+    assert host.running and host.app.resolve() == host.previous
+    assert host.env_file.read_text() == "SYNTHETIC_SETTING=before\n"
+    assert json.loads(host.record.read_text())["phase"] == "rolled-back"
+
+
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize(
+    ("phase", "operation"),
+    [
+        ("stopping", None),
+        ("activating", None),
+        ("configuring", None),
+        ("migrating", None),
+        ("starting", None),
+        ("checking", None),
+        ("healthy", None),
+        ("rolling-back", None),
+        ("rollback-failed", None),
+        ("rolled-back", None),
+        ("stopping", "capture-models"),
+        ("activating", "activate"),
+        ("configuring", "configure"),
+        ("migrating", "migrate"),
+        ("starting", "start"),
+        ("checking", "health"),
+        ("rolling-back", "restore-services"),
+        ("configuring", "replace"),
+    ],
+)
+def test_persistent_enospc_keeps_previous_runtime_or_recovers_after_freeing_space(
+    tmp_path: Path, monkeypatch, phase: str, operation: str | None, managed: bool
+):
+    rollback = phase in {"rolling-back", "rollback-failed", "rolled-back"}
+    host = SimulatedHost(tmp_path, failure="smoke" if rollback else None)
+    if managed:
+        host.previous = host.active = host.releases / "bbbbbbbbbbbb-oldbuild"
+        host.app.rename(host.previous)
+        host.app.symlink_to(host.previous)
+
+    full = False
+    atomic_write = manager.atomic_write
+
+    def refuse_write(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "no space")
+
+    def fill_disk():
+        nonlocal full
+        full = True
+        disk.setattr(manager, "atomic_write", refuse_write)
+        disk.setattr(manager, "_atomic_write_in_dir", refuse_write)
+        disk.setattr(Path, "symlink_to", refuse_write)
+        if operation == "replace":
+            disk.setattr(Path, "replace", refuse_write)
+        refuse_write()
+
+    def journal(path, content, *args, **kwargs):
+        if operation is None and path == host.record and json.loads(content)["phase"] == phase:
+            fill_disk()
+        atomic_write(path, content, *args, **kwargs)
+
+    def check(event):
+        SimulatedHost.check(host, event)
+        if event == operation or (operation == "replace" and event == "configure"):
+            fill_disk()
+
+    with monkeypatch.context() as disk:
+        disk.setattr(host, "check", check)
+        disk.setattr(manager, "atomic_write", journal)
+        if phase == "rollback-failed":
+
+            def fail_restore(*, restore=False):
+                if restore:
+                    raise RuntimeError("simulated bootstrap failure")
+                SimulatedHost.start(host)
+
+            disk.setattr(host, "start", fail_restore)
+        with pytest.raises(RuntimeError, match=f"ENOSPC during {phase}") as error:
+            host.execute()
+
+    assert full
+    assert not list(host.service.glob(".app-*"))
+    assert (host.candidate / "build").read_text() == "new installed runtime"
+    if phase == "healthy":
+        assert host.running and host.app.resolve() == host.candidate
+        assert host.events[-2:] == ["health", "smoke"]
+        assert json.loads(host.record.read_text())["phase"] == "checking"
+        return
+    if operation == "replace":
+        assert not host.app.exists() and not host.app.is_symlink()
+        assert (host.previous / "build").read_text() == "old installed runtime"
+    else:
+        assert (host.app / "build").read_text() == "old installed runtime"
+    if phase == "stopping" and operation is None:
+        assert host.running and "stop" not in host.events
+        return
+    assert str(host.record) in str(error.value)
+    assert json.loads(host.record.read_text())["phase"] in manager._IN_PROGRESS_PHASES
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(manager.Deployment, "stop", lambda self: host.stop())
+    monkeypatch.setattr(
+        manager.Deployment, "start", lambda self, *, restore: host.start(restore=restore)
+    )
+    monkeypatch.setattr(manager.Deployment, "health", lambda self: host.health())
+    monkeypatch.setattr(manager.Deployment, "smoke", lambda self: host.smoke())
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(host.record)])
+    assert manager.main() == 0
+    assert host.running and (host.app / "build").read_text() == "old installed runtime"
+    assert host.env_file.read_text() == "SYNTHETIC_SETTING=before\n"
+    assert json.loads(host.record.read_text())["phase"] == "rolled-back"
 
 
 def test_success_retains_old_build_and_recovery_uses_it(tmp_path: Path):

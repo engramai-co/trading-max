@@ -55,7 +55,7 @@ Cutover sequence:
 1. Capture service definitions and env under `state/secrets/deployment-backups`.
 2. Stop the three services (and legacy backup agent), rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
-4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes.
+4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (ops pins main for implicit releases and the target for explicit SHAs). Either failure triggers rollback.
 5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
 
 ## Configuration and schedules
@@ -89,6 +89,8 @@ See [log redaction](../../docs/operations/logging-redaction.md) for the redactio
 
 ## Rollback and recovery
 
+Ops holds implicit upgrades after an explicit downgrade until a manual dispatch with `resume` enabled and `ref` empty. After a direct `--recover` rollback, manually dispatch **Deploy Trading Max** with `ref` set to the restored SHA to establish the hold before the next poll reinstalls the release. See [ADR-0152](../../docs/adr/0152-rollback-hold-and-smoke.md).
+
 **Before deploying:** verify backward compatibility of schema migrations, configuration and model-tier settings during release acceptance before upgrading (preflight target SHA reachability with `TRADING_MAX_DEPLOY_VALIDATE_ONLY=true deploy/macos/deploy.sh <sha>`). Because this profile keeps no state backup and never rewinds the database, keep retained release directories and private configuration backups under `state/secrets/deployment-backups` until acceptance and the rollback retention period end.
 
 Post-cutover failure restores only the retained release directory, `.venv`, web build, env, plists and prior `integration_settings` / `llm_route_policy` metadata without network downloads or rebuilds. Keychain credentials and `assistant_preferences` are untouched; account records, jobs, broker settings and applied migrations stay in place.
@@ -101,6 +103,8 @@ After an uncatchable interruption, recover with the mode-`0600` record in `servi
 app/.venv/bin/python app/deploy/macos/release-manager.py \
   --recover deployments/<transaction>.json
 ```
+
+On `ENOSPC`, check the reported phase and journal. Services stay up if writing `stopping` fails. If only the final `healthy` write fails, the accepted release keeps serving and the journal stays at `checking`. During cutover, rollback uses a pre-created link and keeps the last valid journal if a write fails. If even replacing the link runs out of space, the controller removes the candidate symlink. When recovery is requested, free space without deleting either runtime or the configuration backup, then run `--recover` with the interrupted candidate's controller, even if `app` is missing or already points back to the old release.
 
 If cutover was interrupted before `app` switched (for example during `stopping` or `activating`, including first-time directory conversion), run the interrupted deployment's new candidate controller (`releases/<interrupted-candidate>/.venv/bin/python releases/<interrupted-candidate>/deploy/macos/release-manager.py --recover deployments/<transaction>.json`). Always invoke a controller that includes the current-target `--recover` guard—never an older historical release's `release-manager.py`.
 
