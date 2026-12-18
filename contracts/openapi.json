@@ -1203,6 +1203,16 @@
               }
             ]
           },
+          "performance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Performance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "retentionDays": {
             "default": 90,
             "minimum": 1.0,
@@ -19727,6 +19737,90 @@
           "ALL"
         ],
         "type": "string"
+      },
+      "Performance": {
+        "additionalProperties": false,
+        "description": "UTC epoch hour and histograms per ADR-0151.",
+        "properties": {
+          "api": {
+            "additionalProperties": {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "description": "Group to rows of hours ago, count, 5xx, then ten bucket counts.",
+            "title": "Api",
+            "type": "object"
+          },
+          "hour": {
+            "title": "Hour",
+            "type": "integer"
+          },
+          "instance": {
+            "title": "Instance",
+            "type": "string"
+          },
+          "jobs": {
+            "additionalProperties": {
+              "items": {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "description": "Scope/trigger to hours ago, count, failed, then negative queue and positive runtime bins of count*10 + bucket index.",
+            "title": "Jobs",
+            "type": "object"
+          },
+          "models": {
+            "description": "UTC date, provider, model, settled requests, input tokens, output tokens, nano USD.",
+            "items": {
+              "maxItems": 7,
+              "minItems": 7,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Models",
+            "type": "array"
+          }
+        },
+        "required": [
+          "instance",
+          "hour",
+          "api",
+          "jobs",
+          "models"
+        ],
+        "title": "Performance",
+        "type": "object"
       },
       "PerformanceSchedule": {
         "properties": {

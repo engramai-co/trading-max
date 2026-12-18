@@ -4578,3 +4578,63 @@ def test_diag1_real_sqlite_lock_timeout_still_reports_store_unavailable(
         assert store_events[0].first_seen_at == t0
     finally:
         diagnostics_store.close()
+
+
+def test_performance_state_budget(tmp_path):
+    from typing import get_args
+
+    from trading_max.domain.contracts import JobScope
+    from trading_max_api.models import JobTrigger
+    from trading_max_api.performance import GROUPS
+
+    app = _make_app(tmp_path)
+    _, headers = _issue_admin_headers(app)
+    with TestClient(app) as client:
+        now = datetime.now(UTC).replace(minute=1, second=0, microsecond=0)
+        hour = int(now.timestamp()) // 3600
+        meter = app.state.performance
+        for route in ("/health", "/ready", "/admin/v1/state", "/v1/browser-events"):
+            meter.record(route, 200, 10)
+        assert not meter.hours
+        meter.record("/v1/assistant/chat", 503, 50)
+        meter.record("/v1/research/{ticker}/valuation-draft", 200, 30001)
+        assert list(meter.hours[hour]["stream"]) == [2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+        groups = [*GROUPS, "other"]
+        meter.hours = {hour - i: {name: [10, 1, *([1] * 10)] for name in groups} for i in range(49)}
+        db = sqlite3.connect(tmp_path / "trading_max.db")
+        with db:
+            for age in range(48):
+                end = now - timedelta(hours=age)
+                db.executemany(
+                    """INSERT INTO jobs(job_id,scope,trigger,status,created_at,started_at,finished_at)
+                    VALUES (?,?,?,'failed',?,?,?)""",
+                    [
+                        (
+                            f"{age}-{scope}-{trigger}",
+                            scope,
+                            trigger,
+                            (end - timedelta(seconds=41)).isoformat(),
+                            (end - timedelta(seconds=31)).isoformat(),
+                            end.isoformat(),
+                        )
+                        for scope in get_args(JobScope)
+                        for trigger in (*get_args(JobTrigger), "system")
+                    ],
+                )
+            db.executemany(
+                """INSERT INTO model_requests(day,provider,model,input_tokens,output_tokens,cost_nano_usd)
+                VALUES (?,'synthetic',?,10000,500,123456789)""",
+                [
+                    ((now.date() - timedelta(days=i)).isoformat(), f"model-{j}")
+                    for i in range(8)
+                    for j in range(4)
+                ],
+            )
+        db.close()
+        response = client.get("/admin/v1/state", headers=headers)
+        data = response.json()["performance"]
+        assert len(data["api"]) == 10 and all(len(rows) == 48 for rows in data["api"].values())
+        assert len(data["jobs"]) == 56 and all(len(rows) == 48 for rows in data["jobs"].values())
+        assert [0, 1, 1, -10, 12] in data["jobs"]["all/nightly"]
+        assert len(data["models"]) == 32
+        assert len(response.content) < 64000

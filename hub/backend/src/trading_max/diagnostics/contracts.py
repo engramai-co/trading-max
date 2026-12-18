@@ -199,6 +199,22 @@ class InstallationSize(DomainModel):
     log_bytes: int = Field(ge=0)
 
 
+class Performance(DomainModel):
+    """UTC epoch hour and histograms per ADR-0151."""
+
+    instance: str
+    hour: int
+    api: dict[str, list[list[int]]] = Field(
+        description="Group to rows of hours ago, count, 5xx, then ten bucket counts."
+    )
+    jobs: dict[str, list[list[int]]] = Field(
+        description="Scope/trigger to hours ago, count, failed, then negative queue and positive runtime bins of count*10 + bucket index."
+    )
+    models: list[tuple[str, str, str, int, int, int, int]] = Field(
+        description="UTC date, provider, model, settled requests, input tokens, output tokens, nano USD."
+    )
+
+
 class AdminStateResponse(DomainModel):
     """Current active diagnostic snapshot and evaluation metadata."""
 
@@ -212,6 +228,7 @@ class AdminStateResponse(DomainModel):
     runtime_safety: RuntimeSafetyChecks = Field(default_factory=RuntimeSafetyChecks)
     data_volume: DataVolume | None = None
     installation_size: InstallationSize | None = None
+    performance: Performance | None = None
 
 
 class AdminIssuesResponse(DomainModel):

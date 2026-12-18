@@ -2318,6 +2318,7 @@ export interface components {
              */
             evaluationStatus: "never" | "ok" | "degraded";
             installationSize?: components["schemas"]["InstallationSize"] | null;
+            performance?: components["schemas"]["Performance"] | null;
             /**
              * Retentiondays
              * @default 90
@@ -8113,6 +8114,43 @@ export interface components {
         };
         /** @enum {string} */
         PageRange: "1D" | "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "2Y" | "ALL";
+        /**
+         * Performance
+         * @description UTC epoch hour and histograms per ADR-0151.
+         */
+        Performance: {
+            /**
+             * Api
+             * @description Group to rows of hours ago, count, 5xx, then ten bucket counts.
+             */
+            api: {
+                [key: string]: number[][];
+            };
+            /** Hour */
+            hour: number;
+            /** Instance */
+            instance: string;
+            /**
+             * Jobs
+             * @description Scope/trigger to hours ago, count, failed, then negative queue and positive runtime bins of count*10 + bucket index.
+             */
+            jobs: {
+                [key: string]: number[][];
+            };
+            /**
+             * Models
+             * @description UTC date, provider, model, settled requests, input tokens, output tokens, nano USD.
+             */
+            models: [
+                string,
+                string,
+                string,
+                number,
+                number,
+                number,
+                number
+            ][];
+        };
         /** PerformanceSchedule */
         PerformanceSchedule: {
             /**

@@ -88,6 +88,7 @@ from .logging_setup import (
 from .market_data_runtime import market_price_source_factory, reconstruction_loader_factory
 from .models import ResearchOverview, SnapshotManifest
 from .oauth import OAuthCredentialVault, OAuthLoginManager
+from .performance import PerformanceMeter
 from .provider_runtime import (
     ProviderRuntimeError,
     make_provider_factory,
@@ -849,6 +850,7 @@ def create_app(
     app.state.analysis = analysis
     app.state.alert_monitor = alert_monitor
     app.state.sector_monitor = sector_monitor
+    app.state.performance = PerformanceMeter()
     app.state.diagnostics_store = diagnostics_store
     app.state.diagnostics = diagnostics_monitor
     eodhd = EodhdIndexPrices(settings.data_root)
@@ -1204,6 +1206,9 @@ def _install_request_guards(
         try:
             response = await call_next(request)
         except Exception:
+            request.app.state.performance.record(
+                request_route_template(request), 500, (time.perf_counter() - started) * 1000
+            )
             logger.exception(
                 "request failed",
                 extra={
@@ -1223,6 +1228,7 @@ def _install_request_guards(
             2,
         )
         route = request_route_template(request)
+        request.app.state.performance.record(route, response.status_code, duration_ms)
         level = logging.INFO
         if response.status_code >= 500:
             level = logging.ERROR

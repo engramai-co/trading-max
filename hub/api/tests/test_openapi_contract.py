@@ -272,6 +272,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "runtimeSafety",
         "dataVolume",
         "installationSize",
+        "performance",
     } == set(state_schema["properties"])
     assert state_schema["required"] == ["cursor"]
     for field, model, keys in (
