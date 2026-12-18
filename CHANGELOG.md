@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.9] - 2026-12-19
+
+### Changed
+
+- The macOS release controller runs the production smoke inside the cutover and restores the previous release when it fails. A full disk at any cutover stage leaves the previous release serving, or both releases retained with a resumable journal and an error naming ENOSPC and the stage (AUD-3.6).
+
 ## [1.98.8] - 2026-12-19
 
 ### Changed
