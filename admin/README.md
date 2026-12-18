@@ -11,6 +11,14 @@ or seven Taipei dates including today. Bars count incident starts. Expand for
 recoveries and probe gaps per interval. Stripes mark incomplete checks, not
 service downtime. The 30-day history separates service and monitoring recoveries.
 
+Performance history retains 30 days of optional admin state aggregates.
+Hourly API p95 uses the upper edge of each latency bucket. Streams measure
+response start. Seven-day group and Worker summaries flag higher p95 buckets
+against the prior seven days. Settled model costs use UTC dates and flag
+increases of at least 25% and $1 per provider/model. Missing readings stay
+unknown. The weekly digest uses London weeks for latency and corresponding
+Monday–Sunday UTC dates for spending. See [ADR-0151](../docs/adr/0151-performance.md).
+
 The disk chart shows sampled free space on the Hub data volume for seven
 Taipei dates. Gaps over six minutes break the line. Expand to see observed
 daily lows. The separate application breakdown compares the first and last
