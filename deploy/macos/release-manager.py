@@ -2592,7 +2592,6 @@ class Deployment:
             self.active if app.is_symlink() else self.releases / ("previous-" + self.transaction)
         )
         self.phase = "preparing"
-        self.cutover_started = False
         self.started_services: list[str] = []
         self.sqlite_runtime: dict[str, object] | None = None
         self.build_info: dict[str, object] | None = None
@@ -2984,9 +2983,42 @@ class Deployment:
             if final.read_bytes() != installed.read_bytes():
                 self.run(final, cwd=self.app)
 
-    def rollback(self) -> None:
+    def _record_failure(self, phase: str) -> bool:
+        try:
+            self.save_record(phase)
+        except OSError as error:
+            if error.errno != errno.ENOSPC:
+                raise
+            LOGGER.error("ENOSPC during %s, keeping last journal entry: %s", phase, self.record)
+            return False
+        return True
+
+    def _stage_rollback_link(self) -> Path:
+        link = self.service / (".app-" + uuid.uuid4().hex)
+        link.symlink_to(self.previous, target_is_directory=True)
+        return link
+
+    def _restore_pointer(self, link: Path) -> None:
+        if not self.previous.exists():
+            if self.app.resolve() != self.active:
+                raise RuntimeError("previous release is unavailable")
+            return
+        try:
+            link.replace(self.app)
+        except OSError as error:
+            if error.errno != errno.ENOSPC or not self.app.is_symlink():
+                raise
+            if self.app.resolve() == self.candidate:
+                self.app.unlink()
+            raise
+
+    def rollback(self, link: Path | None = None) -> None:
         previous_phase = self.phase
-        self.save_record("rolling-back")
+        if link is None:
+            self.save_record("rolling-back")
+            link = self._stage_rollback_link()
+        else:
+            self._record_failure("rolling-back")
         if previous_phase not in {
             "stopping",
             "activating",
@@ -2997,11 +3029,17 @@ class Deployment:
             "rollback-failed",
         }:
             self.tighten_secrets()
-        self.stop()
-        if self.previous.exists():
-            point_app(self.app, self.previous)
-        elif self.app.resolve() != self.active:
-            raise RuntimeError("previous release is unavailable")
+        try:
+            self.stop()
+        except OSError as error:
+            if error.errno == errno.ENOSPC:
+                self._restore_pointer(link)
+            raise
+        else:
+            self._restore_pointer(link)
+        finally:
+            with suppress(OSError):
+                link.unlink(missing_ok=True)
         tx_fd = _open_dir_nofollow(self.private, uid=self.uid)
         try:
             saved_env = _read_regular_file_nofollow(tx_fd, "previous.env", uid=self.uid)
@@ -3059,6 +3097,7 @@ class Deployment:
         )
 
     def execute(self) -> None:
+        rollback_link = None
         try:
             self.save_record("building")
             self.build()
@@ -3067,8 +3106,8 @@ class Deployment:
             self.tighten_secrets()
             self.prepare_log_rotation()
             self.tighten_product_logs()
-            self.cutover_started = True
             self.save_record("stopping")
+            rollback_link = self._stage_rollback_link()
             self.stop()
             self.rotate_logs()
             self.capture_models()
@@ -3084,18 +3123,26 @@ class Deployment:
             self.health()
             self.smoke()
             self.save_record("healthy")
-        except BaseException:
-            if self.cutover_started:
+        except BaseException as error:
+            failure = f"{_error_code(error)} during {self.phase}"
+            if rollback_link is not None:
                 try:
-                    self.rollback()
+                    self.rollback(rollback_link)
                 except BaseException as rollback_error:
-                    self.save_record("rollback-failed")
+                    detail = f"{_error_code(rollback_error)} during {self.phase}"
+                    if not self._record_failure("rollback-failed"):
+                        detail += ", ENOSPC during rollback-failed"
                     raise RuntimeError(
-                        f"rollback failed; recovery record: {self.record}"
+                        f"{failure}, rollback failed ({detail}). "
+                        f"Free space if needed and use --recover {self.record}"
                     ) from rollback_error
             else:
-                self.save_record("failed-before-cutover")
+                self._record_failure("failed-before-cutover")
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                raise RuntimeError(failure) from error
             raise
+        with suppress(OSError):
+            rollback_link.unlink(missing_ok=True)
         try:
             self.cleanup_old_releases()
         except Exception as exc:
@@ -3197,7 +3244,14 @@ def main() -> int:
                     return 0
             except RuntimeError as exc:
                 parser.error(str(exc))
-            deployment.rollback()
+            try:
+                deployment.rollback()
+            except OSError as error:
+                if error.errno != errno.ENOSPC:
+                    raise
+                raise RuntimeError(
+                    f"ENOSPC during {deployment.phase}. Free space and retry --recover {record}"
+                ) from error
         else:
             deployment = Deployment(args.target, service, app, state)
             try:
