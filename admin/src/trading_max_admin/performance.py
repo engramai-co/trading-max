@@ -25,7 +25,7 @@ GROUPS = {
     "other": "其他",
 }
 TASKS = {
-    "all": "全量对账",
+    "all": "完整更新",
     "accounts": "账户同步",
     "research": "研究数据",
     "intraday": "盘中更新",

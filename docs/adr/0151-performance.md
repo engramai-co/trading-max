@@ -44,3 +44,5 @@ model names, settled request counts, input and output tokens and nano USD.
 Null input tokens denote unsettled reservations. Subscription logins can
 record zero cost. The admin stores the UTC report date with blank provider and
 model to distinguish a successful eight-day read from unavailable history.
+The admin date marker relies on the Hub withholding the entire performance
+object unless both the jobs and ledger reads succeed.

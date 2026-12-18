@@ -178,8 +178,6 @@ def summary(db, start, end):
     total = money(sum(report.days.values()))
     leader = "，最多为 " + " ".join(report.models[0][:2]) if report.models else ""
     lines = [*lines, f"本周模型花费合计 {total}{leader}" if report.days else "本周花费未知"]
-    if report.compared:
-        lines.append(f"其余 {report.compared - len(report.alerts)} 组和前 7 天持平")
     return Digest(
         f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
         headline,

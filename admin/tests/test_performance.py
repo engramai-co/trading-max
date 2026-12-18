@@ -52,7 +52,7 @@ def test_probe_overwrite_restart_and_legacy(tmp_path):
         report = read_performance(db, START, END)
         assert sum(report.hours[START]) == 40
         assert report.api == [("研究", "≤ 100 ms", "≤ 500 ms", "≤ 500 ms", "未知", "2")]
-        assert report.jobs == [("全量对账 · 夜间", "≤ 120 s", "未知", "1")]
+        assert report.jobs == [("完整更新 · 夜间", "≤ 120 s", "未知", "1")]
         assert report.models == [("synthetic / demo", "$1.00", "未知")]
         assert not report.alerts
         store.record(db, START + 31 * DAY, fault="silent")
@@ -78,6 +78,7 @@ def test_week_boundaries(tmp_path, before, now, expensive):
         for body in (text, html):
             assert "什么变慢了、钱花在哪" in body and "≤ 500 ms" in body
             assert "synthetic / demo" in body and "本周模型花费合计" in body
+            assert "组和前 7 天持平" not in body
             assert ("变贵" in body) == expensive
         assert "<svg" not in html and "<img" not in html
 
