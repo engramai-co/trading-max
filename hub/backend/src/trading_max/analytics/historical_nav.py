@@ -1499,7 +1499,7 @@ def reconstruct_historical_nav(
             history_loader=history_loader,
             allow_trade_only=identity not in current_positions,
             required_close=end_day if single_valuation and not held_days.empty else None,
-            listing_cache=listing_cache,
+            listing_cache=None if single_valuation else listing_cache,
         )
         if (
             identity not in current_positions
