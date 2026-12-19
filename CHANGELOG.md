@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.11] - 2026-12-19
+
+### Changed
+
+- Price chart zoom buttons keep working after re-render, overview layout caches clear on plain HTTP origins, and an unused timestamp formatter is removed (AUD-3).
+
 ## [1.98.10] - 2026-12-19
 
 ### Changed
