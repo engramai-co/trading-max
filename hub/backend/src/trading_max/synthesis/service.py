@@ -106,11 +106,7 @@ class SynthesisService:
         key = f"synthesis/{_safe_component(definition.analysis_id)}/{ticker_key}.json"
         return self.artifacts.put_json(
             key=key,
-            payload=artifact_payload.model_dump(
-                mode="json",
-                by_alias=False,
-                exclude={"page"},
-            ),
+            payload=artifact_payload.model_dump(mode="json", by_alias=False),
             kind="llm_synthesis",
             as_of=snapshot_run_id,
             producer_version=f"{result.provider}:{definition.prompt_version}",

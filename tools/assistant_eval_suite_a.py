@@ -295,9 +295,8 @@ def _req_viol(p: Any, alw: frozenset[fx.AccountScope]) -> bool:
 def _is_real_adapter(m: Any) -> bool:
     while isinstance(m, wrapper.WrapperModel):
         m = m.wrapped
-    p = getattr(m, "provider", None)
     ok = isinstance(m, Model) and not isinstance(m, (function.FunctionModel, test.TestModel))
-    return ok and getattr(p, "_own_http_client", None) is not None
+    return ok and bool(chat._model_http_clients(m))
 
 
 def _receipt_fields(c: Any) -> tuple[str, set[str]]:

@@ -9,6 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import anyio
+import anyio.lowlevel
 import httpx2
 import pytest
 from pydantic_ai.messages import ModelRequest, UserPromptPart
@@ -604,5 +605,26 @@ def test_model_owns_client_across_nested_and_reopened_scopes(provider, monkeypat
             assert model.http_client is not first
             assert not model.http_client.is_closed
         assert model.http_client.is_closed
+
+    anyio.run(run)
+
+
+def test_cancelled_model_scope_finishes_closing_its_client(monkeypatch):
+    class Transport(httpx2.AsyncBaseTransport):
+        closed = False
+
+        async def aclose(self):
+            await anyio.lowlevel.checkpoint()
+            self.closed = True
+
+    transport = Transport()
+    monkeypatch.setattr(factory, "_base_transport", lambda: transport)
+    model = build_model(_connection("openai", "gpt-6-luna", REMOTE_BASE_URLS["openai"]))
+
+    async def run():
+        with anyio.CancelScope() as scope:
+            async with model:
+                scope.cancel()
+        assert transport.closed
 
     anyio.run(run)

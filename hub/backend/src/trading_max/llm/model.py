@@ -541,7 +541,8 @@ class _ManagedModel(WrapperModel):
         finally:
             self.users -= 1
             if not self.users:
-                await self.http_client.aclose()
+                with anyio.CancelScope(shield=True):
+                    await self.http_client.aclose()
 
 
 def build_model(
