@@ -13,8 +13,10 @@ service downtime. The 30-day history separates service and monitoring recoveries
 
 Performance history retains 30 days of optional admin state aggregates.
 Hourly API p95 uses the upper edge of each latency bucket. Streams measure
-response start. Seven-day group and Worker summaries flag higher p95 buckets
-with at least 20 API or 3 Worker samples per group in each week. Costs flag
+response start. Compare p95 for API responses, time in the Worker queue and
+Worker runtime separately. A higher bucket triggers an alert with at least
+20 API or 3 Worker samples per group in each week. Daily spending shows
+unsettled request counts separately when available. Settled costs flag
 increases of at least 25% and $1 per provider/model. Empty UTC days in a
 successful eight-day ledger read count as zero. Missing history stays unknown.
 The digest uses London weeks for latency and corresponding

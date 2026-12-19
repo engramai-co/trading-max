@@ -279,7 +279,8 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
     performance = schemas["Performance"]
     assert performance["additionalProperties"] is False
     keys = {"instance", "hour", "api", "jobs", "models"}
-    assert set(performance["properties"]) == set(performance["required"]) == keys
+    assert set(performance["properties"]) == keys | {"unsettled"}
+    assert set(performance["required"]) == keys
     groups = "stream holdings overview analysis review research sectors settings jobs other"
     assert {*GROUPS, "other"} == set(groups.split())
     for field, model, keys in (

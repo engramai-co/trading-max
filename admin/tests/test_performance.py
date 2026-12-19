@@ -52,7 +52,7 @@ def test_probe_overwrite_restart_and_legacy(tmp_path):
         report = read_performance(db, START, END)
         assert sum(report.hours[START]) == 40
         assert report.api == [("研究", "≤ 100 ms", "≤ 500 ms", "≤ 500 ms", "未知", "2")]
-        assert report.jobs == [("完整更新 · 夜间", "≤ 120 s", "未知", "1")]
+        assert report.jobs == [("完整更新 · 夜间", "≤ 120 s", "≤ 10 s", "未知", "1")]
         assert report.models == [("synthetic / demo", "$1.00", "未知")]
         assert not report.alerts
         store.record(db, START + 31 * DAY, fault="silent")
@@ -93,3 +93,40 @@ def test_new_model_and_days_without_requests(tmp_path):
         old["models"][0][2] = "old"
         save(db, old)
         assert read_performance(db, START, END).alerts == ["变贵 · synthetic / demo $0.00 → $40.00"]
+
+
+@pytest.mark.parametrize(
+    ("before", "now", "bucket", "slower"),
+    [(3, 3, 1, True), (2, 3, 1, False), (3, 2, 1, False), (3, 3, 0, False)],
+)
+def test_queue_p95(tmp_path, before, now, bucket, slower):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        for when, n, index in [(START - 1, before, 0), (START, now, bucket)]:
+            raw = sample(when)
+            raw["jobs"] = {"all/nightly": [[0, n, 0, -(10 * n + index), 10 * n]]}
+            save(db, raw)
+        report = read_performance(db, START, END)
+        assert report.jobs[0][2] == bound(bucket, (10, 30))
+        assert report.alerts == (
+            ["变慢 · 完整更新 · 夜间 排队 p95 ≤ 10 s → ≤ 30 s"] if slower else []
+        )
+        for body in weekly.bodies(WEEK_ID, weekly.summary(db, START, END), "https://example.test/"):
+            assert ("排队 p95" in body) == slower
+
+
+def test_unsettled_daily_counts(tmp_path):
+    path = tmp_path / "monitor.db"
+    with closing(store.writer(path)) as db:
+        raw = sample(END - 1)
+        raw["unsettled"] = {"2026-12-14": 2, "2026-12-20": 1}
+        with db:
+            save(db, raw)
+            save(db, raw)
+        report = read_performance(db, START, END)
+        assert report.unsettled == {START: 2, END - DAY: 1}
+        assert sum(report.days.values()) == USD and len(report.models) == 1
+        html = dashboard.render(path, datetime.fromtimestamp(END - 1, UTC)).decode()
+        assert "$0.00<br>另有 2 次未结算" in html and "$1.00<br>另有 1 次未结算" in html
+        raw["unsettled"] = {}
+        save(db, raw)
+        assert not read_performance(db, START, END).unsettled

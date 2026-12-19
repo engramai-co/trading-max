@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.12] - 2026-12-19
+
+### Changed
+
+- The diagnostics feed adds a daily count of unsettled paid model requests, and the operations dashboard and weekly email compare worker queue time with the previous seven days (OBS-9).
+
 ## [1.98.11] - 2026-12-19
 
 ### Changed

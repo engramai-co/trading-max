@@ -8150,6 +8150,13 @@ export interface components {
                 number,
                 number
             ][];
+            /**
+             * Unsettled
+             * @description UTC dates with unsettled request counts in the same eight days.
+             */
+            unsettled?: {
+                [key: string]: number;
+            };
         };
         /** PerformanceSchedule */
         PerformanceSchedule: {

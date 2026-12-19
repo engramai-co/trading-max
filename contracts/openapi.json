@@ -19810,6 +19810,14 @@
             },
             "title": "Models",
             "type": "array"
+          },
+          "unsettled": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "UTC dates with unsettled request counts in the same eight days.",
+            "title": "Unsettled",
+            "type": "object"
           }
         },
         "required": [
@@ -32749,7 +32757,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.98.11"
+    "version": "1.98.12"
   },
   "openapi": "3.1.0",
   "paths": {
