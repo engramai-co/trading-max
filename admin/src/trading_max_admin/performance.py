@@ -75,7 +75,14 @@ def unpack(raw):
             raise ValueError
         observed = (date.fromisoformat(day) - date(1970, 1, 1)).days * DAY
         models.append((observed, provider, model, *usage))
-    models.append((raw["hour"] // 24 * DAY, "", "", 0, 0, 0, 0))
+    today = raw["hour"] // 24 * DAY
+    models.append((today, "", "", 0, 0, 0, 0))
+    for day, count in raw.get("unsettled", {}).items():
+        numbers([count])
+        observed = (date.fromisoformat(day) - date(1970, 1, 1)).days * DAY
+        if not today - WEEK <= observed <= today:
+            raise ValueError
+        models.append((observed, "", "unsettled", count, 0, 0, 0))
     return api, jobs, models
 
 
@@ -88,6 +95,11 @@ def save(db, raw):
         return
     db.executemany("INSERT OR REPLACE INTO api_hours VALUES (?,?,?,?,?,?)", api)
     db.executemany("INSERT OR REPLACE INTO job_hours VALUES (?,?,?,?,?,?)", jobs)
+    today = raw["hour"] // 24 * DAY
+    db.execute(
+        "DELETE FROM model_days WHERE provider='' AND model='unsettled' AND observed BETWEEN ? AND ?",
+        (today - WEEK, today),
+    )
     db.executemany("INSERT OR REPLACE INTO model_days VALUES (?,?,?,?,?,?,?)", models)
 
 
@@ -127,19 +139,32 @@ class Report:
     models: list = field(default_factory=list)
     hours: dict = field(default_factory=lambda: defaultdict(lambda: [0] * 10))
     days: dict = field(default_factory=Counter)
+    unsettled: dict = field(default_factory=dict)
+
+
+def compare_p95(report, label, bins, prior, limits):
+    now, old = percentile(bins), percentile(prior)
+    if min(sum(bins), sum(prior)) >= (20 if limits == API else 3):
+        report.compared += 1
+        if now > old:
+            report.alerts.append(f"变慢 · {label} p95 {bound(old, limits)} → {bound(now, limits)}")
+    return bound(now, limits), bound(old, limits)
 
 
 def read_performance(db, start, end):
     report = Report()
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name='api_hours'").fetchone():
         return report
-    api = "SELECT observed,name,failed,bins FROM api_hours WHERE observed>=? AND observed<?"
-    jobs = "SELECT observed,name,failed,run FROM job_hours WHERE observed>=? AND observed<?"
+    api = "SELECT observed,name,failed,bins,NULL FROM api_hours WHERE observed>=? AND observed<?"
+    jobs = "SELECT observed,name,failed,run,queue FROM job_hours WHERE observed>=? AND observed<?"
     for limits, sql, rows in ((API, api, report.api), (JOB, jobs, report.jobs)):
         current, prior = defaultdict(lambda: [0] * 10), defaultdict(lambda: [0] * 10)
+        queue, prior_queue = defaultdict(lambda: [0] * 9), defaultdict(lambda: [0] * 9)
         failures = Counter()
-        for observed, name, failed, data in db.execute(sql, (start - WEEK, end)):
+        for observed, name, failed, data, wait in db.execute(sql, (start - WEEK, end)):
             bins = json.loads(data)
+            if wait is not None:
+                add((prior_queue if observed < start else queue)[name], json.loads(wait))
             if observed < start:
                 add(prior[name], bins)
                 continue
@@ -151,24 +176,27 @@ def read_performance(db, start, end):
             label = GROUPS.get(name) or " · ".join(
                 dict.fromkeys(TASKS.get(part, "其他") for part in name.split("/"))
             )
-            now, old = percentile(bins), percentile(prior[name])
-            enough = min(sum(bins), sum(prior[name])) >= (20 if limits == API else 3)
-            report.compared += enough
-            if enough and now > old:
-                report.alerts.append(
-                    f"变慢 · {label} p95 {bound(old, limits)} → {bound(now, limits)}"
+            if limits == API:
+                now, old = compare_p95(report, label, bins, prior[name], API)
+                values = (bound(percentile(bins, 50)), now, bound(percentile(bins, 99)), old)
+            else:
+                now, old = compare_p95(report, f"{label} 运行", bins, prior[name], JOB)
+                wait_p95, _ = compare_p95(
+                    report, f"{label} 排队", queue[name], prior_queue[name], JOB
                 )
-            ranks = (50, 95, 99) if limits == API else (95,)
-            values = [bound(percentile(bins, p), limits) for p in ranks]
-            rows.append((label, *values, bound(old, limits), str(failures[name])))
+                values = (now, wait_p95, old)
+            rows.append((label, *values, str(failures[name])))
     start = (end - 1) // DAY * DAY - 6 * DAY
     costs, previous = Counter(), Counter()
-    for day, provider, model, cost in db.execute(
-        "SELECT observed,provider,model,cost FROM model_days WHERE observed>=? AND observed<?",
+    for day, provider, model, cost, requests in db.execute(
+        "SELECT observed,provider,model,cost,requests FROM model_days WHERE observed>=? AND observed<?",
         (start - WEEK, end + WEEK),
     ):
         name = (provider, model)
-        if day < start:
+        if not provider and model == "unsettled":
+            if start <= day < end:
+                report.unsettled[day] = requests
+        elif day < start:
             previous[name] += cost
         elif not provider:
             for covered in range(max(start, day - WEEK), min(end, day + DAY), DAY):
@@ -190,6 +218,7 @@ def bars(report, end):
     if not report.days:
         return "<p>每日花费未知</p>"
     high = max(report.days.values()) or 1
+    width = "min(54%, 100% - 12em)" if report.unsettled else "54%"
     html = [
         '<table aria-label="每日花费 UTC" style="width:100%;border-spacing:0 6px;font-size:14px">'
     ]
@@ -197,7 +226,9 @@ def bars(report, end):
         day = (end - 1) // DAY * DAY - i * DAY
         label = datetime.fromtimestamp(day, UTC).strftime("%m/%d")
         cost = report.days.get(day)
+        count = report.unsettled.get(day)
+        note = f"<br>另有 {count} 次未结算" if count else ""
         html.append(f"""<tr><th scope="row" style="text-align:left;font-weight:400">{label}</th>
-        <td style="width:54%"><div style="height:8px;width:{(cost or 0) / high:.2%};background:var(--accent)"></div></td>
-        <td style="text-align:right">{escape(money(cost))}</td></tr>""")
+        <td style="width:{width}"><div style="height:8px;width:{(cost or 0) / high:.2%};background:var(--accent)"></div></td>
+        <td style="text-align:right">{escape(money(cost))}{note}</td></tr>""")
     return "".join(html) + "</table>"

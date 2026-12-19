@@ -213,6 +213,10 @@ class Performance(DomainModel):
     models: list[tuple[str, str, str, int, int, int, int]] = Field(
         description="UTC date, provider, model, settled requests, input tokens, output tokens, nano USD."
     )
+    unsettled: dict[str, int] = Field(
+        default_factory=dict,
+        description="UTC dates with unsettled request counts in the same eight days.",
+    )
 
 
 class AdminStateResponse(DomainModel):

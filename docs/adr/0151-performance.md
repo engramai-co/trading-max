@@ -46,3 +46,11 @@ record zero cost. The admin stores the UTC report date with blank provider and
 model to distinguish a successful eight-day read from unavailable history.
 The admin date marker relies on the Hub withholding the entire performance
 object unless both the jobs and ledger reads succeed.
+
+Compare queue and runtime p95 independently. Flag a higher bucket only with
+at least three timed jobs in each seven-day window. The optional `unsettled`
+map counts reservations by UTC date in the same ledger snapshot, omitting
+zero days and all reservation amounts. Limits include reservations, while
+displayed spending includes only settlements. Replace the eight days of
+counts on each successful read using blank provider and model key
+`unsettled`, separate from the coverage marker.

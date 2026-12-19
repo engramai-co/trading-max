@@ -303,5 +303,6 @@ main,.trend { container-type: inline-size; }
 .metrics.readings th:first-child { padding-left: 0; }
 
 @container (max-width: 34rem) {
+  .metrics table[aria-label="Worker"] tr > :nth-child(n+4),
   .metrics table[aria-label="API"] tr > :is(:nth-child(2), :nth-child(4), :nth-child(6)) { display: none; }
 }

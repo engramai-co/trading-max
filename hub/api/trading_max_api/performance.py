@@ -107,6 +107,8 @@ class PerformanceMeter:
         ):
             if db is not None:
                 jobs = completed_jobs(db, hour)
+                dates = ((now.date() - timedelta(days=7)).isoformat(), now.date().isoformat())
+                db.execute("BEGIN")
                 models = [
                     tuple(row)
                     for row in db.execute(
@@ -114,10 +116,22 @@ class PerformanceMeter:
                         coalesce(sum(output_tokens),0),sum(cost_nano_usd)
                         FROM model_requests WHERE day BETWEEN ? AND ? AND input_tokens IS NOT NULL
                         GROUP BY day,provider,model""",
-                        ((now.date() - timedelta(days=7)).isoformat(), now.date().isoformat()),
+                        dates,
                     )
                 ]
+                unsettled = dict(
+                    db.execute(
+                        """SELECT day,count(*) FROM model_requests
+                        WHERE day BETWEEN ? AND ? AND input_tokens IS NULL GROUP BY day""",
+                        dates,
+                    )
+                )
                 return Performance(
-                    instance=self.instance, hour=hour, api=api, jobs=jobs, models=models
+                    instance=self.instance,
+                    hour=hour,
+                    api=api,
+                    jobs=jobs,
+                    models=models,
+                    unsettled=unsettled,
                 )
         return None

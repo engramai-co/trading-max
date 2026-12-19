@@ -4634,9 +4634,17 @@ def test_performance_state_budget(tmp_path):
                     for j in range(4)
                 ],
             )
+            days = [(now.date() - timedelta(days=i)).isoformat() for i in range(9)]
+            db.executemany(
+                """INSERT INTO model_requests(day,provider,model,cost_nano_usd)
+                VALUES (?,'synthetic',?,999999999)""",
+                [(day, model) for day in days for model in ("model-0", "pending")],
+            )
         db.close()
         response = client.get("/admin/v1/state", headers=headers)
         data = response.json()["performance"]
+        assert data["unsettled"] == dict.fromkeys(days[:8], 2)
+        assert all(row[3:] == [1, 10000, 500, 123456789] for row in data["models"])
         assert set(data["api"]) == groups and all(len(rows) == 48 for rows in data["api"].values())
         assert len(data["jobs"]) == 56 and all(len(rows) == 48 for rows in data["jobs"].values())
         assert [0, 1, 1, -10, 12] in data["jobs"]["all/nightly"]

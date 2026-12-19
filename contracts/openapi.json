@@ -19810,6 +19810,14 @@
             },
             "title": "Models",
             "type": "array"
+          },
+          "unsettled": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "UTC dates with unsettled request counts in the same eight days.",
+            "title": "Unsettled",
+            "type": "object"
           }
         },
         "required": [

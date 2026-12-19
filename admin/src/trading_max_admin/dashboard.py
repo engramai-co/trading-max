@@ -377,7 +377,7 @@ def performance_section(report, current):
     <div class="hours">{latency(report.hours, current, 24)}</div>
     <div class="days">{latency(report.hours, current, 168)}</div></div>
     {performance_table(("API", "p50", "p95", "p99", "前 7 天 p95", "5xx"), report.api)}
-    {performance_table(("Worker", "运行 p95", "前 7 天 p95", "失败"), report.jobs)}
+    {performance_table(("Worker", "运行 p95", "排队 p95", "前 7 天运行 p95", "失败"), report.jobs)}
     {performance_table(("模型", "花费", "前 7 天"), report.models)}
     <h2>每日花费 <span>UTC</span></h2>{bars(report, current + 1)}</section>"""
 
