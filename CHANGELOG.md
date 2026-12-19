@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.9] - 2026-12-20
+
+### Changed
+
+- The Hub records a value-free event with only a fixed code and time when broker or model credentials, model routing, ChatGPT sign-in or device sessions change. The operations dashboard lists recent changes and the weekly email counts them. Rolling back more than one version requires stopping the Hub and clearing settings event rows first (ADR-0159, SEC-10).
+
 ## [1.99.8] - 2026-12-20
 
 ### Changed

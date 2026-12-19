@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic_ai import CancellationToken
+from trading_max.diagnostics.contracts import SettingsChangeCode
 from trading_max.infrastructure import SqliteDatabase, default_migrations_dir
 from trading_max.llm.spend import DAILY_CENTS, MONTHLY_CENTS
 from trading_max.llm_defaults import (
@@ -119,6 +122,14 @@ class SettingsRepository:
             isolation_level=None,
         )
         self._dispatch_lock = threading.Lock()
+        self.change_sink: Callable[[SettingsChangeCode], None] | None = None
+
+    def record_change(self, code: SettingsChangeCode) -> None:
+        try:
+            if self.change_sink is not None:
+                self.change_sink(code)
+        except Exception:
+            logging.getLogger(__name__).warning("Settings change diagnostic unavailable")
 
     def close(self, *, deadline: float | None = None) -> bool:
         acquired = (
@@ -769,7 +780,7 @@ class SettingsRepository:
                 else now
             )
             revision = previous.revision + 1
-            return self._commit_assistant_preferences(
+            saved = self._commit_assistant_preferences(
                 connection,
                 actor=actor,
                 enabled=enabled,
@@ -786,6 +797,10 @@ class SettingsRepository:
                 revision=revision,
                 access_changed=access_changed,
             )
+
+        if (saved.route, saved.complex_route) != (previous.route, previous.complex_route):
+            self.record_change("model_route_changed")
+        return saved
 
     def _commit_assistant_preferences(
         self,
@@ -993,6 +1008,8 @@ class SettingsRepository:
                     "override_workloads": sorted(overrides),
                 },
             )
+        if (default_route, overrides) != (current.default_route, current.overrides):
+            self.record_change("model_route_changed")
         return LLMRoutePolicy(
             default_route=default_route,
             overrides=overrides,
@@ -1129,25 +1146,37 @@ class SettingsRepository:
                 metadata={"provider": provider, "profile": profile, "enabled": enabled},
             )
             if route:
+                policy = connection.execute(
+                    "SELECT revision, default_route FROM llm_route_policy WHERE policy_id = 'active'"
+                ).fetchone()
                 connection.execute(
                     """UPDATE llm_route_policy SET default_route = ?,
                        revision = revision + 1, updated_at = ? WHERE policy_id = 'active'""",
                     (route, now),
                 )
-                policy_revision = connection.execute(
-                    "SELECT revision FROM llm_route_policy WHERE policy_id = 'active'"
-                ).fetchone()["revision"]
                 self._audit(
                     connection,
                     actor=actor,
                     action="llm_route_policy.updated",
                     integration_id=integration_id,
-                    revision=policy_revision,
+                    revision=policy["revision"] + 1,
                     metadata={"default_route": route},
                 )
             result = self.get_integration(provider, profile)
             if result is None:  # pragma: no cover
                 raise RuntimeError("integration metadata was not persisted")
+        prior = previous["credential_fingerprint"] if previous else None
+        if provider == "openai-codex":
+            self.record_change("chatgpt_login_succeeded")
+        elif credential_fingerprint != prior:
+            if not credential_fingerprint:
+                self.record_change("model_disconnected")
+            elif spec is None:
+                self.record_change("broker_replaced" if prior else "broker_connected")
+            else:
+                self.record_change("model_replaced" if prior else "model_connected")
+        if route and route != policy["default_route"]:
+            self.record_change("model_route_changed")
         return result
 
     def set_integration_enabled(self, provider: str, enabled: bool) -> IntegrationSummary:
@@ -1187,7 +1216,7 @@ class SettingsRepository:
         integration_id = _integration_id(provider, profile)
         with self.database.transaction(immediate=True) as connection:
             row = connection.execute(
-                "SELECT revision FROM integration_settings WHERE integration_id = ?",
+                "SELECT revision, credential_fingerprint FROM integration_settings WHERE integration_id = ?",
                 (integration_id,),
             ).fetchone()
             revision = int(row["revision"]) + 1 if row else 1
@@ -1204,6 +1233,14 @@ class SettingsRepository:
                 revision=revision,
                 metadata={"provider": provider, "profile": profile},
             )
+
+        if row and row["credential_fingerprint"]:
+            if provider == "openai-codex":
+                self.record_change("chatgpt_logged_out")
+            elif provider in PROVIDER_REGISTRY:
+                self.record_change("model_disconnected")
+            else:
+                self.record_change("broker_disconnected")
 
     @staticmethod
     def _audit(

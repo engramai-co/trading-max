@@ -386,6 +386,7 @@ class OAuthLoginManager:
                 )
                 self._workers[session_id] = _OAuthWorker(thread, stop)
                 thread.start()
+            self.preferences.record_change("chatgpt_login_started")
             return self._session.model_copy()
 
     def start_cleanup(self) -> None:

@@ -184,6 +184,15 @@ def test_oauth_login_saves_native_secret_and_default_without_exposing_tokens(tmp
         )
         assert credentials.get(reference) is None
         assert preferences.selected_credential_reference("openai-codex") is None
+        client.app.state.diagnostics.evaluate_once()
+        changes = client.app.state.diagnostics_store.read_issues().settings_changes
+        assert [change.code for change in changes] == [
+            "chatgpt_login_started",
+            "chatgpt_login_succeeded",
+            "model_route_changed",
+            "chatgpt_logged_out",
+        ]
+        assert all(expected[key] not in repr(changes) for key in ("access", "refresh", "accountId"))
 
 
 def test_failed_login_is_safe_and_never_overwrites_existing_connection(tmp_path, monkeypatch):

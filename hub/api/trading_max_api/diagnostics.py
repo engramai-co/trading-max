@@ -54,6 +54,7 @@ from trading_max.diagnostics import (
     read_worker_snapshot_readonly,
     worker_start_instance_key,
 )
+from trading_max.diagnostics.contracts import SettingsChange, SettingsChangeCode
 from trading_max.diagnostics.rules import read_model_limit_events
 from trading_max.diagnostics.store import (
     ensure_schema_migrated_on_connection,
@@ -803,8 +804,16 @@ class DiagnosticsMonitor:
         self._pending_api_start: tuple[datetime, int] | None = None
         self._pending_worker_starts: dict[str, tuple[str, int | None, datetime]] = {}
         self._recorded_worker_start_keys: set[str] = set()
+        self._changes_lock = threading.Lock()
+        self._pending_changes: deque[SettingsChange] = deque()
         self._pending_round_timeouts: deque[PointInTimeEvent] = deque(maxlen=64)
         self._last_backup_configured = False
+
+    def enqueue_change(self, code: SettingsChangeCode) -> None:
+        with self._changes_lock:
+            if len(self._pending_changes) >= 512:
+                raise BufferError
+            self._pending_changes.append(SettingsChange(code=code, at=datetime.now(UTC)))
 
     def schedule_api_start(self, *, started_at: datetime | None = None) -> None:
         """Queue API startup recording without blocking API lifespan on diagnostics.db."""
@@ -1270,6 +1279,8 @@ class DiagnosticsMonitor:
         """Run every diagnostic rule within per-rule and round budgets and persist atomically."""
 
         with self._eval_lock:
+            with self._changes_lock:
+                changes = tuple(self._pending_changes)
             now_utc = _as_utc(now or self._clock())
             cold_start = respect_stop and not self._initial_round.is_set()
             budget = self._startup_timeout_seconds if cold_start else self.round_timeout_seconds
@@ -1439,6 +1450,20 @@ class DiagnosticsMonitor:
                 rule_results["diagnostics_store"] = RuleEvaluationResult(
                     succeeded=True, point_in_time=(recovery_info[1],)
                 )
+            if changes:
+                rule_results["settings"] = RuleEvaluationResult(
+                    point_in_time=tuple(
+                        PointInTimeEvent(
+                            change.code,
+                            "settings:change",
+                            "minor",
+                            change.at.isoformat(),
+                            change.at,
+                            change.at,
+                        )
+                        for change in changes
+                    )
+                )
             if self._pending_round_timeouts:
                 rule_results["diagnostics_round"] = RuleEvaluationResult(
                     succeeded=True, point_in_time=tuple(self._pending_round_timeouts)
@@ -1464,6 +1489,9 @@ class DiagnosticsMonitor:
                     self.diagnostics_store, ManagedDiagnosticsStore
                 ):
                     self.diagnostics_store.acknowledge_recovered_outage(recovery_info[0])
+                with self._changes_lock:
+                    for _ in changes:
+                        self._pending_changes.popleft()
                 self._pending_round_timeouts.clear()
             if respect_stop and self._stop.is_set():
                 return None

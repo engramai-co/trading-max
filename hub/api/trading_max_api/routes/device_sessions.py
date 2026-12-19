@@ -114,6 +114,7 @@ def enroll_device(request: Request, body: DeviceRegistration, response: Response
                 expires,
             ),
         )
+    request.app.state.settings_repository.record_change("device_enrolled")
     response.headers["Cache-Control"] = "private, no-store"
     return IssuedSession.model_validate(
         dict(body.model_dump(), id=session_id, created_at=now, expires_at=expires, token=token)
@@ -143,7 +144,9 @@ def active_sessions(
 )
 def revoke_session(request: Request, session_id: str) -> None:
     with session_db(request) as db:
-        db.execute(
+        updated = db.execute(
             "UPDATE device_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
             (int(time.time()), session_id),
         )
+    if updated.rowcount:
+        request.app.state.settings_repository.record_change("device_revoked")
