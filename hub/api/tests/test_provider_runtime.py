@@ -23,6 +23,14 @@ def _settings(root: Path, *, provider: str) -> Settings:
     )
 
 
+@pytest.fixture
+def ambient_provider_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_LLM_PROVIDER", "openai")
+    for provider in ("OPENAI", "OPENCODE", "DEEPSEEK"):
+        monkeypatch.setenv(f"{provider}_API_KEY", "synthetic-secret")
+
+
 class _UnavailableCredentialStore:
     def get(self, reference: str) -> str | None:
         raise CredentialStoreError("credential backend unavailable")
@@ -51,13 +59,14 @@ def test_missing_native_credential_backend_does_not_break_fake_bootstrap(
         preferences.close()
 
 
+@pytest.mark.usefixtures("ambient_provider_keys")
 def test_missing_native_credential_backend_fails_strictly_at_admission(
     tmp_path: Path,
 ) -> None:
     preferences = SettingsRepository(tmp_path)
     try:
         factory = make_provider_factory(
-            _settings(tmp_path, provider="opencode"),
+            Settings.from_env(),
             preferences,
             _UnavailableCredentialStore(),
         )
@@ -68,13 +77,14 @@ def test_missing_native_credential_backend_fails_strictly_at_admission(
         preferences.close()
 
 
+@pytest.mark.usefixtures("ambient_provider_keys")
 def test_strict_route_resolution_fails_at_analysis_admission_without_a_key(
     tmp_path: Path,
 ) -> None:
     preferences = SettingsRepository(tmp_path)
     try:
         factory = make_provider_factory(
-            _settings(tmp_path, provider="opencode"),
+            Settings.from_env(),
             preferences,
             InMemoryCredentialStore(),
         )

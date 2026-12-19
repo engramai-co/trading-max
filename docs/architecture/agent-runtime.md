@@ -56,7 +56,7 @@ Disabled by default (`TRADING_MAX_LLM_ANALYSIS_ENABLED=false`, `FakeProvider` fa
 
 - **`ON_DEMAND_LENSES` exception:** `decision_review` runs on demand whenever a real route is configured, even with `TRADING_MAX_LLM_ANALYSIS_ENABLED=false`; the other 11 lenses require `true`.
 - **Prompt versions (`typed_analysis.py`):** 8 lenses at `v5`, `return_attribution` at `v6`, `decision_review` at `v2`, `analyst_consensus` and `financial_statements` at `v1`.
-- **Output contracts:** `normalize_response()` caps `evidence ≤ 4` and `counterpoints`/`risks`/`invalidation_conditions`/`next_observations ≤ 3`. `openai` uses strict JSON schema; `_CHAT_COMPLETIONS` providers use `json_object`; Gemini disables tools in JSON mode. Note: legacy synthesis `make_provider_factory` still falls back to `OPENAI_API_KEY`/`OPENCODE_API_KEY`/`DEEPSEEK_API_KEY` env vars when the OS credential store lacks a key. Historical artifacts keep their original `adapter` provenance.
+- **Output contracts:** `normalize_response()` caps `evidence ≤ 4` and `counterpoints`/`risks`/`invalidation_conditions`/`next_observations ≤ 3`. `openai` uses strict JSON schema; `_CHAT_COMPLETIONS` providers use `json_object`; Gemini disables tools in JSON mode. Legacy synthesis reads provider credentials only from the OS credential store. Historical artifacts keep their original `adapter` provenance.
 
 ## Evaluation (`tools/assistant_eval_suite_a.py`)
 
