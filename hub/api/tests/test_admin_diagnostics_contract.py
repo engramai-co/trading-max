@@ -4637,8 +4637,13 @@ def test_performance_state_budget(tmp_path):
             days = [(now.date() - timedelta(days=i)).isoformat() for i in range(9)]
             db.executemany(
                 """INSERT INTO model_requests(day,provider,model,cost_nano_usd)
-                VALUES (?,'synthetic',?,999999999)""",
-                [(day, model) for day in days for model in ("model-0", "pending")],
+                VALUES (?,?,?,?)""",
+                [
+                    (day, "synthetic", model, 999999999)
+                    for day in days
+                    for model in ("model-0", "pending")
+                ]
+                + [(days[0], "ollama", "synthetic", 0)],
             )
         db.close()
         response = client.get("/admin/v1/state", headers=headers)

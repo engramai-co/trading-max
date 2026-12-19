@@ -122,7 +122,8 @@ class PerformanceMeter:
                 unsettled = dict(
                     db.execute(
                         """SELECT day,count(*) FROM model_requests
-                        WHERE day BETWEEN ? AND ? AND input_tokens IS NULL GROUP BY day""",
+                        WHERE day BETWEEN ? AND ? AND input_tokens IS NULL
+                        AND cost_nano_usd > 0 GROUP BY day""",
                         dates,
                     )
                 )

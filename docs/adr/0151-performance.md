@@ -49,8 +49,8 @@ object unless both the jobs and ledger reads succeed.
 
 Compare queue and runtime p95 independently. Flag a higher bucket only with
 at least three timed jobs in each seven-day window. The optional `unsettled`
-map counts reservations by UTC date in the same ledger snapshot, omitting
-zero days and all reservation amounts. Limits include reservations, while
-displayed spending includes only settlements. Replace the eight days of
-counts on each successful read using blank provider and model key
-`unsettled`, separate from the coverage marker.
+map counts only positive-cost reservations by UTC date in the same ledger
+snapshot, omitting zero days and all reservation amounts. Limits include
+reservations, while displayed spending includes only settlements. Replace
+the eight days of counts on each successful read using blank provider and
+model key `unsettled`, separate from the coverage marker.
