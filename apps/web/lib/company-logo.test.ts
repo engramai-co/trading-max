@@ -25,6 +25,7 @@ const AVIF_SAMPLE = new Uint8Array([
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -34,6 +35,15 @@ const getLogo = (pathAndQuery: string, ticker: string) =>
   });
 
 describe("company logo sources", () => {
+  it("uses the fallback without contacting logo providers in a broker preview", async () => {
+    vi.stubEnv("TRADING_MAX_BROKER_PREVIEW", "1");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const response = await getLogo("TEST", "TEST");
+    expect(response.status).toBe(204);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("tries a valid ISIN before the ticker and the site icon using raster PNG candidates", () => {
     expect(logoCandidates("SEMI", safeIsin("ie000i8krll9"), "example.com")).toEqual([
       "https://assets.parqet.com/logos/isin/IE000I8KRLL9?format=png",

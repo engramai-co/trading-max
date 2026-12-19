@@ -243,6 +243,35 @@ def test_preview_workers_execute_live_jobs_on_the_live_lane(tmp_path, monkeypatc
         assert jobs.close()
 
 
+def test_preview_blocks_external_dns_connections_and_yahoo_transport(monkeypatch, capsys):
+    import socket
+
+    from curl_cffi.requests import Session
+
+    from tools.serve_broker_preview import offline_preview
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("reached an external transport")
+
+    monkeypatch.setattr(socket.socket, "connect", unexpected)
+    monkeypatch.setattr(socket.socket, "connect_ex", unexpected)
+    monkeypatch.setattr(Session, "request", unexpected)
+    with offline_preview(), socket.socket() as sock, Session() as session:
+        assert socket.getaddrinfo("127.0.0.1", 8730)
+        assert socket.getaddrinfo("::1", 8730)
+        with pytest.raises(ConnectionRefusedError, match="offline broker preview"):
+            socket.getaddrinfo("quotes.invalid", 8730)
+        with pytest.raises(ConnectionRefusedError, match="offline broker preview"):
+            sock.connect(("192.0.2.1", 8730))
+        with pytest.raises(ConnectionRefusedError, match="offline broker preview"):
+            sock.connect_ex(("192.0.2.1", 8730))
+        with pytest.raises(ConnectionRefusedError, match="offline broker preview"):
+            session.get("https://quotes.invalid")
+    assert capsys.readouterr().err.count("blocked outbound request") == 4
+    assert socket.socket.connect is unexpected
+    assert Session.request is unexpected
+
+
 def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true(
     tmp_path, monkeypatch
 ):
@@ -281,7 +310,12 @@ def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true
 
     served: list[tuple[str, int]] = []
 
-    def fake_uvicorn_run(app, *, host: str, port: int) -> None:
+    def fake_uvicorn_run(app, *, host: str, port: int, loop: str) -> None:
+        import socket
+
+        assert loop == "asyncio"
+        with pytest.raises(ConnectionRefusedError, match="offline broker preview"):
+            socket.getaddrinfo("quotes.invalid", port)
         served.append((host, port))
         assert os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] == "false"
         with TestClient(app) as client:

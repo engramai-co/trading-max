@@ -113,6 +113,9 @@ export async function GET(
       { headers: LOGO_ERROR_HEADERS, status: 400 },
     );
   }
+  if (process.env.TRADING_MAX_BROKER_PREVIEW === "1") {
+    return new Response(null, { headers: LOGO_FALLBACK_HEADERS, status: 204 });
+  }
   const params = new URL(request.url).searchParams;
   const candidates = logoCandidates(ticker, safeIsin(params.get("isin")), safeDomain(params.get("domain")));
   for (const candidate of candidates) {

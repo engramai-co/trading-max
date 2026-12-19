@@ -1,8 +1,4 @@
-"""Serve the broker-only mock preview with a working, real-data refresh worker.
-
-Only broker.sync is replaced. All account, NAV, market and research stages use
-the production registry. The process stops its worker when the API exits.
-"""
+"""Serve a seeded broker preview offline on loopback."""
 
 from __future__ import annotations
 
@@ -11,17 +7,60 @@ import copy
 import json
 import math
 import os
+import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "hub" / "backend" / "src"), str(ROOT / "hub" / "api")]
 
 if TYPE_CHECKING:
     from trading_max_api.typed_jobs import TypedJobManager
+
+
+@contextmanager
+def offline_preview():
+    from curl_cffi.requests import Session
+
+    def offline(*args, **kwargs):
+        print("broker preview: blocked outbound request", file=sys.stderr)
+        raise ConnectionRefusedError("offline broker preview")
+
+    def require_loopback(host):
+        if host not in ("127.0.0.1", "::1", b"127.0.0.1", b"::1"):
+            offline()
+
+    def local_only(resolve):
+        def lookup(host, *args, **kwargs):
+            require_loopback(host)
+            return resolve(host, *args, **kwargs)
+
+        return lookup
+
+    def local_socket(send):
+        def guarded(sock, *args):
+            if sock.family in (socket.AF_INET, socket.AF_INET6):
+                require_loopback(args[-1][0])
+            return send(sock, *args)
+
+        return guarded
+
+    with (
+        patch.dict(os.environ, no_proxy="*"),
+        patch.object(socket, "getaddrinfo", local_only(socket.getaddrinfo)),
+        patch.object(socket, "gethostbyname", local_only(socket.gethostbyname)),
+        patch.object(socket, "gethostbyname_ex", local_only(socket.gethostbyname_ex)),
+        patch.object(socket.socket, "connect", local_socket(socket.socket.connect)),
+        patch.object(socket.socket, "connect_ex", local_socket(socket.socket.connect_ex)),
+        patch.object(socket.socket, "sendto", local_socket(socket.socket.sendto)),
+        patch.object(Session, "request", offline),
+    ):
+        yield
 
 
 def live_quote(symbol: str) -> dict:
@@ -150,6 +189,11 @@ def main() -> None:
     os.environ["TRADING_MAX_DATA_ROOT"] = str(state)
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
     os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] = "false"
+    with offline_preview():
+        serve(state, args.port, args.web_port)
+
+
+def serve(state: Path, port: int, web_port: int) -> None:
     import uvicorn
     from trading_max_api.app import create_app
     from trading_max_api.config import Settings
@@ -157,15 +201,15 @@ def main() -> None:
 
     settings = Settings(
         data_root=state,
-        api_port=args.port,
+        api_port=port,
         embedded_worker=False,
         llm_provider="deepseek",
-        allowed_origins=(f"http://127.0.0.1:{args.web_port}",),
+        allowed_origins=(f"http://127.0.0.1:{web_port}",),
         sector_monitor_enabled=True,
     )
     app = create_app(settings, credential_store=InMemoryCredentialStore())
     start_preview_workers(app.state.jobs, state, poll_seconds=settings.worker_poll_seconds)
-    uvicorn.run(app, host="127.0.0.1", port=args.port)
+    uvicorn.run(app, host="127.0.0.1", port=port, loop="asyncio")
 
 
 if __name__ == "__main__":
