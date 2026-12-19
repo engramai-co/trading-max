@@ -104,13 +104,10 @@ def test_local_workstation_profiles_are_resolved_after_connection_is_saved(tmp_p
         settings.close()
 
 
-def test_personal_tailnet_profiles_remain_compatible(tmp_path):
+def test_personal_tailnet_requires_explicit_broker_profiles(tmp_path):
     settings = SettingsRepository(tmp_path)
     try:
-        assert broker_profiles_loader(settings, deployment_mode="personal_tailnet")() == (
-            "invest",
-            "isa",
-        )
+        assert broker_profiles_loader(settings, deployment_mode="personal_tailnet")() == ()
     finally:
         settings.close()
 
@@ -426,11 +423,14 @@ def test_retained_snapshot_only_stays_empty_for_online_sync_but_recomputes_offli
         assert updated_at is None
         assert online_loader() == ()
         assert recompute_loader() == ("isa",)
-        assert broker_profiles_loader(
-            settings,
-            credentials,
-            deployment_mode="personal_tailnet",
-        )() == ("invest", "isa")
+        assert (
+            broker_profiles_loader(
+                settings,
+                credentials,
+                deployment_mode="personal_tailnet",
+            )()
+            == ()
+        )
 
         artifacts = ContentAddressedArtifactStore(state_root / "artifacts")
         synced: list[str] = []

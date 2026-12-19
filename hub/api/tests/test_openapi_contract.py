@@ -72,6 +72,16 @@ def test_automation_and_analysis_only_accept_current_fields() -> None:
         assert schemas[name]["additionalProperties"] is False
 
 
+def test_research_writes_use_canonical_tickers_and_explicit_valuation_inputs() -> None:
+    schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert "watchlistTicker" not in schemas["ResearchDirectoryInstrument"]["properties"]
+    assert set(schemas["ResearchModelSaveRequest"]["required"]) == {
+        "family",
+        "formulaVersion",
+        "scenarios",
+    }
+
+
 def test_openapi_describes_both_assistant_tiers() -> None:
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
     schemas = contract["components"]["schemas"]

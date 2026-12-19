@@ -136,7 +136,12 @@ def test_typed_model_preview_save_and_note_flow(tmp_path, revenues):
         assert client.post("/v1/research/TEST/models", json=body).status_code == 401
         saved = client.post(
             "/v1/research/TEST/models",
-            json={**body, "reason": "Growth converges to the historical range"},
+            json={
+                **body,
+                "family": "cash-flow",
+                "formulaVersion": result.json()["formulaVersion"],
+                "reason": "Growth converges to the historical range",
+            },
             headers={"Authorization": "Bearer synthetic-test-token"},
         )
         assert saved.status_code == 200, saved.text
@@ -494,7 +499,7 @@ def test_overview_sets_and_clears_a_london_equity_baseline(research_root, tmp_pa
             )
 
 
-def test_v1_roundtrip_and_legacy_save_use_the_published_formula(tmp_path):
+def test_v1_preview_roundtrip_and_explicit_save_use_the_published_formula(tmp_path):
     lens = _valuation_lens()
     for params in lens.valuation.scenarios.values():
         params.ramp_years = 4
@@ -514,10 +519,15 @@ def test_v1_roundtrip_and_legacy_save_use_the_published_formula(tmp_path):
         again = client.post(route, json=req).json()
         assert first["scenarios"] == again["scenarios"]
         assert first["formulaVersion"] == again["formulaVersion"] == "equity-proxy-projection-v1"
-        saved = client.post(
-            "/v1/research/TEST/models",
-            json={**req, "reason": "Legacy worksheet"},
-            headers={"Authorization": "Bearer synthetic-token"},
-        ).json()["models"][0]["preview"]
+        headers = {"Authorization": "Bearer synthetic-token"}
+        path = "/v1/research/TEST/models"
+        family = {"family": "cash-flow"}
+        version = {"formulaVersion": first["formulaVersion"]}
+        for incomplete in (req, req | family, req | version):
+            assert client.post(path, json=incomplete, headers=headers).status_code == 422
+        assert not app.state.research_journal.load("TEST").models
+        saved = client.post(path, json=req | family | version, headers=headers).json()["models"][0][
+            "preview"
+        ]
         assert saved["formulaVersion"] == first["formulaVersion"]
         assert saved["scenarios"]["base"]["value"] == first["scenarios"]["base"]["value"]

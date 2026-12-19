@@ -85,7 +85,12 @@ def desk(tmp_path, monkeypatch):
 def save(client, view, scenarios, **extra):
     response = client.post(
         PATH + "/models",
-        json={"scenarios": scenarios, "formulaVersion": view["formulaVersion"], **extra},
+        json={
+            "family": view["basis"]["family"],
+            "scenarios": scenarios,
+            "formulaVersion": view["formulaVersion"],
+            **extra,
+        },
     )
     assert response.is_success, response.text
     return response.json()
@@ -247,6 +252,8 @@ def test_saved_versions_record_locks_only_when_present(desk):
             PATH + "/models",
             json={
                 "scenarios": body["scenarios"],
+                "family": view["basis"]["family"],
+                "formulaVersion": view["formulaVersion"],
                 "lockedInputs": [{"scenario": "base", "field": "unknown"}],
             },
         ).status_code

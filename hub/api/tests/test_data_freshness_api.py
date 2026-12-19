@@ -750,6 +750,15 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         replace(settings, deployment_mode="personal_tailnet"),
         credential_store=InMemoryCredentialStore(),
     )
+    app.state.settings_repository.save_integration(
+        provider="trading212",
+        profile="invest",
+        enabled=True,
+        model=None,
+        base_url=None,
+        credential_fingerprint="synthetic-fingerprint",
+        test_status="succeeded",
+    )
     with TestClient(app) as client:
         plain_payload = client.get("/health").json()
         assert "dataFreshness" not in plain_payload

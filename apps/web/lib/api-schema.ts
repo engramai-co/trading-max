@@ -8945,8 +8945,6 @@ export interface components {
             ticker: string;
             /** Usfundpeers */
             usFundPeers?: components["schemas"]["USFundPeer"][];
-            /** Watchlistticker */
-            watchlistTicker?: string | null;
             /**
              * Watchlisted
              * @default true
@@ -9217,13 +9215,15 @@ export interface components {
             /** Dataversion */
             dataVersion?: string | null;
             draftReview?: components["schemas"]["DraftReview"] | null;
-            /** Family */
-            family?: ("cash-flow" | "net-income" | "residual-income") | null;
+            /**
+             * Family
+             * @enum {string}
+             */
+            family: "cash-flow" | "net-income" | "residual-income";
             /** Familyselection */
             familySelection?: ("automatic" | "override") | null;
             /**
              * Formulaversion
-             * @default statement-equity-v2
              * @enum {string}
              */
             formulaVersion: "equity-proxy-projection-v1" | "statement-equity-v2";

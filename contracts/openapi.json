@@ -22227,17 +22227,6 @@
             "title": "Usfundpeers",
             "type": "array"
           },
-          "watchlistTicker": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Watchlistticker"
-          },
           "watchlisted": {
             "default": true,
             "title": "Watchlisted",
@@ -22957,20 +22946,13 @@
             ]
           },
           "family": {
-            "anyOf": [
-              {
-                "enum": [
-                  "cash-flow",
-                  "net-income",
-                  "residual-income"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "enum": [
+              "cash-flow",
+              "net-income",
+              "residual-income"
             ],
-            "title": "Family"
+            "title": "Family",
+            "type": "string"
           },
           "familySelection": {
             "anyOf": [
@@ -22988,7 +22970,6 @@
             "title": "Familyselection"
           },
           "formulaVersion": {
-            "default": "statement-equity-v2",
             "enum": [
               "equity-proxy-projection-v1",
               "statement-equity-v2"
@@ -23043,6 +23024,8 @@
           }
         },
         "required": [
+          "family",
+          "formulaVersion",
           "scenarios"
         ],
         "title": "ResearchModelSaveRequest",

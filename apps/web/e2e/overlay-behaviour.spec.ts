@@ -93,8 +93,8 @@ test.describe("workspace overlays", () => {
   test("research removal alertdialog suppresses J/K and removes the original ticker", async ({ page }) => {
     const stamp = "2026-11-11T16:30:00Z";
     const instruments = [
-      { ticker: "SYN1", watchlistTicker: "SYN1", name: "Synthetic One", exchange: "NMS", status: "ready", order: 0, lastRunId: "syn", held: false, watchlisted: true, isFund: false, categoryId: "core", exposureGbp: 0, directValueGbp: 0, gics: null },
-      { ticker: "SYN2", watchlistTicker: "SYN2", name: "Synthetic Two", exchange: "NMS", status: "ready", order: 1, lastRunId: "syn", held: false, watchlisted: true, isFund: false, categoryId: "core", exposureGbp: 0, directValueGbp: 0, gics: null },
+      { ticker: "SYN1", name: "Synthetic One", exchange: "NMS", status: "ready", order: 0, lastRunId: "syn", held: false, watchlisted: true, isFund: false, categoryId: "core", exposureGbp: 0, directValueGbp: 0, gics: null },
+      { ticker: "SYN2", name: "Synthetic Two", exchange: "NMS", status: "ready", order: 1, lastRunId: "syn", held: false, watchlisted: true, isFund: false, categoryId: "core", exposureGbp: 0, directValueGbp: 0, gics: null },
     ];
     let list = [...instruments];
     const removed: Array<{ path: string; body: unknown }> = [];

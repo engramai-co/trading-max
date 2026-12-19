@@ -16,6 +16,8 @@ Trading 212 is the primary broker source for Trading Max accounts. Its public AP
 
 ## Decision
 
+Personal tailnet workers select only explicitly configured, enabled Trading 212 accounts. Local workstation credential discovery remains available.
+
 A malformed or incomplete Trading 212 keyring record stops credential lookup. Only a missing record or a backend failure permits fallback to other credential sources.
 
 ### API pacing, retry safety, and export download isolation

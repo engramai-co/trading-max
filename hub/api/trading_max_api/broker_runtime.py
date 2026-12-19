@@ -129,19 +129,16 @@ def broker_profiles_loader(
 ):
     def profiles() -> tuple[str, ...]:
         if deployment_mode != "local_workstation":
-            integrations = [
-                item for item in preferences.list_integrations() if item.provider == "trading212"
-            ]
-            configured = [item for item in integrations if item.configured]
-            if configured:
-                return tuple(
-                    sorted(
-                        item.profile
-                        for item in configured
-                        if item.enabled and not item.needs_secret
-                    )
+            return tuple(
+                sorted(
+                    item.profile
+                    for item in preferences.list_integrations()
+                    if item.provider == "trading212"
+                    and item.configured
+                    and item.enabled
+                    and not item.needs_secret
                 )
-            return () if preferences.has_broker_settings_history() else ("invest", "isa")
+            )
         accounts, _, _ = connected_broker_accounts(
             preferences,
             credential_store,
