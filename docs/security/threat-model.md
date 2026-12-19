@@ -93,7 +93,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | E | An admitted device or unlocked phone uses the shared write bearer | The bearer stays server-side ([backend.ts](../../apps/web/lib/backend.ts)). Connected AI management is loopback-only ([route](../../apps/web/app/api/backend/settings/connected-ai/route.ts)) | Every other read and write is open, including Trading 212 keys, model keys and routes, ChatGPT login and conversation deletion. A route or login set by an intruder outlives removal of the device. The owner kept Settings writable from every address in AUD-3.1. MaxAI stays hidden (MX-24) | H | SEC-6, ARCH-4, N4 |
 | I | Cached portfolio data on a lost phone | `localStorage` snapshot cache with 32 entries, 768 KB and a 24-hour age checked on read ([snapshot-cache.ts](../../apps/web/lib/snapshot-cache.ts)). No service worker. Settings secrets stay out of client caches ([ADR-0089](../adr/0089-settings-credential-isolation.md)) | Data stays on the device until the next visit. Accepted in Q45 | M | SEC-6 clears it on revocation |
 | I | Script injection | CSP limits `connect-src`, `img-src` and framing to the same origin. The logo proxy accepts raster images from allowlisted origins ([ADR-0110](../adr/0110-web-security-headers-and-host-policy.md), [ADR-0101](../adr/0101-company-logo-proxy-resolution-and-safety.md)) | `script-src` keeps `'unsafe-inline'` because Next.js bootstrap scripts carry no nonce | L | none |
-| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | **Gap.** The production web process environment is broader than needed | H | ARCH-4, DEP-1 (parked), SEC-9 |
+| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | `run-web.sh` limits exports, but the server retains the backend write token and runs as the same OS user | H | ARCH-4, DEP-1 (parked) |
 | D | Oversized bodies | 1,000,000-byte write ceiling and 512 bytes for browser events, counted before parsing ([ADR-0143](../adr/0143-request-body-limits.md)) | None known | L | AUD-3.8 (done) |
 | R | Unattributed changes | The API request log records route template, status and `caller` ([app.py](../../hub/api/trading_max_api/app.py)) | No device identity until device sessions are enforced | M | SEC-6, N4 |
 
@@ -145,7 +145,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | S | ChatGPT device login with an intruder's account | Fixed verification page, 15-minute deadline and redirects off ([ADR-0133](../adr/0133-python-device-login.md)). The code shows in Settings ([SECURITY.md](../../SECURITY.md)) | Any admitted device can start and finish a login (B2) | H | SEC-6, N4 |
 | I | Portfolio context reaches a provider | Opt-in consent bound to the destination ([ADR-0021](../adr/0021-assistant-consent-routing-and-runtime.md), [ADR-0051](../adr/0051-assistant-consent-lifecycle.md)). Authorization rechecked before headers and body leave ([ADR-0009](../adr/0009-llm-providers-and-pi-device-login.md)) | Providers keep data under their own terms | M | documented |
 | T | Prompt injection through news or filings | Tools are read-only ([tools.py](../../hub/api/trading_max_api/agent/tools.py)). CSP blocks beacons | Injected text can steer answers. MaxAI stays hidden until evaluation passes | M | MX-24 |
-| I | Credential leak | Keys and OAuth tokens in the Keychain, refresh serialized across processes ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | Background work still falls back to `OPENAI_API_KEY` and similar variables ([provider_runtime.py](../../hub/api/trading_max_api/provider_runtime.py)) | M | N3 |
+| I | Credential leak | Keys and OAuth tokens in the Keychain, refresh serialized across processes ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | Older installations may retain unused provider keys in the secrets file. The product no longer reads them | M | N3 |
 | D | Cost exhaustion | Spend reservation, concurrency, rate limit and circuit breaker ([ADR-0145](../adr/0145-model-spending-limits.md)) | None known | L | SEC-3, SEC-3b (done) |
 
 ## B8 · Hub to Max Connect and external agents
@@ -212,7 +212,7 @@ enrollment, so one of them needs updating before IOS-1 starts.
 | Any admitted device reads and writes everything, including credential, model-route and login changes that outlive its removal | B1, B2, B7 | SEC-6, ARCH-4, N4 |
 | Product reads on loopback need no credential | B3, B4 | ARCH-4, AUD-3.7 |
 | Production ingress lacks isolation | B1, B10 | SEC-7 |
-| The web process has excess environment access | B2, B7 | ARCH-4, SEC-9 |
+| The web process retains the backend write token | B2, B7 | ARCH-4 |
 | No backups | B4 | BAK-RB (parked) |
 
 ## Suggested new items
@@ -221,6 +221,6 @@ enrollment, so one of them needs updating before IOS-1 starts.
 |---|---|---|
 | N1 | Least-privilege tailnet policy | Only owner and shared devices reach Mac `:443`. The VPS reaches only Mac `:8443`. Funnel is off on both hosts. A request from the VPS to Mac `:443` fails |
 | N2 | Record production configuration | The owner verifies credential access, automatic sign-in and broker key scopes. The mail authentication policy is enforced |
-| N3 | Narrow the web environment | `run-web.sh` passes only the variables the web uses. Provider keys leave the env file and the env fallback in `provider_runtime.py` is removed |
+| N3 | Narrow the web environment | Done (SEC-9). `run-web.sh` passes only the variables the web uses and `provider_runtime.py` no longer reads provider keys from the environment. The production env file holds no provider keys |
 | N4 | Record sensitive Settings changes | Changes to broker credentials, model keys and routes, ChatGPT login and device sessions create a diagnostic event with a fixed code and no values, shown on the admin dashboard and in the weekly email |
 | N5 | Scope admin and automation credentials | Each repository has the fewest admin accounts needed. Automated sessions use repository-scoped tokens without admin rights |

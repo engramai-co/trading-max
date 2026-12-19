@@ -511,3 +511,61 @@ def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
         assert marker not in (result.stdout + result.stderr)
         assert route in result.stderr
         assert expected_token in result.stderr
+
+
+@pytest.mark.skipif(not Path("/bin/zsh").exists(), reason="macOS launcher requires zsh")
+def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path) -> None:
+    app = tmp_path / "app"
+    node = app / ".node-runtime/node"
+    node.parent.mkdir(parents=True)
+    node.symlink_to(sys.executable)
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "trading_max.env").write_text(
+        "TRADING_MAX_API_TOKEN=synthetic-secret\n"
+        "export DEEPSEEK_API_KEY=synthetic-secret\n"
+        "T212_ISA_ENVIRONMENT=demo\n"
+        "TRADING_MAX_ALLOWED_HOSTS=alias.example\n"
+        "TRADING_MAX_ENV=production\n"
+    )
+    discovery = app / "deploy/macos/resolve-tailnet-hosts.mjs"
+    discovery.parent.mkdir(parents=True)
+    discovery.write_text(
+        "import os\n"
+        "assert set(os.environ) <= {'_', 'PATH', 'TRADING_MAX_TAILSCALE_BINARY', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}\n"
+        "print('host.example')\n"
+    )
+    server = app / "apps/web/.next/standalone/server.js"
+    server.parent.mkdir(parents=True)
+    server.write_text(
+        "import os\n"
+        "assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
+        "assert os.environ['TRADING_MAX_TAILNET_HOSTS'] == 'host.example'\n"
+        "assert os.environ['TRADING_MAX_ALLOWED_HOSTS'] == 'alias.example'\n"
+        "print(*sorted(set(os.environ) - {'_', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}))\n"
+    )
+    result = subprocess.run(
+        ["/bin/zsh", "-f", str(DEPLOY_SCRIPT.with_name("run-web.sh"))],
+        env={
+            "HOME": str(tmp_path),
+            "TRADING_MAX_SERVICE_ROOT": str(tmp_path),
+            "TRADING_MAX_STATE_ROOT": str(tmp_path),
+            "TRADING_MAX_TAILSCALE_BINARY": "/synthetic",
+            "OPENAI_API_KEY": "synthetic-secret",
+        },
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert set(result.stdout.split()) == {
+        "HOSTNAME",
+        "PORT",
+        "PORTFOLIO_BACKEND_TOKEN",
+        "PORTFOLIO_BACKEND_URL",
+        "TRADING_MAX_ALLOWED_HOSTS",
+        "TRADING_MAX_DATA_ROOT",
+        "TRADING_MAX_DEPLOYMENT_MODE",
+        "TRADING_MAX_ENV",
+        "TRADING_MAX_STATE_ROOT",
+        "TRADING_MAX_TAILNET_HOSTS",
+    }

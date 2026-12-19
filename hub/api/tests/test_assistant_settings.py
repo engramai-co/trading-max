@@ -250,9 +250,11 @@ def test_workspace_profile_reports_current_opt_in(tmp_path: Path):
 
 def test_resolver_has_no_environment_fallback_and_reports_missing_or_unavailable_credentials(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-secret")
     repository = SettingsRepository(tmp_path)
-    settings = Settings(data_root=tmp_path, openai_api_key="synthetic-env-key")
+    settings = Settings(data_root=tmp_path)
     credentials = InMemoryCredentialStore()
     try:
 

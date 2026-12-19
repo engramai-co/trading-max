@@ -68,6 +68,10 @@ Bootstrap env file (**sensitive** — mode `0600`; stricter `0400` preserved):
 
 It stores the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN`, and older hosts with deferred or preserved migration may retain unmigrated provider credentials. When troubleshooting, inspect only path, permissions and needed non-sensitive fields — never print the whole file. Provider secrets belong in the login Keychain under `com.engram.trading-max.credentials`. `deploy.sh` runs `configure-host.py --preserve-credentials` without opening Keychain; credential migration requires an explicit operator run in an unlocked login session.
 
+The API and worker ignore provider keys in the environment. Reconnect via **Settings → Model connections** before upgrading an environment-only installation.
+
+`run-web.sh` clears inherited exports before starting Node. Tailnet discovery gets only the search path and optional Tailscale binary override. The server gets loopback binding, backend URL and token, host policy, state paths and cache scope. Only `PORTFOLIO_BACKEND_TOKEN` carries the internal token, using `TRADING_MAX_API_TOKEN` as its default.
+
 Defaults written by `configure-host.py`:
 
 - **Alert monitor:** enabled (`300` s held via `TRADING_MAX_ALERT_HELD_INTERVAL_SECONDS`, `900` s watchlist via `TRADING_MAX_ALERT_WATCHLIST_INTERVAL_SECONDS`).

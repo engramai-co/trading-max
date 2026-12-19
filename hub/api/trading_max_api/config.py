@@ -87,10 +87,7 @@ class Settings:
     llm_provider: str = "fake"
     llm_model: str = DEFAULT_OPENAI_MODEL
     llm_analysis_enabled: bool = False
-    openai_api_key: str | None = None
     openai_base_url: str = "https://api.openai.com/v1"
-    opencode_api_key: str | None = None
-    deepseek_api_key: str | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
     require_device_sessions: bool = False
 
@@ -185,13 +182,10 @@ class Settings:
             llm_provider=os.environ.get("TRADING_MAX_LLM_PROVIDER", "openai"),
             llm_model=os.environ.get("TRADING_MAX_LLM_MODEL", DEFAULT_OPENAI_MODEL),
             llm_analysis_enabled=_bool_from_env("TRADING_MAX_LLM_ANALYSIS_ENABLED", False),
-            openai_api_key=os.environ.get("OPENAI_API_KEY") or None,
             openai_base_url=os.environ.get(
                 "OPENAI_BASE_URL",
                 "https://api.openai.com/v1",
             ),
-            opencode_api_key=os.environ.get("OPENCODE_API_KEY") or None,
-            deepseek_api_key=os.environ.get("DEEPSEEK_API_KEY") or None,
             deepseek_base_url=os.environ.get(
                 "DEEPSEEK_BASE_URL",
                 "https://api.deepseek.com",

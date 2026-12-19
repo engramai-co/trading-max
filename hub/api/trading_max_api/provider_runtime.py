@@ -303,26 +303,15 @@ def make_provider_factory(
     """
 
     def credential_for(
-        route: LLMRoute,
         integration: IntegrationSummary | None,
         read_credential: Callable[[], str | None],
     ) -> tuple[str | None, CredentialStoreError | None]:
         if integration is not None and not integration.enabled:
             return None, None
         try:
-            secret = read_credential()
+            return read_credential(), None
         except CredentialStoreError as exc:
-            secret = None
-            credential_error: CredentialStoreError | None = exc
-        else:
-            credential_error = None
-        if not secret:
-            secret = {
-                "openai": settings.openai_api_key,
-                "opencode": settings.opencode_api_key,
-                "deepseek": settings.deepseek_api_key,
-            }.get(route.provider)
-        return secret, credential_error
+            return None, exc
 
     def build(workload: str | None = None) -> Any:
         strict = workload is not None
@@ -345,7 +334,7 @@ def make_provider_factory(
             read_credential = partial(vault.read_selected, select_reference, stop=stop, wait=strict)
         else:
             read_credential = partial(credentials.get, spec.credential_ref)
-        secret, credential_store_error = credential_for(route, integration, read_credential)
+        secret, credential_store_error = credential_for(integration, read_credential)
         if strict and stop is not None and stop.is_set():
             raise ProviderRuntimeError(
                 "credential_store_unavailable", "the service is shutting down"

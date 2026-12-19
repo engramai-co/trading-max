@@ -14,9 +14,11 @@ def test_default_app_keeps_legacy_synthesis_off_with_a_connected_model(
     research_root, tmp_path, typed_fixture
 ):
     typed_fixture(research_root, ArtifactStore(tmp_path))
-    settings = Settings(data_root=tmp_path, openai_api_key="synthetic-key")
+    settings = Settings(data_root=tmp_path)
     assert settings.llm_analysis_enabled is False
-    app = create_app(settings, credential_store=InMemoryCredentialStore())
+    credentials = InMemoryCredentialStore()
+    credentials.put("openai:default", "synthetic-secret")
+    app = create_app(settings, credential_store=credentials)
     with TestClient(app) as client:
         assert app.state.analysis.provider.name == "openai"
         assert app.state.analysis.enabled is False

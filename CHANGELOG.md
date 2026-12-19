@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.5] - 2026-12-19
+
+### Changed
+
+- The macOS web launcher now passes only the variables the web server reads instead of the whole secrets env file, and the Hub no longer reads OPENAI_API_KEY, OPENCODE_API_KEY or DEEPSEEK_API_KEY from the environment. Installs that configured provider keys only through environment variables must connect them in Settings after upgrading (SEC-9).
+
 ## [1.99.4] - 2026-12-19
 
 ### Changed
