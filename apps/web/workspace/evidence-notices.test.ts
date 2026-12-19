@@ -46,6 +46,13 @@ describe("evidence notices", () => {
     expect(shownEvidence(undefined, { modelId: "saved-version", evidenceKeys: keys })).toBeUndefined();
   });
 
+  it("leaves a later notice unsettled until the comparison includes its key", () => {
+    const earlier = { modelId: notice.modelId, evidenceKeys: [notice.items[0].key] };
+    const later = { ...notice, items: [notice.items[1]] };
+    expect(shownEvidence(later, earlier)).toBeUndefined();
+    expect(shownEvidence(later, { ...earlier, evidenceKeys: [...earlier.evidenceKeys, later.items[0].key] })).toEqual(later);
+  });
+
   it("compares again on opening only when the comparison predates evidence its notice names", () => {
     const keys = notice.items.map((item) => item.key);
     expect(predatesNotice({ modelId: "saved-version", evidenceKeys: keys }, notice)).toBe(false);

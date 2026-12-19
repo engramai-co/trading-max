@@ -132,14 +132,14 @@ function fixture(code = "us", now = Date.now()) {
   };
 }
 
-async function open(page: Page) {
+async function open(page: Page, hongKong?: Promise<void>) {
   await page.route("**/api/backend/indices?**", async (route) => {
     const scope = new URL(route.request().url()).searchParams.get("scope") ?? "us";
     await route.fulfill({ json: { scope, quotes: [], refreshFailed: false } });
   });
   await page.route("**/api/backend/sectors**", async (route) => {
     const code = new URL(route.request().url()).searchParams.get("market") ?? "us";
-    if (code === "hk") await new Promise((resolve) => setTimeout(resolve, 800));
+    if (code === "hk" && hongKong) await hongKong;
     await route.fulfill({ json: fixture(code) });
   });
   await page.goto("/sectors?market=us");
@@ -234,11 +234,13 @@ test.describe("sector map", () => {
 
   test("a market switch never shows the previous board under the new name", async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
-    await open(page);
+    const gate = Promise.withResolvers<void>();
+    await open(page, gate.promise);
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
     await selectMarket(page, /港股|Hong Kong/, true);
     await expect(page).toHaveURL(/market=hk/);
     await expect(page.locator(".mx-sector-map")).toHaveCount(0);
+    gate.resolve();
     await expect(page.locator(".mx-sector-block")).toHaveCount(11);
     await expect(page.locator(".mx-sector-map")).toHaveAttribute("aria-label", /港股|Hong Kong/);
   });
@@ -784,10 +786,14 @@ test.describe("market index layer", () => {
       expect(outline.style).not.toBe("none");
       expect(outline.width).toBeGreaterThanOrEqual(2);
       await page.emulateMedia({ forcedColors: "none" });
-      await expect(async () => {
-        await china.hover();
-        await expect(page.getByRole("tooltip")).toContainText(/沪深 300|CSI 300/, { timeout: 1500 });
-      }).toPass({ timeout: 10_000 });
+      await settle(page);
+      await expect.poll(() => board.evaluate(element => {
+        const { width, height } = element.getBoundingClientRect();
+        return Math.abs(width - Number(element.getAttribute("data-layout-width"))) < 1
+          && Math.abs(height - Number(element.getAttribute("data-layout-height"))) < 1;
+      })).toBe(true);
+      await china.hover();
+      await expect(page.getByRole("tooltip")).toContainText(/沪深 300|CSI 300/);
     }
     const folder = process.env.TM_CN_VISUAL_DIR;
     if (folder) await card.screenshot({ path: path.join(folder, `overview-world-${mobile ? 390 : 1440}-${colorScheme}.png`) });
@@ -1292,8 +1298,9 @@ test.describe("market index layer", () => {
   test("research can open an index by its provider ticker", async ({ page }) => {
     await mockIndices(page);
     await page.goto("/research");
-    await expect(page.locator(".mx-research-page .mx-security-header")).toBeVisible();
-    await page.getByRole("banner").getByRole("button", { name: /^(搜索|Search)$/ }).click();
+    const search = page.getByRole("banner").getByRole("button", { name: /^(搜索|Search)$/ });
+    await expect(search).toHaveAttribute("data-interactive", "true");
+    await search.click();
     await page.getByRole("combobox", { name: /^(搜索|Search)$/ }).fill("^GSPC");
     await page.getByRole("option", { name: /标普 500|S&P 500/ }).first().click();
     await expect(page).toHaveURL(/research\?type=index&index=sp-500/);

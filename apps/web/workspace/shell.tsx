@@ -517,6 +517,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
         variant="ghost"
         size="icon"
         data-search-trigger
+        ref={element => { if (element) element.dataset.interactive = "true"; }}
         aria-label={t("搜索", "Search")}
         aria-haspopup="dialog"
         aria-expanded={searchOpen}

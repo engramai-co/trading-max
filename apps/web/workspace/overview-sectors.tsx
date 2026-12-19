@@ -451,7 +451,8 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
   }, [weights, size, measure, budgets, names]);
   const byMarket = new Map(markets.map((item) => [item.market as WorldKey, item]));
   return (
-    <div ref={map} className={cn(sectorMap, "mx-overview-world-map")} role="group" aria-label={label}>
+    <div ref={map} className={cn(sectorMap, "mx-overview-world-map")} role="group" aria-label={label}
+      data-layout-width={size?.w} data-layout-height={size?.h}>
       {tiles.map(({ key, x: left, y: top, w: width, h: height }) => {
         const item = byMarket.get(key);
         const share = key === "other" ? other : item?.weight ?? 0;
