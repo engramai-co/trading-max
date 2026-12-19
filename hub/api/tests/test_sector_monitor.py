@@ -1282,6 +1282,16 @@ def test_europe_prices_top_weight_and_uses_official_close_when_available(
     assert len(board.rank_sessions) == 5
 
 
+@pytest.mark.parametrize("check_ms", [5, 12, 25])
+def test_refresh_due_from_scheduled_slot_despite_wake_jitter(tmp_path, check_ms):
+    universes, prices = us_board_inputs(official=True)
+    clock = {"now": US_OPEN + timedelta(milliseconds=12)}
+    sectors = monitor(tmp_path, universes, prices, clock)
+    sectors.run_once()
+    assert not sectors.due("us", US_OPEN + timedelta(minutes=10, milliseconds=25))
+    assert sectors.due("us", US_OPEN + timedelta(minutes=20, milliseconds=check_ms))
+
+
 def test_wide_basket_runs_at_open_and_settlement_but_skips_adjacent_slots(tmp_path):
     universes, prices = us_board_inputs(official=True)
     clock = {"now": US_OPEN}
