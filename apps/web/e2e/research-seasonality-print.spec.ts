@@ -48,6 +48,11 @@ test("the first cold phone print has seasonality strokes and applies paper sizin
 });
 
 test("the first cold phone print includes the selected benchmark stroke", async ({ page }) => {
+  await page.route("**/api/backend/research/SPY/prices?**", (route) => {
+    const points = ["2024-12-31", "2025-01-02", "2025-12-31", "2026-01-02", "2026-06-01", "2026-11-02"]
+      .map((date, index) => ({ date, close: 100 + index * 5 }));
+    return route.fulfill({ json: { ticker: "SPY", currency: "USD", actualInterval: "1d", points } });
+  });
   await openColdTechnical(page, "&seasonBenchmark=SPY");
 
   const pdf = await printSeasonality(page, { format: "A4" });

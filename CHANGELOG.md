@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.4] - 2026-12-19
+
+### Changed
+
+- The synthetic broker preview now refuses every non-loopback connection and the preview web server skips external company logos, so end-to-end results no longer depend on the network. Production behaviour is unchanged (TEST-F6).
+
 ## [1.99.3] - 2026-12-19
 
 ### Changed

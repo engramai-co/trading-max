@@ -194,3 +194,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0152](0152-rollback-hold-and-smoke.md) | Hold deliberate rollbacks and gate cutover on protected-main smoke | Accepted |
 | [ADR-0153](0153-alert-quote-poll-grace.md) | Allow time to publish alert quotes | Accepted |
 | [ADR-0154](0154-ci-required.md) | Require one PR check and preserve release timing | Accepted |
+| [ADR-0156](0156-offline-broker-preview.md) | Serve seeded broker previews offline | Accepted |
