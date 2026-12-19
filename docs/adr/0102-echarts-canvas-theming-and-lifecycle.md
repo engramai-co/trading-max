@@ -18,6 +18,7 @@ Charts use ECharts 6 (`^6.1.0`) rendered onto Canvas 2D through ZRender. Unlike 
 2. **Explicit canvas typography and single Luma theme layer** (`apps/web/ui/charts/font.ts`, `apps/web/ui/charts/theme.ts`):
    - Pass an explicit `FONT_STACK` to every chart text style so canvas labels match DOM typography instead of defaulting to 10 px.
    - Route every chart instance through `applyLumaChartTheme` to guarantee canvas-safe RGB colours, product typography, 12 px muted tickless axes, hairline horizontal gridlines, 2 px primary lines, 6 px hover dots, themed slider `dataZoom`, and `renderMode: "richText"` tooltips with no HTML sink.
+   - Research price controls zoom from the live chart. Reuse the in-memory range when rebuilding the chart and read session storage only to restore a range for the selected security and interval.
    - Enable `alignMinLabel`/`alignMaxLabel` only on horizontal axes that are non-category or have `boundaryGap === false`, keeping edge ticks inside without shifting labels centred beneath bars.
 
 3. **React `ReadingCard` overlays instead of HTML tooltip sinks** (verified in `apps/web/e2e/decision-review.spec.ts`):

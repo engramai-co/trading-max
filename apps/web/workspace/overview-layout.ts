@@ -6,6 +6,7 @@ import type { Locale } from "@/components/locale-provider";
 import { dashboardLensLatestKey } from "@/lib/dashboard-query";
 import { useMediaQuery } from "@/lib/hooks";
 import {
+  clearOverviewLayout,
   isActiveOverviewWorkspace,
   OVERVIEW_LAYOUT_GENERATION_SUFFIX,
   OVERVIEW_LAYOUT_MEDIA,
@@ -73,9 +74,7 @@ export function useOverviewLayout(account: Scope, locale: Locale, confirmedEmpty
     try {
       if (confirmedEmpty) {
         if (read?.workspace !== workspacePrefix || read.generations || !isActiveOverviewWorkspace(workspacePrefix)) return;
-        localStorage.setItem(generationKey, crypto.randomUUID());
-        localStorage.removeItem(key);
-        sessionStorage.removeItem(key);
+        clearOverviewLayout(key);
       } else {
         prepareOverviewLayoutStorage(workspacePrefix, key);
       }

@@ -181,6 +181,15 @@ export function clearOverviewBriefLayout(scope?: string) {
   try { clearBriefInStorage(session, prefix); } catch {}
 }
 
+export function clearOverviewLayout(key: string) {
+  localStorage.removeItem(key);
+  try {
+    const generation = crypto.getRandomValues(new Uint32Array(4)).join("-");
+    localStorage.setItem(key + OVERVIEW_LAYOUT_GENERATION_SUFFIX, generation);
+  } catch {}
+  sessionStorage.removeItem(key);
+}
+
 export function prepareOverviewLayoutStorage(workspace: string, key: string) {
   if (!isActiveOverviewWorkspace(workspace)) return;
   let legacy: Storage | undefined;

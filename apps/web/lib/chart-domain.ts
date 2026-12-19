@@ -534,23 +534,6 @@ export function timestampLabel(
   );
 }
 
-export function detailedTimestampLabel(
-  value: string,
-  locale: "zh" | "en",
-  timeZone = DEFAULT_PORTFOLIO_TIME_ZONE,
-) {
-  return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-GB", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: value.includes("T") ? "2-digit" : undefined,
-    minute: value.includes("T") ? "2-digit" : undefined,
-    timeZone: value.includes("T") ? timeZone : "UTC",
-  }).format(
-    new Date(value.includes("T") ? value : `${value}T00:00:00Z`),
-  );
-}
-
 function timeOnlyLabel(value: string, locale: "zh" | "en", timeZone: string) {
   return new Intl.DateTimeFormat(locale === "zh" ? "zh-CN" : "en-GB", {
     hour: "2-digit",

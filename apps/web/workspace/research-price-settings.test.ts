@@ -1,6 +1,8 @@
+import type { ECharts } from "echarts";
 import { describe, expect, it } from "vitest";
 import {
   compactPriceRanges,
+  zoomPriceChart,
   incompletePriceRange,
   leaveFullChartParams,
   priceRanges,
@@ -9,6 +11,22 @@ import {
 } from "./research-price-settings";
 
 describe("security chart range and interval", () => {
+  it("zooms repeatedly from the live chart without session storage", () => {
+    let range = { start: 0, end: 100 };
+    const chart = {
+      getOption: () => ({ dataZoom: [range] }),
+      dispatchAction: ({ start, end }: typeof range) => { range = { start, end }; },
+    } as unknown as ECharts;
+    zoomPriceChart(chart, 0.65);
+    expect(range.end - range.start).toBe(65);
+    zoomPriceChart(chart, 0.65);
+    expect(range.end - range.start).toBe(42.25);
+    zoomPriceChart(chart, 1.55);
+    expect(range.end - range.start).toBeCloseTo(65.4875);
+    zoomPriceChart(chart, 0.01);
+    expect(range.end - range.start).toBe(5);
+  });
+
   it("clears every setting that only the full chart can change when leaving it", () => {
     expect(leaveFullChartParams()).toEqual({
       benchmark: null,

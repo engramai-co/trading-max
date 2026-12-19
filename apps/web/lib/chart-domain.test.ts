@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   axisTimestampLabels,
+  timestampLabel,
   latestNaturalDayIntradayPoints,
   netPnlRate,
   paddedDrawdownDomain,
@@ -20,6 +21,11 @@ import {
   stableMoneyRateBase,
   summarizeTimelineCoverage,
 } from "@/lib/chart-domain";
+
+it("keeps calendar dates fixed and projects timed labels in the chart zone", () => {
+  expect(timestampLabel("2026-01-01", "en", "America/New_York")).toBe("1 Jan");
+  expect(timestampLabel("2026-01-01T01:00:00Z", "en", "America/New_York")).toContain("31 Dec");
+});
 
 describe("chart percent domains", () => {
   it("keeps the approved intraday display cadence for each short range", () => {

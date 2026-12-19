@@ -52,6 +52,7 @@ import { useRetainedResult } from "./retained-result";
 import { useRouteState } from "./route-state";
 import {
   compactPriceRanges,
+  zoomPriceChart,
   incompletePriceRange,
   leaveFullChartParams,
   priceIntervals,
@@ -301,12 +302,7 @@ export function PriceHistory({
       ] : []),
     ].flatMap((mark) => mark.value == null || !Number.isFinite(mark.value) ? [] : [{ ...mark, value: mark.value }]);
   };
-  const zoom = (factor: number) => {
-    const saved = savedZoom();
-    const span = Math.min(100, Math.max(5, (saved.end - saved.start) * factor));
-    const start = Math.max(0, Math.min(100 - span, (saved.start + saved.end - span) / 2));
-    chart.current?.dispatchAction({ type: "dataZoom", start, end: start + span });
-  };
+  const zoom = (factor: number) => zoomPriceChart(chart.current, factor);
   const reset = () => {
     try {
       sessionStorage.removeItem(zoomKey);
@@ -758,7 +754,7 @@ export function PriceHistory({
                       {
                         type: "inside",
                         xAxisIndex: panes.map((_, i) => i),
-                        ...savedZoom(),
+                        start: visibleZoom.start, end: visibleZoom.end,
                         disabled: true,
                         zoomOnMouseWheel: false,
                         moveOnMouseWheel: false,
@@ -769,7 +765,7 @@ export function PriceHistory({
                         bottom: 0,
                         height: 18,
                         showDetail: false,
-                        ...savedZoom(),
+                        start: visibleZoom.start, end: visibleZoom.end,
                       }] : []),
                     ],
                 series,

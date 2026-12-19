@@ -14,6 +14,7 @@ Mid-scrub refreshes mix timestamps across panels, eager default-market fetches w
 - On onboarding balance confirmation, reset only the exact live summary query so historical snapshot caches stay warm ([local-onboarding-query.ts](../../apps/web/workspace/local-onboarding-query.ts)).
 - Defer `useOverviewMarket` until stored preference resolves, share `["workspace-sectors", market]` with Markets, and restore focus across `GlobalPanel`/`SectorPanel` swaps ([overview-sectors.tsx](../../apps/web/workspace/overview-sectors.tsx)).
 - Persist only non-sensitive layout geometry in `localStorage` under a bounded per-workspace key budget, written only after genuine non-manual network successes guarded by generation tokens, bridged pre-hydration via `--mx-boot-*` ([overview-layout.ts](../../apps/web/workspace/overview-layout.ts)).
+- Clear both layout copies when a fresh summary confirms an empty account. Rotate the generation with `crypto.getRandomValues` so HTTP sessions can invalidate older tabs.
 
 ## Consequences
 
