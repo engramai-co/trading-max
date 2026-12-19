@@ -323,7 +323,25 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "nextCursor",
         "hasMore",
         "issues",
+        "settingsChanges",
     } == set(issues_schema["properties"])
+    change = schemas["SettingsChange"]
+    assert change["additionalProperties"] is False
+    assert set(change["properties"]) == set(change["required"]) == {"code", "at"}
+    assert set(change["properties"]["code"]["enum"]) == {
+        "broker_connected",
+        "broker_replaced",
+        "broker_disconnected",
+        "model_connected",
+        "model_replaced",
+        "model_disconnected",
+        "model_route_changed",
+        "chatgpt_login_started",
+        "chatgpt_login_succeeded",
+        "chatgpt_logged_out",
+        "device_enrolled",
+        "device_revoked",
+    }
 
     error_detail = schemas["AdminErrorDetail"]
     assert error_detail["additionalProperties"] is False

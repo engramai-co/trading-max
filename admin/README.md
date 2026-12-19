@@ -11,6 +11,12 @@ or seven Taipei dates including today. Bars count incident starts. Expand for
 recoveries and probe gaps per interval. Stripes mark incomplete checks, not
 service downtime. The 30-day history separates service and monitoring recoveries.
 
+The dashboard lists the eight most recent sensitive Settings changes in 30
+days. The weekly email counts each change type in the previous London week.
+Older Hubs omit `settingsChanges` on `/admin/v1/issues`, shown as unknown.
+Deploy admin first so the probe can read changes before advancing its cursor.
+See [ADR-0159](../docs/adr/0159-settings-changes.md).
+
 Performance history retains 30 days of optional admin state aggregates.
 Hourly API p95 uses the upper edge of each latency bucket. Streams measure
 response start. Compare p95 for API responses, time in the Worker queue and

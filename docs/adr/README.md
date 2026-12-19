@@ -195,3 +195,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0153](0153-alert-quote-poll-grace.md) | Allow time to publish alert quotes | Accepted |
 | [ADR-0154](0154-ci-required.md) | Require one PR check and preserve release timing | Accepted |
 | [ADR-0156](0156-offline-broker-preview.md) | Serve seeded broker previews offline | Accepted |
+| [ADR-0159](0159-settings-changes.md) | Record sensitive Settings changes without values | Accepted |

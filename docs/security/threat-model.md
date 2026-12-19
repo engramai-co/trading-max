@@ -222,5 +222,5 @@ enrollment, so one of them needs updating before IOS-1 starts.
 | N1 | Least-privilege tailnet policy | Only owner and shared devices reach Mac `:443`. The VPS reaches only Mac `:8443`. Funnel is off on both hosts. A request from the VPS to Mac `:443` fails |
 | N2 | Record production configuration | The owner verifies credential access, automatic sign-in and broker key scopes. The mail authentication policy is enforced |
 | N3 | Narrow the web environment | Done (SEC-9). `run-web.sh` passes only the variables the web uses and `provider_runtime.py` no longer reads provider keys from the environment. The production env file holds no provider keys |
-| N4 | Record sensitive Settings changes | Changes to broker credentials, model keys and routes, ChatGPT login and device sessions create a diagnostic event with a fixed code and no values, shown on the admin dashboard and in the weekly email |
+| N4 | [Record sensitive Settings changes](../adr/0159-settings-changes.md) (SEC-10) | Changes to broker credentials, model keys and routes, ChatGPT login and device sessions create a diagnostic event with a fixed code and no values, shown on the admin dashboard and in the weekly email |
 | N5 | Scope admin and automation credentials | Each repository has the fewest admin accounts needed. Automated sessions use repository-scoped tokens without admin rights |

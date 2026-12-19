@@ -2293,6 +2293,8 @@ export interface components {
              * @constant
              */
             schemaVersion: 1;
+            /** Settingschanges */
+            settingsChanges?: components["schemas"]["SettingsChange"][];
         };
         /**
          * AdminStateResponse
@@ -10904,6 +10906,19 @@ export interface components {
             sessions?: components["schemas"]["ScheduledSession"][];
             /** Until */
             until?: string | null;
+        };
+        /** SettingsChange */
+        SettingsChange: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "broker_connected" | "broker_replaced" | "broker_disconnected" | "model_connected" | "model_replaced" | "model_disconnected" | "model_route_changed" | "chatgpt_login_started" | "chatgpt_login_succeeded" | "chatgpt_logged_out" | "device_enrolled" | "device_revoked";
         };
         /** SnapshotManifest */
         SnapshotManifest: {

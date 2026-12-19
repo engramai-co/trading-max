@@ -776,7 +776,7 @@ def test_ledger_ticker_rename_beats_stale_reused_broker_display_ticker() -> None
             index=days,
         )
 
-    symbol, prices = _resolve_price_series(
+    symbol, prices, _ = _resolve_price_series(
         ticker="STALE",
         currency="USD",
         isin="US0000000009",
@@ -818,7 +818,7 @@ def test_cross_listing_must_reconcile_to_broker_trade_economics() -> None:
             index=days,
         )
 
-    symbol, prices = _resolve_price_series(
+    symbol, prices, _ = _resolve_price_series(
         ticker="3LGP",
         currency="GBX",
         isin="XS2675292309",
@@ -863,7 +863,7 @@ def test_eur_market_history_is_reconciled_in_gbp() -> None:
             index=pd.to_datetime(["2026-05-07", "2026-05-15", "2026-05-26"]),
         )
 
-    symbol, prices = _resolve_price_series(
+    symbol, prices, _ = _resolve_price_series(
         ticker="HY9H",
         currency="EUR",
         rows=rows,
@@ -1017,7 +1017,7 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
             },
         ]
     ).to_csv(export_path, index=False)
-    days = pd.bdate_range("2026-01-02", "2026-01-12")
+    days = pd.bdate_range("2026-01-02", "2026-01-16")
     requested_ends = []
 
     def history(symbol: str, _start, end) -> pd.DataFrame:
@@ -1042,7 +1042,7 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
     result = reconstruct_historical_nav(
         export_path=export_path,
         account={
-            "fetched_at": "2026-01-12T20:00:00Z",
+            "fetched_at": "2026-01-16T20:00:00Z",
             "total_value_gbp": 110.0,
             "cash_gbp": 110.0,
             "investments_value_gbp": 0.0,
@@ -1051,6 +1051,7 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
         history_loader=history,
     )
 
+    assert result.stale_prices == ()
     assert result.symbols == {"isin:US0000000002": "CLOSED"}
     assert requested_ends == [pd.Timestamp("2026-01-06").date()]
 
@@ -2963,3 +2964,31 @@ def test_missing_trade_currency_and_empty_fx_never_price_dollars_as_pounds(tmp_p
 
     with pytest.raises(HistoricalNavError, match="GBPUSD history is unavailable"):
         reconstruct_historical_nav(export_path=export, account=_account(), history_loader=history)
+
+
+def test_stale_held_close_uses_calendar_days_before_fx_fill_and_keeps_nav(tmp_path):
+    export = _export(tmp_path / "ledger.csv")
+
+    def replay(day, recovered=False):
+        def history(symbol, start, end):
+            if symbol == "GBPUSD=X":
+                return pd.DataFrame(
+                    {"Close": 2.0, "Stock Splits": 0.0}, index=pd.bdate_range(start, end)
+                )
+            frame = _history(symbol, start, end)
+            if symbol == "AAA" and recovered:
+                frame.loc[pd.Timestamp(end)] = [12.0, 0.0]
+            return frame
+
+        return reconstruct_historical_nav(
+            export_path=export,
+            account={**_account(), "fetched_at": f"2026-01-{day}T20:00:00Z"},
+            history_loader=history,
+        )
+
+    assert replay(13).stale_prices == ()
+    stale = replay(14)
+    assert stale.stale_prices == ("stale_price:AAA:2026-01-06",)
+    recovered = replay(14, recovered=True)
+    assert recovered.stale_prices == ()
+    assert stale.performance_eligible and stale.content == recovered.content

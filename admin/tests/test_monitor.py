@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from trading_max_admin import dashboard, probe, store, transport
+from trading_max_admin import dashboard, probe, store, transport, weekly
 
 NOW = 1800000000
 AT = datetime.fromtimestamp(NOW, UTC).isoformat()
@@ -460,7 +460,7 @@ def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection,
     path = tmp_path / "ops.db"
     with connection:
         connection.execute(
-            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok')", (NOW, NOW)
+            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok',0)", (NOW, NOW)
         )
         for subject in ("research_market", "research_technical", "alert_quotes_watchlist"):
             connection.execute(
@@ -490,7 +490,7 @@ def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection,
 def test_unfamiliar_event_stays_in_escaped_details(connection, tmp_path):
     with connection:
         connection.execute(
-            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok')", (NOW, NOW)
+            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok',0)", (NOW, NOW)
         )
         connection.execute(
             "INSERT INTO issues VALUES ('event','new','<img src=x>','minor',?,?,NULL,NULL)",
@@ -500,3 +500,52 @@ def test_unfamiliar_event_stays_in_escaped_details(connection, tmp_path):
         tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
     ).decode()
     assert "未知问题" in html and "&lt;img src=x&gt;" in html and "<img" not in html
+
+
+def test_settings_changes_paginate_replay_and_stay_out_of_incidents(connection, tmp_path):
+    now = datetime.fromtimestamp(NOW, UTC)
+    path = tmp_path / "ops.db"
+    state = dict(STATE, activeIssues=[], cursor=BASE + "4")
+    event = {"code": "model_route_changed", "at": AT}
+    first = dict(PAGE, issues=[], settingsChanges=[event], hasMore=True, nextCursor=BASE + "c.1")
+    second = dict(
+        PAGE,
+        issues=[],
+        nextCursor=state["cursor"],
+        settingsChanges=[
+            dict(event, at=now.replace(microsecond=1).isoformat()),
+            dict(event, code="device_enrolled"),
+            dict(event, code="synthetic-secret"),
+        ],
+    )
+    for _ in range(2):
+        assert probe.observe(connection, NOW, Mock(side_effect=[state, first, second]))[1]
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    page = dashboard.render(path, now).decode()
+    assert page.count("模型路由已变更") == 2 and page.count("设备会话已登记") == 1
+    assert "synthetic-secret" not in page
+    assert connection.execute("SELECT count(*) FROM settings_changes").fetchone()[0] == 3
+    assert connection.execute("SELECT count(*) FROM issues").fetchone()[0] == 0
+    report = weekly.summary(connection, NOW, NOW + 1)
+    assert report.counts == ""
+    for body in weekly.bodies("week", report, "https://example.org/"):
+        assert "模型路由已变更" in body and "2 次" in body and "设备会话已登记" in body
+        assert "synthetic-secret" not in body
+    assert weekly.settings_summary(connection, NOW - 1, NOW) == [("未知", "")]
+    store.record(connection, NOW + 1, fault="network")
+    assert dashboard.render(path, now).decode().count("模型路由已变更") == 2
+    store.record(connection, NOW + 31 * store.DAY)
+    assert not connection.execute("SELECT 1 FROM settings_changes").fetchone()
+
+
+def test_missing_settings_changes_is_unknown(connection, tmp_path):
+    now = datetime.fromtimestamp(NOW, UTC)
+    assert probe.observe(connection, NOW, feed)[1]
+    html = dashboard.render(tmp_path / "ops.db", now).decode()
+    assert "未知" in html.split("敏感设置变更")[1].split("</section>")[0]
+    assert weekly.settings_summary(connection, NOW, NOW + 1) == [("未知", "")]
+    assert probe.observe(
+        connection, NOW, Mock(side_effect=[STATE, dict(PAGE, settingsChanges=[])])
+    )[1]
+    assert "暂无变更" in dashboard.render(tmp_path / "ops.db", now).decode()

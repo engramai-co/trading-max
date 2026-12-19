@@ -663,6 +663,7 @@ class ReconstructionResult:
     terminal_broker_residual_gbp: float = 0.0
     positions_verified: bool = True
     fx_warning: str | None = None
+    stale_prices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1215,13 +1216,14 @@ def _resolve_price_series(
     allow_trade_only: bool,
     required_close: pd.Timestamp | None = None,
     listing_cache: HistoricalListingCache | None = None,
-) -> tuple[str, pd.Series]:
+) -> tuple[str, pd.Series, date | None]:
     trades = rows[
         rows["TradePrice"].notna()
         & rows["Action"].astype(str).str.contains("buy|sell", case=False, regex=True)
     ].copy()
     observed = _observed_trade_gbp(trades)
     failures: list[str] = []
+    last_closes: dict[str, date] = {}
     native_fills = "TradeCurrency" in trades and trades["TradeCurrency"].eq(currency).all()
 
     def evaluate(symbol: str) -> tuple[float, str, pd.Series, bool] | None:
@@ -1238,6 +1240,9 @@ def _resolve_price_series(
         if nominal.empty:
             failures.append(f"{symbol}: empty")
             return None
+        available = nominal.index[nominal.index <= pd.Timestamp(end)]
+        if not available.empty:
+            last_closes[symbol] = available.max().date()
         quote_modes = {"GBP": nominal, "GBX": nominal / 100.0}
         for code in sorted(set(cash_fx.columns) | {"USD"}):
             if code != "GBP":
@@ -1293,12 +1298,12 @@ def _resolve_price_series(
         observed_by_day = observed.groupby(trades["BusinessDate"]).median().dropna()
         if observed_by_day.empty or not allow_trade_only:
             raise HistoricalNavError(f"{ticker}: no usable market history ({'; '.join(failures)})")
-        return f"broker-trades:{ticker}", observed_by_day
+        return f"broker-trades:{ticker}", observed_by_day, None
     score, symbol, series, confirmed = best
     if score > math.log(1.35):
         observed_by_day = observed.groupby(trades["BusinessDate"]).median().dropna()
         if allow_trade_only and not observed_by_day.empty:
-            return f"broker-trades:{ticker}", observed_by_day
+            return f"broker-trades:{ticker}", observed_by_day, None
         raise HistoricalNavError(
             f"{ticker}: market history does not reconcile to broker trade prices"
         )
@@ -1312,7 +1317,7 @@ def _resolve_price_series(
     observed_by_day = observed.groupby(trades["BusinessDate"]).median().dropna()
     series = series.reindex(series.index.union(observed_by_day.index)).sort_index()
     series.loc[observed_by_day.index] = series.loc[observed_by_day.index].fillna(observed_by_day)
-    return symbol, series
+    return symbol, series, last_closes.get(symbol)
 
 
 def reconstruct_historical_nav(
@@ -1460,6 +1465,7 @@ def reconstruct_historical_nav(
     price_gbp = pd.DataFrame(index=days, columns=identities, dtype=float)
     fx_usage = pd.DataFrame(False, index=days, columns=list(quotes))
     symbols: dict[str, str] = {}
+    stale_prices: list[str] = []
     trade_only_symbols: list[str] = []
     for identity in identities:
         rows = transactions[transactions["SecurityIdentity"].eq(identity)]
@@ -1487,7 +1493,7 @@ def reconstruct_historical_nav(
             position.get("price_currency")
             or (currency_values.iloc[-1] if not currency_values.empty else "USD")
         ).upper()
-        symbol, series = _resolve_price_series(
+        symbol, series, last_close = _resolve_price_series(
             ticker=ticker,
             currency=currency,
             isin=identity.removeprefix("isin:") if identity.startswith("isin:") else None,
@@ -1506,7 +1512,7 @@ def reconstruct_historical_nav(
             and price_end_day < end_day
             and symbol.startswith("broker-trades:")
         ):
-            full_symbol, full_series = _resolve_price_series(
+            full_symbol, full_series, _ = _resolve_price_series(
                 ticker=ticker,
                 currency=currency,
                 isin=identity.removeprefix("isin:") if identity.startswith("isin:") else None,
@@ -1538,6 +1544,13 @@ def reconstruct_historical_nav(
         missing = active & aligned.isna()
         if missing.any():
             raise HistoricalNavError(f"{ticker}: missing prices on {int(missing.sum())} held dates")
+        if (
+            identity in current_positions
+            and active.iloc[-1]
+            and last_close is not None
+            and (end_day.date() - last_close).days > 7
+        ):
+            stale_prices.append(f"stale_price:{ticker}:{last_close}")
         price_gbp[identity] = aligned
         symbols[identity] = symbol
         if symbol.startswith("broker-trades:"):
@@ -1828,6 +1841,7 @@ def reconstruct_historical_nav(
         ),
         terminal_broker_residual_gbp=float(terminal_residual_dec),
         fx_warning=fx_gaps.get(first_gap),
+        stale_prices=tuple(stale_prices),
     )
 
 

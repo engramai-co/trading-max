@@ -1132,6 +1132,13 @@
             "default": 1,
             "title": "Schemaversion",
             "type": "integer"
+          },
+          "settingsChanges": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsChange"
+            },
+            "title": "Settingschanges",
+            "type": "array"
           }
         },
         "required": [
@@ -27635,6 +27642,40 @@
         "title": "SessionSchedule",
         "type": "object"
       },
+      "SettingsChange": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "code": {
+            "enum": [
+              "broker_connected",
+              "broker_replaced",
+              "broker_disconnected",
+              "model_connected",
+              "model_replaced",
+              "model_disconnected",
+              "model_route_changed",
+              "chatgpt_login_started",
+              "chatgpt_login_succeeded",
+              "chatgpt_logged_out",
+              "device_enrolled",
+              "device_revoked"
+            ],
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "at"
+        ],
+        "title": "SettingsChange",
+        "type": "object"
+      },
       "SnapshotManifest": {
         "properties": {
           "artifacts": {
@@ -32757,7 +32798,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.99.7"
+    "version": "1.99.8"
   },
   "openapi": "3.1.0",
   "paths": {

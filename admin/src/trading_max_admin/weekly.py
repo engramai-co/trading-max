@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
 from .performance import money, read_performance
 from .storage import Storage, change, read_storage, size
-from .store import reader, recovered_gaps, writer
+from .store import CHANGE_LABELS, reader, recovered_gaps, writer
 from .transport import credential
 from .trends import Interval, calendar_edges, intervals
 
@@ -70,6 +70,25 @@ def guard_history(db, start, end, incomplete):
         for state, names in grouped.items()
     ]
     return lines, degraded, unknown
+
+
+def settings_summary(db, start, end):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='settings_changes'").fetchone():
+        return [("未知", "")]
+    changes = [
+        (CHANGE_LABELS[code], f"{count} 次")
+        for code, count in db.execute(
+            "SELECT code, count(*) FROM settings_changes WHERE at >= ? AND at < ? GROUP BY code",
+            (start, end),
+        )
+    ]
+    if not changes:
+        known = db.execute(
+            "SELECT 1 FROM rounds WHERE observed >= ? AND observed < ? AND settings_known LIMIT 1",
+            (start, end),
+        ).fetchone()
+        changes = [("暂无变更" if known else "未知", "")]
+    return changes
 
 
 def summary(db, start, end):
@@ -154,6 +173,7 @@ def summary(db, start, end):
             prefix = "周内最长" if any(r["started"] < start for r in rows) else "最长"
             lines.append((name, f"{len(rows)} 次 · {prefix} {elapsed(longest)}"))
         sections.append(("已恢复的问题" if len(frequent) <= 3 else "恢复次数最多的 3 项", lines))
+    sections.append(("敏感设置变更", settings_summary(db, start, end)))
     if gaps:
         longest_gap = max(gaps, key=lambda gap: gap["ended"] - max(start, gap["started"]))
         reason = FAULTS.get(longest_gap["fault"], ("观测异常",))[0]
