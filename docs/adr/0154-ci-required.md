@@ -1,32 +1,30 @@
-# ADR-0154 · Require one PR check and run full CI on main
+# ADR-0154 · Require one PR check and preserve release timing
 
 Accepted.
 
-Require only `CI required` from GitHub Actions on main. The CI workflow
-always starts for PRs. It calls the release contract, including on label
-changes, so a version-policy failure still blocks merging. The final job
-runs even after failure. It passes all PR job results to alls-green v1.3.0,
-allowing skips only for groups explicitly excluded by the path filter.
-Failures, cancellations and missing filter results cannot authorize skips.
+Require only `CI required` from GitHub Actions. CI calls the release
+contract, including on label changes. The final job always passes every PR
+result to alls-green v1.3.0. Only path-excluded jobs may skip. Failure or
+cancellation blocks merging.
 
-The `changes` job in [ci.yml](../../.github/workflows/ci.yml) owns the
-mapping. Combine matches across all changed files. Every PR runs release
-policy, path detection, secret and artifact scanning, and the repository
-steps in `Backend checks` (hygiene, release readiness, documentation,
-design tokens and comment ratchet).
+The `changes` job in [ci.yml](../../.github/workflows/ci.yml) combines matches
+across all files. Every PR runs release policy, repository checks, secret
+scanning, frontend, admin and dependency audit. Frontend tests also read
+Hub and deployment files.
 
-| Changed paths | Additional checks |
-| --- | --- |
-| Hub, tools, deploy, contracts, root pyproject or uv.lock | Remaining backend checks, core, eval, three Linux upgrade shards and backend summary |
-| Web, design, contracts or root package.json | Frontend |
-| Admin, contracts or root pyproject | Isolated admin |
-| Python manifests and locks, package*.json, web audit and lint-glob scripts, audit_advisories.py | Dependency audit |
-| Deploy, backend migrations or infrastructure, installer, local start or macOS tests, root pyproject or uv.lock | Migration and deployment contracts |
-| deploy/local or test_local_upgrade.py | macOS upgrade |
-| Any workflow | Backend, frontend, admin and audit. CI workflow changes also run both macOS jobs |
-| contracts/openapi.json | Compare the PR base with the merge result using digest-pinned oasdiff v1.46.0. Warnings and errors block merging |
+Backend checks and suites run by default. Skip the backend-specific steps,
+core, eval, Linux upgrades and backend summary only for changes confined to
+`admin/`, `apps/web/` and `docs/`. Backend tests read web package.json,
+lib/api-schema.ts, workspace files and architecture, installation and
+operations docs, so those paths restore the full backend group.
 
-Pushes to main and manual CI runs bypass filtering and run all validation
-suites including the macOS upgrade. PR policy and compatibility comparisons
-need a PR base. Publication retains its direct success checks on main.
-Manual release recovery also requires a successful macOS upgrade.
+Deployment, migration, infrastructure and associated tests, root Python
+manifest or lock changes and ci.yml select migration and deployment checks.
+Main runs all suites with one exception. Both main and PRs reserve the
+45-minute macOS upgrade for deploy/local, test_local_upgrade.py or ci.yml.
+Manual CI runs every suite.
+
+For contracts/openapi.json changes, digest-pinned oasdiff v1.46.0 compares
+the PR merge result with its first parent. Clients tolerate new optional
+response fields, enum values and anyOf alternatives, so these additions
+are informational. Other warnings and errors block merging.

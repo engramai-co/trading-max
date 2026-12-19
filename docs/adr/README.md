@@ -193,4 +193,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0151](0151-performance.md) | Export aggregate latency and settled model usage | Accepted |
 | [ADR-0152](0152-rollback-hold-and-smoke.md) | Hold deliberate rollbacks and gate cutover on protected-main smoke | Accepted |
 | [ADR-0153](0153-alert-quote-poll-grace.md) | Allow time to publish alert quotes | Accepted |
-| [ADR-0154](0154-ci-required.md) | Require one PR check and run full CI on main | Accepted |
+| [ADR-0154](0154-ci-required.md) | Require one PR check and preserve release timing | Accepted |

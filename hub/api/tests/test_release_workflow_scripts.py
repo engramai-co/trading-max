@@ -212,11 +212,7 @@ def test_ci_and_security_workflows_cover_isolated_admin_and_preserve_security_jo
         assert "pip-audit" in audit_text
 
     assert ci_workflow["jobs"]["secret-scan"] == security_workflow["jobs"]["secret-scan"]
-    assert ci_workflow["jobs"]["dependency-audit"] == {
-        **security_workflow["jobs"]["dependency-audit"],
-        "needs": "changes",
-        "if": "needs.changes.outputs.audit == 'true'",
-    }
+    assert ci_workflow["jobs"]["dependency-audit"] == security_workflow["jobs"]["dependency-audit"]
 
     security_triggers = security_workflow[True]
     assert set(security_triggers.keys()) == {"schedule", "workflow_dispatch"}
@@ -474,7 +470,15 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert "allowed-failures" not in action["with"]
     skips = action["with"]["allowed-skips"]
     for job_id in gate["needs"]:
-        if job_id in {"release-contract", "changes", "backend-checks", "secret-scan"}:
+        if job_id in {
+            "release-contract",
+            "changes",
+            "backend-checks",
+            "secret-scan",
+            "frontend",
+            "admin",
+            "dependency-audit",
+        }:
             assert job_id not in skips.replace("needs.changes.outputs.", "")
             continue
         condition = jobs[job_id]["if"].removeprefix("always() && ")
@@ -482,14 +486,22 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         assert condition == f"needs.changes.outputs.{key} == 'true'"
         group = skips.split(f"needs.changes.outputs.{key} == 'false' && '")[1].split("'")[0]
         assert job_id in group.split(",")
-        if key != "openapi":
+        if key in {"backend", "operations"}:
             assert jobs["changes"]["outputs"][key] == (
                 f"${{{{ github.event_name != 'pull_request' || steps.filter.outputs.{key} == 'true' }}}}"
             )
     filters = yaml.safe_load(jobs["changes"]["steps"][-1]["with"]["filters"])
     assert filters["openapi"] == ["contracts/openapi.json"]
     script = step_script("ci.yml", "Reject breaking changes")
+    assert "git show HEAD^1:contracts/openapi.json" in script
     assert "tufin/oasdiff@sha256:" in script
+    assert "--severity-levels /levels.txt" in script
+    for rule in (
+        "response-optional-property-added",
+        "response-property-enum-value-added",
+        "response-body-any-of-added",
+    ):
+        assert rule in script
     assert "--fail-on WARN /base.json /revision.json" in script
 
 
@@ -613,7 +625,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
 
     changes = jobs["changes"]
     assert changes["outputs"]["local_upgrade"] == (
-        "${{ github.event_name != 'pull_request' || steps.filter.outputs.local_upgrade == 'true' }}"
+        "${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}"
     )
     filters = yaml.safe_load(changes["steps"][-1]["with"]["filters"])
     assert set(filters["local_upgrade"]) == {
@@ -1197,6 +1209,7 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
             *ci_workflow["jobs"]["prepare-release"]["needs"],
         )
     }
+    expected_ci_job_names.remove(ci_workflow["jobs"]["local-upgrade-macos"]["name"])
     assert set(verify_release_ci.REQUIRED_CI_JOB_NAMES) == expected_ci_job_names
 
 
@@ -3170,6 +3183,11 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
                     "jobs": [
                         *passing_jobs[mid:],
                         {
+                            "name": "Local upgrade (macOS)",
+                            "status": "completed",
+                            "conclusion": "skipped",
+                        },
+                        {
                             "name": "Publish release / Publish source release",
                             "status": "completed",
                             "conclusion": "failure",
@@ -3197,7 +3215,6 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
 @pytest.mark.parametrize(
     ("mutated_job", "mutated_status", "mutated_conclusion"),
     [
-        ("Local upgrade (macOS)", "completed", "skipped"),
         ("Backend checks", "completed", "failure"),
         ("Backend tests (core)", "completed", "cancelled"),
         ("Backend tests (eval)", "completed", "skipped"),

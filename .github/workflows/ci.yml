@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 concurrency:
@@ -25,45 +25,23 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       backend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend == 'true' }}
-      frontend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.frontend == 'true' }}
-      admin: ${{ github.event_name != 'pull_request' || steps.filter.outputs.admin == 'true' }}
-      audit: ${{ github.event_name != 'pull_request' || steps.filter.outputs.audit == 'true' }}
       operations: ${{ github.event_name != 'pull_request' || steps.filter.outputs.operations == 'true' }}
-      local_upgrade: ${{ github.event_name != 'pull_request' || steps.filter.outputs.local_upgrade == 'true' }}
-      openapi: ${{ steps.filter.outputs.openapi }}
+      local_upgrade: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}
+      openapi: ${{ github.event_name == 'pull_request' && steps.filter.outputs.openapi == 'true' }}
     steps:
-      - name: Select PR checks
-        if: github.event_name == 'pull_request'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select checks
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
             backend:
-              - ".github/workflows/**"
-              - "hub/**"
-              - "tools/**"
-              - "deploy/**"
-              - "contracts/**"
-              - "pyproject.toml"
-              - "uv.lock"
-            frontend:
-              - ".github/workflows/**"
-              - "apps/web/**"
-              - "contracts/**"
-              - "design/**"
-              - "package.json"
-            admin:
-              - ".github/workflows/**"
-              - "admin/**"
-              - "contracts/**"
-              - "pyproject.toml"
-            audit:
-              - ".github/workflows/**"
-              - "**/pyproject.toml"
-              - "**/uv.lock"
-              - "**/package*.json"
-              - "apps/web/scripts/check-{frontend-audit,lint-globs}*.mjs"
-              - "tools/audit_advisories.py"
+              - "!{admin,apps/web,docs}/**"
+              - "apps/web/package.json"
+              - "apps/web/lib/api-schema.ts"
+              - "apps/web/workspace/**"
+              - "docs/{architecture,installation,operations}/**"
             openapi:
               - "contracts/openapi.json"
             local_upgrade:
@@ -478,8 +456,6 @@ jobs:
           exit "${failed}"
 
   frontend:
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
     name: Frontend (lint, types, tests, build)
     runs-on: ubuntu-latest
     defaults:
@@ -518,8 +494,6 @@ jobs:
           npm run check:initial-bundle
 
   admin:
-    needs: changes
-    if: needs.changes.outputs.admin == 'true'
     name: Admin (isolated)
     runs-on: ubuntu-latest
     steps:
@@ -682,8 +656,6 @@ jobs:
         run: python3 tools/check_repository_hygiene.py
 
   dependency-audit:
-    needs: changes
-    if: needs.changes.outputs.audit == 'true'
     name: Dependency audit
     runs-on: ubuntu-latest
     outputs:
@@ -735,15 +707,16 @@ jobs:
         with:
           fetch-depth: 2
       - name: Reject breaking changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          git show "$BASE_SHA:contracts/openapi.json" > "$RUNNER_TEMP/base.json"
+          git show HEAD^1:contracts/openapi.json > "$RUNNER_TEMP/base.json"
+          printf '%s INFO\n' response-optional-property-added response-property-enum-value-added \
+            response-body-any-of-added > "$RUNNER_TEMP/levels.txt"
           docker run --rm --network none \
+            -v "$RUNNER_TEMP/levels.txt:/levels.txt:ro" \
             -v "$RUNNER_TEMP/base.json:/base.json:ro" \
             -v "$GITHUB_WORKSPACE/contracts/openapi.json:/revision.json:ro" \
             tufin/oasdiff@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf \
-            breaking --allow-external-refs=false --fail-on WARN /base.json /revision.json
+            breaking --allow-external-refs=false --severity-levels /levels.txt --fail-on WARN /base.json /revision.json
 
   required:
     name: CI required
@@ -773,10 +746,7 @@ jobs:
           allowed-skips: >-
             ${{ needs.changes.outputs.backend == 'false' && 'backend,backend-tests-core,backend-tests-eval,backend-tests-upgrade-1,backend-tests-upgrade-2,backend-tests-upgrade-3' || '' }},
             ${{ needs.changes.outputs.local_upgrade == 'false' && 'local-upgrade-macos' || '' }},
-            ${{ needs.changes.outputs.frontend == 'false' && 'frontend' || '' }},
-            ${{ needs.changes.outputs.admin == 'false' && 'admin' || '' }},
             ${{ needs.changes.outputs.operations == 'false' && 'operations' || '' }},
-            ${{ needs.changes.outputs.audit == 'false' && 'dependency-audit' || '' }},
             ${{ needs.changes.outputs.openapi == 'false' && 'openapi' || '' }}
 
   prepare-release:
