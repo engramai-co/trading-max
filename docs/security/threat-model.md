@@ -8,8 +8,8 @@ flow or build trust changes.
 
 Each boundary table lists the STRIDE threats that apply (spoofing, tampering, repudiation,
 information disclosure, denial of service and elevation of privilege). Risk is H, M or L against the
-[review calibration](../../AGENTS.md#scope-and-review). **Unverified** marks a claim the repository
-cannot settle and names the check that settles it. TODO IDs refer to the owner's plan. N1 to N5 are
+[review calibration](../../AGENTS.md#scope-and-review). **Verified** records a confirmed control.
+**Gap** records a control or evidence gap. TODO IDs refer to the owner's plan. N1 to N5 are
 [suggested new items](#suggested-new-items).
 
 ## Data flow
@@ -79,8 +79,8 @@ Tailscale sharing is the only admission control for the product (owner decision 
 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
-| S | An admitted node acts as the owner | WireGuard node keys, tailnet policy and sharing | The product has no user check ([ADR-0140](../adr/0140-device-sessions.md)). **Unverified** which nodes the policy lets reach Mac `:443`, the VPS included (check the admin-console policy and request Mac `:443` from the VPS) | H | SEC-6, N1 |
-| I | Public exposure through Funnel | Bridge and dashboard reject `Tailscale-Funnel-Request` ([bridge.py](../../admin/src/trading_max_admin/bridge.py), [dashboard.py](../../admin/src/trading_max_admin/dashboard.py)) | The product web has no Funnel check. **Unverified** Funnel state (run `tailscale funnel status` on both hosts) | M | N1 |
+| S | An admitted node acts as the owner | WireGuard node keys, tailnet policy and sharing | The product has no user check ([ADR-0140](../adr/0140-device-sessions.md)). **Gap.** Production access is broader than intended and the full policy needs owner review | H | SEC-6, SEC-7 |
+| I | Public exposure through Funnel | Bridge and dashboard reject `Tailscale-Funnel-Request` ([bridge.py](../../admin/src/trading_max_admin/bridge.py), [dashboard.py](../../admin/src/trading_max_admin/dashboard.py)) | The product web has no Funnel check. **Verified (2026-12-19).** Serve was private and Funnel was inactive | M | SEC-7 |
 | E | Tailscale client flaw on the Hub | Vendor updates | Production Tailscale is behind a security release | M | AUD-4.7 (parked) |
 | D | Tailnet or coordination outage | Loopback use on the Mac keeps working | Remote access stops | L | REM-1 (parked) |
 
@@ -93,7 +93,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | E | An admitted device or unlocked phone uses the shared write bearer | The bearer stays server-side ([backend.ts](../../apps/web/lib/backend.ts)). Connected AI management is loopback-only ([route](../../apps/web/app/api/backend/settings/connected-ai/route.ts)) | Every other read and write is open, including Trading 212 keys, model keys and routes, ChatGPT login and conversation deletion. A route or login set by an intruder outlives removal of the device. The owner kept Settings writable from every address in AUD-3.1. MaxAI stays hidden (MX-24) | H | SEC-6, ARCH-4, N4 |
 | I | Cached portfolio data on a lost phone | `localStorage` snapshot cache with 32 entries, 768 KB and a 24-hour age checked on read ([snapshot-cache.ts](../../apps/web/lib/snapshot-cache.ts)). No service worker. Settings secrets stay out of client caches ([ADR-0089](../adr/0089-settings-credential-isolation.md)) | Data stays on the device until the next visit. Accepted in Q45 | M | SEC-6 clears it on revocation |
 | I | Script injection | CSP limits `connect-src`, `img-src` and framing to the same origin. The logo proxy accepts raster images from allowlisted origins ([ADR-0110](../adr/0110-web-security-headers-and-host-policy.md), [ADR-0101](../adr/0101-company-logo-proxy-resolution-and-safety.md)) | `script-src` keeps `'unsafe-inline'` because Next.js bootstrap scripts carry no nonce | L | none |
-| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | [run-web.sh](../../deploy/macos/run-web.sh) exports the whole secrets env file, so the process holds the write bearer and any provider key left there. **Unverified** which keys remain (list key names in `secrets/trading_max.env` without values) | H | ARCH-4, DEP-1 (parked), N3 |
+| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | **Gap.** The production web process environment is broader than needed | H | ARCH-4, DEP-1 (parked), SEC-9 |
 | D | Oversized bodies | 1,000,000-byte write ceiling and 512 bytes for browser events, counted before parsing ([ADR-0143](../adr/0143-request-body-limits.md)) | None known | L | AUD-3.8 (done) |
 | R | Unattributed changes | The API request log records route template, status and `caller` ([app.py](../../hub/api/trading_max_api/app.py)) | No device identity until device sessions are enforced | M | SEC-6, N4 |
 
@@ -111,10 +111,10 @@ Tailscale sharing is the only admission control for the product (owner decision 
 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
-| E | A CI job runs with the service account's rights | The deploy controller only accepts a verified release (B12) | AUD-3.7 found on 4 December that the runner runs as the service user, an administrator with passwordless `sudo`. A job can read the Keychain and state and become root. **Unverified** current state (check the runner service user and its `sudo -l`) | H | AUD-3.7 |
+| E | A CI job runs with the service account's rights | The deploy controller only accepts a verified release (B12) | **Gap.** The production runner lacks privilege isolation | H | AUD-3.7 |
 | I | Another local user reads state or secrets | State root under `~/Library`, `secrets/` at 0700 and its files at 0600 ([deploy/macos](../../deploy/macos/README.md)) | AUD-3.7 recorded `~/Services/trading-max` at 0755. Loopback API and web are open to every local user (B3) | M | AUD-3.7 |
-| I | Keychain access | Credentials in the login Keychain under `com.engram.trading-max.credentials`. Writes never put secrets in argv ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | **Unverified** the item access control list (check Keychain Access) | M | N2 |
-| I | Theft of the Mac | None in the product | LaunchAgents need a signed-in session. **Unverified** FileVault and automatic login (check `fdesetup status` and login settings) | M | N2 |
+| I | Keychain access | Credentials in the login Keychain under `com.engram.trading-max.credentials`. Writes never put secrets in argv ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | **Gap.** The credential access policy needs on-host owner verification | M | N2 |
+| I | Theft of the Mac | None in the product | **Verified (2026-12-19).** Disk encryption is active. **Gap.** Automatic sign-in settings need on-host owner verification | M | N2 |
 | T | State corruption | Content-addressed artifacts with digest checks ([ADR-0120](../adr/0120-artifact-digest-verification-per-file-stamp.md)), SQLite version gate (AUD-3.3), recoverable cutover (AUD-3.6, [ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | none |
 | D | Disk failure | Disk headroom alerts ([ADR-0115](../adr/0115-hub-diagnostics-and-admin-api.md)) | No backups since 1.97.16 ([PRIVACY.md](../../PRIVACY.md)). A failed disk loses all history | H | BAK-RB (parked) |
 
@@ -124,7 +124,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 |---|---|---|---|---|---|
 | S | Requests reach a fake API | Pinned HTTPS base URLs for live and demo with redirects off ([trading212.py](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py)) | Export downloads follow redirects without credentials | L | none |
 | I | API key leak | Key in the Keychain and never returned to the browser ([PRIVACY.md](../../PRIVACY.md)). Export links are redacted from logs (OBS-2) | None known | L | none |
-| E | A leaked key can trade | The Hub only reads | **Unverified** the key's permission scopes in Trading 212 (read scopes suffice) | M | N2 |
+| E | A leaked key can trade | The Hub only reads | **Gap.** The owner needs to confirm production credentials are read-only | M | N2 |
 | T | Wrong broker figures | Balance reconciliation and strict snapshot checks ([ADR-0018](../adr/0018-trading212-broker-sync-and-reconciliation.md), [ADR-0048](../adr/0048-trading212-csv-and-balance-conventions.md)) | None known | L | none |
 | D | Rate limits or outage | Request pacing ([ADR-0018](../adr/0018-trading212-broker-sync-and-reconciliation.md)) and `account_refresh_failed` alerts | Data goes stale | L | none |
 
@@ -155,9 +155,9 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | S | A fake gateway | Outbound WSS to the fixed `connect.tradingmax.engramai.co` origin from `max-connector` 0.2.0, pinned by SHA-256 in `uv.lock` ([ADR-0147](../adr/0147-connected-ai.md)) | None known | L | none |
 | E | Remote change of sharing | Management requires direct loopback in the web route and the API ([connected_ai.py](../../hub/api/trading_max_api/routes/connected_ai.py)) | None known | L | none |
 | I | An agent learns holdings | Off by default. Grants limited to `portfolio.read` and `ratios`. No amounts, quantities or account IDs ([PRIVACY.md](../../PRIVACY.md)) | Symbols, weights and returns reveal holdings. Agent providers keep replies | M | accepted |
-| T | Gateway compromise | Binding rechecked on each call. Pause, revoke or disconnect | A compromised gateway can read every ratio fact while linked. **Unverified** gateway hosting and access control, which sit outside this repository | M | CON-1b follow-ups |
+| T | Gateway compromise | Binding rechecked on each call. Pause, revoke or disconnect | A compromised gateway can read every ratio fact while linked. **Gap.** Gateway hosting and access controls need owner verification | M | CON-1b follow-ups |
 | R | Disputed agent calls | The gateway keeps call metadata for 30 days. The Hub keeps up to 4,096 shared facts | None known | L | none |
-| D | Call floods | Short connection timeouts | No Hub-side limit on connector calls in [manager.py](../../hub/api/trading_max_api/connector/manager.py). **Unverified** gateway limits | L | none |
+| D | Call floods | Short connection timeouts | No Hub-side limit on connector calls in [manager.py](../../hub/api/trading_max_api/connector/manager.py). **Gap.** Gateway limits need owner verification | L | CON-1b follow-ups |
 
 ## B9 · OVH probe to Hub admin API
 
@@ -173,8 +173,8 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
 | S | Someone else opens the dashboard | Serve on the VPS. `Tailscale-User-Login` must equal `OWNER_LOGIN`, plus HTTP Basic compared in constant time ([dashboard.py](../../admin/src/trading_max_admin/dashboard.py)) | None known | L | none |
-| E | A service compromise spreads | Locked `tm-admin` account, systemd sandboxing, 128 MiB limit and encrypted credentials ([unit](../../admin/deploy/trading-max-admin.service)) | **Unverified** other sites and SSH exposure on the VPS (check listening sockets and `sshd` settings) | M | N2 |
-| I | A VPS compromise reaches the Hub | The admin bearer reads diagnostics only | If the tailnet policy lets the VPS reach Mac `:443`, a VPS compromise gets full product access (B1) | H | N1 |
+| E | A service compromise spreads | Locked `tm-admin` account, systemd sandboxing, 128 MiB limit and encrypted credentials ([unit](../../admin/deploy/trading-max-admin.service)) | **Verified (2026-12-19).** SSH is restricted to private access and the service listeners were reviewed | M | N2 |
+| I | A VPS compromise reaches the Hub | The admin bearer reads diagnostics only | **Gap.** The production ingress isolation check failed (B1) | H | SEC-7 |
 | R | Lost incident history | 30 days of incidents in `ops.db` | None known | L | none |
 
 ## B11 · OVH to Healthchecks.io and Resend
@@ -182,7 +182,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
 | S | False heartbeats | Ping URLs encrypted with `systemd-creds`, fixed `https://hc-ping.com/` prefix and empty POSTs only ([transport.py](../../admin/src/trading_max_admin/transport.py)) | A leaked URL can mask an outage | L | none |
-| I | Mail content | Counts, disk figures and the private dashboard address. The send-only key is limited to `notify.engramai.co`. DKIM and SPF pass (OBS-7) | Resend and the mailbox see the tailnet host name. **Unverified** DMARC policy (check the `_dmarc` TXT record) | L | N2 |
+| I | Mail content | Counts, disk figures and the private dashboard address. The send-only key is limited to `notify.engramai.co`. DKIM and SPF pass (OBS-7) | Resend and the mailbox see the tailnet host name. **Gap.** The sending domain lacks DMARC enforcement | L | N2 |
 | D | Lost or duplicate mail | Week-keyed idempotency and a `weekly_reports` receipt ([admin](../../admin/README.md)) | One duplicate is possible after a missing receipt | L | none |
 
 ## B12 · GitHub to production
@@ -192,7 +192,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | S | A stolen admin account or automated session merges to `main` | Five required checks, strict and linear, enforced for admins. Secret scanning with push protection | Zero required approvals (owner decisions Q18 and Q24). Three admin accounts on each repository can change protection | H | AUD-3.7, N5 |
 | T | A malicious dependency or action | Actions pinned by SHA, 7-day Dependabot cooldown, gitleaks, `pip-audit`, `npm audit`, CodeQL and a daily advisory scan. Production runs `npm ci --ignore-scripts` with an empty allowlist ([ADR-0034](../adr/0034-macos-host-deployment-and-release-manager.md)) | The build runs on the production host with the service user's access | H | CI-4, AUD-3.7 |
 | T | A tampered release | The release holds the source bundle, checksum and SPDX SBOM, with build provenance for the public bundle ([publish-release.yml](../../.github/workflows/publish-release.yml)). The ops deploy accepts only a published, non-prerelease release whose tag matches product `main` | Production rebuilds from Git and checks no signature or attestation | M | CI-4 |
-| E | A public pull request reaches the runner | The runner is registered to the private ops repository. The product repository has none. First-time fork contributors need approval | **Unverified** organisation runner groups (an org admin can list them) | M | N2 |
+| E | A public pull request reaches the runner | The runner is registered to the private ops repository. The product repository has none. First-time fork contributors need approval | **Gap.** Organisation runner group access needs owner verification | M | SEC-11 |
 | R | Unknown deploy author | Actions logs, deployment journals under `deployments/` and the rollback hold ([ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | none |
 | D | A bad release | Smoke gate and automatic rollback ([ADR-0043](../adr/0043-macos-release-rollback-and-log-rotation.md), [ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | REL-1 |
 
@@ -211,8 +211,8 @@ enrollment, so one of them needs updating before IOS-1 starts.
 | A merge reaches production through an administrator account with Keychain access | B4, B12 | AUD-3.7, CI-4, N5 |
 | Any admitted device reads and writes everything, including credential, model-route and login changes that outlive its removal | B1, B2, B7 | SEC-6, ARCH-4, N4 |
 | Product reads on loopback need no credential | B3, B4 | ARCH-4, AUD-3.7 |
-| The VPS may reach the product web | B1, B10 | N1 |
-| The web process holds the whole secrets env file | B2, B7 | ARCH-4, N3 |
+| Production ingress lacks isolation | B1, B10 | SEC-7 |
+| The web process has excess environment access | B2, B7 | ARCH-4, SEC-9 |
 | No backups | B4 | BAK-RB (parked) |
 
 ## Suggested new items
@@ -220,7 +220,7 @@ enrollment, so one of them needs updating before IOS-1 starts.
 | ID | Item | Done when |
 |---|---|---|
 | N1 | Least-privilege tailnet policy | Only owner and shared devices reach Mac `:443`. The VPS reaches only Mac `:8443`. Funnel is off on both hosts. A request from the VPS to Mac `:443` fails |
-| N2 | Record production configuration | Runner user and `sudo`, Keychain item access, FileVault and automatic login, env file key names, Trading 212 key scopes, Serve and Funnel state, VPS sockets and SSH, DMARC and organisation runner groups are recorded and the **Unverified** rows here are updated |
+| N2 | Record production configuration | The owner verifies credential access, automatic sign-in and broker key scopes. The mail authentication policy is enforced |
 | N3 | Narrow the web environment | `run-web.sh` passes only the variables the web uses. Provider keys leave the env file and the env fallback in `provider_runtime.py` is removed |
 | N4 | Record sensitive Settings changes | Changes to broker credentials, model keys and routes, ChatGPT login and device sessions create a diagnostic event with a fixed code and no values, shown on the admin dashboard and in the weekly email |
 | N5 | Scope admin and automation credentials | Each repository has the fewest admin accounts needed. Automated sessions use repository-scoped tokens without admin rights |
