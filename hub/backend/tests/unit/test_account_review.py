@@ -201,8 +201,8 @@ def _campaign(
 def test_account_review_separates_money_flows_and_segments_reproducible_phases() -> None:
     strategy = {
         "twr_total_return": 0.15,
-        "sharpe_sonia": 1.2,
-        "sortino_sonia": 1.8,
+        "sharpe": 1.2,
+        "sortino": 1.8,
         "calmar_ratio": 0.9,
     }
 

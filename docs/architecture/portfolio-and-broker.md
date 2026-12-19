@@ -44,4 +44,4 @@ Stage `accounts.intraday_nav` (`valuation-history-v7`), schema v2 (`IntradayAnch
   - Drawdowns `curve[t] / peak - 1`; Calmar `annualised_return / |max_dd|` when `max_dd < 0`
   - Information ratio `mean(active) / sample_std(active) * sqrt(periods_per_year)` over equal-length benchmark returns
   - Missing/undefined denominators or `0` intervals return `null` (never zero).
-- **Current stage defaults:** although `calculate_performance()` accepts custom inputs, `AccountPerformanceStage` currently uses default `periods_per_year=252.0`, `risk_free_per_period=0.0` (note: output keys `sharpe_sonia` and `sortino_sonia` use `0.0`, not a live SONIA feed) and hardcodes benchmark `VOO` (GBP, `auto_adjusted_close`).
+- **Current stage defaults:** although `calculate_performance()` accepts custom inputs, `AccountPerformanceStage` currently uses default `periods_per_year=252.0`, `risk_free_per_period=0.0` (for `sharpe` and `sortino`) and hardcodes benchmark `VOO` (GBP, `auto_adjusted_close`).

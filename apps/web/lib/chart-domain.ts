@@ -19,12 +19,6 @@ export function paddedReturnDomain(values: number[]): [number, number] {
 
 const DEFAULT_PORTFOLIO_TIME_ZONE = "Europe/London";
 
-export const portfolioIntradayDisplayIntervalMinutes = {
-  "1D": 10,
-  "1W": 30,
-  "1M": 60,
-  "3M": 60,
-} as const;
 const zonedDateTimeFormatters = new Map<string, Intl.DateTimeFormat>();
 
 type ZonedDateTimeParts = {

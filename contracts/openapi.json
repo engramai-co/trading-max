@@ -25061,7 +25061,7 @@
             ],
             "title": "Periods"
           },
-          "sharpe_sonia": {
+          "sharpe": {
             "anyOf": [
               {
                 "type": "number"
@@ -25070,9 +25070,9 @@
                 "type": "null"
               }
             ],
-            "title": "Sharpe Sonia"
+            "title": "Sharpe"
           },
-          "sortino_sonia": {
+          "sortino": {
             "anyOf": [
               {
                 "type": "number"
@@ -25081,7 +25081,7 @@
                 "type": "null"
               }
             ],
-            "title": "Sortino Sonia"
+            "title": "Sortino"
           },
           "twr_total_return": {
             "anyOf": [

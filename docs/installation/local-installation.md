@@ -75,7 +75,7 @@ agent consent. See [what is shared](../../PRIVACY.md#connected-ai).
 
 ## Install as a web app (PWA)
 
-Trading Max ships a web app manifest (`apps/web/app/manifest.ts`, `display: "standalone"`):
+The web app manifest follows the selected interface language (`apps/web/app/manifest.webmanifest/route.ts`, `display: "standalone"`):
 
 - **macOS (Safari 17+ / macOS 14+):** open `http://127.0.0.1:3413` (or your private HTTPS host) and choose **File → Add to Dock…**.
 - **iPhone (iOS Safari 16.4+):** open your private HTTPS URL, tap **Share → Add to Home Screen**.

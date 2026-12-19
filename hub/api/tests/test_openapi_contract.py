@@ -39,6 +39,7 @@ def test_openapi_snapshot_contains_public_contract_surface() -> None:
     }
 
     schemas = contract["components"]["schemas"]
+    assert {"sharpe", "sortino"} <= schemas["ReviewStrategyMetrics"]["properties"].keys()
     for schema_name in (
         "AccountSummary",
         "DashboardResponse",

@@ -202,13 +202,12 @@ def taxonomy_reference() -> TaxonomyReference:
         )
         for row in crosswalk_dataset.mappings
     }
-    title_crosswalk = {
-        (row.sector.strip().casefold(), row.industry.strip().casefold()): match(
-            row.target_code,
-            row.confidence,
-        )
-        for row in crosswalk_dataset.title_mappings
-    }
+    title_crosswalk = {}
+    for row in crosswalk_dataset.title_mappings:
+        key = (row.sector.strip().casefold(), row.industry.strip().casefold())
+        if key in title_crosswalk:
+            raise ValueError(f"duplicate provider title key {key}")
+        title_crosswalk[key] = match(row.target_code, row.confidence)
     return TaxonomyReference(
         taxonomy_version=node_dataset.taxonomy_version,
         provider=crosswalk_dataset.provider,

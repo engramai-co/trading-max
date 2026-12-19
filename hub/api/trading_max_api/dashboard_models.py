@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import AliasChoices, ConfigDict, Field, model_validator
 from trading_max.analytics.review_evidence import InvestmentReviewEvidence
 from trading_max.research.facts import FinancialFacts, ResearchContext
 from trading_max.research.forward_pe import ForwardPeHistory
@@ -436,8 +436,12 @@ class ReviewStrategyMetrics(ApiModel):
     twr_total_return: float | None = None
     annualized_return: float | None = None
     annualized_volatility: float | None = None
-    sharpe_sonia: float | None = None
-    sortino_sonia: float | None = None
+    sharpe: float | None = Field(
+        default=None, validation_alias=AliasChoices("sharpe", "sharpe_sonia")
+    )
+    sortino: float | None = Field(
+        default=None, validation_alias=AliasChoices("sortino", "sortino_sonia")
+    )
     calmar_ratio: float | None = None
     information_ratio: float | None = None
     max_drawdown: float | None = None

@@ -152,6 +152,7 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       timeZone,
       timeZonePreference,
     }}>
+      <link rel="manifest" href={"/manifest.webmanifest?locale=" + locale} />
       {children}
     </LocaleContext.Provider>
   );

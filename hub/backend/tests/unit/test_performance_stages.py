@@ -74,6 +74,8 @@ def test_account_performance_stage_uses_previous_immutable_nav(tmp_path: Path) -
         )
     ).payload
     assert payload["A"]["periods"] == 2
+    assert payload["A"]["sharpe"] == pytest.approx(3.84012205)
+    assert payload["A"]["sortino"] == pytest.approx(11.67397105)
     assert payload["B"]["twr_total_return"] == pytest.approx(0.01, abs=1e-8)
 
 
@@ -110,8 +112,8 @@ def test_explicitly_ineligible_nav_cannot_revive_performance(
     assert payload["periods"] == 0
     assert payload["twr_total_return"] is None
     assert payload["max_drawdown"] is None
-    assert payload["sharpe_sonia"] is None
-    assert payload["sortino_sonia"] is None
+    assert payload["sharpe"] is None
+    assert payload["sortino"] is None
     assert payload["net_external_flows_gbp"] == 200
     assert ref.quality.status == "warning"
     assert "unverified cash-flow timing" in result.warnings[0]
@@ -141,7 +143,7 @@ def test_account_performance_stage_publishes_initial_baseline_without_ratios(
     assert len(result.warnings) == 2
     assert payload["A"]["periods"] == 0
     assert payload["A"]["twr_total_return"] is None
-    assert payload["A"]["sharpe_sonia"] is None
+    assert payload["A"]["sharpe"] is None
     assert (
         next(
             ref for ref in result.artifacts if ref.key == "account/performance_a.json"

@@ -22,7 +22,13 @@ def test_taxonomy_reference_is_versioned_data_not_a_ticker_universe() -> None:
     )
 
 
-def test_configured_crosswalk_fails_loudly_for_an_unknown_node(
+@pytest.mark.parametrize(
+    ("target_code", "error"),
+    [("99999999", "unknown GICS node"), ("50203010", "duplicate provider title key")],
+)
+def test_configured_crosswalk_rejects_invalid_mappings(
+    target_code: str,
+    error: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -37,18 +43,26 @@ def test_configured_crosswalk_fails_loudly_for_an_unknown_node(
         "mappings": [
             {
                 "profileKey": "semiconductors",
-                "targetCode": "99999999",
+                "targetCode": target_code,
                 "confidence": 0.8,
             }
         ],
-        "titleMappings": [],
+        "titleMappings": [
+            {
+                "sector": sector,
+                "industry": industry,
+                "targetCode": "50203010",
+                "confidence": 0.8,
+            }
+            for sector, industry in [("Tech", "Chips"), (" tech", "CHIPS ")]
+        ],
     }
     path = tmp_path / "crosswalk.json"
     path.write_text(json.dumps(crosswalk), encoding="utf-8")
     monkeypatch.setenv("TRADING_MAX_GICS_CROSSWALK_PATH", str(path))
     taxonomy_reference.cache_clear()
 
-    with pytest.raises(ValueError, match="unknown GICS node"):
+    with pytest.raises(ValueError, match=error):
         taxonomy_reference()
 
     taxonomy_reference.cache_clear()

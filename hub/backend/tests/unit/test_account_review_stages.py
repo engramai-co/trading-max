@@ -29,8 +29,8 @@ PERFORMANCE = {
     "twr_total_return": 0.01,
     "annualized_return": 0.12,
     "annualized_volatility": 0.20,
-    "sharpe_sonia": 0.8,
-    "sortino_sonia": 1.1,
+    "sharpe": 0.8,
+    "sortino": 1.1,
     "calmar_ratio": 0.7,
     "information_ratio": 0.3,
     "max_drawdown": -0.01,
@@ -193,7 +193,7 @@ def test_account_review_stage_consumes_typed_lenses_and_publishes_both_accounts(
         review = stored.payload["accounts"][code]
         assert review["account"] == {"code": code, "kind": profile, "currency": "GBP"}
         assert review["strategy_risk"]["metrics"]["twr_total_return"] == 0.01
-        assert review["strategy_risk"]["metrics"]["sharpe_sonia"] == 0.8
+        assert review["strategy_risk"]["metrics"]["sharpe"] == 0.8
         assert review["coverage"]["provenance"]["performance_artifact_id"]
         assert review["coverage"]["provenance"]["lookthrough_artifact_id"]
         assert review["ending_risk"]["exposures"]["country"]["buckets"][0]["label"] == (
@@ -251,8 +251,8 @@ def test_account_review_stage_carries_unavailable_reasons_and_upstream_quality(
         **PERFORMANCE,
         "periods": 0,
         "twr_total_return": None,
-        "sharpe_sonia": None,
-        "sortino_sonia": None,
+        "sharpe": None,
+        "sortino": None,
         "calmar_ratio": None,
     }
     artifacts, upstream = _seed_inputs(

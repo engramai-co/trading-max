@@ -4,7 +4,7 @@ Trading Max is a single-user, local-first, read-only investment workspace. All s
 
 ## Runtime layers
 
-1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.ts`). Calls the API server-side with the internal write token so secrets never reach client JavaScript. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
+1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.webmanifest/route.ts`). Calls the API server-side with the internal write token so secrets never reach client JavaScript. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
 2. **FastAPI control plane (`hub/api`, `127.0.0.1:8421`):** Serves lens endpoints, OpenAPI schema, snapshot/artifact downloads and MaxAI chat. Writes refresh requests to `trading_max.db` and runs lightweight background schedulers and monitors: `scheduler`, `intraday_scheduler`, `performance_scheduler`, `alert_monitor` (off by default; 300 s held / 900 s watchlist), `sector_monitor` (on by default in `Settings.from_env()` via `TRADING_MAX_SECTOR_MONITOR_ENABLED`), `oauth_login` and `brief_writer`.
 3. **Durable worker (`hub/api/trading_max_api/worker_main.py` + `hub/backend/`):** Claims leased jobs in three trigger-isolated lanes (`main`, `-live`, `-analysis`), executes typed application stages and publishes immutable snapshots ([durable job runtime](durable-job-runtime.md)).
 4. **External state root:**
@@ -29,7 +29,7 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 
 | Path | Ownership |
 |---|---|
-| `apps/web/app/` | Next.js App Router pages, BFF proxy routes (`/api/backend/**`), global CSS, `manifest.ts` |
+| `apps/web/app/` | Next.js App Router pages, BFF proxy routes (`/api/backend/**`), global CSS, `manifest.webmanifest/route.ts` |
 | `apps/web/workspace/` | Feature views, charts, overlays and MaxAI assistant UI (`workspace/assistant/`) |
 | `apps/web/components/ui/` | Tailwind CSS v4 + shadcn/ui (`base-luma`, `@base-ui/react`) primitives |
 | `apps/web/ui/` | Shared chart wrappers and `brand-mark.tsx` |
