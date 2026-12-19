@@ -299,6 +299,9 @@ def test_london_fall_back_snapshots_keep_fridays_opening(tmp_path: Path) -> None
         "snapshot_20261025T013000Z.json",
         "snapshot_20261025T235959Z.json",
     ]
+    assert [path.name for path in stage._day_snapshots("invest", date(2026, 10, 26))] == [
+        "snapshot_20261026T000000Z.json"
+    ]
     for path, expected in zip(sunday, ("0.10", "1.21", "-0.03", "12.33"), strict=True):
         current = metrics_from_snapshot_file("invest", path)
         _, result = update_day_attribution(

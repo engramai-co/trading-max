@@ -138,7 +138,9 @@ def _operations():
         yield method, path, operations[method, path]
 
 
-def test_openapi(tmp_path, research_root, typed_fixture, seed_watchlist, monkeypatch, subtests):
+def test_openapi(
+    tmp_path, research_root, typed_fixture, seed_watchlist, monkeypatch, subtests, capfd
+):
     root = tmp_path / "hub"
     store = ArtifactStore(root)
     typed_fixture(research_root, store)
@@ -173,6 +175,7 @@ def test_openapi(tmp_path, research_root, typed_fixture, seed_watchlist, monkeyp
             raise_server_exceptions=False,
         ) as client:
             _scan(client, run_id, subtests)
+    assert "blocked outbound request" not in capfd.readouterr().err
 
 
 def _send(client, admin, method, path, operation, values, bodies):
