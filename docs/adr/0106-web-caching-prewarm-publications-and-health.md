@@ -28,8 +28,7 @@ The Hub publishes new live snapshots every few minutes and may expire older snap
    - Wake a background health check on `online`, `focus` and `visibilitychange` so open views silently pick up new snapshots after reconnect without displaying offline banners.
    - On a new `runId`: retry `portfolio-history` only if the current key failed (new keys arrive from the updated lens `runId`); invalidate `workspace-research` only for `overview` and `ledger` (which contain snapshot-dependent holdings/records); invalidate `evidence-notices` only when `enabled === true`.
 
-4. **Module-level analysis run state** (`apps/web/lib/analysis-runs.ts`):
-   - Keep active analysis run maps and listeners at module scope so unmounting a panel while switching tabs or tickers never cancels or hides an in-flight analysis run.
+4. *(Historical)* The retired analysis panel kept in-flight runs in memory across tab and ticker changes. The web client no longer tracks those runs.
 
 5. **Deployment version checks, job timestamps, and health probe bounding** (`apps/web/lib/health.ts`, `apps/web/lib/health-server.ts`; tested in `apps/web/lib/health-versions.test.ts`, `apps/web/lib/health.test.ts`, `apps/web/lib/health-server.test.ts`):
    - Confirmed version/commit conflicts across live components take precedence over missing metadata. Bind the 30-second rolling-deploy grace window specifically to the differing pair so an unrelated restarting worker cannot mask a stale web/API divergence.

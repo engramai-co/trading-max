@@ -12,7 +12,6 @@ const CONVERTED_SPACING_SITES: ReadonlyArray<readonly [string, readonly string[]
   ["workspace/holdings.tsx", ["gap-mx-sm"]],
   ["workspace/local-onboarding-panel.tsx", ["gap-mx-md", "gap-mx-lg", "gap-mx-xl", "mb-mx-sm", "mt-mx-sm"]],
   ["workspace/look-through.tsx", ["gap-mx-sm", "gap-mx-md", "gap-mx-lg", "mb-mx-md", "mt-mx-lg"]],
-  ["workspace/narrative.tsx", ["gap-mx-md"]],
   ["workspace/research-analyst.tsx", ["gap-mx-xs"]],
   ["workspace/research-company.tsx", ["gap-mx-md", "mb-mx-lg"]],
   ["workspace/research-evidence.tsx", ["gap-mx-xs"]],

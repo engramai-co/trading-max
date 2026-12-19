@@ -77,7 +77,6 @@ import { MarketQuoteBasis, SecurityPeek } from "./security-peek";
 import { PageInspection } from "./assistant/inspection-entry";
 import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { useSearchParams } from "next/navigation";
-import { Narrative } from "./narrative";
 import { SearchPicker, SelectPicker } from "./picker";
 import { holdingDetailNameClass, holdingFocusClass, holdingRowValueClass, mobileHoldingClass } from "./holdings-styles";
 import { useCompactRecords } from "./holdings-layout";
@@ -1254,7 +1253,6 @@ function Exposure({
         </TabPanel>
         </TabsScope>
       </Panel>
-      <Narrative snapshot={snapshot} lens="hidden_exposure" page="holdings" />
       {view === "companies" && chart !== "pie" && (!selected || phone) && role}
       <WorkspaceSheet
         modal={!dockedAssistant}
