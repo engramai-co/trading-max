@@ -87,7 +87,7 @@ describe("web runtime telemetry publisher", () => {
   it.each([["ENOENT", 0], ["EACCES", 1]] as const)("contains publish and cleanup failures (%s)", async (code, warnings) => {
     const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-cleanup-"));
     tempDirs.push(root);
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
     vi.doMock("./health-server", () => ({ webComponentRuntimeStatus: () => ({}) }));
     const unlink = vi.fn(() => { throw Object.assign(new Error(), { code }); });
     vi.doMock("node:fs", async (original) => ({

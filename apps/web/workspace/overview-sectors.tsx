@@ -436,7 +436,7 @@ function useMapTiles<K extends string>(entries: { key: K; weight: number; names:
     }
     return best?.tiles ?? [];
   }, [layout, size, measure, budgets]);
-  return { map, tiles, measure, budgets };
+  return { map, tiles, measure, budgets, size };
 }
 
 function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: number; label: string }) {
@@ -453,7 +453,7 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
     const short = locale === "zh" ? full : place.short;
     return { full, short, tiny: short };
   };
-  const { map, tiles, measure, budgets } = useMapTiles<WorldKey>([
+  const { map, tiles, measure, budgets, size } = useMapTiles<WorldKey>([
     ...markets.map((item) => ({ key: item.market, weight: item.weight ?? 0, names: names(item.market) })),
     { key: "other", weight: other, names: names("other") },
   ]);
