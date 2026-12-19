@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.2] - 2026-12-19
+
+### Changed
+
+- Alert quotes from US OTC venues such as MBGAF count as missing only after two hours without a new trade during the session; other venues keep their limits and price alerts still use the latest quote (MON-10). Sector board refreshes are due from their planned time, so a check that runs a few milliseconds early no longer skips a round (MON-8).
+
 ## [1.99.1] - 2026-12-19
 
 ### Changed
