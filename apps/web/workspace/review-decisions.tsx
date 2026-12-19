@@ -147,7 +147,7 @@ export function latestDecisions(reviews: DashboardLens["decisionReviews"], limit
     .sort((a, b) => b.date.localeCompare(a.date) || (b.amountGbp ?? 0) - (a.amountGbp ?? 0));
   const kept = rows.filter(observing);
   const count = accounts.reduce(
-    (sum, [, review]) => sum + (review ? review.observingCount : 0),
+    (sum, [, review]) => sum + (review?.observingCount ?? (review?.decisions ?? []).filter(observing).length),
     0,
   );
   return {

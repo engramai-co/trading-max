@@ -565,6 +565,17 @@
             ],
             "title": "Horizondays"
           },
+          "observingCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observingcount"
+          },
           "reason": {
             "anyOf": [
               {
@@ -6606,7 +6617,7 @@
           },
           "decisionReviews": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/DecisionReviewIndex"
+              "$ref": "#/components/schemas/AccountDecisions"
             },
             "propertyNames": {
               "enum": [
@@ -7754,101 +7765,6 @@
           "kind"
         ],
         "title": "DecisionEvent",
-        "type": "object"
-      },
-      "DecisionReviewIndex": {
-        "properties": {
-          "asOf": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Asof"
-          },
-          "buys": {
-            "$ref": "#/components/schemas/DecisionSide"
-          },
-          "closedTrades": {
-            "items": {
-              "$ref": "#/components/schemas/ClosedTradeReview"
-            },
-            "title": "Closedtrades",
-            "type": "array"
-          },
-          "coverage": {
-            "$ref": "#/components/schemas/DecisionCoverage"
-          },
-          "decisions": {
-            "items": {
-              "$ref": "#/components/schemas/TradeDecision"
-            },
-            "title": "Decisions",
-            "type": "array"
-          },
-          "horizonDays": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Horizondays"
-          },
-          "observingCount": {
-            "title": "Observingcount",
-            "type": "integer"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "roundTripSummary": {
-            "$ref": "#/components/schemas/RoundTripSummary"
-          },
-          "roundTrips": {
-            "items": {
-              "$ref": "#/components/schemas/RoundTripReview"
-            },
-            "title": "Roundtrips",
-            "type": "array"
-          },
-          "sells": {
-            "$ref": "#/components/schemas/DecisionSide"
-          },
-          "status": {
-            "enum": [
-              "available",
-              "unavailable"
-            ],
-            "title": "Status",
-            "type": "string"
-          },
-          "unpricedBasketBuys": {
-            "items": {
-              "$ref": "#/components/schemas/TradeDecision"
-            },
-            "title": "Unpricedbasketbuys",
-            "type": "array"
-          }
-        },
-        "required": [
-          "status",
-          "observingCount"
-        ],
-        "title": "DecisionReviewIndex",
         "type": "object"
       },
       "DecisionSide": {

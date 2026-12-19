@@ -234,6 +234,17 @@ describe("the review index", () => {
     expect(index.watching).toHaveLength(8);
     expect(index.recent.map((row) => [row.account, row.ticker])).toEqual([["A", "OLD"]]);
   });
+
+  it("counts the rows themselves in payloads from before the count", () => {
+    const index = latestDecisions({
+      B: {
+        status: "available",
+        decisions: [decision("2026-10-01", "AMD", 5), decision("2026-11-03", "NVDA", 0), decision("2026-11-03", "NVDA", 0)],
+      },
+    });
+    expect(index).toMatchObject({ watchingCount: 2, watching: ["NVDA"], watchingMore: false });
+    expect(index.recent.map((row) => [row.account, row.ticker])).toEqual([["B", "AMD"]]);
+  });
 });
 
 describe("the context line under a decision", () => {

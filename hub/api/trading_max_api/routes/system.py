@@ -53,7 +53,6 @@ from ..dashboard_models import (
     DashboardLensSnapshot,
     DashboardResponse,
     DayAttribution,
-    DecisionReviewIndex,
     InvestableAccountCode,
     NavPoint,
     OverviewReviewSummary,
@@ -176,12 +175,11 @@ def _observing(decision: TradeDecision) -> bool:
     return decision.return_to_date is None
 
 
-def _review_index(review: AccountDecisions, keep: int = 8) -> DecisionReviewIndex:
+def _review_index(review: AccountDecisions, keep: int = 8) -> AccountDecisions:
     """Every decision, which the review's timeline plots, with its latest round trips and closed trades."""
 
-    return DecisionReviewIndex.model_validate(
-        {
-            **dict(review),
+    return review.model_copy(
+        update={
             "observing_count": sum(1 for row in review.decisions if _observing(row)),
             "round_trips": review.round_trips[-keep:],
             "closed_trades": review.closed_trades[:3],

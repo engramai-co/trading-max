@@ -18,4 +18,4 @@ Review links MaxAI citations to exact trade rows including dotted tickers (`SEMI
 
 ## Consequences
 
-- Colliding rows keep their published order through `reviewOrdinal`. The review lens supplies the observing count even for retained decisions without observation metadata.
+- Colliding rows keep their published order through `reviewOrdinal`. The legacy row count fallback in `latestDecisions` remains tracked in `cmt1-e-excuses.md`.
