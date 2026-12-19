@@ -29,6 +29,7 @@
 - [Deployment profiles](../deploy/README.md) · [Advanced macOS service deployment](../deploy/macos/README.md)
 - [Log redaction and allow-lists](operations/logging-redaction.md) — structured log allow-lists, exception reduction, canary tests and `0600` log permissions.
 - [Admin read-only credentials](operations/admin-credentials.md) — issuing, listing and revoking per-Hub OVH monitoring credentials for `/admin/v1/*`.
+- [Threat model](security/threat-model.md) — data flow, trust boundaries, STRIDE per boundary, residual risks and their TODO items.
 - [Storage maintenance](operations/storage-maintenance.md) — rebuildable query caches, installation budget census and hard-linked shared runtime dependencies.
 - [Simulated-broker preview](operations/broker-mock-preview.md) — running and testing the web app against mock Trading 212 inputs with real market adapters.
 
