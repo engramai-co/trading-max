@@ -21,7 +21,6 @@ from trading_max.ingestion.brokers.trading212 import (
 from .counterexample_harness import (
     CASH_ONLY_COLUMNS,
     FULL_INVEST_COLUMNS,
-    KnownDefectFailure,
     format_csv,
     history_loader_from_maps,
     invest_row,
@@ -46,6 +45,7 @@ def _summary(total: str, invested: str, pies: str) -> dict[str, Any]:
     )
     summary = payload["account_summary"]
     summary["totalValue"] = total
+    summary["investments"].update(totalCost=invested, unrealizedProfitLoss="0.00")
     summary["cash"].update(reservedForOrders="2.34", inPies=pies)
     return payload
 
@@ -56,22 +56,6 @@ def _summary(total: str, invested: str, pies: str) -> dict[str, Any]:
         pytest.param("112.45", "100.00", "0.00", "12.45", "12.45", id="reserved"),
         pytest.param("116.12", "100.00", "3.67", "16.12", "16.12", id="pie-separate"),
         pytest.param("116.12", "103.67", "3.67", "12.45", "16.12", id="pie-embedded"),
-        pytest.param(
-            "112.45",
-            "100.00",
-            "3.67",
-            "12.45",
-            "12.45",
-            id="pie-omitted",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=KnownDefectFailure,
-                reason=(
-                    "Strict reconciliation deducts disclosed pie cash from filled investments "
-                    "even when total and investments both exclude it"
-                ),
-            ),
-        ),
     ],
 )
 def test_reserved_and_pie_cash_reconcile_to_filled_positions(
@@ -81,12 +65,7 @@ def test_reserved_and_pie_cash_reconcile_to_filled_positions(
     expected = verify_broker_snapshot_baseline(payload)
     assert expected.cash_gbp == Decimal(reported_cash)
     assert expected.investments_gbp == Decimal("100.00")
-    try:
-        snapshot = snapshot_from_payload("invest", "live", payload)
-    except Trading212ReconciliationError as exc:
-        assert exc.failed_checks == ("positions_match_investments",)
-        assert "position_delta_gbp=3.67;" in str(exc)
-        raise KnownDefectFailure(str(exc)) from exc
+    snapshot = snapshot_from_payload("invest", "live", payload)
     assert snapshot.account.cash_total == Decimal(counted_cash)
     metrics = account_snapshot_metrics("invest", snapshot)
     assert metrics.cash_gbp == expected.cash_gbp
@@ -107,6 +86,14 @@ def test_invalid_cash_total_is_rejected(total: str, pies: str, delta: str) -> No
         snapshot_from_payload("invest", "live", payload)
     assert caught.value.failed_checks == ("cash_plus_investments_matches_total",)
     assert f"account_total_delta_gbp={delta};" in str(caught.value)
+
+
+def test_pie_omitted_from_both_total_and_investments_is_rejected() -> None:
+    payload = _summary("112.45", "100.00", "3.67")
+    with pytest.raises(Trading212ReconciliationError) as caught:
+        snapshot_from_payload("invest", "live", payload)
+    assert caught.value.failed_checks == ("positions_match_investments",)
+    assert "position_delta_gbp=3.67;" in str(caught.value)
 
 
 def _daily_nav(
