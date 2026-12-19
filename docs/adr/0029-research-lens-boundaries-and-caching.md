@@ -10,7 +10,7 @@ The research workspace serves lightweight directory shells, scoped issuer lenses
 
 ## Decision
 
-- **Directory shell vs scoped lens:** In the lightweight `ResearchDirectoryInstrument` shell, capability flags (`has_market`, etc.) remain intentionally `False` until a scoped lens is requested. `watchlist_ticker` can map a saved bare symbol to its displayed exact held listing; `direct_value_gbp` uses the broker basis shown on holdings (falling back to research quotes); `broker_listing` (`LSE:IAG`) is populated only when a single line with a known market holds the ticker.
+- **Directory shell vs scoped lens:** In the lightweight `ResearchDirectoryInstrument` shell, capability flags (`has_market`, etc.) remain intentionally `False` until a scoped lens is requested. `direct_value_gbp` uses the broker basis shown on holdings (falling back to research quotes); `broker_listing` (`LSE:IAG`) is populated only when a single line with a known market holds the ticker.
   - [dashboard_models.py](../../hub/api/trading_max_api/dashboard_models.py) (`ResearchDirectoryInstrument`)
 - **Lens data boundaries & freshness:**
   - Reported-versus-estimate earnings history is sourced from the analyst artifact because the earnings calendar contains only the upcoming event.

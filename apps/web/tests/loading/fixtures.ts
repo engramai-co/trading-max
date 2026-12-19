@@ -129,7 +129,7 @@ const benchmarkResponses: Record<string, unknown> = {
 const responses: Record<string, unknown> = {
   "/profile": { displayName: "Synthetic workspace", accountLabels: { A: "Synthetic Invest" } },
   "/health": health,
-  "/assistant/status": { ready: false, code: "assistant_disabled", provider: null, model: null },
+  "/assistant/status": { ready: false, code: "assistant_disabled", provider: null },
   "/health/details": { health, checkedAt: asOf, refresh: {}, jobs: [], errors: [] },
   "/settings/integrations": {
     deploymentMode: "personal_tailnet",
