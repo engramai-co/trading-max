@@ -1463,7 +1463,10 @@ class AccountDecisions(ApiModel):
     round_trips: list[RoundTripReview] = Field(default_factory=list)
     round_trip_summary: RoundTripSummary = Field(default_factory=RoundTripSummary)
     closed_trades: list[ClosedTradeReview] = Field(default_factory=list)
-    observing_count: int | None = None
+
+
+class DecisionReviewIndex(AccountDecisions):
+    observing_count: int
 
 
 class DashboardLensSnapshot(ApiModel):
@@ -1498,7 +1501,7 @@ class DashboardLensSnapshot(ApiModel):
     selected_cfd_review: CfdAccountReview | None = None
     selected_account_report: dict[str, Any] | None = None
     selected_account_decisions: AccountDecisions | None = None
-    decision_reviews: dict[InvestableAccountCode, AccountDecisions] = Field(default_factory=dict)
+    decision_reviews: dict[InvestableAccountCode, DecisionReviewIndex] = Field(default_factory=dict)
     review_evidence: InvestmentReviewEvidence | None = None
     selected_risk: RiskMetrics | None = None
     cfd: CfdSummary | None = None

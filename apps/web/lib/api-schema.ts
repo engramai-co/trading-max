@@ -2103,8 +2103,6 @@ export interface components {
             decisions?: components["schemas"]["TradeDecision"][];
             /** Horizondays */
             horizonDays?: number | null;
-            /** Observingcount */
-            observingCount?: number | null;
             /** Reason */
             reason?: string | null;
             roundTripSummary?: components["schemas"]["RoundTripSummary"];
@@ -3980,7 +3978,7 @@ export interface components {
             dayAttribution?: components["schemas"]["DayAttribution"] | null;
             /** Decisionreviews */
             decisionReviews?: {
-                [key: string]: components["schemas"]["AccountDecisions"];
+                [key: string]: components["schemas"]["DecisionReviewIndex"];
             };
             /** Generatedat */
             generatedAt: string;
@@ -4340,6 +4338,34 @@ export interface components {
             toGrade?: string | null;
             /** Url */
             url?: string | null;
+        };
+        /** DecisionReviewIndex */
+        DecisionReviewIndex: {
+            /** Asof */
+            asOf?: string | null;
+            buys?: components["schemas"]["DecisionSide"];
+            /** Closedtrades */
+            closedTrades?: components["schemas"]["ClosedTradeReview"][];
+            coverage?: components["schemas"]["DecisionCoverage"];
+            /** Decisions */
+            decisions?: components["schemas"]["TradeDecision"][];
+            /** Horizondays */
+            horizonDays?: number | null;
+            /** Observingcount */
+            observingCount: number;
+            /** Reason */
+            reason?: string | null;
+            roundTripSummary?: components["schemas"]["RoundTripSummary"];
+            /** Roundtrips */
+            roundTrips?: components["schemas"]["RoundTripReview"][];
+            sells?: components["schemas"]["DecisionSide"];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unavailable";
+            /** Unpricedbasketbuys */
+            unpricedBasketBuys?: components["schemas"]["TradeDecision"][];
         };
         /** DecisionSide */
         DecisionSide: {

@@ -100,12 +100,12 @@ describe("the review's scope", () => {
   });
 
   it("plots both accounts' decisions by date and leaves out an account without a review", () => {
-    const reviews = {
-      A: { status: "available", decisions: [decision("2026-10-02", "AAA")] },
-      B: { status: "available", decisions: [decision("2026-10-01", "BBB")] },
-    } as unknown as Parameters<typeof allDecisions>[0];
+    const reviews: Parameters<typeof allDecisions>[0] = {
+      A: { status: "available", observingCount: 0, decisions: [decision("2026-10-02", "AAA")] },
+      B: { status: "available", observingCount: 0, decisions: [decision("2026-10-01", "BBB")] },
+    };
     expect(allDecisions(reviews).map((row) => row.account + row.ticker)).toEqual(["BBBB", "AAAA"]);
-    expect(allDecisions({ ...reviews, B: { status: "unavailable" } } as typeof reviews).map((row) => row.ticker)).toEqual(["AAA"]);
+    expect(allDecisions({ ...reviews, B: { status: "unavailable", observingCount: 0 } }).map((row) => row.ticker)).toEqual(["AAA"]);
   });
 
   it("adds round trips across accounts", () => {

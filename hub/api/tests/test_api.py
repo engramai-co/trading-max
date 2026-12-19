@@ -393,7 +393,13 @@ def test_review_lens_counts_observing_decisions_before_keeping_the_latest(
         key="account/decisions.json",
         payload={
             "schema_version": 1,
-            "accounts": {"A": {"status": "available", "decisions": [scored, *waiting]}},
+            "accounts": {
+                "A": {"status": "available", "decisions": [scored, *waiting]},
+                "B": {
+                    "status": "available",
+                    "decisions": [decision | {"date": "2026-10-01", "ticker": "OLD"}],
+                },
+            },
         },
         kind="account_decisions",
         producer_version="test",
@@ -412,7 +418,9 @@ def test_review_lens_counts_observing_decisions_before_keeping_the_latest(
     )
 
     with TestClient(app) as client:
-        index = client.get("/v1/dashboard/lens/review").json()["decisionReviews"]["A"]
+        reviews = client.get("/v1/dashboard/lens/review").json()["decisionReviews"]
+        index = reviews["A"]
+        assert reviews["B"]["observingCount"] == 1
         account = client.get("/v1/dashboard/lens/account-analysis?account=A").json()
         pinned = client.get(
             "/v1/dashboard/lens/review",

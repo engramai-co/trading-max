@@ -6,7 +6,7 @@ import { holdingSignals, SIGNAL_LIMIT } from "./attention";
 import { COLOURED_HOLDINGS, holdingsLedger, overviewHoldingsState, overviewScopedHoldings, readingColumns } from "./overview-holdings-data";
 
 const holding = (ticker: string, value: number, extra: Partial<Holding> = {}) =>
-  ({ ticker, name: ticker + " Inc", account: "A", currentValueGbp: value, costGbp: value, pnlGbp: 0, pnlPct: 0, isFund: false, ...extra }) as Holding;
+  ({ ticker, researchTicker: ticker, name: ticker + " Inc", account: "A", currentValueGbp: value, costGbp: value, pnlGbp: 0, pnlPct: 0, isFund: false, ...extra }) as Holding;
 const tickers = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
 
 describe("overview holdings ledger", () => {
@@ -93,7 +93,7 @@ describe("overview holdings ledger", () => {
     expect(row.day).toBe(0);
   });
 
-  it("matches a fund by research code first and falls back to its display code", () => {
+  it("matches a fund only by its research listing", () => {
     const ledger = holdingsLedger({
       holdings: [holding("NVDA", 200, { costGbp: 100, pnlGbp: 100 }), holding("VWRP", 100, { isFund: true, researchTicker: "VWRP.L" }), holding("EQGB", 75, { isFund: true, researchTicker: "EQGB.L" })],
       technical: [{ ticker: "NVDA", score: 64 }, { ticker: "VWRP", score: 27 }, { ticker: "VWRP.L", score: 46 }, { ticker: "EQGB", score: 70 }] as never,
@@ -102,7 +102,7 @@ describe("overview holdings ledger", () => {
     });
     expect(ledger.rows[0]).toMatchObject({ ticker: "NVDA", fund: false, score: 64, upside: -0.2, pnl: 1, href: "/research?ticker=NVDA" });
     expect(ledger.rows[1]).toMatchObject({ ticker: "VWRP", fund: true, score: 46, upside: null, href: "/research?ticker=VWRP.L" });
-    expect(ledger.rows[2]).toMatchObject({ ticker: "EQGB", fund: true, score: 70, upside: null });
+    expect(ledger.rows[2]).toMatchObject({ ticker: "EQGB", fund: true, score: null, upside: null });
   });
 
   it("uses the same unrounded loss for the ledger and signals, with the first position as fallback", () => {

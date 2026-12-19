@@ -4,7 +4,7 @@ import type { Holding } from "@/lib/types";
 import { holdingSignals } from "./attention";
 
 const holding = (ticker: string, costGbp: number, pnlGbp: number, account = "A", isFund = false) =>
-  ({ ticker, account, costGbp, pnlGbp, pnlPct: pnlGbp / costGbp, currentValueGbp: costGbp + pnlGbp, isFund }) as unknown as Holding;
+  ({ ticker, researchTicker: ticker, account, costGbp, pnlGbp, pnlPct: pnlGbp / costGbp, currentValueGbp: costGbp + pnlGbp, isFund }) as unknown as Holding;
 const technical = (ticker: string, score: number | null, rsi: number | null = 50) =>
   ({ ticker, score, rsi }) as never;
 const valuation = (ticker: string, ev5Upside: number) => ({ ticker, ev5Upside }) as never;
@@ -33,7 +33,16 @@ describe("overview holding signals", () => {
     });
     expect(signal).toMatchObject({ ticker: "IGLT", href: "/research?ticker=IGLT.L&view=technical&technicalView=data" });
     expect(signal.facts.map((fact) => fact.kind)).toEqual(["score", "rsi"]);
-    expect(holdingSignals({ holdings: [fund], technical: [technical("IGLT", 12)] })[0].facts[0].value).toBe(12);
+    expect(holdingSignals({ holdings: [fund], technical: [technical("IGLT", 12)] })).toEqual([]);
+  });
+
+  it("withholds technical signals for ambiguous or mixed listings", () => {
+    const london = { ...holding("SYN", 100, 0), researchTicker: "SYN.L" };
+    const us = holding("SYN", 100, 0, "B");
+    const technicalRows = [technical("SYN.L", 10), technical("SYN", 20)];
+    for (const holdings of [[london, us], [us, london], [{ ...london, researchTicker: null }]]) {
+      expect(holdingSignals({ holdings, technical: technicalRows })).toEqual([]);
+    }
   });
 
   it("measures the loss across accounts against combined cost", () => {
