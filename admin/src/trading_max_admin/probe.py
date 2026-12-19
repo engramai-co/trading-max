@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .storage import CATEGORIES, INVENTORY_FRESH, Inventory, numbers
-from .store import FRESH, latest, record, writer
+from .store import CHANGE_LABELS, FRESH, latest, record, writer
 from .transport import CURSOR, ISSUES, STATE, Expired, Unavailable, heartbeat, read_hub
 
 SAFETY_STATES = ("ok", "degraded", "unknown")
@@ -33,6 +33,7 @@ class Batch:
     volume: tuple[int, int] | None = None
     inventory: Inventory | None = None
     performance: dict | None = None
+    changes: list[tuple[float, str]] | None = None
 
 
 def safety(raw) -> tuple[str, str, str]:
@@ -44,13 +45,17 @@ def safety(raw) -> tuple[str, str, str]:
     return values
 
 
-def stamp(value):
+def timestamp(value):
     if not isinstance(value, str):
         raise ValueError
-    timestamp = datetime.fromisoformat(value)
-    if timestamp.tzinfo is None:
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:
         raise ValueError
-    return int(timestamp.timestamp())
+    return moment.timestamp()
+
+
+def stamp(value):
+    return int(timestamp(value))
 
 
 def inventory(raw, now):
@@ -109,6 +114,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
             raise ValueError
         active[row[0]] = row
     updates = {}
+    changes = []
     for _ in range(64):
         page = fetch(ISSUES + ("&cursor=" + cursor if cursor else ""))
         if (
@@ -119,6 +125,13 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
             or not re.fullmatch(CURSOR, page["nextCursor"])
         ):
             raise ValueError
+        if "settingsChanges" not in page:
+            changes = None
+        elif changes is not None:
+            for item in page["settingsChanges"]:
+                at = timestamp(item["at"])
+                if item["code"] in CHANGE_LABELS and 0 < at <= now + 60:
+                    changes.append((at, item["code"]))
         for raw in page["issues"]:
             row = issue(raw, now)
             if row[0] in updates or (row[-1] is None and active.get(row[0]) != row):
@@ -142,8 +155,9 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 volume(state.get("dataVolume")),
                 inventory(state.get("installationSize"), now),
                 state.get("performance"),
+                changes,
             )
-        if not page["issues"] or after == cursor:
+        if not (page["issues"] or page.get("settingsChanges")) or after == cursor:
             raise ValueError
         cursor = after
     raise ValueError

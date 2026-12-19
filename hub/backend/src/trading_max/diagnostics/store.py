@@ -33,6 +33,7 @@ from .contracts import (
     IssuedAdminCredential,
     PointInTimeEvent,
     RuleEvaluationResult,
+    SettingsChange,
     decode_page_cursor,
     encode_cursor,
     issue_dedup_key,
@@ -321,11 +322,18 @@ def read_issues_on_connection(
         next_cursor = encode_cursor(
             epoch, int(page[-1]["update_seq"]) if page else after_seq, catchup=False
         )
+    issues, changes = [], []
+    for row in page:
+        if row["subject"] == "settings:change":
+            changes.append(SettingsChange(code=row["issue_code"], at=row["first_seen_at"]))
+        else:
+            issues.append(_row_to_issue(row))
     return AdminIssuesResponse(
         evaluated_at=evaluated_at,
         next_cursor=next_cursor,
         has_more=has_more,
-        issues=[_row_to_issue(row) for row in page],
+        issues=issues,
+        settings_changes=changes,
     )
 
 

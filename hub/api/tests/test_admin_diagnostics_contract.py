@@ -150,6 +150,7 @@ def test_empty_db_contract_and_health_untouched(tmp_path: Path) -> None:
         assert issues_resp.status_code == 200
         issues_payload = issues_resp.json()
         assert issues_payload["issues"] == []
+        assert issues_payload["settingsChanges"] == []
         assert issues_payload["hasMore"] is False
 
         recorder = app.state.diagnostics._start_recorder_thread

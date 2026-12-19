@@ -11,6 +11,20 @@ from .storage import read_storage
 
 DAY = 86400
 FRESH = 360
+CHANGE_LABELS = {
+    "broker_connected": "券商或行情凭据已连接",
+    "broker_replaced": "券商或行情凭据已替换",
+    "broker_disconnected": "券商或行情凭据已断开",
+    "model_connected": "模型凭据已连接",
+    "model_replaced": "模型凭据已替换",
+    "model_disconnected": "模型凭据已断开",
+    "model_route_changed": "模型路由已变更",
+    "chatgpt_login_started": "ChatGPT 登录开始",
+    "chatgpt_login_succeeded": "ChatGPT 登录成功",
+    "chatgpt_logged_out": "ChatGPT 已登出",
+    "device_enrolled": "设备会话已登记",
+    "device_revoked": "设备会话已撤销",
+}
 SAFETY_COLUMNS = ("host_guard", "api_sqlite", "worker_sqlite")
 
 
@@ -56,6 +70,9 @@ def writer(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS disk_samples (
             observed INTEGER PRIMARY KEY, available INTEGER NOT NULL, capacity INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS settings_changes (
+            at REAL NOT NULL, code TEXT NOT NULL, PRIMARY KEY(at,code)
+        );
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
             impact TEXT NOT NULL, started INTEGER NOT NULL, confirmed INTEGER NOT NULL,
@@ -64,6 +81,8 @@ def writer(path: Path) -> sqlite3.Connection:
     """)
     existing = {row[1] for row in conn.execute("PRAGMA table_info(rounds)")}
     with conn:
+        if "settings_known" not in existing:
+            conn.execute("ALTER TABLE rounds ADD COLUMN settings_known INTEGER NOT NULL DEFAULT 0")
         for column in SAFETY_COLUMNS:
             if column not in existing:
                 conn.execute(
@@ -97,6 +116,8 @@ def record(db, now, *, batch=None, fault=None, resync=False):
             if current != batch.active:
                 raise ValueError("inconsistent diagnostics")
             save(db, batch.performance)
+            if batch.changes:
+                db.executemany("INSERT OR IGNORE INTO settings_changes VALUES (?,?)", batch.changes)
             if batch.volume:
                 db.execute(
                     "INSERT OR REPLACE INTO disk_samples VALUES (?,?,?)", (now, *batch.volume)
@@ -111,6 +132,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
         db.execute("DELETE FROM model_days WHERE observed < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM disk_samples WHERE observed < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM installation_sizes WHERE measured < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM settings_changes WHERE at < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
         prev_map = dict(previous) if previous else {}
         host_guard, api_sqlite, worker_sqlite = (
@@ -120,8 +142,8 @@ def record(db, now, *, batch=None, fault=None, resync=False):
         )
         seq = db.execute(
             "INSERT INTO rounds("
-            "observed,evaluated,cursor,fault,host_guard,api_sqlite,worker_sqlite"
-            ") VALUES (?,?,?,?,?,?,?)",
+            "observed,evaluated,cursor,fault,host_guard,api_sqlite,worker_sqlite,settings_known"
+            ") VALUES (?,?,?,?,?,?,?,?)",
             (
                 now,
                 batch.evaluated if batch else previous and previous["evaluated"],
@@ -130,6 +152,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 host_guard,
                 api_sqlite,
                 worker_sqlite,
+                batch is not None and batch.changes is not None,
             ),
         ).lastrowid
         db.execute("DELETE FROM rounds WHERE observed < ? AND id != ?", (now - 30 * DAY, seq))
@@ -180,4 +203,13 @@ def snapshot(path: Path, now: datetime, week_start: int):
         coverage = recovered_gaps(db, window=(current - 7 * DAY, current + 1))
         storage = read_storage(db, week_start, current + 1)
         perf = read_performance(db, current // 3600 * 3600 - 167 * 3600, current + 1)
-    return last, issues, gaps, coverage, storage, perf
+        changes = None
+        successful = db.execute(
+            "SELECT * FROM rounds WHERE fault IS NULL OR fault = 'partial' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        if successful and dict(successful).get("settings_known"):
+            changes = db.execute(
+                "SELECT at,code FROM settings_changes WHERE at >= ? ORDER BY at DESC LIMIT 8",
+                (current - 30 * DAY,),
+            ).fetchall()
+    return last, issues, gaps, coverage, storage, perf, changes

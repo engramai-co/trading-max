@@ -42,6 +42,27 @@ DiagnosticIssueCode = Literal[
     "diagnostics_monitoring_gap",
 ]
 
+SettingsChangeCode = Literal[
+    "broker_connected",
+    "broker_replaced",
+    "broker_disconnected",
+    "model_connected",
+    "model_replaced",
+    "model_disconnected",
+    "model_route_changed",
+    "chatgpt_login_started",
+    "chatgpt_login_succeeded",
+    "chatgpt_logged_out",
+    "device_enrolled",
+    "device_revoked",
+]
+
+
+class SettingsChange(DomainModel):
+    code: SettingsChangeCode
+    at: datetime
+
+
 DiagnosticImpact = Literal["outage", "degraded", "minor"]
 DiagnosticIssueStatus = Literal["active", "resolved", "merged"]
 DiagnosticEvaluationStatus = Literal["never", "ok", "degraded"]
@@ -243,6 +264,7 @@ class AdminIssuesResponse(DomainModel):
     next_cursor: str = Field(pattern=DIAGNOSTIC_PAGE_CURSOR_PATTERN)
     has_more: bool = False
     issues: list[DiagnosticIssue] = Field(default_factory=list)
+    settings_changes: list[SettingsChange] = Field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,6 +386,8 @@ __all__ = [
     "RuleEvaluationResult",
     "RuntimeSafetyChecks",
     "RuntimeSafetyStatus",
+    "SettingsChange",
+    "SettingsChangeCode",
     "decode_cursor",
     "decode_page_cursor",
     "encode_cursor",

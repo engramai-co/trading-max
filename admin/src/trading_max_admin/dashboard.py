@@ -18,7 +18,7 @@ from zoneinfo import ZoneInfo
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
 from .performance import bars, bound, percentile
 from .storage import GB, INVENTORY_FRESH, change, size
-from .store import DAY, FRESH, latest, reader, snapshot
+from .store import CHANGE_LABELS, DAY, FRESH, latest, reader, snapshot
 from .transport import credential
 from .trends import calendar_edges, intervals
 
@@ -144,6 +144,17 @@ def history(title, rows, *, gap=False):
         <div class="detail"><code>{context}</code><ol role="list" tabindex="0" aria-labelledby="{label}">{"".join(records)}</ol></div></details></li>""")
     return f"""<details class="archive"><summary><strong>{title}</strong>
     <span class="when">{len(rows)} 次</span></summary><ul role="list">{"".join(entries)}</ul></details>"""
+
+
+def settings_section(changes):
+    body = '<p class="muted">未知</p>' if changes is None else '<p class="muted">暂无变更</p>'
+    if changes:
+        rows = "".join(
+            f"<li><strong>{CHANGE_LABELS[code]}</strong><span>{fmt(at)}</span></li>"
+            for at, code in changes
+        )
+        body = f'<ol role="list" class="checks">{rows}</ol>'
+    return f"<section><h2>敏感设置变更 <span>近 30 天</span></h2>{body}</section>"
 
 
 def safety_section(checks):
@@ -387,7 +398,7 @@ def render(path, now):
         now.astimezone(ZONE).replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     )
     week_start = boundary - 6 * DAY
-    last, issues, gaps, coverage, storage, perf = snapshot(path, now, week_start)
+    last, issues, gaps, coverage, storage, perf, changes = snapshot(path, now, week_start)
     current = int(now.timestamp())
     evaluated = last and last["evaluated"]
     fault = last and last["fault"]
@@ -430,7 +441,8 @@ def render(path, now):
     {performance_section(perf, current)}
     </div>
     <aside>{disk_section(storage, current, blind) if last else ""}
-    {recurring(issues, week_start, current)}{safety_section(checks)}</aside>
+    {recurring(issues, week_start, current)}{safety_section(checks)}
+    {settings_section(changes)}</aside>
     <section><h2>恢复记录 <span>近 30 天</span></h2>
     {past or '<p class="muted">暂无恢复记录</p>'}</section>
     </div></main></body></html>""".encode()
