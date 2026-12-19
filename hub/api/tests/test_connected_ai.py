@@ -222,7 +222,7 @@ def test_managed_host_requires_explicit_confirmation_of_current_publication(mana
 
     client, app = managed
     assert client.get("/v1/local-workspace").status_code == 404
-    assert client.get(PATH, headers={"Host": "preview.invalid"}).status_code == 403
+    assert client.get(PATH, headers={"Host": "preview.invalid"}).status_code == 400
     assert client.get(PATH, headers={"X-Forwarded-For": "192.0.2.1"}).status_code == 403
     assert client.get(PATH, headers={"Authorization": "Bearer invalid"}).status_code == 401
     first = client.get(PATH).json()
@@ -401,13 +401,15 @@ def test_keychain_failure_revokes_new_credential(workspace, monkeypatch):
 
 def test_remote_control_and_unconfirmed_workspaces_are_rejected(workspace):
     client, app = workspace
-    for headers in (
-        {"Host": "example.org"},
-        {"Origin": "https://example.org"},
-        {"X-Trading-Max-Caller": "external"},
+    for headers, expected in (
+        ({"Host": "example.org"}, 400),
+        ({"Origin": "https://example.org"}, 403),
+        ({"X-Trading-Max-Caller": "external"}, 403),
     ):
-        assert client.get(PATH, headers=headers).status_code == 403
-        assert client.post(PATH, headers=headers, json={"action": "connect"}).status_code == 403
+        assert client.get(PATH, headers=headers).status_code == expected
+        assert (
+            client.post(PATH, headers=headers, json={"action": "connect"}).status_code == expected
+        )
     assert client.get(PATH, headers={"Authorization": "Bearer invalid"}).status_code == 401
     assert (
         client.post(PATH, json={"action": "connect", "gateway": "https://example.org"}).status_code
