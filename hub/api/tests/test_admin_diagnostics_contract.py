@@ -4656,3 +4656,97 @@ def test_performance_state_budget(tmp_path):
         assert [0, 1, 1, -10, 12] in data["jobs"]["all/nightly"]
         assert len(data["models"]) == 32
         assert len(response.content) < 64000
+
+
+def test_sensitive_settings_export_only_codes_and_times(tmp_path, monkeypatch, caplog):
+    app = _make_app(tmp_path)
+    _, admin = _issue_admin_headers(app)
+    cursor = app.state.diagnostics_store.read_state().cursor
+    headers = {"Authorization": f"Bearer {_SYNTHETIC_PRODUCT_BEARER}"}
+    monkeypatch.setattr(
+        "trading_max_api.routes.settings.Trading212Client.snapshot", lambda _client: object()
+    )
+    monkeypatch.setattr(
+        "trading_max_api.routes.settings._check_openai_compatible_connection",
+        lambda **kwargs: "ok",
+    )
+    secret = "synthetic-secret"
+    with TestClient(app) as client:
+        for path, candidate, key in (
+            (
+                "/v1/settings/integrations/trading212/invest",
+                {"apiKeyId": "synthetic-id", "environment": "live"},
+                "secretKey",
+            ),
+            (
+                "/v1/settings/llm/providers/opencode",
+                {"model": "deepseek-v4-flash"},
+                "apiKey",
+            ),
+        ):
+            for value in (secret, secret, "replacement"):
+                candidate[key] = value
+                receipt = client.post(path + "/test", headers=headers, json=candidate)
+                body = {**candidate, "validationToken": receipt.json()["validationToken"]}
+                assert client.put(path, headers=headers, json=body).status_code == 200
+            assert client.delete(path, headers=headers).status_code == 204
+            assert client.delete(path, headers=headers).status_code == 204
+
+        policy = "/v1/settings/llm/route-policy"
+        route = {"defaultRoute": "opencode/deepseek-v4-flash"}
+        for _ in range(2):
+            assert client.put(policy, headers=headers, json=route).status_code == 200
+        registration = client.post("/v1/device-sessions", json={"client": "ios", "label": secret})
+        device = registration.json()
+        assert (
+            client.delete(
+                "/v1/device-sessions/" + device["id"],
+                headers={"Authorization": "Bearer " + device["token"]},
+            ).status_code
+            == 204
+        )
+
+        def fail(code):
+            raise RuntimeError(secret)
+
+        monkeypatch.setattr(app.state.settings_repository, "change_sink", fail)
+        assert (
+            client.put(
+                policy, headers=headers, json={"defaultRoute": "deepseek/deepseek-chat"}
+            ).status_code
+            == 200
+        )
+        assert "Settings change diagnostic unavailable" in caplog.text
+        assert secret not in caplog.text
+
+        app.state.diagnostics.evaluate_once()
+        app.state.diagnostics.evaluate_once()
+        response = client.get("/admin/v1/issues", headers=admin)
+        state = client.get("/admin/v1/state", headers=admin)
+        for private in (secret, "synthetic-id", device["token"], device["id"], "deepseek-v4-flash"):
+            assert private not in response.text + state.text
+        events = response.json()["settingsChanges"]
+        incremental = client.get("/admin/v1/issues", params={"cursor": cursor}, headers=admin)
+        assert incremental.json()["settingsChanges"] == events
+        assert [event["code"] for event in events] == [
+            "broker_connected",
+            "broker_replaced",
+            "broker_disconnected",
+            "model_connected",
+            "model_replaced",
+            "model_disconnected",
+            "model_route_changed",
+            "device_enrolled",
+            "device_revoked",
+        ]
+        assert all(
+            set(event) == {"code", "at"} and datetime.fromisoformat(event["at"]).tzinfo
+            for event in events
+        )
+        assert "settings:change" not in response.text
+        with sqlite3.connect(diagnostics_db_path(tmp_path)) as db:
+            rows = db.execute(
+                "SELECT * FROM diagnostic_issues WHERE rule_name = 'settings'"
+            ).fetchall()
+            assert len(rows) == len(events)
+            assert secret not in repr(rows)

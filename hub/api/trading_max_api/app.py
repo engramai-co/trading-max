@@ -840,6 +840,7 @@ def create_app(
     app.state.store = store
     app.state.history_reader = history_reader
     app.state.retained_history_reader = HistoryReader(store, retained=True)
+    preferences.change_sink = diagnostics_monitor.enqueue_change
     app.state.settings_repository = preferences
     app.state.credential_store = credentials
     app.state.shutdown_event = shutdown_event

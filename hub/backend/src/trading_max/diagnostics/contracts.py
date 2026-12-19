@@ -129,7 +129,7 @@ def validate_subject(subject: str) -> str:
     return subject
 
 
-def issue_dedup_key(issue_code: DiagnosticIssueCode, subject: str) -> str:
+def issue_dedup_key(issue_code: DiagnosticIssueCode | SettingsChangeCode, subject: str) -> str:
     return f"{issue_code}:{validate_subject(subject)}"
 
 
@@ -330,7 +330,7 @@ class IncidentSegment:
 class PointInTimeEvent:
     """Already-ended event derived deterministically from a persisted source ID."""
 
-    issue_code: DiagnosticIssueCode
+    issue_code: DiagnosticIssueCode | SettingsChangeCode
     subject: str
     impact: DiagnosticImpact
     fingerprint: str
