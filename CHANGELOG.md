@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.7] - 2026-12-19
+
+### Changed
+
+- AUD-3: offline commands repair a damaged latest snapshot pointer from queue receipts and rebuild the object pack index, both refused while services run, and services share a lock on the state root without creating a lock file; the preview only accepts loopback hosts, the CLI creates temporary files with mode 0600 and doctor marks storage reports older than 7 days as stale. TEST-3: independent money tests for missing closes, clock changes, deposit-only accounts and Invest to ISA transfers, and ADR-0048 lists the two supported pie cash layouts. CMT-2: snapshot diagnostics tell a missing pointer from an invalid one, partial refreshes keep ticker classifications, the index cache records its format version, valuation notice errors stay per security and the watchlist reuses its security catalogue. Amounts, valuations and classifications are unchanged.
+
 ## [1.99.6] - 2026-12-19
 
 ### Changed
