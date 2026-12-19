@@ -109,6 +109,19 @@ def test_calendar_rows(key, file, title, day, clock):
         ]
 
 
+def test_ons_cancelled_accepts_null_releases_only_with_zero_total():
+    source = CATALOG["ons-cancelled"]
+    empty = b'{"breakdown":{"total":0},"releases":null}'
+    assert parse(source, empty, NOW.date()) == []
+    for invalid in (
+        b'{"breakdown":{"total":1},"releases":null}',
+        b'{"breakdown":{"total":0},"releases":""}',
+        b'{"releases":null}',
+    ):
+        with pytest.raises(ValueError):
+            parse(source, invalid, NOW.date())
+
+
 def test_revision_cancellation_retention_and_request_interval():
     s = CATALOG["ons-upcoming"]
     raw = json.loads((FIXTURES / "ons-upcoming.json").read_bytes())
