@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.0] - 2026-12-20
+
+### Changed
+
+- Breaking API change approved by the owner (decision Q56, labelled api-break-approved): the web client uses the current fields, and the chat ?page=&tz= query, the assistant status model fallback, the nightly and intraday automation fields, the analysis pages parameter (now rejected) and the legacy assistant model selector are removed; research model saves require family and formulaVersion. Per Q57, compatibility paths with no remaining production data are removed (personal tailnet two-account fallback, environment-variable credentials for source installs, London bare-ticker mapping, implicit V1 valuation saves). CMT-2 c: hosted deploys stop cleaning the retired backup service, recovery refuses preflight-backup records and records listing the backup service, the macOS web launcher requires the backend token from configure-host and uses the bundled Node runtime, an unused evaluation alias and the preview version guess are removed and the FX clock is injectable. AUD-3: the snapshot root is synced after the receipt rename, doctor skips budget checks for stale censuses, credential timeouts and locks are retryable and return HTTP 503 from refresh, and the local web launcher passes only needed variables. MON-11: the operations dashboard and weekly email show how many held prices are more than seven days old, without tickers. Stored data and amounts are unchanged.
+
 ## [1.99.10] - 2026-12-20
 
 ### Changed
