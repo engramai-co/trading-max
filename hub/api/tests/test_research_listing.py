@@ -11,15 +11,15 @@ from fastapi.testclient import TestClient
 from trading_max.infrastructure import shared_market_prices as shared
 from trading_max_api import research_prices
 
+from tools.assistant_fixture import DATES, republish
+
 from .test_assistant_insights import (
-    DATES,
     ResearchPriceSeries,
     SecuritySearchResult,
     _call,
     broker_markers,
     distinct_listing_events,
     publish_trade_chart,
-    republish,
     tools,
 )
 from .test_assistant_insights import (

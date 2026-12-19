@@ -64,13 +64,27 @@ def test_configure_logging_writes_rotating_jsonl(tmp_path: Path) -> None:
     assert payload["request_id"] == "r-1"
 
 
+def test_importing_api_does_not_open_logs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    import subprocess
+    import sys
+
+    logs = tmp_path / "logs"
+    monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(logs))
+    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "state"))
+    subprocess.run([sys.executable, "-c", "from trading_max_api.app import create_app"], check=True)
+    assert not logs.exists()
+    assert not (tmp_path / "state").exists()
+
+
 def test_logging_preserves_uvicorn_access_opt_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     access = logging.getLogger("uvicorn.access")
     monkeypatch.setattr(access, "handlers", [])
     monkeypatch.setattr(access, "propagate", True)
-    uvicorn.Config("trading_max_api.app:app", log_config=None, access_log=False)
+    uvicorn.Config(
+        "trading_max_api.app:create_app", factory=True, log_config=None, access_log=False
+    )
     app_logger = configure_logging(log_directory=tmp_path)
     assert not access.hasHandlers()
     assert app_logger.hasHandlers()

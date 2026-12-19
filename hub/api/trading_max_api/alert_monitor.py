@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import logging
 import math
@@ -53,7 +52,7 @@ from .sector_sessions import MARKETS, XSHG_END, XSHG_START, exchange_sessions
 
 if TYPE_CHECKING:
     from .artifacts import ArtifactStore
-    from .research import ResearchLedger
+    from .models import ResearchInstrument
 
 
 JsonObject = dict[str, Any]
@@ -225,6 +224,21 @@ class ApiSessionCalendarProvider:
         if calendar in _TIMEZONES_BY_CALENDAR:
             return _TIMEZONES_BY_CALENDAR[calendar]
         return self._fallback.timezone(calendar)
+
+
+class AlertResearch(Protocol):
+    def instruments(self, manifest: SnapshotManifest) -> list[ResearchInstrument]: ...
+
+    def alerts(
+        self,
+        ticker: str,
+        manifest: SnapshotManifest,
+        *,
+        live_quote_row: JsonObject | None,
+        require_live_price: bool,
+        now: datetime,
+        calendar_provider: SessionCalendarProvider,
+    ) -> list[ResearchAlert]: ...
 
 
 class QuoteProvider(Protocol):
@@ -1243,7 +1257,7 @@ class AlertMonitor:
     def __init__(
         self,
         store: ArtifactStore,
-        research: ResearchLedger,
+        research: AlertResearch,
         live_store: LiveAlertStore,
         *,
         enabled: bool,
@@ -1534,13 +1548,6 @@ class AlertMonitor:
             return True
         return (now - last_success).total_seconds() >= interval
 
-    def _alerts_accepts_live_price(self) -> bool:
-        try:
-            params = inspect.signature(self.research.alerts).parameters
-        except (TypeError, ValueError):
-            return False
-        return "require_live_price" in params and "live_quote_row" in params
-
     @staticmethod
     def _retained_non_live_alerts(
         previous_alerts: JsonObject,
@@ -1603,7 +1610,6 @@ class AlertMonitor:
         clock: MarketClockState | None,
         live_row: JsonObject | None,
         freshness_sig: Any,
-        supports_live_param: bool,
     ) -> str:
         session_ref = clock.current_session or clock.latest_session if clock is not None else None
         venue_sig = None
@@ -1643,7 +1649,7 @@ class AlertMonitor:
             "sessionDate": session_ref.session_date if session_ref is not None else None,
             "liveQuote": quote_sig,
             "freshness": freshness_sig,
-            "liveParam": supports_live_param,
+            "liveParam": True,
         }
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode(
             "utf-8"
@@ -1667,7 +1673,6 @@ class AlertMonitor:
         skip_tickers: set[str] | None = None,
         force: bool = False,
     ) -> tuple[dict[str, JsonObject], bool]:
-        supports_live_param = self._alerts_accepts_live_price()
         skipped = skip_tickers or set()
         all_alerts: list[ResearchAlert] = []
         reused_alerts: dict[str, JsonObject] = {}
@@ -1676,8 +1681,7 @@ class AlertMonitor:
         now_iso = eval_now.isoformat()
         freshness_sig = self._freshness_signature(manifest, eval_now)
         trigger_clocks: dict[tuple[str | None, datetime], MarketClockState | None] = {}
-        targets = sorted(unique_items) if supports_live_param else sorted(valid_alert_tickers)
-        for ticker in targets:
+        for ticker in sorted(unique_items):
             if ticker in skipped:
                 ts = ticker_states.get(ticker)
                 if isinstance(ts, dict):
@@ -1721,8 +1725,6 @@ class AlertMonitor:
                                 session_ref.session_date if session_ref is not None else None
                             ),
                         }
-                    if not supports_live_param:
-                        continue
 
             ts_entry = ticker_states.get(ticker)
             eval_key = self._ticker_alert_eval_key(
@@ -1735,7 +1737,6 @@ class AlertMonitor:
                 clock=clocks.get(ticker),
                 live_row=live_row,
                 freshness_sig=freshness_sig,
-                supports_live_param=supports_live_param,
             )
             if (
                 not force
@@ -1758,19 +1759,16 @@ class AlertMonitor:
                 continue
 
             try:
-                if supports_live_param:
-                    all_alerts.extend(
-                        self.research.alerts(
-                            ticker,
-                            manifest,
-                            live_quote_row=live_row,
-                            require_live_price=True,
-                            now=trigger_now,
-                            calendar_provider=self.calendar_provider,
-                        )
+                all_alerts.extend(
+                    self.research.alerts(
+                        ticker,
+                        manifest,
+                        live_quote_row=live_row,
+                        require_live_price=True,
+                        now=trigger_now,
+                        calendar_provider=self.calendar_provider,
                     )
-                else:
-                    all_alerts.extend(self.research.alerts(ticker, manifest))
+                )
             except Exception:
                 alert_error = True
                 failed_tickers.add(ticker)
@@ -1785,11 +1783,7 @@ class AlertMonitor:
         serialized = self._serialize_alerts(all_alerts, previous_alerts, now_iso)
         for alert_id, item in reused_alerts.items():
             serialized.setdefault(alert_id, item)
-        preserve_for = (
-            failed_tickers | skipped
-            if supports_live_param
-            else (set(unique_items) - valid_alert_tickers) | failed_tickers | skipped
-        )
+        preserve_for = failed_tickers | skipped
         if preserve_for:
             for alert_id, item in self._retained_non_live_alerts(
                 previous_alerts, allowed_tickers=preserve_for
@@ -1835,8 +1829,6 @@ class AlertMonitor:
         *,
         current_manifest: SnapshotManifest | None = None,
     ) -> dict[str, dict[str, JsonObject] | None] | None:
-        if not self._alerts_accepts_live_price():
-            return None
         manifest = self._resolve_manifest_for_merge(snapshot_run_id, current_manifest)
         if manifest is None:
             return None

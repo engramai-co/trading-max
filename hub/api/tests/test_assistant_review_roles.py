@@ -20,7 +20,8 @@ from trading_max_api.agent.roles import RoleTools, role_registry
 from trading_max_api.agent.runtime import build_assistant_agent
 from trading_max_api.agent.service import BoundModel
 
-from .test_assistant_insights import republish
+from tools.assistant_fixture import republish
+
 from .test_assistant_readings import job, sample
 from .test_assistant_runtime import answer_after_tool, events, make_app, user_turn
 

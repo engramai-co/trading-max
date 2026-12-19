@@ -35,7 +35,7 @@ from trading_max_api.dashboard_models import ResearchPriceSeries, ResearchTradeM
 from trading_max_api.history_reader import HistoryReader
 from trading_max_api.models import SecuritySearchResult
 
-from tools.assistant_fixture import DATES, publication
+from tools.assistant_fixture import DATES, publication, republish
 
 from .test_assistant_tools import _call
 from .test_dashboard import _measured_day, _publish_day_attribution
@@ -425,14 +425,6 @@ def test_habits_count_only_decisions_with_an_observed_selected_window(bound, mon
     assert habits()["sell"]["effect_gbp"] is None
     assert habits(horizon="to_date")["buy"]["effect_gbp"] == 10
     assert habits(since=DATES[2], horizon="to_date")["buy"]["favourable_fraction"] == 0
-
-
-def republish(store, replacements):
-    refs = {r.key: r for r in store.immutable_snapshots.latest().manifest.artifacts}
-    store.immutable_snapshots.publish(
-        scope="all", source="synthetic", artifacts={**refs, **replacements}.values()
-    )
-    return store.latest_manifest()
 
 
 @pytest.mark.parametrize("custom", [False, True])

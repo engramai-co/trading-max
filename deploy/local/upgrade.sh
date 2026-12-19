@@ -4361,6 +4361,7 @@ API_WORKER_MODULES = {
 UVICORN_APP_TARGETS = {
     "services.api.trading_max_api.app:app",
     "trading_max_api.app:app",
+    "trading_max_api.app:create_app",
 }
 UVICORN_VALUE_FLAGS = {
     "--host",

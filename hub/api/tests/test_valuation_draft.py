@@ -748,10 +748,11 @@ def test_contended_draft_delivery_allows_a_concurrent_health_probe(desk, monkeyp
         assert delivery.result(timeout=5)[-1]["phase"] == "complete"
 
 
-def test_large_review_history_keeps_the_publication_lock_brief(desk, monkeypatch):
+def test_large_review_history_is_prepared_before_publication_lock(desk, monkeypatch):
     from contextlib import contextmanager
-    from time import perf_counter
     from uuid import uuid4
+
+    from trading_max_api import research_journal
 
     client, state, _, _ = desk
     first = _reviewed_consensus(client)
@@ -768,22 +769,40 @@ def test_large_review_history_keeps_the_publication_lock_brief(desk, monkeypatch
     body = _reviewed_consensus(client)
     snapshots = state.store.immutable_snapshots
     pointer = snapshots.publication_lock
-    durations = []
+    load = journal.load
+    verify = research_journal.verify_decisions
+    prepare = research_journal._prepared_write
+    steps = []
+
+    def tracked_load(ticker):
+        result = load(ticker)
+        steps.append("loaded")
+        return result
+
+    def tracked_verify(*args):
+        verify(*args)
+        steps.append("validated")
 
     @contextmanager
-    def timed_lock():
-        with pointer():
-            start = perf_counter()
-            try:
-                yield
-            finally:
-                durations.append(perf_counter() - start)
+    def tracked_write(path, payload):
+        with prepare(path, payload) as temporary:
+            steps.append("serialized")
+            yield temporary
 
-    monkeypatch.setattr(snapshots, "publication_lock", timed_lock)
+    @contextmanager
+    def tracked_lock():
+        with pointer():
+            steps.append("lock")
+            yield
+            steps.append("unlock")
+
+    monkeypatch.setattr(journal, "load", tracked_load)
+    monkeypatch.setattr(research_journal, "verify_decisions", tracked_verify)
+    monkeypatch.setattr(research_journal, "_prepared_write", tracked_write)
+    monkeypatch.setattr(snapshots, "publication_lock", tracked_lock)
     response = client.post(PATH + "/models", json=body)
     assert response.is_success
-    assert len(durations) == 1
-    assert durations[0] < 0.5
+    assert steps == ["loaded", "validated", "serialized", "lock", "unlock"]
 
 
 def test_pointer_replacement_waits_for_the_reviewed_journal_commit(desk, monkeypatch):

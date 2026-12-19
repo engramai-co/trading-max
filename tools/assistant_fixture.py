@@ -10,6 +10,14 @@ AS_OF = "2026-02-03T17:00:00Z"
 STALE_NOW = datetime(2026, 3, 21, tzinfo=UTC)
 
 
+def republish(store, replacements):
+    refs = {r.key: r for r in store.immutable_snapshots.latest().manifest.artifacts}
+    store.immutable_snapshots.publish(
+        scope="all", source="synthetic", artifacts={**refs, **replacements}.values()
+    )
+    return store.latest_manifest()
+
+
 def publication(
     store,
     *,

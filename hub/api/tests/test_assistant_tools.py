@@ -34,7 +34,7 @@ from trading_max_api.research_funds import FundResearchService
 from trading_max_api.research_prices import SecurityPriceHistory
 from trading_max_api.watchlist import SecuritySearchService, WatchlistStore
 
-from tools.assistant_fixture import AS_OF, STALE_NOW
+from tools.assistant_fixture import AS_OF, STALE_NOW, republish
 from tools.assistant_fixture import publication as publish_fixture
 
 
@@ -501,7 +501,6 @@ def _hash_state(root: Path):
 
 def test_real_agent_reads_every_tool_without_network_or_refresh(publication, monkeypatch):
     store, _, deps = publication
-    from .test_assistant_insights import republish
 
     decisions = store.read_json(deps.snapshot_id, tools.DECISIONS)
     decisions["accounts"]["A"]["decisions"][0].update(before_earnings=False, basket_buy=False)

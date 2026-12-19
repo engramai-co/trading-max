@@ -20,10 +20,9 @@ from trading_max_api.dashboard_models import ResearchPriceSeries
 from trading_max_api.models import SecuritySearchResult
 
 from hub.backend.tests.unit.test_decision_review import _fill, _trade_columns
-from tools.assistant_fixture import DATES
+from tools.assistant_fixture import DATES, republish
 
 from .test_assistant_insights import bound as bound
-from .test_assistant_insights import republish
 from .test_assistant_tools import _call
 
 

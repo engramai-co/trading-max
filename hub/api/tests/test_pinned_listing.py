@@ -6,10 +6,9 @@ from trading_max_api.agent import tools
 from trading_max_api.agent.events import EventArgs, event_data
 from trading_max_api.models import SecuritySearchResult
 
-from tools.assistant_fixture import DATES
+from tools.assistant_fixture import DATES, republish
 
 from .test_assistant_insights import bound as bound
-from .test_assistant_insights import republish
 
 FRIDAY = DATES[-3]
 
