@@ -438,3 +438,16 @@ def test_offline_repair_requires_same_generation_evidence(tmp_path, damage):
     else:
         assert result == 1
         assert store.latest_path.read_bytes() == b"{"
+
+
+def test_publish_syncs_root_after_receipt_rename(tmp_path, monkeypatch):
+    store = SnapshotStore(tmp_path)
+    synced = []
+    monkeypatch.setattr(
+        "trading_max.infrastructure.snapshots.sync_directory",
+        lambda path: synced.append((path, store.receipt_path.exists())),
+        raising=False,
+    )
+    artifact = store.artifacts.put_json(key="account/test.json", payload={"ok": True})
+    store.publish(scope="accounts", source="test", artifacts=[artifact])
+    assert synced == [(store.root, True)]
