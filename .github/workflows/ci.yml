@@ -708,16 +708,23 @@ jobs:
         with:
           fetch-depth: 2
       - name: Reject breaking changes
+        env:
+          APPROVED_BREAK: ${{ contains(github.event.pull_request.labels.*.name, 'api-break-approved') }}
         run: |
           git show HEAD^1:contracts/openapi.json > "$RUNNER_TEMP/base.json"
           printf '%s INFO\n' response-optional-property-added response-property-enum-value-added \
             response-body-any-of-added > "$RUNNER_TEMP/levels.txt"
+          fail_on=(--fail-on WARN)
+          if [ "$APPROVED_BREAK" = "true" ]; then
+            fail_on=()
+            echo "::warning::api-break-approved: breaking changes are reported without failing"
+          fi
           docker run --rm --network none \
             -v "$RUNNER_TEMP/levels.txt:/levels.txt:ro" \
             -v "$RUNNER_TEMP/base.json:/base.json:ro" \
             -v "$GITHUB_WORKSPACE/contracts/openapi.json:/revision.json:ro" \
             tufin/oasdiff@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf \
-            breaking --allow-external-refs=false --severity-levels /levels.txt --fail-on WARN /base.json /revision.json
+            breaking --allow-external-refs=false --severity-levels /levels.txt "${fail_on[@]}" /base.json /revision.json
 
   required:
     name: CI required
