@@ -2015,6 +2015,7 @@
         "type": "object"
       },
       "AnalysisRunRequest": {
+        "additionalProperties": false,
         "properties": {
           "force": {
             "default": false,
@@ -2040,27 +2041,6 @@
               "type": "string"
             },
             "title": "Lenses",
-            "type": "array"
-          },
-          "pages": {
-            "items": {
-              "enum": [
-                "overview",
-                "holdings",
-                "analytics",
-                "research",
-                "technical",
-                "valuation",
-                "fundamentals",
-                "analyst",
-                "financials",
-                "options",
-                "ledger",
-                "review"
-              ],
-              "type": "string"
-            },
-            "title": "Pages",
             "type": "array"
           },
           "ticker": {
@@ -2989,33 +2969,6 @@
             "title": "Evidencenoticesenabled",
             "type": "boolean"
           },
-          "intradayEnabled": {
-            "title": "Intradayenabled",
-            "type": "boolean"
-          },
-          "intradayIntervalSeconds": {
-            "title": "Intradayintervalseconds",
-            "type": "integer"
-          },
-          "intradayTimezone": {
-            "title": "Intradaytimezone",
-            "type": "string"
-          },
-          "intradayWeekdays": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Intradayweekdays",
-            "type": "array"
-          },
-          "intradayWindowEnd": {
-            "title": "Intradaywindowend",
-            "type": "string"
-          },
-          "intradayWindowStart": {
-            "title": "Intradaywindowstart",
-            "type": "string"
-          },
           "liveEnabled": {
             "title": "Liveenabled",
             "type": "boolean"
@@ -3041,25 +2994,6 @@
           },
           "liveWindowStart": {
             "title": "Livewindowstart",
-            "type": "string"
-          },
-          "nightlyEnabled": {
-            "title": "Nightlyenabled",
-            "type": "boolean"
-          },
-          "nightlyLocalTime": {
-            "title": "Nightlylocaltime",
-            "type": "string"
-          },
-          "nightlyLocalTimes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Nightlylocaltimes",
-            "type": "array"
-          },
-          "nightlyTimezone": {
-            "title": "Nightlytimezone",
             "type": "string"
           },
           "performanceEnabled": {
@@ -3112,14 +3046,6 @@
           "researchEnabled",
           "researchTimezone",
           "dailyReconciliationLocalTime",
-          "nightlyEnabled",
-          "nightlyTimezone",
-          "nightlyLocalTime",
-          "intradayEnabled",
-          "intradayTimezone",
-          "intradayIntervalSeconds",
-          "intradayWindowStart",
-          "intradayWindowEnd",
           "revision",
           "updatedAt"
         ],
@@ -3127,6 +3053,7 @@
         "type": "object"
       },
       "AutomationSettingsUpdate": {
+        "additionalProperties": false,
         "properties": {
           "evidenceNoticesEnabled": {
             "anyOf": [
@@ -3151,17 +3078,6 @@
             ],
             "title": "Expectedrevision"
           },
-          "intradayEnabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Intradayenabled"
-          },
           "liveEnabled": {
             "anyOf": [
               {
@@ -3172,17 +3088,6 @@
               }
             ],
             "title": "Liveenabled"
-          },
-          "nightlyEnabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nightlyenabled"
           },
           "performanceEnabled": {
             "anyOf": [

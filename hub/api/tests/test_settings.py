@@ -162,21 +162,19 @@ def test_automation_settings_persist_and_reconfigure_live_schedulers(
     ) as client:
         current = client.get("/v1/settings/automation")
         assert current.status_code == 200
-        assert current.json()["nightlyEnabled"] is True
         assert current.json()["researchEnabled"] is True
         assert current.json()["performanceEnabled"] is True
         assert current.json()["liveEnabled"] is False
-        assert current.json()["nightlyLocalTimes"] == [
+        assert current.json()["researchLocalTimes"] == [
             "06:30",
             "12:00",
             "17:30",
             "22:30",
         ]
-        assert current.json()["intradayEnabled"] is False
-        assert current.json()["intradayIntervalSeconds"] == 600
-        assert current.json()["intradayWindowStart"] == "00:00"
-        assert current.json()["intradayWindowEnd"] == "00:00"
-        assert current.json()["intradayWeekdays"] == [1, 2, 3, 4, 5, 6, 7]
+        assert current.json()["liveIntervalSeconds"] == 600
+        assert current.json()["liveWindowStart"] == "00:00"
+        assert current.json()["liveWindowEnd"] == "00:00"
+        assert current.json()["liveWeekdays"] == [1, 2, 3, 4, 5, 6, 7]
         assert current.json()["evidenceNoticesEnabled"] is False
         assert client.get("/v1/valuation/evidence-notices").json() == {
             "enabled": False,
@@ -186,7 +184,7 @@ def test_automation_settings_persist_and_reconfigure_live_schedulers(
 
         unauthorized = client.put(
             "/v1/settings/automation",
-            json={"nightlyEnabled": False, "intradayEnabled": True},
+            json={"researchEnabled": False, "liveEnabled": True},
         )
         assert unauthorized.status_code == 401
 
@@ -194,14 +192,12 @@ def test_automation_settings_persist_and_reconfigure_live_schedulers(
             "/v1/settings/automation",
             headers=headers,
             json={
-                "nightlyEnabled": False,
-                "intradayEnabled": True,
+                "researchEnabled": False,
+                "liveEnabled": True,
                 "expectedRevision": current.json()["revision"],
             },
         )
         assert saved.status_code == 200
-        assert saved.json()["nightlyEnabled"] is False
-        assert saved.json()["intradayEnabled"] is True
         assert saved.json()["researchEnabled"] is False
         assert saved.json()["performanceEnabled"] is True
         assert saved.json()["liveEnabled"] is True
@@ -217,19 +213,20 @@ def test_automation_settings_persist_and_reconfigure_live_schedulers(
             "/v1/settings/automation",
             headers=headers,
             json={
-                "nightlyEnabled": True,
-                "intradayEnabled": True,
+                "researchEnabled": True,
+                "liveEnabled": True,
                 "expectedRevision": current.json()["revision"],
             },
         )
         assert conflict.status_code == 409
 
-        contradictory = client.put(
-            "/v1/settings/automation",
-            headers=headers,
-            json={"liveEnabled": False, "intradayEnabled": True},
-        )
-        assert contradictory.status_code == 409
+        for key in ("intradayEnabled", "nightlyEnabled"):
+            retired = client.put(
+                "/v1/settings/automation",
+                headers=headers,
+                json={"liveEnabled": False, key: True},
+            )
+            assert retired.status_code == 422
 
         notices = client.put(
             "/v1/settings/automation", headers=headers, json={"evidenceNoticesEnabled": True}
@@ -253,8 +250,8 @@ def test_automation_settings_persist_and_reconfigure_live_schedulers(
         )
     ) as client:
         persisted = client.get("/v1/settings/automation").json()
-        assert persisted["nightlyEnabled"] is False
-        assert persisted["intradayEnabled"] is True
+        assert persisted["researchEnabled"] is False
+        assert persisted["liveEnabled"] is True
         assert persisted["evidenceNoticesEnabled"] is True
 
 

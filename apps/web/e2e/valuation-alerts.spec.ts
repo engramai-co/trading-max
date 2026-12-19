@@ -254,9 +254,7 @@ async function settings(page: Page) {
     liveEnabled: false, liveTimezone: "Europe/London", liveIntervalSeconds: 600, liveWindowStart: "00:00", liveWindowEnd: "00:00",
     liveWeekdays: [1, 2, 3, 4, 5], performanceEnabled: true, performanceTimezone: "Europe/London", performanceIntervalSeconds: 3600,
     researchEnabled: true, researchTimezone: "Europe/London", researchLocalTimes: ["06:30", "22:30"], dailyReconciliationLocalTime: "22:30",
-    nightlyEnabled: true, nightlyTimezone: "Europe/London", nightlyLocalTime: "06:30", nightlyLocalTimes: ["06:30", "22:30"],
-    intradayEnabled: false, intradayTimezone: "Europe/London", intradayIntervalSeconds: 600, intradayWindowStart: "00:00",
-    intradayWindowEnd: "00:00", intradayWeekdays: [1, 2, 3, 4, 5], evidenceNoticesEnabled: false, revision: 3,
+    evidenceNoticesEnabled: false, revision: 3,
     updatedAt: "2026-11-04T12:00:00Z",
   };
   const puts: Record<string, unknown>[] = [];

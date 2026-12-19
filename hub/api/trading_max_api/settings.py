@@ -94,14 +94,6 @@ class AutomationPreferences:
     updated_at: datetime
     evidence_notices_enabled: bool = False
 
-    @property
-    def nightly_enabled(self) -> bool:
-        return self.research_enabled
-
-    @property
-    def intraday_enabled(self) -> bool:
-        return self.live_enabled
-
 
 class ProfileRevisionConflict(ValueError):
     """A profile update was based on an older revision."""
@@ -241,24 +233,10 @@ class SettingsRepository:
                 request.live_enabled,
                 request.performance_enabled,
                 request.research_enabled,
-                request.nightly_enabled,
-                request.intraday_enabled,
                 request.evidence_notices_enabled,
             )
         ):
             raise ValueError("at least one automation setting must be supplied")
-        if (
-            request.live_enabled is not None
-            and request.intraday_enabled is not None
-            and request.live_enabled != request.intraday_enabled
-        ):
-            raise ValueError("liveEnabled conflicts with legacy intradayEnabled")
-        if (
-            request.research_enabled is not None
-            and request.nightly_enabled is not None
-            and request.research_enabled != request.nightly_enabled
-        ):
-            raise ValueError("researchEnabled conflicts with legacy nightlyEnabled")
         if request.expected_revision is not None and request.expected_revision != current.revision:
             raise ValueError(
                 "automation settings revision conflict: "
@@ -267,11 +245,7 @@ class SettingsRepository:
         revision = current.revision + 1
         updated_at = _iso()
         live_enabled = (
-            request.live_enabled
-            if request.live_enabled is not None
-            else request.intraday_enabled
-            if request.intraday_enabled is not None
-            else current.live_enabled
+            request.live_enabled if request.live_enabled is not None else current.live_enabled
         )
         performance_enabled = (
             request.performance_enabled
@@ -281,8 +255,6 @@ class SettingsRepository:
         research_enabled = (
             request.research_enabled
             if request.research_enabled is not None
-            else request.nightly_enabled
-            if request.nightly_enabled is not None
             else current.research_enabled
         )
         evidence_notices_enabled = (

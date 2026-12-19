@@ -2648,8 +2648,6 @@ export interface components {
             force: boolean;
             /** Lenses */
             lenses?: ("daily_cio_brief" | "hidden_exposure" | "return_attribution" | "watchlist_opportunity_map" | "technical_regime" | "valuation_scenario" | "fundamental_health" | "analyst_consensus" | "financial_statements" | "options_positioning" | "thesis_change" | "decision_review")[];
-            /** Pages */
-            pages?: ("overview" | "holdings" | "analytics" | "research" | "technical" | "valuation" | "fundamentals" | "analyst" | "financials" | "options" | "ledger" | "review")[];
             /** Ticker */
             ticker?: string | null;
         };
@@ -2938,18 +2936,6 @@ export interface components {
              * @default false
              */
             evidenceNoticesEnabled: boolean;
-            /** Intradayenabled */
-            intradayEnabled: boolean;
-            /** Intradayintervalseconds */
-            intradayIntervalSeconds: number;
-            /** Intradaytimezone */
-            intradayTimezone: string;
-            /** Intradayweekdays */
-            intradayWeekdays?: number[];
-            /** Intradaywindowend */
-            intradayWindowEnd: string;
-            /** Intradaywindowstart */
-            intradayWindowStart: string;
             /** Liveenabled */
             liveEnabled: boolean;
             /** Liveintervalseconds */
@@ -2962,14 +2948,6 @@ export interface components {
             liveWindowEnd: string;
             /** Livewindowstart */
             liveWindowStart: string;
-            /** Nightlyenabled */
-            nightlyEnabled: boolean;
-            /** Nightlylocaltime */
-            nightlyLocalTime: string;
-            /** Nightlylocaltimes */
-            nightlyLocalTimes?: string[];
-            /** Nightlytimezone */
-            nightlyTimezone: string;
             /** Performanceenabled */
             performanceEnabled: boolean;
             /** Performanceintervalseconds */
@@ -2996,12 +2974,8 @@ export interface components {
             evidenceNoticesEnabled?: boolean | null;
             /** Expectedrevision */
             expectedRevision?: number | null;
-            /** Intradayenabled */
-            intradayEnabled?: boolean | null;
             /** Liveenabled */
             liveEnabled?: boolean | null;
-            /** Nightlyenabled */
-            nightlyEnabled?: boolean | null;
             /** Performanceenabled */
             performanceEnabled?: boolean | null;
             /** Researchenabled */

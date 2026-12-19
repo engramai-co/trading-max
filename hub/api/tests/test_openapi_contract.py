@@ -54,6 +54,24 @@ def test_openapi_snapshot_contains_public_contract_surface() -> None:
         assert schema_name in schemas
 
 
+def test_automation_and_analysis_only_accept_current_fields() -> None:
+    schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert not any(
+        key.startswith(("nightly", "intraday"))
+        for key in schemas["AutomationSettings"]["properties"]
+    )
+    assert set(schemas["AutomationSettingsUpdate"]["properties"]) == {
+        "liveEnabled",
+        "performanceEnabled",
+        "researchEnabled",
+        "evidenceNoticesEnabled",
+        "expectedRevision",
+    }
+    assert set(schemas["AnalysisRunRequest"]["properties"]) == {"lenses", "ticker", "force"}
+    for name in ("AutomationSettingsUpdate", "AnalysisRunRequest"):
+        assert schemas[name]["additionalProperties"] is False
+
+
 def test_openapi_describes_both_assistant_tiers() -> None:
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
     schemas = contract["components"]["schemas"]
