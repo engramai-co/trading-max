@@ -38,6 +38,7 @@ jobs:
           filters: |
             backend:
               - "!{admin,apps/web,docs}/**"
+              - "admin/{pyproject.toml,uv.lock}"
               - "apps/web/package.json"
               - "apps/web/lib/api-schema.ts"
               - "apps/web/workspace/**"

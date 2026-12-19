@@ -491,6 +491,7 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
                 f"${{{{ github.event_name != 'pull_request' || steps.filter.outputs.{key} == 'true' }}}}"
             )
     filters = yaml.safe_load(jobs["changes"]["steps"][-1]["with"]["filters"])
+    assert "admin/{pyproject.toml,uv.lock}" in filters["backend"]
     assert filters["openapi"] == ["contracts/openapi.json"]
     script = step_script("ci.yml", "Reject breaking changes")
     assert "git show HEAD^1:contracts/openapi.json" in script
