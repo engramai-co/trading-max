@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import stat
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -496,8 +498,6 @@ def test_init_alias_uses_safe_noninteractive_service_default(
 def test_doctor_reports_installation_capacity_without_changing_records(
     tmp_path, monkeypatch, capsys, used, expected
 ):
-    import json
-
     monkeypatch.setattr(cli, "inspect_source_checkout", _clean_source)
     state_root = tmp_path / "Trading Max"
     assert main(["setup", "--state-root", str(state_root)]) == 0
@@ -509,7 +509,7 @@ def test_doctor_reports_installation_capacity_without_changing_records(
                 "usedBytes": used,
                 "budgetBytes": 5_000_000_000,
                 "status": cli.budget_status(used, 5_000_000_000),
-                "measuredAt": "2026-09-20T12:00:00+00:00",
+                "measuredAt": datetime.now(UTC).isoformat(),
             }
         )
     )
@@ -714,3 +714,48 @@ def test_doctor_app_root_compares_against_target_checkout_migrations(
         == 1
     )
     assert "packaged database migrations are unavailable" in capsys.readouterr().out
+
+
+def test_bootstrap_is_private_before_rename_or_chmod(tmp_path, monkeypatch):
+    import os
+
+    path = tmp_path / "trading_max.env"
+    chmod, replace = Path.chmod, Path.replace
+    modes = []
+
+    def check_chmod(file, mode):
+        modes.append(stat.S_IMODE(file.stat().st_mode))
+        return chmod(file, mode)
+
+    def check_replace(file, target):
+        modes.append(stat.S_IMODE(file.stat().st_mode))
+        return replace(file, target)
+
+    monkeypatch.setattr(Path, "chmod", check_chmod)
+    monkeypatch.setattr(Path, "replace", check_replace)
+    previous = os.umask(0o022)
+    try:
+        cli._write_env(path, {"TRADING_MAX_API_TOKEN": "synthetic-secret"})
+    finally:
+        os.umask(previous)
+    assert modes and set(modes) == {0o600}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_doctor_distinguishes_missing_and_stale_storage_census(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "inspect_source_checkout", _clean_source)
+    assert main(["setup", "--state-root", str(tmp_path)]) == 0
+    args = ["doctor", "--state-root", str(tmp_path)]
+    assert main(args) == 0
+    assert "storage census: not measured" in capsys.readouterr().out
+    capacity = tmp_path / "runtime/storage-budget.json"
+    capacity.parent.mkdir(parents=True, exist_ok=True)
+    measured = (datetime.now(UTC) - timedelta(days=8)).isoformat()
+    capacity.write_text(
+        json.dumps({"measuredAt": measured, "usedBytes": 1, "budgetBytes": 100, "status": "ok"})
+    )
+    assert main(args) == 1
+    report = capsys.readouterr().out
+    assert "storage census: stale" in report
+    assert measured in report
+    assert "over-budget" not in report

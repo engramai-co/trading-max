@@ -12,10 +12,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import contextmanager, suppress
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from heapq import nlargest
@@ -55,6 +56,15 @@ def _canonical_json(value: Mapping[str, object]) -> bytes:
     ).encode("utf-8")
 
 
+def _snapshot_pointer(manifest: SnapshotManifest, content: bytes) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "run_id": manifest.run_id,
+        "manifest_sha256": hashlib.sha256(content).hexdigest(),
+        "published_at": manifest.created_at.isoformat(),
+    }
+
+
 def _atomic_write(path: Path, content: bytes) -> None:
     commit_bytes(path, content)
 
@@ -79,6 +89,7 @@ class SnapshotStore:
             raise ValueError("snapshot artifact store must use the same state root")
         self.snapshots_root = self.root / "snapshots"
         self.latest_path = self.root / "latest.json"
+        self.receipt_path = self.root / ".latest-receipt.json"
         self._process_lock = _process_lock(self.root)
 
     @contextmanager
@@ -141,17 +152,11 @@ class SnapshotStore:
         )
         raw = manifest.model_dump(mode="json", by_alias=False)
         content = _canonical_json(raw)
-        manifest_hash = hashlib.sha256(content).hexdigest()
         final = self.snapshots_root / run_id / "manifest.json"
         stored = content + b"\n"
         if self.artifacts.storage_mode != "legacy":
             stored = compressed_json.encode(stored)
-        pointer = {
-            "schema_version": 1,
-            "run_id": run_id,
-            "manifest_sha256": manifest_hash,
-            "published_at": now.isoformat(),
-        }
+        pointer = _snapshot_pointer(manifest, content)
         with self.publication_lock():
             try:
                 previous = self.latest(verify_artifacts=False)
@@ -164,10 +169,11 @@ class SnapshotStore:
             if prepare is not None:
                 prepare(run_id)
             pending = final.with_name(".pending-publication")
-            _atomic_write(pending, b"")
+            pointer_bytes = _canonical_json(pointer) + b"\n"
+            _atomic_write(pending, pointer_bytes)
             try:
                 _atomic_write(final, stored)
-                _atomic_write(self.latest_path, _canonical_json(pointer) + b"\n")
+                _atomic_write(self.latest_path, pointer_bytes)
             except BaseException:
                 if not self.was_published(run_id):
                     final.unlink(missing_ok=True)
@@ -175,8 +181,56 @@ class SnapshotStore:
                     with suppress(OSError):
                         pending.parent.rmdir()
                 raise
-            pending.unlink(missing_ok=True)
+            pending.replace(self.receipt_path)
         return StoredSnapshot(manifest=manifest, path=final)
+
+    def repair_latest(self) -> StoredSnapshot:
+        with self.publication_lock():
+            try:
+                current = self.latest(verify_artifacts=False)
+            except SnapshotIntegrityError:
+                current = None
+            if current is not None:
+                raise SnapshotIntegrityError("latest snapshot pointer is already valid")
+            receipt = json.loads(self.receipt_path.read_bytes())
+            run_id = receipt.get("run_id") if isinstance(receipt, dict) else None
+            if (
+                not isinstance(run_id, str)
+                or Path(run_id).name != run_id
+                or run_id in {"", ".", ".."}
+            ):
+                raise SnapshotIntegrityError("invalid publication receipt")
+            directory = self.snapshots_root / run_id
+            if (directory / ".published").exists() or (directory / ".pending-publication").exists():
+                raise SnapshotIntegrityError("superseded or incomplete publication")
+            snapshot = self.load(run_id)
+            manifest = snapshot.manifest
+            content = _canonical_json(manifest.model_dump(mode="json", by_alias=False))
+            if receipt != _snapshot_pointer(manifest, content):
+                raise SnapshotIntegrityError("publication receipt does not match manifest")
+            wal = self.root / "trading_max.db-wal"
+            if wal.exists() and wal.stat().st_size:
+                raise SnapshotIntegrityError(
+                    "nonempty queue WAL; start and cleanly stop the Hub first"
+                )
+            database = (self.root / "trading_max.db").as_uri() + "?mode=ro&immutable=1"
+            with closing(sqlite3.connect(database, uri=True)) as connection:
+                jobs = connection.execute(
+                    "SELECT trigger, job_id, scope FROM jobs WHERE snapshot_run_id = ? "
+                    "AND status = 'succeeded'",
+                    (run_id,),
+                ).fetchall()
+            if len(jobs) != 1:
+                raise SnapshotIntegrityError("expected one successful queue receipt")
+            trigger, job_id, scope = jobs[0]
+            if trigger == "live":
+                trigger = "intraday"
+            if scope == "live":
+                scope = "intraday"
+            if manifest.source != f"{trigger}:{job_id}" or manifest.scope != scope:
+                raise SnapshotIntegrityError("queue receipt does not match manifest")
+            _atomic_write(self.latest_path, _canonical_json(receipt) + b"\n")
+            return snapshot
 
     def was_published(self, run_id: str) -> bool:
         """Distinguish a visible run from an intent that never replaced the pointer."""

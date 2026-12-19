@@ -30,13 +30,13 @@ from trading_max.infrastructure import (
     get_runtime_build_info,
     get_sqlite_runtime_info,
 )
+from trading_max.infrastructure.durable_files import storage_lock
 from trading_max.infrastructure.eodhd_index_prices import EodhdIndexPrices
 from trading_max.infrastructure.sector_universe import SectorUniverseProvider
 from trading_max.infrastructure.shared_market_prices import SharedMarketPrices
 from trading_max.infrastructure.singleflight import SingleFlightCache
 from trading_max.ingestion.cfd_imports import MAX_CFD_IMPORT_BYTES, CfdImportStore
 from trading_max.llm import ProviderError, build_model
-from trading_max.reference import CatalogSecurityMaster
 from trading_max.research.facts import fingerprint
 from trading_max.research.forward_pe import ForwardPeHistory, forward_pe_history
 from trading_max.research.market import MarketResearchService
@@ -271,7 +271,6 @@ def create_app(
     web_entity_resolver = OpenCodeWebSearchResolver(provider_factory)
     security_search = SecuritySearchService(
         watchlist,
-        security_master=CatalogSecurityMaster.from_state_root(settings.data_root),
         entity_resolver=web_entity_resolver.resolve,
     )
 
@@ -626,6 +625,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
+        with storage_lock(settings.data_root):
+            async with service_lifespan(lifespan_app):
+                yield
+
+    @asynccontextmanager
+    async def service_lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
         def report_bootstrap_error(exc: Exception) -> None:
             if (
                 type(exc) is FileNotFoundError
@@ -1044,7 +1049,7 @@ def _install_request_guards(
     rate_limit_state: dict[tuple[str, str], tuple[float, int]] = {}
     rate_limit_lock = threading.Lock()
 
-    def production_request_guard(request: Request) -> JSONResponse | None:
+    def deployment_request_guard(request: Request) -> JSONResponse | None:
         environment = (
             os.environ.get(
                 "TRADING_MAX_ENV",
@@ -1053,22 +1058,31 @@ def _install_request_guards(
             .strip()
             .lower()
         )
-        if environment != "production":
-            return None
+        server = request.scope.get("server")
         host = ""
         try:
             host = (request.url.hostname or "").lower()
             host_is_loopback = ipaddress.ip_address(host).is_loopback
         except ValueError:
             host_is_loopback = host == "localhost"
-        if not host_is_loopback:
+        if (
+            environment != "production"
+            and server
+            and server[0] == "testserver"
+            and request.headers.get("host") == "testserver"
+        ):
+            return None
+        if not host_is_loopback or len(request.headers.getlist("host")) != 1:
             return JSONResponse(
                 status_code=400,
                 content={
                     "code": "loopback_host_required",
-                    "message": ("production no-login mode only accepts loopback API requests"),
+                    "message": "only loopback API requests are accepted",
                 },
             )
+
+        if environment != "production":
+            return None
 
         origin = request.headers.get("origin")
         if origin and origin not in settings.allowed_origins:
@@ -1164,7 +1178,7 @@ def _install_request_guards(
                         detail=AdminErrorDetail(code="admin_browser_access_forbidden")
                     ).model_dump(mode="json", by_alias=True),
                 )
-        rejected = production_request_guard(request)
+        rejected = deployment_request_guard(request)
         if rejected is not None:
             return rejected
         return await call_next(request)

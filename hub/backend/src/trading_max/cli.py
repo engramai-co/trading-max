@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import __version__
@@ -21,6 +22,9 @@ from .diagnostics import (
     revoke_admin_credential_direct,
 )
 from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_state_root
+from .infrastructure.durable_files import atomic_bytes, storage_lock
+from .infrastructure.object_packs import ObjectPacks
+from .infrastructure.snapshots import SnapshotStore
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -32,6 +36,7 @@ from .source_checkout import (
 from .storage_budget import budget_status
 
 MAX_DIAGNOSTIC_COPY_BYTES = 64 * 1024 * 1024
+MAX_CENSUS_AGE = timedelta(days=7)
 
 
 class _InspectionLimited(ValueError):
@@ -49,13 +54,8 @@ def default_state_root() -> Path:
 
 
 def _write_env(path: Path, values: dict[str, str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     content = "\n".join(f"{key}={shlex.quote(value)}" for key, value in values.items())
-    temporary = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    temporary.write_text(content + "\n", encoding="utf-8")
-    temporary.chmod(0o600)
-    temporary.replace(path)
-    path.chmod(0o600)
+    atomic_bytes(path, (content + "\n").encode("utf-8"))
 
 
 def _read_env(path: Path) -> dict[str, str]:
@@ -391,16 +391,26 @@ def doctor(
             print("updates: canonical main is current")
     _print_runtime_check_scope()
     capacity_path = state_root / "runtime/storage-budget.json"
-    if capacity_path.is_file():
+    if not capacity_path.is_file():
+        print("storage census: not measured")
+    else:
         try:
             capacity = json.loads(capacity_path.read_text())
             used, limit = capacity["usedBytes"], capacity["budgetBytes"]
             if type(used) is not int or type(limit) is not int or used < 0 or limit <= 0:
                 raise ValueError("invalid capacity values")
+            measured = datetime.fromisoformat(capacity["measuredAt"])
+            stale = datetime.now(UTC) - measured > MAX_CENSUS_AGE
             print(
                 f"installation storage: {used / 1e9:.2f} / {limit / 1e9:.2f} GB ({capacity['status']})"
             )
-            print(f"storage census: {capacity['measuredAt']}")
+            if stale:
+                print(f"storage census: stale ({capacity['measuredAt']})")
+                failures.append(
+                    "storage census is older than 7 days; rerun tools/storage_budget.py"
+                )
+            else:
+                print(f"storage census: {capacity['measuredAt']}")
             if budget_status(used, limit) == "over-budget":
                 failures.append(
                     "installation exceeds its storage budget; inspect the capacity report"
@@ -562,7 +572,32 @@ def main(argv: list[str] | None = None) -> int:
         help="list Hub admin credential IDs and status without secrets",
     )
     list_parser.add_argument("--state-root", type=Path)
+    rebuild = subparsers.add_parser(
+        "rebuild-pack-index", help="rebuild the sealed pack index offline"
+    )
+    rebuild.add_argument("--state-root", type=Path, required=True)
+    repair = subparsers.add_parser(
+        "repair-latest", help="restore the latest snapshot pointer offline"
+    )
+    repair.add_argument("--state-root", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command in {"rebuild-pack-index", "repair-latest"}:
+        root = args.state_root.expanduser().resolve()
+        try:
+            with storage_lock(root, offline=True):
+                if args.command == "repair-latest":
+                    snapshot = SnapshotStore(root).repair_latest()
+                    print(f"restored snapshot {snapshot.manifest.run_id}")
+                    return 0
+                packs = ObjectPacks(root / "artifacts/object-packs")
+                if not any(packs.directory.glob("*.pack")):
+                    raise ValueError("no sealed packs found")
+                result = packs.rebuild()
+                print(f"indexed {result['records']} packed records")
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            print(f"{args.command} failed: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "admin-credential":
         try:
             state_root = resolve_hub_state_root(

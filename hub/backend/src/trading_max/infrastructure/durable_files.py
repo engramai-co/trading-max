@@ -85,3 +85,22 @@ def exclusive_lock(path: Path, *, create_parent: bool = True):
         except OSError as exc:
             raise RuntimeError("another operation holds the lock") from exc
         yield
+
+
+@contextmanager
+def storage_lock(root: Path, *, offline: bool = False):
+    import fcntl
+
+    if not offline:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB if offline else fcntl.LOCK_SH)
+        except BlockingIOError as exc:
+            raise RuntimeError(
+                "storage in use; stop the API, worker and maintenance commands"
+            ) from exc
+        yield
+    finally:
+        os.close(descriptor)

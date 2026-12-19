@@ -752,3 +752,28 @@ def test_write_body_limit_before_parsing(boundary_client, monkeypatch, environme
                 assert response.status_code == success
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("environment", ["development", "preview"])
+def test_preview_requires_loopback_host(boundary_client, monkeypatch, environment):
+    monkeypatch.setenv("TRADING_MAX_ENV", environment)
+    for host in ("localhost:8421", "127.0.0.1", "[::1]:8421"):
+        assert boundary_client.get("/health", headers={"Host": host}).status_code == 200
+    for host in ("preview.example.org", "localhost.example.org", "192.0.2.1", "testserver"):
+        rejected = boundary_client.get("/health", headers={"Host": host})
+        assert rejected.status_code == 400
+        assert rejected.json()["code"] == "loopback_host_required"
+    assert boundary_client.get("http://testserver/health").status_code == 200
+
+
+def test_running_api_blocks_offline_storage_maintenance(boundary_client):
+    from trading_max.cli import main
+    from trading_max.infrastructure.object_packs import ObjectPacks
+
+    root = boundary_client.app.state.store.immutable_snapshots.root
+    store = ObjectPacks(root / "artifacts/object-packs")
+    store.add({"key": b"original"})
+    store.close()
+    store.index.unlink()
+    assert main(["rebuild-pack-index", "--state-root", str(root)]) == 1
+    assert not store.index.exists()

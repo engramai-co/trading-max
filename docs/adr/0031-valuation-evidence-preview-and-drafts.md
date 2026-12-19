@@ -31,8 +31,8 @@ Summary and statement valuations store the same sector profile label. The read p
   - [test_research_model_routes.py](../../hub/api/tests/test_research_model_routes.py)
   - [test_valuation_maintenance.py](../../hub/api/tests/test_valuation_maintenance.py) (`test_unknown_stale_and_changed_currency_comparisons_are_refused`)
 - **Valuation evidence notice isolation & cacheable empty vs uncached failures:** `GET /v1/valuation/evidence-notices` (`evidence_notices`) is off by default (`evidence_notices_enabled=False` returns immediately without reading snapshots or journals). When enabled, it separates confirmed non-comparable publications from unexpected per-security failures:
-  - Inner `_evidence` catches `HTTPException` from `family_valuation_preview` (the comparison cannot run on this publication, e.g., unavailable inputs or excluded asset type) and also exits early when `current.basis.currency != model.basis.currency`, returning `[]`. Because `[]` is a normal loader return value, `SingleFlightCache.get_or_compute` caches it for `(ticker, run_id, saved.id)`.
-  - Outer `evidence_notices` wraps each security's `get_or_compute` call in `except Exception as exc`, logs a redacted warning (`derive_error_code(exc)` and `type(exc).__name__`), and continues so one security's comparison failure preserves notices for all other securities. Because `SingleFlightCache.resolve` propagates exceptions without populating the cache, these failures are **not** cached as confirmed empty results and are retried on subsequent requests. (Narrowing the broad `except Exception` catch and adding a dedicated single-ticker comparison-failure isolation test are tracked as follow-up work in the Excuses checklist.)
+  - `_evidence` caches an empty result for a preview rejected with HTTP 422 or a currency mismatch.
+  - `evidence_notices` logs a redacted warning for a failed read, invalid data, or other HTTP failure and continues with the next security. A later request retries the failed comparison. Programming errors propagate.
   - [routes/valuation_notices.py](../../hub/api/trading_max_api/routes/valuation_notices.py) (`_evidence`, `evidence_notices`)
   - [evidence_notices.py](../../hub/api/trading_max_api/evidence_notices.py) (`EvidenceNoticeStore`)
   - [singleflight.py](../../hub/backend/src/trading_max/infrastructure/singleflight.py) (`SingleFlightCache.resolve`)
@@ -54,4 +54,4 @@ Summary and statement valuations store the same sector profile label. The read p
 - Public valuation fingerprints and point-in-time backtests remain reproducible, private-data-free, and free of look-ahead leakage.
 - Active browser edits survive broker ticks while manual and draft saves cannot race parent versions.
 - Adding point-in-time revenue consensus in the future requires extending the archive itself rather than substituting unpinned snapshots.
-- Keeping unexpected comparison exceptions outside `_evidence`'s `[]` return prevents retryable per-security errors from being cached as confirmed empty notice sets, while isolating healthy securities' notices.
+- Keeping transient comparison failures outside `_evidence`'s `[]` return prevents retryable per-security errors from being cached as confirmed empty notice sets, while isolating healthy securities' notices.

@@ -7,10 +7,12 @@ which evidence the reader has opened is the only write.
 from __future__ import annotations
 
 import logging
+import sqlite3
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from trading_max.infrastructure import ArtifactIntegrityError
 from trading_max.infrastructure.redaction import derive_error_code
 from trading_max.research.evidence_notice import EvidenceNoticeItem, estimate_items, statement_items
 from trading_max.research.valuation_maintenance import restate
@@ -50,7 +52,9 @@ def _evidence(
             ),
             manifest=manifest,
         )
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code != 422:
+            raise
         return []
     if current.basis.currency != model.basis.currency:
         return []
@@ -81,7 +85,13 @@ def evidence_notices(request: Request) -> EvidenceNotices:
                 (ticker, manifest.run_id, saved.id),
                 lambda ticker=ticker, saved=saved: _evidence(ticker, request, manifest, saved),
             )
-        except Exception as exc:
+        except (
+            OSError,
+            ValueError,
+            sqlite3.DatabaseError,
+            ArtifactIntegrityError,
+            HTTPException,
+        ) as exc:
             LOGGER.warning(
                 "Could not compare a saved valuation with new evidence",
                 extra={

@@ -1059,10 +1059,7 @@ def verify_broker_snapshot_baseline(
             raise ValueError("position missing currentValue")
         pos_sum += val
 
-    candidates: list[tuple[Decimal, Decimal]] = [
-        (core_cash + in_pies, inv_gbp),
-        (core_cash, inv_gbp),
-    ]
+    candidates = [(core_cash + in_pies, inv_gbp)]
     if in_pies > ZERO and inv_gbp >= in_pies:
         candidates.append((core_cash + in_pies, inv_gbp - in_pies))
 
@@ -1072,7 +1069,7 @@ def verify_broker_snapshot_baseline(
             cand_cash,
             cand_inv,
         )
-        for cand_cash, cand_inv in dict.fromkeys(candidates)
+        for cand_cash, cand_inv in candidates
         if abs(cand_inv - pos_sum) <= tolerance
         and abs((cand_cash + cand_inv) - total_val) <= tolerance
     ]

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.evidence_notices import EvidenceNoticeStore
@@ -142,6 +142,45 @@ def test_new_evidence_is_announced_once_and_never_drafts_or_saves(desk):
     ]
     assert client.get(PATH + "/journal").json()["models"] == journal["models"]
     assert not list(state.valuation_drafts.root.glob("*.json")) and not bound
+
+
+@pytest.mark.parametrize("failure", [OSError("offline"), HTTPException(status_code=503)])
+def test_one_failed_comparison_is_retried_without_losing_other_notices(desk, monkeypatch, failure):
+    client, state, switch, _ = desk
+    switch.evidence_notices_enabled = True
+    view, body = inputs(client)
+    save(client, view, body["scenarios"])
+    _publish(state.store, MATURE, inject=next_report)
+    saved = state.research_journal.latest_model("SYNM")
+    state.research_journal.latest_models = lambda: [("OTHER", saved), ("SYNM", saved)]
+    preview = valuation_notices.family_valuation_preview
+    calls = []
+
+    def compare(ticker, *args, **kwargs):
+        calls.append(ticker)
+        if ticker == "OTHER" and calls.count(ticker) == 1:
+            raise failure
+        return preview("SYNM", *args, **kwargs)
+
+    monkeypatch.setattr(valuation_notices, "family_valuation_preview", compare)
+    [healthy] = notices(client)["notices"]
+    assert healthy["ticker"] == "SYNM"
+    assert [n["ticker"] for n in notices(client)["notices"]] == ["OTHER", "SYNM"]
+    assert calls == ["OTHER", "SYNM", "OTHER"]
+
+
+def test_comparison_does_not_hide_programming_errors(desk, monkeypatch):
+    client, _, switch, _ = desk
+    switch.evidence_notices_enabled = True
+    view, body = inputs(client)
+    save(client, view, body["scenarios"])
+
+    def broken(*args, **kwargs):
+        raise AssertionError("broken comparison")
+
+    monkeypatch.setattr(valuation_notices, "family_valuation_preview", broken)
+    with pytest.raises(AssertionError, match="broken comparison"):
+        notices(client)
 
 
 def test_only_the_newest_version_carries_a_notice(desk):

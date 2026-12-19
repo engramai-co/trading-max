@@ -80,6 +80,20 @@ MSCI_ZONE = ZoneInfo("America/New_York")
 BROKER_KEY = "account/broker_snapshot_metrics.json"
 
 
+def _read_market_cache(path: Path) -> IndexMarket:
+    raw = json.loads(path.read_bytes())
+    if not isinstance(raw, dict) or raw.get("cacheVersion", 0) not in (0, 1):
+        raise ValueError("Unknown index quote cache format")
+    if not raw.get("cacheVersion") and isinstance(raw.get("quotes"), list):
+        for item in raw["quotes"]:
+            identity = item.get("index") if isinstance(item, dict) else None
+            if isinstance(identity, dict) and "ranges" not in identity:
+                spec = INDEX_REGISTRY.get(str(identity.get("id")))
+                if spec:
+                    identity["ranges"] = list(spec.ranges)
+    return IndexMarket.model_validate(raw)
+
+
 def index_identity(
     spec: IndexSpec, source: str = "Yahoo Finance", *, eodhd_enabled: bool = False
 ) -> IndexIdentity:
@@ -491,15 +505,7 @@ class IndexService:
             return cached[1]
         path = self.root / f"{scope}.json"
         try:
-            raw = json.loads(path.read_bytes())
-            if isinstance(raw, dict) and isinstance(raw.get("quotes"), list):
-                for item in raw["quotes"]:
-                    identity = item.get("index") if isinstance(item, dict) else None
-                    if isinstance(identity, dict) and isinstance(identity.get("id"), str):
-                        spec = INDEX_REGISTRY.get(identity["id"])
-                        if spec:
-                            identity.setdefault("ranges", list(spec.ranges))
-            previous = IndexMarket.model_validate(raw)
+            previous = _read_market_cache(path)
         except (OSError, ValueError):
             previous = None
         saved = {quote.index.id: quote for quote in previous.quotes} if previous else {}
@@ -662,7 +668,8 @@ class IndexService:
             result.quotes.append(quote)
         if fetch and any(quote.as_of for quote in result.quotes):
             try:
-                atomic_bytes(path, result.model_dump_json(by_alias=True).encode())
+                cache = {"cacheVersion": 1, **result.model_dump(mode="json", by_alias=True)}
+                atomic_bytes(path, json.dumps(cache, separators=(",", ":")).encode())
             except OSError:
                 LOGGER.debug("Index quote cache could not be written", exc_info=True)
         self._markets[scope] = (now, result)

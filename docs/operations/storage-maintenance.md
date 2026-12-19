@@ -40,11 +40,27 @@ Run the installation census manually with Python:
 uv run python tools/storage_budget.py --service-root "$SERVICE_ROOT" --state-root "$STATE_ROOT"
 ```
 
-Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails above `100%`. The budget never authorises deleting permanent financial records.
+Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails above `100%` or when the census is older than seven days (the growth window). A missing manual census is reported as unmeasured and does not fail the check. The budget never authorises deleting permanent financial records.
+
+## Damaged latest snapshot pointer
+
+Stop the API, worker and other writers. Keep a private copy of the state root.
+Run `trading-max repair-latest --state-root "$STATE_ROOT"`. It restores only
+`latest.json` after checking the publication receipt, successful queue job,
+manifest digest and referenced artifacts. Missing or inconsistent evidence,
+including older installations without a receipt, stops repair. Preserve the
+snapshots and investigate the failed check. Never choose a run by timestamp.
+The queue check opens SQLite in immutable mode to avoid creating sidecars.
+If `trading_max.db-wal` is nonempty, start and cleanly stop the Hub before retrying.
 
 ## Read-only object packs
 
 Pre-`1.97.16` sealed packs under `artifacts/object-packs/` stay readable; no packing CLI runs and new records are written as loose files ([format details](../architecture/history-storage.md#read-only-object-packs)).
+
+Stop the API, worker and all other writers before running
+`trading-max rebuild-pack-index --state-root "$STATE_ROOT"`. The command refuses
+an active Hub or an empty pack directory. It verifies sealed packs before
+replacing the SQLite index. A corrupt pack leaves the old index intact.
 
 ## Shared installed dependencies
 

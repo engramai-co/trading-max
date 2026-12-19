@@ -13,6 +13,7 @@ from pathlib import Path
 
 from trading_max.diagnostics import DiagnosticsStore, worker_start_instance_key
 from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
+from trading_max.infrastructure.durable_files import storage_lock
 
 from .artifacts import ArtifactStore
 from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
@@ -95,6 +96,11 @@ def _schedule_worker_startup(
 def _run_typed_worker(settings: Settings) -> None:
     """Run the production stage registry without subprocess imports."""
 
+    with storage_lock(settings.data_root):
+        _serve_worker(settings)
+
+
+def _serve_worker(settings: Settings) -> None:
     sqlite_info = get_sqlite_runtime_info()
     sqlite_log = LOGGER.info if sqlite_info.allowed else LOGGER.warning
     sqlite_log(

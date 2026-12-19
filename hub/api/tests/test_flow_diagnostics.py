@@ -78,16 +78,23 @@ def test_unreadable_manifest_does_not_break_health_diagnostics(tmp_path, monkeyp
     def unreadable():
         raise error("synthetic manifest failure")
 
-    monkeypatch.setattr(store, "latest_manifest", unreadable)
+    monkeypatch.setattr(store, "checked_latest_manifest", unreadable)
     result = SnapshotFlowDiagnostics(store).status()
     assert result.flow_verification_status == "unavailable"
     assert result.flow_unverified_count is None
     assert result.flow_snapshot_run_id is None
 
 
-def test_corrupt_latest_pointer_is_unavailable_even_when_store_suppresses_the_error(tmp_path):
+@pytest.mark.parametrize("directory", [False, True])
+def test_corrupt_latest_pointer_is_unavailable_even_when_store_suppresses_the_error(
+    tmp_path, directory
+):
     store = ArtifactStore(tmp_path)
-    store.immutable_snapshots.latest_path.write_text("{broken", encoding="utf-8")
+    pointer = store.immutable_snapshots.latest_path
+    if directory:
+        pointer.mkdir()
+    else:
+        pointer.write_text("{broken", encoding="utf-8")
     assert store.latest_manifest() is None
     result = SnapshotFlowDiagnostics(store).status()
     assert result.flow_verification_status == "unavailable"

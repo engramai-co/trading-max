@@ -75,6 +75,12 @@ class ArtifactStore:
             directory.mkdir(parents=True, exist_ok=True)
 
     def latest_manifest(self) -> SnapshotManifest | None:
+        try:
+            return self.checked_latest_manifest()
+        except (FileNotFoundError, SnapshotIntegrityError):
+            return None
+
+    def checked_latest_manifest(self) -> SnapshotManifest | None:
         latest_path = self.immutable_snapshots.latest_path
         try:
             stat = latest_path.stat()
@@ -84,12 +90,9 @@ class ArtifactStore:
         with self._manifest_lock:
             if self._latest_cache is not None and self._latest_signature == signature:
                 return self._latest_cache
-            try:
-                latest = self.immutable_snapshots.latest(verify_artifacts=False)
-            except (FileNotFoundError, SnapshotIntegrityError):
-                return None
+            latest = self.immutable_snapshots.latest(verify_artifacts=False)
             if latest is None:
-                return None
+                raise SnapshotIntegrityError("latest snapshot pointer is not a file")
             manifest = self._api_manifest(latest.manifest)
             self._remember_manifest(manifest)
             self._latest_signature = signature

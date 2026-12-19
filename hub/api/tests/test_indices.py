@@ -132,7 +132,8 @@ def api(tmp_path):
         yield client, prices, clock
 
 
-def test_index_market_uses_dated_close_and_retains_last_read(api):
+@pytest.mark.parametrize("legacy_cache", [True, False])
+def test_index_market_uses_dated_close_and_retains_last_read(api, legacy_cache):
     client, prices, clock = api
     quotes = client.get("/v1/indices?scope=jp").json()["quotes"]
     msci, nikkei, topix = quotes
@@ -146,10 +147,13 @@ def test_index_market_uses_dated_close_and_retains_last_read(api):
     assert prices.intraday_calls == 1
 
     cached = client.app.state.indices.root / "jp.json"
-    legacy = json.loads(cached.read_text())
-    for quote in legacy["quotes"]:
-        del quote["index"]["ranges"]
-    cached.write_text(json.dumps(legacy))
+    data = json.loads(cached.read_text())
+    assert data["cacheVersion"] == 1
+    if legacy_cache:
+        del data["cacheVersion"]
+        for quote in data["quotes"]:
+            del quote["index"]["ranges"]
+        cached.write_text(json.dumps(data))
 
     clock[0] += timedelta(minutes=15)
     prices.failed = True
@@ -160,6 +164,9 @@ def test_index_market_uses_dated_close_and_retains_last_read(api):
     assert retained["asOf"] == nikkei["asOf"]
     assert retained["state"] == "stale"
     assert retained["index"]["ranges"][-1] == "MAX"
+    assert retained["change"] == nikkei["change"]
+    assert retained["points"] == nikkei["points"]
+    assert json.loads(cached.read_text())["cacheVersion"] == 1
 
 
 def test_china_scope_uses_the_matching_session_and_keeps_the_lunch_print(api, monkeypatch):

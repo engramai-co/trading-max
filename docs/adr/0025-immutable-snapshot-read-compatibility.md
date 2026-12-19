@@ -12,7 +12,7 @@ Trading Max stores published snapshots as content-addressed, immutable artifacts
 
 API readers keep retained historical snapshots readable without mutating source evidence, while strictly refusing unsafe inferences when legacy fields are absent or ambiguous:
 
-- **Manifest reads and retention:** `ArtifactStore.latest_manifest` treats a manifest as an authenticated index and loads it lazily without reconstructing unrelated historical payloads; payload readers verify the content they actually consume. Only a read of `latest.json` may populate `_latest_cache` (`publish_typed` populates by ID only so concurrent publishers do not race the pointer). Requests resolving cached publications pass `require_retained=True` so publications pruned by the worker process are not served as retained.
+- **Manifest reads and retention:** `ArtifactStore.latest_manifest` treats a manifest as an authenticated index and loads it lazily without reconstructing unrelated historical payloads; payload readers verify the content they actually consume. Flow diagnostics use `checked_latest_manifest` to distinguish an absent pointer from an unreadable publication. Only a read of `latest.json` may populate `_latest_cache` (`publish_typed` populates by ID only so concurrent publishers do not race the pointer). Requests resolving cached publications pass `require_retained=True` so publications pruned by the worker process are not served as retained.
   - [artifacts.py](../../hub/api/trading_max_api/artifacts.py) (`ArtifactStore.latest_manifest`, `ArtifactStore.publish_typed`)
   - [routes/system.py](../../hub/api/trading_max_api/routes/system.py) (`_dashboard_manifest`)
   - [agent/service.py](../../hub/api/trading_max_api/agent/service.py) (`AssistantService._run`)

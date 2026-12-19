@@ -21,6 +21,8 @@ Supply an external JSON fixture with:
 
 ## Build and serve
 
+The API requires a loopback Host header in previews too. Use localhost, 127.0.0.1 or [::1] with the selected port.
+
 ```bash
 # Terminal 1: build once online, then serve a working copy offline
 uv run python tools/build_broker_preview.py \

@@ -378,3 +378,26 @@ def test_chunk_concurrent_retirement_but_not_corruption_uses_sealed_bytes(
     path.write_bytes(b"corrupt loose bytes")
     with pytest.raises(ValueError, match="decompressed"):
         read()
+
+
+def test_offline_rebuild_refuses_active_service_and_preserves_index_on_corruption(tmp_path):
+    from trading_max.cli import main
+    from trading_max.infrastructure.durable_files import storage_lock
+
+    store = ObjectPacks(tmp_path / "artifacts/object-packs")
+    store.add({"key": b"original"})
+    store.close()
+    args = ["rebuild-pack-index", "--state-root", str(tmp_path)]
+    store.index.unlink()
+    root_entries = set(tmp_path.iterdir())
+    with storage_lock(tmp_path), storage_lock(tmp_path):
+        assert main(args) == 1
+        assert not store.index.exists()
+        assert set(tmp_path.iterdir()) == root_entries
+    assert main(args) == 0
+    assert set(tmp_path.iterdir()) == root_entries
+    before = store.index.read_bytes()
+    (store.directory / ("a" * 64 + ".pack")).write_bytes(b"corrupt")
+    assert main(args) == 1
+    assert store.index.read_bytes() == before
+    assert store.read("key") == b"original"
