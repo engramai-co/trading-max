@@ -138,6 +138,8 @@ class WatchlistStore:
         self._lock = threading.RLock()
         self._cache_signature: tuple[tuple[int, int, int] | None, ...] | None = None
         self._cache: WatchlistState | None = None
+        self._master: CatalogSecurityMaster | None = None
+        self._master_signature: tuple[tuple[int, int, int] | None, ...] | None = None
         self.ensure()
 
     @staticmethod
@@ -148,11 +150,19 @@ class WatchlistStore:
             return None
         return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
+    def _reference_signature(self) -> tuple[tuple[int, int, int] | None, ...]:
+        return tuple(self._path_signature(path) for path in self.reference_paths)
+
     def _state_signature(self) -> tuple[tuple[int, int, int] | None, ...]:
-        return (
-            self._path_signature(self.path),
-            *(self._path_signature(path) for path in self.reference_paths),
-        )
+        return (self._path_signature(self.path), *self._reference_signature())
+
+    def security_master(self) -> CatalogSecurityMaster:
+        with self._lock:
+            signature = self._reference_signature()
+            if self._master is None or self._master_signature != signature:
+                self._master = CatalogSecurityMaster.from_state_root(self.path.parent)
+                self._master_signature = signature
+            return self._master
 
     def _remember(self, state: WatchlistState) -> None:
         self._cache = state.model_copy(deep=True)
@@ -267,7 +277,7 @@ class WatchlistStore:
     def _sync_reference_metadata(self, state: WatchlistState) -> bool:
         """Consume the durable security master; never publish into it."""
 
-        master = CatalogSecurityMaster.from_state_root(self.path.parent)
+        master = self.security_master()
         changed = False
         for item in state.items:
             resolved = master.resolve(
@@ -745,9 +755,7 @@ class SecuritySearchService:
         self.cache_ttl = cache_ttl
         self.index_path = index_path or watchlist.path.parent / "us_equities_index.json"
         self.index_ttl = index_ttl
-        self.security_master = security_master or CatalogSecurityMaster.from_state_root(
-            watchlist.path.parent
-        )
+        self.security_master = security_master
         self.entity_resolver = entity_resolver
         self._cache: dict[str, tuple[float, SecuritySearchResponse]] = {}
         self._identity_cache: dict[str, tuple[float, list[SecuritySearchResult]]] = {}
@@ -758,18 +766,16 @@ class SecuritySearchService:
         self,
         item: WatchlistItem,
     ) -> SecuritySearchResult:
-        return self._enrich_result(
-            SecuritySearchResult(
-                ticker=item.ticker,
-                name=item.name,
-                exchange=item.exchange,
-                exchange_source=item.exchange_source,
-                bloomberg_ticker=item.bloomberg_ticker,
-                figi=item.figi,
-                composite_figi=item.composite_figi,
-                share_class_figi=item.share_class_figi,
-                already_watched=True,
-            )
+        return SecuritySearchResult(
+            ticker=item.ticker,
+            name=item.name,
+            exchange=item.exchange,
+            exchange_source=item.exchange_source,
+            bloomberg_ticker=item.bloomberg_ticker,
+            figi=item.figi,
+            composite_figi=item.composite_figi,
+            share_class_figi=item.share_class_figi,
+            already_watched=True,
         )
 
     def exact(self, ticker: str) -> SecuritySearchResult | None:
@@ -779,9 +785,11 @@ class SecuritySearchService:
             None,
         )
 
-    def _enrich_result(self, result: SecuritySearchResult) -> SecuritySearchResult:
-        self.security_master = CatalogSecurityMaster.from_state_root(self.watchlist.path.parent)
-        resolved = self.security_master.resolve(
+    @staticmethod
+    def _enrich_result(
+        result: SecuritySearchResult, master: CatalogSecurityMaster
+    ) -> SecuritySearchResult:
+        resolved = master.resolve(
             SecurityDescriptor(
                 ticker=result.ticker,
                 name=result.name,
@@ -895,8 +903,6 @@ class SecuritySearchService:
     def _normalize_results(self, rows: list, normalized: str) -> list[SecuritySearchResult]:
         if not isinstance(rows, list):
             raise SecuritySearchError("OpenFIGI returned invalid security rows")
-        watched = {item.ticker: item for item in self.watchlist.items()}
-        watched_figis = {item.figi for item in self.watchlist.items()}
         results: list[SecuritySearchResult] = []
         seen: set[str] = set()
         for raw in rows:
@@ -922,21 +928,17 @@ class SecuritySearchService:
             ):
                 continue
             seen.add(figi)
-            existing = watched.get(ticker)
             results.append(
-                self._enrich_result(
-                    SecuritySearchResult(
-                        ticker=ticker,
-                        name=str(raw.get("name") or ticker).strip(),
-                        exchange=str(raw.get("exchCode") or "US"),
-                        exchange_source="openfigi" if raw.get("exchCode") else "market",
-                        bloomberg_ticker=f"{ticker} US Equity",
-                        figi=figi,
-                        composite_figi=composite_figi,
-                        share_class_figi=share_class_figi,
-                        security_type=security_type,
-                        already_watched=bool(existing or figi in watched_figis),
-                    )
+                SecuritySearchResult(
+                    ticker=ticker,
+                    name=str(raw.get("name") or ticker).strip(),
+                    exchange=str(raw.get("exchCode") or "US"),
+                    exchange_source="openfigi" if raw.get("exchCode") else "market",
+                    bloomberg_ticker=f"{ticker} US Equity",
+                    figi=figi,
+                    composite_figi=composite_figi,
+                    share_class_figi=share_class_figi,
+                    security_type=security_type,
                 )
             )
         results.sort(
@@ -1052,13 +1054,14 @@ class SecuritySearchService:
         self, response: SecuritySearchResponse, query: str, limit: int
     ) -> SecuritySearchResponse:
         watched = self.watchlist.items()
+        master = self.security_master or self.watchlist.security_master()
         tickers = {item.ticker for item in watched}
         figis = {item.figi for item in watched if item.figi}
         return response.model_copy(
             update={
                 "query": query,
                 "results": [
-                    item.model_copy(
+                    self._enrich_result(item, master).model_copy(
                         update={
                             "already_watched": item.ticker in tickers
                             or bool(item.figi and item.figi in figis)
@@ -1088,8 +1091,11 @@ class SecuritySearchService:
         ]
         exact_local = [item for item in local if item.ticker.casefold() == cache_key]
         if exact_local:
+            master = self.security_master or self.watchlist.security_master()
             return SecuritySearchResponse(
-                query=normalized, source="watchlist", results=exact_local[:limit]
+                query=normalized,
+                source="watchlist",
+                results=[self._enrich_result(item, master) for item in exact_local[:limit]],
             )
 
         if fund := us_fund(normalized):

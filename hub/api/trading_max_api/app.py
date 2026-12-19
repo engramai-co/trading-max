@@ -36,7 +36,6 @@ from trading_max.infrastructure.shared_market_prices import SharedMarketPrices
 from trading_max.infrastructure.singleflight import SingleFlightCache
 from trading_max.ingestion.cfd_imports import MAX_CFD_IMPORT_BYTES, CfdImportStore
 from trading_max.llm import ProviderError, build_model
-from trading_max.reference import CatalogSecurityMaster
 from trading_max.research.facts import fingerprint
 from trading_max.research.forward_pe import ForwardPeHistory, forward_pe_history
 from trading_max.research.market import MarketResearchService
@@ -271,7 +270,6 @@ def create_app(
     web_entity_resolver = OpenCodeWebSearchResolver(provider_factory)
     security_search = SecuritySearchService(
         watchlist,
-        security_master=CatalogSecurityMaster.from_state_root(settings.data_root),
         entity_resolver=web_entity_resolver.resolve,
     )
 

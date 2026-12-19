@@ -381,7 +381,16 @@ def test_security_search_resolves_alphabet_share_classes_to_one_entity(
     assert {item.entity_id for item in result.results} == {"issuer:alphabet-inc"}
     assert {item.canonical_ticker for item in result.results} == {"GOOG"}
     assert all(item.gics is None for item in result.results)
-    assert all(item.gics.sector_code == "50" for item in result.results if item.gics)
+    master = watchlist.security_master()
+    assert watchlist.security_master() is master
+    injected = SecuritySearchService(watchlist, security_master=master)
+    override_path.unlink()
+    assert {item.canonical_ticker for item in search.search("Alphabet").results} == {
+        "GOOG",
+        "GOOGL",
+    }
+    assert injected.search("Alphabet").results == result.results
+    assert watchlist.security_master() is not master
 
 
 def test_security_search_typo_proposes_a_verified_candidate_without_rewriting_query(
