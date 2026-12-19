@@ -165,6 +165,11 @@ export function useLocale() {
   return value;
 }
 
+export function ManifestLink() {
+  const { locale } = useLocale();
+  return <link rel="manifest" href={"/manifest.webmanifest?locale=" + locale} />;
+}
+
 export function Localized({
   zh,
   en,

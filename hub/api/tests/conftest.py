@@ -316,8 +316,8 @@ def research_root(tmp_path: Path) -> Path:
         },
     )
     risk = {
-        "sharpe_sonia": 0.5,
-        "sortino_sonia": 0.7,
+        "sharpe": 0.5,
+        "sortino": 0.7,
         "calmar_ratio": 0.4,
         "information_ratio": 0.2,
         "annualized_volatility": 0.25,

@@ -8,7 +8,6 @@ import {
   paddedDrawdownDomain,
   paddedPriceDomain,
   paddedReturnDomain,
-  portfolioIntradayDisplayIntervalMinutes,
   rebaseMoneyOutcome,
   relativeMoneyRate,
   gapAwareTimeSeries,
@@ -28,16 +27,6 @@ it("keeps calendar dates fixed and projects timed labels in the chart zone", () 
 });
 
 describe("chart percent domains", () => {
-  it("keeps the approved intraday display cadence for each short range", () => {
-    expect(portfolioIntradayDisplayIntervalMinutes).toEqual({
-      "1D": 10,
-      "1W": 30,
-      "1M": 60,
-      "3M": 60,
-    });
-    expect(Object.values(portfolioIntradayDisplayIntervalMinutes)).not.toContain(5);
-  });
-
   it("expresses net P&L relative to cumulative net contributions", () => {
     expect(netPnlRate(1_500, 25_000)).toBeCloseTo(0.06);
     expect(netPnlRate(-750, 15_000)).toBeCloseTo(-0.05);

@@ -12,7 +12,7 @@ Solid `T + M` monogram: the `T` bar spans the full width, its stem stands flat b
 - `trading-max-lockup.svg` / `trading-max-lockup-dark.svg` — horizontal wordmark lockups (system sans fallback).
 - `trading-max-app-icon.svg` — white icon tile source.
 - `trading-max-apple-touch-icon.png` — 180 px full-bleed iOS home-screen icon.
-- `trading-max-icon-192.png`, `trading-max-icon-512.png`, `trading-max-icon-maskable-512.png` — PWA manifest icons (`apps/web/app/manifest.ts`).
+- `trading-max-icon-192.png`, `trading-max-icon-512.png`, `trading-max-icon-maskable-512.png` — PWA manifest icons (`apps/web/app/manifest.webmanifest/route.ts`).
 - `trading-max-social.svg` — 1200 × 630 social preview.
 - `trading-max-engram-lockup.svg` — optional `an Engram project` lockup.
 

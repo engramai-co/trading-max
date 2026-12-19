@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 from trading_max.analytics.day_attribution import update_day_attribution
 from trading_max_api.artifacts import ArtifactStore
-from trading_max_api.dashboard import build_dashboard_data
+from trading_max_api.dashboard import build_dashboard_data, risk_metrics
 from trading_max_api.dashboard_models import (
     DashboardResponse,
+    ReviewStrategyMetrics,
     ValuationScenarioResult,
 )
 from trading_max_api.projections.nav import (
@@ -21,6 +22,13 @@ from trading_max_api.projections.research import (
     technical_rows,
     valuation_rows,
 )
+
+
+def test_existing_snapshot_risk_ratios_keep_their_values() -> None:
+    legacy = {"sharpe_sonia": 0.5, "sortino_sonia": 0.7}
+    expected = {"sharpe": 0.5, "sortino": 0.7}
+    assert risk_metrics(legacy) == risk_metrics(expected)
+    assert ReviewStrategyMetrics.model_validate(legacy).model_dump(exclude_unset=True) == expected
 
 
 @pytest.mark.parametrize("reason", ["missing_dated_cash_events", "ambiguous_observation_time"])

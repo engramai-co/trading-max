@@ -21,8 +21,8 @@ from .projections.values import JsonObject, nullable_number, number_value
 def risk_metrics(raw: JsonObject) -> JsonObject:
     benchmark = str(raw.get("benchmark_ticker") or "VOO")
     return {
-        "sharpe": nullable_number(raw.get("sharpe_sonia")),
-        "sortino": nullable_number(raw.get("sortino_sonia")),
+        "sharpe": nullable_number(raw.get("sharpe", raw.get("sharpe_sonia"))),
+        "sortino": nullable_number(raw.get("sortino", raw.get("sortino_sonia"))),
         "calmar": nullable_number(raw.get("calmar_ratio")),
         "informationRatio": nullable_number(raw.get("information_ratio")),
         "volatility": nullable_number(raw.get("annualized_volatility")),

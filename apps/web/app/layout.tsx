@@ -7,7 +7,7 @@ import { snapshotCacheScope } from "@/lib/snapshot-cache-server";
 
 import { PresentationShell } from "@/workspace/presentation-shell";
 import { SettingsDraftProvider } from "@/workspace/settings-draft-provider";
-import { LocaleProvider } from "@/components/locale-provider";
+import { LocaleProvider, ManifestLink } from "@/components/locale-provider";
 import { TradingMaxProvider } from "@/ui/provider";
 
 import "./globals.css";
@@ -68,6 +68,7 @@ export default async function RootLayout({
       <body className="[:where(&_[data-assistant-evidence])]:[outline:2px_solid_var(--ring)] [:where(&_[data-assistant-evidence])]:outline-offset-3 [:where(&_[data-assistant-evidence])]:[scroll-margin-top:70px]">
         <TradingMaxProvider key={scope} scope={scope}>
           <LocaleProvider>
+            <ManifestLink />
             <SettingsDraftProvider>
               <PresentationShell localWorkspace={isLocalWorkstationMode()}>{children}</PresentationShell>
             </SettingsDraftProvider>

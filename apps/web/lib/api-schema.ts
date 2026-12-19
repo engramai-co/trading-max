@@ -9926,10 +9926,10 @@ export interface components {
             nav_quality?: string | null;
             /** Periods */
             periods?: number | null;
-            /** Sharpe Sonia */
-            sharpe_sonia?: number | null;
-            /** Sortino Sonia */
-            sortino_sonia?: number | null;
+            /** Sharpe */
+            sharpe?: number | null;
+            /** Sortino */
+            sortino?: number | null;
             /** Twr Total Return */
             twr_total_return?: number | null;
         } & {

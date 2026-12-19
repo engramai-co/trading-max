@@ -25061,7 +25061,7 @@
             ],
             "title": "Periods"
           },
-          "sharpe_sonia": {
+          "sharpe": {
             "anyOf": [
               {
                 "type": "number"
@@ -25070,9 +25070,9 @@
                 "type": "null"
               }
             ],
-            "title": "Sharpe Sonia"
+            "title": "Sharpe"
           },
-          "sortino_sonia": {
+          "sortino": {
             "anyOf": [
               {
                 "type": "number"
@@ -25081,7 +25081,7 @@
                 "type": "null"
               }
             ],
-            "title": "Sortino Sonia"
+            "title": "Sortino"
           },
           "twr_total_return": {
             "anyOf": [
@@ -32757,7 +32757,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.98.12"
+    "version": "1.99.0"
   },
   "openapi": "3.1.0",
   "paths": {

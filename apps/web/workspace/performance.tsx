@@ -775,8 +775,8 @@ function RiskCard({
     <Panel
       title={label}
       help={t(
-        "指标基于完整可用历史。Sharpe 同时考虑上下波动；Sortino 侧重下行风险。缺失指标表示数据不足，不等于零风险。",
-        "Metrics use the full available history. Sharpe accounts for all volatility; Sortino focuses on downside risk. Missing metrics indicate insufficient data, not zero risk.",
+        "指标基于完整可用历史。Sharpe 和 Sortino 均按 0% 无风险利率计算。Sharpe 考虑全部波动，Sortino 侧重下行风险。缺失指标表示数据不足，不等于零风险。",
+        "Metrics use the full available history. Sharpe and Sortino assume a 0% risk-free rate. Sharpe measures all volatility and Sortino focuses on downside risk. Missing metrics indicate insufficient data, not zero risk.",
       )}
       action={
         <TextLink href={"/review?account=" + code}>
