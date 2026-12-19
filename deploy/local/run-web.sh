@@ -10,7 +10,7 @@ cd "$APP_ROOT"
 # shellcheck disable=SC1090
 source "$ENV_FILE"
 while IFS= read -r name; do
-  export -n "${name?}"
+  export -n "${name?}" 2>/dev/null || true
 done < <(compgen -e)
 export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
 export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:-${TRADING_MAX_API_TOKEN:-}}"
