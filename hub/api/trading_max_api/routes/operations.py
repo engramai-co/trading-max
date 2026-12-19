@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from trading_max.credentials import CredentialReadTimeout, CredentialStoreLocked
 
 from ..job_errors import JobConflict
 from ..models import (
@@ -160,6 +161,8 @@ def refresh(request_body: RefreshRequest, request: Request) -> JobRecord:
         )
         request.state.request_id = job.job_id
         return job
+    except (CredentialReadTimeout, CredentialStoreLocked) as exc:
+        raise HTTPException(status_code=503, detail={"code": exc.code}) from exc
     except JobConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:

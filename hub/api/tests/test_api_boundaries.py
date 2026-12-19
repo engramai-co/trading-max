@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
+from trading_max.credentials import CredentialReadTimeout, CredentialStoreLocked
 from trading_max_api.app import create_app
 from trading_max_api.config import Settings
 from trading_max_api.credentials import (
@@ -777,3 +778,15 @@ def test_running_api_blocks_offline_storage_maintenance(boundary_client):
     store.index.unlink()
     assert main(["rebuild-pack-index", "--state-root", str(root)]) == 1
     assert not store.index.exists()
+
+
+@pytest.mark.parametrize("error", [CredentialReadTimeout, CredentialStoreLocked])
+def test_refresh_credential_failure_is_unavailable(boundary_client, monkeypatch, error):
+    def unavailable():
+        raise error("synthetic-secret")
+
+    monkeypatch.setattr(boundary_client.app.state.jobs, "_active_broker_profiles", unavailable)
+    response = boundary_client.post("/v1/jobs/refresh", json={"scope": "all"})
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == error.code
+    assert "synthetic-secret" not in response.text
