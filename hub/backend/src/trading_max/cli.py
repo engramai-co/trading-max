@@ -11,6 +11,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from . import __version__
@@ -35,6 +36,7 @@ from .source_checkout import (
 from .storage_budget import budget_status
 
 MAX_DIAGNOSTIC_COPY_BYTES = 64 * 1024 * 1024
+MAX_CENSUS_AGE = timedelta(days=7)
 
 
 class _InspectionLimited(ValueError):
@@ -389,16 +391,26 @@ def doctor(
             print("updates: canonical main is current")
     _print_runtime_check_scope()
     capacity_path = state_root / "runtime/storage-budget.json"
-    if capacity_path.is_file():
+    if not capacity_path.is_file():
+        print("storage census: not measured")
+    else:
         try:
             capacity = json.loads(capacity_path.read_text())
             used, limit = capacity["usedBytes"], capacity["budgetBytes"]
             if type(used) is not int or type(limit) is not int or used < 0 or limit <= 0:
                 raise ValueError("invalid capacity values")
+            measured = datetime.fromisoformat(capacity["measuredAt"])
+            stale = datetime.now(UTC) - measured > MAX_CENSUS_AGE
             print(
                 f"installation storage: {used / 1e9:.2f} / {limit / 1e9:.2f} GB ({capacity['status']})"
             )
-            print(f"storage census: {capacity['measuredAt']}")
+            if stale:
+                print(f"storage census: stale ({capacity['measuredAt']})")
+                failures.append(
+                    "storage census is older than 7 days; rerun tools/storage_budget.py"
+                )
+            else:
+                print(f"storage census: {capacity['measuredAt']}")
             if budget_status(used, limit) == "over-budget":
                 failures.append(
                     "installation exceeds its storage budget; inspect the capacity report"
