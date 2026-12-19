@@ -255,7 +255,6 @@ def test_legacy_new_ideas_migrates_to_unclassified_without_losing_instrument(
 
 def test_profile_classification_maps_to_gics_sub_industry() -> None:
     classification = classification_for_profile(
-        "MSFT",
         "Technology",
         "Software - Infrastructure",
     )

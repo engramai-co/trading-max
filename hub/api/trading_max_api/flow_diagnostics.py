@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 
 from trading_max.analytics.intraday import IntradayAnchorSeries
-from trading_max.infrastructure import ArtifactIntegrityError
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 
 from .artifacts import ArtifactStore
 from .models import SnapshotFlowVerification, SnapshotManifest
@@ -23,17 +23,11 @@ class SnapshotFlowDiagnostics:
     def status(self) -> SnapshotFlowVerification:
         with self._lock:
             try:
-                manifest = self.store.latest_manifest()
-            except (OSError, TypeError, ValueError, ArtifactIntegrityError):
+                manifest = self.store.checked_latest_manifest()
+            except (OSError, TypeError, ValueError, ArtifactIntegrityError, SnapshotIntegrityError):
                 return SnapshotFlowVerification()
             if manifest is None:
-                try:
-                    self.store.immutable_snapshots.latest_path.stat()
-                except FileNotFoundError:
-                    return SnapshotFlowVerification(flow_verification_status="no_snapshot")
-                except OSError:
-                    pass
-                return SnapshotFlowVerification()
+                return SnapshotFlowVerification(flow_verification_status="no_snapshot")
             if self._cached is not None and self._cached.flow_snapshot_run_id == manifest.run_id:
                 return self._cached.model_copy()
             result = self._read(manifest)

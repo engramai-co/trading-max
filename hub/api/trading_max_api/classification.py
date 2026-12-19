@@ -47,11 +47,9 @@ def classification_for_code(
 
 
 def classification_for_profile(
-    ticker: str,
     sector: str | None,
     industry: str | None,
 ) -> GicsClassification | None:
-    del ticker
     return _api_classification(
         domain_classification_for_profile(
             sector=sector,
