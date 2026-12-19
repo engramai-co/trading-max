@@ -152,7 +152,6 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
       timeZone,
       timeZonePreference,
     }}>
-      <link rel="manifest" href={"/manifest.webmanifest?locale=" + locale} />
       {children}
     </LocaleContext.Provider>
   );
@@ -164,6 +163,11 @@ export function useLocale() {
     throw new Error("useLocale must be used inside LocaleProvider");
   }
   return value;
+}
+
+export function ManifestLink() {
+  const { locale } = useLocale();
+  return <link rel="manifest" href={"/manifest.webmanifest?locale=" + locale} />;
 }
 
 export function Localized({

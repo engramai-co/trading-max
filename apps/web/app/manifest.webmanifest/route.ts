@@ -1,14 +1,14 @@
 import type { MetadataRoute } from "next";
 import { THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
+import { manifestMessages } from "@/lib/i18n/manifest";
 
 export function GET(request: Request) {
-  const english = new URL(request.url).searchParams.get("locale") === "en";
+  const locale = new URL(request.url).searchParams.get("locale") === "en" ? "en" : "zh";
   const manifest: MetadataRoute.Manifest = {
     id: "/",
     name: "Trading Max",
     short_name: "Trading Max",
-    description: english ? "Portfolio analytics and investment research." : "投资组合分析与投资研究。",
-    lang: english ? "en-GB" : "zh-CN",
+    ...manifestMessages[locale],
     start_url: "/",
     scope: "/",
     display: "standalone",
