@@ -370,7 +370,7 @@ class SectorMonitor:
         interval = MARKETS[market].refresh_minutes * 60
         if settled or interval <= self.interval_seconds:
             return now
-        return at + timedelta(seconds=interval)
+        return self._slot(at) + timedelta(seconds=interval)
 
     def due(self, market: SectorMarketCode, now: datetime) -> bool:
         if self._yahoo_paused_for(market, now):
