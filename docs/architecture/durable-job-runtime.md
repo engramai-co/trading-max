@@ -37,7 +37,7 @@ Live anchor jobs persist verified observation evidence into `pending_account_che
 ## Concurrent file ownership and merges
 
 - All private JSON writes use unique mode-`0600` temp files (`_write_private_json`) and atomic rename.
-- Main sync owns `pending_export.json`, `latest_export.json`, `cash_transactions.json` and `raw/trading212/{profile}.json`; live sync owns `live_cash_transactions.json` and `raw/trading212/live/{profile}.json`.
+- Main sync owns `pending_export.json`, `latest_export.json`, `cash_transactions.json` and `raw/trading212/{profile}.json`. Live sync owns `live_cash_transactions.json` and `raw/trading212/live/{profile}.json`. Account normalization uses only the current lane’s broker artifact. When upgrading from a version before 1.68.3, finish any running live jobs first.
 - File-based snapshot lookups sort lexicographically by filename (`snapshot_<YYYYMMDDTHHMMSSZ>[_live].json`), where ASCII `_` > `.` gives `_live` tie precedence.
 - `skip_sync=True` jobs (`performance` and **scheduled** `research` — on-demand `research` skips `accounts.snapshot`) read the newest snapshot on disk with a 30-minute reconciled fallback inspecting at most 12 preceding snapshots (`RECONCILED_FALLBACK_CANDIDATES = 12`).
 - Concurrent publications merge `account/nav/valuation_history.json`, `account/nav/cash_flows_{a,b}.json` and `account/attribution/{day_baseline,window_baselines,day,window}.json`; equal-timestamp summary-only rows preserve verified rows.

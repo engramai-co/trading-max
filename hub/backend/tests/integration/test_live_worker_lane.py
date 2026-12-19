@@ -350,7 +350,7 @@ def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_pa
     )
     store.write_snapshot(live_unreconciled)
     live_broker_ref = artifacts.put_json(
-        key="raw/trading212/invest.json",
+        key="raw/trading212/live/invest.json",
         payload=live_unreconciled,
         kind="broker_snapshot",
         producer_version="broker-sync-v4",
@@ -377,7 +377,7 @@ def test_account_snapshot_stage_binds_to_its_own_job_broker_sync_artifact(tmp_pa
             job_id="live-job",
             scope="intraday",
             trigger="intraday",
-            upstream_artifact_ids=(live_broker_ref.artifact_id,),
+            upstream_artifact_ids=(main_broker_ref.artifact_id, live_broker_ref.artifact_id),
         )
     )
     live_refs = {ref.key: ref for ref in live_result.artifacts}
@@ -1360,7 +1360,9 @@ def test_publication_recalculates_from_earliest_opening_and_latest_observation(
     ]["A"]
     assert opening["captured_at"] == "2026-11-23T15:00:00Z"
     for key in ("account/attribution/day.json", "account/attribution/window.json"):
-        row = artifacts.get_json(by_key[key]).payload["accounts"]["A"]
+        published = artifacts.get_json(by_key[key])
+        assert latest.upstream_artifact_ids[1] in published.ref.dependency_artifact_ids
+        row = published.payload["accounts"]["A"]
         assert row["since"] == "2026-11-23T15:00:00Z"
         assert row["as_of"] == "2026-11-23T15:20:00Z"
         assert row["contributions"][0]["contribution_gbp"] == "18.00"

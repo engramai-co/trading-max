@@ -81,15 +81,13 @@ class AccountSnapshotStage:
         self, context: StageContext, profile: str, *, intraday: bool
     ) -> tuple[str, dict] | None:
         """Read the exact broker snapshot emitted by ``broker.sync`` in this job."""
-        keys = {broker_snapshot_key(profile, intraday=False)}
-        if intraday:
-            keys.add(broker_snapshot_key(profile, intraday=True))
+        key = broker_snapshot_key(profile, intraday=intraday)
         for artifact_id in context.upstream_artifact_ids:
             try:
                 ref = self.artifacts.get_ref(artifact_id)
             except FileNotFoundError:
                 continue
-            if ref.key in keys:
+            if ref.key == key:
                 return artifact_id, self.artifacts.get_json(artifact_id).payload
         return None
 

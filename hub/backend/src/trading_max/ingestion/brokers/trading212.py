@@ -31,11 +31,7 @@ import httpx
 from keyring.errors import KeyringError
 from pydantic import Field, field_validator
 
-from trading_max.credentials import (
-    DEFAULT_CREDENTIAL_SERVICE,
-    configured_credential_service,
-    legacy_credential_lookup_enabled,
-)
+from trading_max.credentials import configured_credential_service
 from trading_max.domain.broker_balance import (
     parse_broker_decimal,
     reconcile_broker_balance,
@@ -82,9 +78,6 @@ REQUIRED_EXPORT_COLUMNS = frozenset(
     }
 )
 CASH_EXPORT_COLUMNS = frozenset({"Action", "Time (UTC)", "ID", "Total", "Currency (Total)"})
-KEYCHAIN_SERVICE = "com.engram.trading-max.trading212"
-LEGACY_KEYCHAIN_SERVICE = "portfolio-research-trading212-api"
-SETTINGS_KEYCHAIN_SERVICE = DEFAULT_CREDENTIAL_SERVICE
 KEYCHAIN_EXECUTABLE = "/usr/bin/security"
 
 
@@ -162,62 +155,30 @@ def _profile_token(profile: str) -> str:
     return clean
 
 
-def _environment_prefix(profile: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "_", _profile_token(profile).upper())
-
-
-def _keychain_locations(profile: str) -> tuple[tuple[str, str], ...]:
-    """Return this installation's credential locations in authoritative order."""
-
-    locations = [
-        (configured_credential_service(), f"trading212:{profile}"),
-    ]
-    if legacy_credential_lookup_enabled():
-        locations.extend(
-            [
-                (KEYCHAIN_SERVICE, profile),
-                (LEGACY_KEYCHAIN_SERVICE, profile),
-            ]
-        )
-    return tuple(dict.fromkeys(locations))
-
-
 def _keychain_credentials(profile: str) -> tuple[str, str] | None:
     """Read one JSON credential pair without ever printing the secret."""
 
-    keyring_locations = _keychain_locations(profile)
-    for service, account in keyring_locations:
-        try:
-            import keyring
+    service = configured_credential_service()
+    account = f"trading212:{profile}"
+    try:
+        import keyring
 
-            payload_text = keyring.get_password(service, account)
-        except (ImportError, KeyringError, OSError, RuntimeError):
-            break
-        if payload_text is not None:
-            return _decode_credentials(profile, payload_text)
+        payload_text = keyring.get_password(service, account)
+    except (ImportError, KeyringError, OSError, RuntimeError):
+        payload_text = None
+    if payload_text is not None:
+        return _decode_credentials(profile, payload_text)
 
-    for service, account in keyring_locations:
-        try:
-            result = subprocess.run(  # noqa: S603
-                [
-                    KEYCHAIN_EXECUTABLE,
-                    "find-generic-password",
-                    "-a",
-                    account,
-                    "-s",
-                    service,
-                    "-w",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-        except FileNotFoundError:
-            return None
-        if result.returncode != 0:
-            continue
-        return _decode_credentials(profile, result.stdout)
-    return None
+    try:
+        result = subprocess.run(  # noqa: S603
+            [KEYCHAIN_EXECUTABLE, "find-generic-password", "-a", account, "-s", service, "-w"],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError:
+        return None
+    return _decode_credentials(profile, result.stdout) if result.returncode == 0 else None
 
 
 def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
@@ -252,28 +213,15 @@ class Trading212Credentials(DomainModel):
     @classmethod
     def from_sources(cls, profile: str) -> Self:
         normalized = _profile_token(profile)
-        token = _environment_prefix(normalized)
-        key = ""
-        secret = ""
         keychain = _keychain_credentials(normalized)
-        if keychain is not None:
-            key, secret = keychain
-        elif legacy_credential_lookup_enabled():
-            key = os.environ.get(f"T212_{token}_API_KEY", "").strip()
-            secret = os.environ.get(f"T212_{token}_API_SECRET", "").strip()
-        if not key or not secret:
+        if keychain is None:
             service = configured_credential_service()
             raise Trading212CredentialsError(
                 f"missing credentials for profile {normalized!r}; configure Keychain "
                 f"service {service!r}, account {f'trading212:{normalized}'!r}"
             )
+        key, secret = keychain
         return cls(profile=normalized, api_key=key, api_secret=secret)
-
-    @classmethod
-    def from_environment(cls, profile: str) -> Self:
-        """Backward-compatible name; the scoped credential store is checked first."""
-
-        return cls.from_sources(profile)
 
 
 def default_data_root() -> Path:

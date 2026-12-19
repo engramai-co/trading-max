@@ -23,12 +23,7 @@ def configured_credential_service(
 def legacy_credential_lookup_enabled(
     environment: Mapping[str, str] | None = None,
 ) -> bool:
-    """Allow legacy global lookups only for the historical default installation.
-
-    A non-default credential service denotes an isolated installation and must
-    never inherit credentials from another Trading Max state root. Operators
-    can explicitly disable migration on the default installation as well.
-    """
+    """Discover scoped broker credentials before Settings enrollment on the default install."""
 
     values = os.environ if environment is None else environment
     if configured_credential_service(values) != DEFAULT_CREDENTIAL_SERVICE:

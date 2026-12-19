@@ -129,7 +129,7 @@ def test_tailnet_disconnect_does_not_reenable_legacy_profiles_after_restart(tmp_
             settings.close()
 
 
-def test_legacy_keychain_source_install_continues_refreshing_after_upgrade(tmp_path, monkeypatch):
+def test_scoped_keychain_source_install_continues_refreshing_after_upgrade(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
     monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
     monkeypatch.delenv("T212_INVEST_API_KEY", raising=False)
@@ -140,12 +140,12 @@ def test_legacy_keychain_source_install_continues_refreshing_after_upgrade(tmp_p
         monkeypatch,
         {
             (
-                trading212.KEYCHAIN_SERVICE,
-                "invest",
+                DEFAULT_CREDENTIAL_SERVICE,
+                "trading212:invest",
             ): json.dumps({"api_key": "synthetic-key", "api_secret": "synthetic-secret"}),
             (
-                trading212.LEGACY_KEYCHAIN_SERVICE,
-                "isa",
+                DEFAULT_CREDENTIAL_SERVICE,
+                "trading212:isa",
             ): json.dumps({"api_key": "synthetic-isa-key", "api_secret": "synthetic-isa-secret"}),
         },
     )
@@ -165,33 +165,6 @@ def test_legacy_keychain_source_install_continues_refreshing_after_upgrade(tmp_p
         result = stage.run(StageContext(job_id="legacy-keychain-job", scope="accounts"))
         assert synced == ["invest", "isa"]
         assert result.artifacts
-    finally:
-        settings.close()
-
-
-def test_legacy_env_source_install_continues_refreshing_after_upgrade(tmp_path, monkeypatch):
-    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
-    monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
-    monkeypatch.setenv("T212_INVEST_API_KEY", "synthetic-env-key")
-    monkeypatch.setenv("T212_INVEST_API_SECRET", "synthetic-env-secret")
-    monkeypatch.delenv("T212_ISA_API_KEY", raising=False)
-    monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
-    _stub_empty_keychain(monkeypatch)
-
-    settings = SettingsRepository(tmp_path)
-    try:
-        load = broker_profiles_loader(settings, deployment_mode="local_workstation")
-        assert load() == ("invest",)
-
-        synced: list[str] = []
-        stage = BrokerSyncStage(
-            tmp_path,
-            ContentAddressedArtifactStore(tmp_path / "artifacts"),
-            sync=_fake_sync(tmp_path, synced),
-            profiles_loader=load,
-        )
-        stage.run(StageContext(job_id="legacy-env-job", scope="accounts"))
-        assert synced == ["invest"]
     finally:
         settings.close()
 
@@ -297,7 +270,7 @@ def test_legacy_verified_accounts_align_worker_and_panel_when_only_one_profile_h
     _stub_empty_keychain(
         monkeypatch,
         {
-            (trading212.KEYCHAIN_SERVICE, "invest"): json.dumps(
+            (DEFAULT_CREDENTIAL_SERVICE, "trading212:invest"): json.dumps(
                 {"api_key": "synthetic-key", "api_secret": "synthetic-secret"}
             ),
         },
