@@ -16,6 +16,8 @@ Trading 212 is the primary broker source for Trading Max accounts. Its public AP
 
 ## Decision
 
+A malformed or incomplete Trading 212 keyring record stops credential lookup. Only a missing record or a backend failure permits fallback to other credential sources.
+
 ### API pacing, retry safety, and export download isolation
 
 - **Static even-pacing floor and read-only allowlist** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`_REQUEST_INTERVALS`) spaces requests evenly using static minimum intervals derived from the Trading 212 public API v0 OpenAPI specification (`https://docs.trading212.com/_bundle/api.json?download=`). This table doubles as the endpoint allowlist and as the floor that stricter runtime `x-ratelimit-limit` and `x-ratelimit-period` headers can raise:

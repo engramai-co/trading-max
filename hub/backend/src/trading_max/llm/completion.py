@@ -193,8 +193,6 @@ def _options(
             }
         else:
             settings["anthropic_thinking"] = {"type": "disabled"}
-        if tool_choice and tools:
-            extra["tool_choice"] = {"type": tool_choice}
     elif provider == "google":
         settings["thinking"] = False
         if model == "gemini-2.5-pro":
@@ -202,15 +200,13 @@ def _options(
             settings["google_thinking_config"] = {"thinking_budget": 0}
         if json_output:
             tools, tool_choice = [], None
-        elif tool_choice == "required":
-            tool_choice = "auto"
     elif provider in _CHAT_COMPLETIONS:
         if json_output:
             extra["response_format"] = {"type": "json_object"}
         if provider in {"deepseek", "opencode"}:
             extra["thinking"] = {"type": "disabled"}
 
-    if tool_choice is not None and not (provider == "anthropic" and tool_choice == "required"):
+    if tool_choice is not None:
         settings["tool_choice"] = tool_choice
     if extra:
         settings["extra_body"] = extra

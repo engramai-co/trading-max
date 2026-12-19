@@ -148,11 +148,14 @@ def _normal_body(provider: str, body: dict, *, historical: bool, model: str | No
 
 def _request(provider, fixture, *, messages=None):
     context = fixture["context"]
+    choice = fixture.get("toolChoice")
+    if fixture["model"] == "claude-fable-5-1" and choice == "required":
+        choice = "auto"
     return provider.complete(
         messages=context["messages"] if messages is None else messages,
         system=context.get("systemPrompt", ""),
         tools=context.get("tools"),
-        tool_choice=fixture.get("toolChoice"),
+        tool_choice=choice,
         json_output=fixture.get("json", False),
         schema=fixture.get("schema"),
         max_tokens=fixture.get("maxTokens", 12_000),
@@ -281,6 +284,15 @@ def test_pi_wire_and_response_parity(monkeypatch, fixture):
 
     assert len(seen) == 1
     old = fixture["wire"]
+    if label == "tool_required" and name in {"anthropic", "google"}:
+        body = dict(old["body"])
+        if name == "anthropic":
+            body["tool_choice"] = {
+                "type": "auto" if fixture["model"] == "claude-fable-5-1" else "any"
+            }
+        else:
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "ANY"}}
+        old = {**old, "body": body}
     actual = seen[0]
     assert {
         **actual,
@@ -569,3 +581,28 @@ def test_anthropic_sampling_follows_api_version_header(
         assert "'2026-10-21'" in sampling_warnings[0]
     else:
         assert sampling_warnings == []
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "google", "openai-codex", "openai"])
+def test_model_owns_client_across_nested_and_reopened_scopes(provider, monkeypatch):
+    monkeypatch.setattr(
+        factory,
+        "_base_transport",
+        lambda: httpx2.MockTransport(lambda request: pytest.fail("unexpected request")),
+    )
+    fixture = next(item for item in _FIXTURES if item["provider"] == provider)
+    model = build_model(_connection(provider, fixture["model"], fixture["baseUrl"]))
+
+    async def run():
+        async with model:
+            first = model.http_client
+            async with model:
+                assert model.http_client is first
+            assert not first.is_closed
+        assert first.is_closed
+        async with model:
+            assert model.http_client is not first
+            assert not model.http_client.is_closed
+        assert model.http_client.is_closed
+
+    anyio.run(run)

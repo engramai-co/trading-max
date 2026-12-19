@@ -13,9 +13,16 @@ from trading_max_api.security_entity_resolution import (
 
 
 @pytest.mark.parametrize(
-    "provider_name", ["opencode", "deepseek", "openai-codex", "openai", "anthropic", "google"]
+    ("provider_name", "model", "choice"),
+    [
+        *(
+            (name, "saved-model", "required")
+            for name in ("opencode", "deepseek", "openai-codex", "openai", "anthropic", "google")
+        ),
+        ("anthropic", "claude-fable-5-1", "auto"),
+    ],
 )
-def test_resolver_runs_one_websearch_tool_call(provider_name: str) -> None:
+def test_resolver_runs_one_websearch_tool_call(provider_name: str, model: str, choice: str) -> None:
     web_requests = []
     model_calls = []
 
@@ -39,7 +46,7 @@ def test_resolver_runs_one_websearch_tool_call(provider_name: str) -> None:
         model_calls.append(kwargs)
         assert "official English legal issuer name only" in kwargs["system"]
         if len(model_calls) == 1:
-            assert kwargs["tool_choice"] == "required"
+            assert kwargs["tool_choice"] == choice
             assert kwargs["tools"][0]["name"] == "websearch"
             return {
                 "message": {
@@ -67,19 +74,17 @@ def test_resolver_runs_one_websearch_tool_call(provider_name: str) -> None:
                     "evidenceUrls": ["https://abc.xyz/investor/"],
                 }
             ),
-            "message": {"model": "saved-model"},
+            "message": {"model": model},
         }
 
-    provider = SimpleNamespace(
-        name=provider_name, fake=False, model="saved-model", complete=complete
-    )
+    provider = SimpleNamespace(name=provider_name, fake=False, model=model, complete=complete)
     resolver = OpenCodeWebSearchResolver(
         lambda _: provider, http_client=httpx.Client(transport=httpx.MockTransport(handler))
     )
     result = resolver.resolve("google")
     assert result.company_name == "Alphabet Inc."
     assert result.search_queries == ("GOOGL", "GOOG")
-    assert result.provider_model == "saved-model"
+    assert result.provider_model == model
     assert len(model_calls) == 2 and len(web_requests) == 1
 
 

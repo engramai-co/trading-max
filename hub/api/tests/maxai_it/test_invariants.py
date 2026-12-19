@@ -187,15 +187,6 @@ def test_stop_mid_stream_blocks_late_content_and_releases_conversation(tmp_path:
     asyncio.run(scenario())
 
 
-def _model_http_client(model: Any) -> Any:
-    provider = getattr(model, "provider", None)
-    client = getattr(provider, "_own_http_client", None)
-    if client is not None:
-        return client
-    sdk_client = getattr(model, "client", None)
-    return getattr(sdk_client, "_client", None)
-
-
 def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,7 +275,7 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
                     assert first_block["data"]["text"] == "First chunk visible £1,005.66."
                     await send_gate.wait_until_reached()
                     assert len(built_models) == 1
-                    first_client = _model_http_client(built_models[0])
+                    first_client = built_models[0].http_client
                     assert first_client is not None
                     assert first_client.is_closed is False
                     gc.disable()
@@ -307,7 +298,7 @@ def test_stop_during_downstream_asgi_send_releases_slot_and_model_mx25(
                 assert follow_up.done_at_end is True
                 assert follow_up.text() == "Immediate retry succeeded after downstream disconnect."
                 assert len(built_models) == 2
-                second_client = _model_http_client(built_models[1])
+                second_client = built_models[1].http_client
                 assert second_client is not None
                 assert second_client.is_closed is True
                 assert harness.app.state.assistant._active == {}

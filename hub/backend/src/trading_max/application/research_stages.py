@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from contextlib import suppress
 from datetime import UTC, datetime
 
 from trading_max.analytics.cash_flow_history import AccountCashFlowHistory
@@ -1796,8 +1795,10 @@ class TypedPublishSnapshotStage:
             except Exception:
                 LOGGER.exception("estimate history append failed")
         if self.on_snapshot_published is not None and context.trigger not in {"intraday", "live"}:
-            with suppress(Exception):
+            try:
                 self.on_snapshot_published(published, context.trigger)
+            except Exception:
+                LOGGER.warning("Snapshot publication callback failed")
         return StageResult(metadata={"snapshot_run_id": published.manifest.run_id})
 
 

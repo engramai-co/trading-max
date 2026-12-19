@@ -28,6 +28,7 @@ from typing import Any, Literal, Self
 from urllib.parse import urlparse
 
 import httpx
+from keyring.errors import KeyringError
 from pydantic import Field, field_validator
 
 from trading_max.credentials import (
@@ -185,20 +186,15 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
     """Read one JSON credential pair without ever printing the secret."""
 
     keyring_locations = _keychain_locations(profile)
-    try:
-        import keyring
+    for service, account in keyring_locations:
+        try:
+            import keyring
 
-        for service, account in keyring_locations:
             payload_text = keyring.get_password(service, account)
-            if not payload_text:
-                continue
-            payload = json.loads(payload_text)
-            api_key = str(payload.get("api_key", "")).strip()
-            api_secret = str(payload.get("api_secret", "")).strip()
-            if api_key and api_secret:
-                return api_key, api_secret
-    except Exception:  # noqa: S110
-        pass
+        except (ImportError, KeyringError, OSError, RuntimeError):
+            break
+        if payload_text is not None:
+            return _decode_credentials(profile, payload_text)
 
     for service, account in keyring_locations:
         try:
@@ -220,20 +216,25 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
             return None
         if result.returncode != 0:
             continue
-        try:
-            payload = json.loads(result.stdout)
-        except json.JSONDecodeError as exc:
-            raise Trading212CredentialsError(
-                f"invalid Trading 212 credential JSON in Keychain profile {profile!r}"
-            ) from exc
-        api_key = str(payload.get("api_key", "")).strip()
-        api_secret = str(payload.get("api_secret", "")).strip()
-        if not api_key or not api_secret:
-            raise Trading212CredentialsError(
-                f"incomplete Trading 212 credentials in Keychain profile {profile!r}"
-            )
-        return api_key, api_secret
+        return _decode_credentials(profile, result.stdout)
     return None
+
+
+def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        raise Trading212CredentialsError(
+            f"invalid Trading 212 credential JSON in Keychain profile {profile!r}"
+        ) from None
+    if not isinstance(payload, dict) or not all(
+        isinstance(payload.get(key), str) and payload[key].strip()
+        for key in ("api_key", "api_secret")
+    ):
+        raise Trading212CredentialsError(
+            f"incomplete Trading 212 credentials in Keychain profile {profile!r}"
+        )
+    return payload["api_key"].strip(), payload["api_secret"].strip()
 
 
 class Trading212Credentials(DomainModel):

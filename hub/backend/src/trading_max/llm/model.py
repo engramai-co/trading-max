@@ -28,6 +28,7 @@ from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.models.openai_codex import OpenAICodexModel
 from pydantic_ai.models.openrouter import OpenRouterModel
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers._oauth_provider import jwt_claims, jwt_expires_at
 from pydantic_ai.providers.anthropic import AnthropicProvider
 from pydantic_ai.providers.google import GoogleProvider
@@ -416,12 +417,11 @@ class _CodexProvider(OpenAICodexProvider):
 def _make_model(
     connection: ModelConnection,
     base_url: str,
-    make_client: Callable[[], httpx2.AsyncClient],
+    client: httpx2.AsyncClient,
     *,
     timeout_s: float,
     require_finish_reason: bool = False,
 ) -> Model:
-    client = make_client()
     name = connection.provider
     key = connection.api_key
     if key and not key.strip():
@@ -518,17 +518,30 @@ def _make_model(
             model_cls = _DeepSeekChatModel if name in {"deepseek", "opencode"} else OpenAIChatModel
             model = model_cls(model_name, provider=provider, profile=profile)
 
-    provider._own_http_client = client
-    provider._http_client_factory = make_client
-    if name == "openai-codex":
-        provider._http_client_factory = lambda: _codex_client(provider, make_client)
     return model
 
 
-def _codex_client(provider: Any, factory: Callable[[], httpx2.AsyncClient]) -> httpx2.AsyncClient:
-    client = factory()
-    provider._http_client = client
-    return client
+class _ManagedModel(WrapperModel):
+    def __init__(self, factory: Callable[[], tuple[Model, httpx2.AsyncClient]]):
+        self.factory = factory
+        model, self.http_client = factory()
+        super().__init__(model)
+        self.users = 0
+
+    async def __aenter__(self):
+        if self.http_client.is_closed:
+            self.wrapped, self.http_client = self.factory()
+        await super().__aenter__()
+        self.users += 1
+        return self
+
+    async def __aexit__(self, *exc):
+        try:
+            return await super().__aexit__(*exc)
+        finally:
+            self.users -= 1
+            if not self.users:
+                await self.http_client.aclose()
 
 
 def build_model(
@@ -542,8 +555,8 @@ def build_model(
 
     base_url = _validated_connection(connection)
 
-    def make_client() -> httpx2.AsyncClient:
-        return httpx2.AsyncClient(
+    def make_model() -> tuple[Model, httpx2.AsyncClient]:
+        client = httpx2.AsyncClient(
             transport=_ModelTransport(
                 base_url,
                 provider=connection.provider,
@@ -561,14 +574,17 @@ def build_model(
             else None,
         )
 
-    try:
         model = _make_model(
             connection,
             base_url,
-            make_client,
+            client,
             timeout_s=timeout_s,
             require_finish_reason=require_finish_reason,
         )
+        return model, client
+
+    try:
+        model = _ManagedModel(make_model)
         if connection.database is not None:
             return MeteredModel(
                 model, connection.database, connection.provider, connection.model, timeout_s

@@ -353,3 +353,21 @@ def test_collect_artifact_ids_propagates_permission_error_on_unreadable_manifest
     monkeypatch.setattr(Path, "read_bytes", blocked_read_bytes)
     with pytest.raises(PermissionError, match="unreadable archive manifest"):
         store.collect_artifact_ids(dates_by_key={"raw/trading212/invest.json": {"2026-01-09"}})
+
+
+def test_publication_callback_failure_is_reported_without_rolling_back(tmp_path, caplog):
+    store = SnapshotStore(tmp_path)
+    artifact = store.artifacts.put_json(key="fixture.json", payload={"ok": True})
+
+    def fail(snapshot, trigger):
+        raise RuntimeError("synthetic-secret")
+
+    result = TypedPublishSnapshotStage(store.artifacts, store, fail).run(
+        StageContext(
+            job_id="job", scope="accounts", upstream_artifact_ids=(artifact.ref.artifact_id,)
+        )
+    )
+
+    assert store.latest().manifest.run_id == result.metadata["snapshot_run_id"]
+    assert "Snapshot publication callback failed" in caplog.text
+    assert "synthetic-secret" not in caplog.text
