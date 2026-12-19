@@ -145,7 +145,7 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | S | ChatGPT device login with an intruder's account | Fixed verification page, 15-minute deadline and redirects off ([ADR-0133](../adr/0133-python-device-login.md)). The code shows in Settings ([SECURITY.md](../../SECURITY.md)) | Any admitted device can start and finish a login (B2) | H | SEC-6, N4 |
 | I | Portfolio context reaches a provider | Opt-in consent bound to the destination ([ADR-0021](../adr/0021-assistant-consent-routing-and-runtime.md), [ADR-0051](../adr/0051-assistant-consent-lifecycle.md)). Authorization rechecked before headers and body leave ([ADR-0009](../adr/0009-llm-providers-and-pi-device-login.md)) | Providers keep data under their own terms | M | documented |
 | T | Prompt injection through news or filings | Tools are read-only ([tools.py](../../hub/api/trading_max_api/agent/tools.py)). CSP blocks beacons | Injected text can steer answers. MaxAI stays hidden until evaluation passes | M | MX-24 |
-| I | Credential leak | Keys and OAuth tokens in the Keychain, refresh serialized across processes ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | Older installations may retain unused keys in the secrets file | M | N3 | Remove obsolete provider keys on older hosts | SEC-9 limits web exports and removes runtime key fallback. Operators verify Settings connections and remove any leftover provider keys from the env file |
+| I | Credential leak | Keys and OAuth tokens in the Keychain, refresh serialized across processes ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | Older installations may retain unused provider keys in the secrets file. The product no longer reads them | M | N3 |
 | D | Cost exhaustion | Spend reservation, concurrency, rate limit and circuit breaker ([ADR-0145](../adr/0145-model-spending-limits.md)) | None known | L | SEC-3, SEC-3b (done) |
 
 ## B8 · Hub to Max Connect and external agents
@@ -221,6 +221,6 @@ enrollment, so one of them needs updating before IOS-1 starts.
 |---|---|---|
 | N1 | Least-privilege tailnet policy | Only owner and shared devices reach Mac `:443`. The VPS reaches only Mac `:8443`. Funnel is off on both hosts. A request from the VPS to Mac `:443` fails |
 | N2 | Record production configuration | The owner verifies credential access, automatic sign-in and broker key scopes. The mail authentication policy is enforced |
-| N3 | Narrow the web environment | `run-web.sh` passes only the variables the web uses. Provider keys leave the env file and the env fallback in `provider_runtime.py` is removed |
+| N3 | Narrow the web environment | Done (SEC-9). `run-web.sh` passes only the variables the web uses and `provider_runtime.py` no longer reads provider keys from the environment. The production env file holds no provider keys |
 | N4 | Record sensitive Settings changes | Changes to broker credentials, model keys and routes, ChatGPT login and device sessions create a diagnostic event with a fixed code and no values, shown on the admin dashboard and in the weekly email |
 | N5 | Scope admin and automation credentials | Each repository has the fewest admin accounts needed. Automated sessions use repository-scoped tokens without admin rights |
