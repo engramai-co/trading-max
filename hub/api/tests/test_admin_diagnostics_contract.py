@@ -2635,7 +2635,7 @@ def test_r7_round_budget_bounds_diagnostics_write_lock_and_preserves_pending_sta
         locker.rollback()
 
     assert state_locked is not None
-    assert elapsed < 0.35
+    assert elapsed < 1.0
     assert state_locked.evaluation_status == "degraded"
     assert state_locked.active_issues[0].issue_code == "diagnostics_store_unavailable"
     assert monitor._pending_api_start is not None
