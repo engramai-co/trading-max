@@ -16,6 +16,17 @@ describe("benchmark comparison", () => {
     expect(result.missing).toBe(false);
   });
 
+  it("rebases duplicate closing prices to the last observation for the day", () => {
+    const result = benchmarkComparison(nav, "total", {
+      VOO: [{ date: dates[0], close: 30 }, { date: dates[0], close: 40 }, { date: dates[3], close: 65 }],
+    }, ["VOO"]);
+    expect(result).toEqual({
+      points: [nav[0], nav[3]],
+      comparisons: [{ name: "VOO", values: [0, 0.625] }],
+      missing: false,
+    });
+  });
+
   it("keeps the portfolio curve if the benchmark overlaps just one usable date", () => {
     const result = benchmarkComparison(nav, "total", {
       VOO: [{ date: dates[1], close: 50 }, { date: dates[2], close: 75 }, { date: dates[3], close: 0 }],

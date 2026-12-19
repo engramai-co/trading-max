@@ -82,15 +82,14 @@ test.describe("portfolio workspace", () => {
     await expect(main.getByRole("heading", { level: 2, name: /未找到此指数|Index not found/ })).toBeVisible();
   });
 
-  test("retired desktop routes redirect with query parameters and /api/desktop returns 404", async ({ page, request }) => {
-    const apiResponse = await request.get("/api/desktop");
-    expect(apiResponse.status()).toBe(404);
+  test("retired desktop routes return 404", async ({ request }) => {
+    for (const url of ["/api/desktop", "/desktop", "/desktop/activity", "/desktop/account-analysis"]) {
+      expect((await request.get(url, { maxRedirects: 0 })).status()).toBe(404);
+    }
+  });
 
+  test("health links open update history in settings", async ({ page }) => {
     for (const [source, expected] of [
-      ["/desktop?range=1M", "/?range=1M"],
-      ["/desktop/activity?scope=cfd", "/settings?scope=cfd&tab=accounts"],
-      ["/desktop/settings?tab=models", "/settings?tab=models"],
-      ["/desktop/imports", "/settings?tab=accounts"],
       ["/health", "/settings?tab=accounts"],
       ["/health?scope=cfd", "/settings?tab=accounts&scope=cfd"],
       ["/health?job=old-job", "/settings?tab=accounts&job=old-job"],

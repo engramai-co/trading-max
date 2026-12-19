@@ -366,7 +366,7 @@ test.describe("a link to one decision", () => {
     await page.goto("/account-analysis?reviewView=attribution");
     await expect(page).toHaveURL((url) => url.pathname === "/review" && url.searchParams.get("account") === "A" && url.searchParams.get("reviewView") === "attribution");
     await expect(page.getByRole("tab", { name: "盈亏归因" })).toHaveAttribute("aria-selected", "true");
-    await page.goto("/desktop/account-analysis?account=B&reviewView=decisions");
+    await page.goto("/account-analysis?account=B&reviewView=decisions");
     await expect(page).toHaveURL((url) => url.pathname + url.search === "/review?account=B");
     await expect(page.getByRole("group", { name: "复盘范围" }).getByRole("button", { name: "Stocks ISA" })).toHaveAttribute("aria-pressed", "true");
   });

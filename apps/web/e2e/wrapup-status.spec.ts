@@ -80,7 +80,7 @@ test.describe("settings data updates and scheduled runs", () => {
       ...completed, jobId: `live-${index}`, scope: "live", trigger: "live",
     }));
     let latestTerminalJobs = [failed, jobs[0]];
-    await mockHealth(page, () => ({ ...healthFixture({ jobs }), latestTerminalJobs }));
+    await mockHealth(page, () => healthFixture({ jobs, latestTerminalJobs }));
     await page.goto("/settings?tab=accounts");
 
     await expect(page.getByRole("heading", { name: "Next scheduled updates" })).toBeVisible();
@@ -165,19 +165,18 @@ test.describe("settings data updates and scheduled runs", () => {
     await page.setViewportSize({ width: 320, height: 640 });
     const jobError = "Synthetic research mismatch: " + "x".repeat(260);
     const stageError = "unbroken_stage_" + "y".repeat(260);
-    await mockHealth(page, () => healthFixture({
-      jobs: [{
-        ...failedJob,
-        error: jobError,
-        stages: [{
-          name: "accounts.performance",
-          status: "failed",
-          startedAt: failedJob.startedAt,
-          finishedAt: failedJob.finishedAt,
-          error: stageError,
-        }],
+    const job = {
+      ...failedJob,
+      error: jobError,
+      stages: [{
+        name: "accounts.performance",
+        status: "failed",
+        startedAt: failedJob.startedAt,
+        finishedAt: failedJob.finishedAt,
+        error: stageError,
       }],
-    }));
+    };
+    await mockHealth(page, () => healthFixture({ jobs: [job], latestTerminalJobs: [job] }));
 
     await page.goto("/settings?tab=accounts");
     await page.getByRole("button", { name: "View issue", exact: true }).click();
@@ -263,7 +262,7 @@ test.describe("settings data updates and scheduled runs", () => {
     };
     let started = false;
     await mockHealth(page, () => {
-      const fixture = healthFixture({ jobs: started ? [queued] : [
+      const fixture = healthFixture({ latestTerminalJobs: [failedJob], jobs: started ? [queued] : [
         failedJob,
         { ...routine, jobId: "live-new" },
         { ...routine, jobId: "live-old", createdAt: "2026-11-18T07:54:00Z" },
@@ -320,7 +319,7 @@ test("a failed background poll retains task stages without showing operational p
   const job = { ...failedJob, stages: [{ name: "publish", status: "failed", error: "Synthetic failure" }] };
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.route(healthRoute, (route) => route.fulfill(failing
-    ? { status: 503, json: {} } : { json: healthFixture({ jobs: [job] }) }));
+    ? { status: 503, json: {} } : { json: healthFixture({ jobs: [job], latestTerminalJobs: [job] }) }));
   await page.goto("/settings?tab=accounts&job=perf-fail");
   const dialog = page.getByRole("dialog", { name: "Update task details" });
   await expect(dialog.locator(".mx-stage-list > li")).toHaveCount(1);
@@ -348,13 +347,14 @@ const failedJob = {
   stages: [] as object[],
 };
 
-function healthFixture(overrides: { jobs?: object[] } = {}) {
+function healthFixture(overrides: { jobs?: object[]; latestTerminalJobs?: object[] } = {}) {
   const queue = { queued: 0, running: 0 };
   return {
     checkedAt: "2026-11-18T08:00:00Z",
     health: { service: "trading_max-api", status: "ok", latestRunId: "synthetic-run", queue },
     refresh: {},
     jobs: [],
+    latestTerminalJobs: [],
     errors: [],
     ...overrides,
   };

@@ -6,11 +6,7 @@ import {
   shortRunId,
   unresolvedScopeFailures,
 } from "@/lib/health";
-import type {
-  HealthDetails,
-  RefreshJob,
-  RefreshState,
-} from "@/lib/types";
+import type { HealthDetails, RefreshJob } from "@/lib/types";
 
 function job(overrides: Partial<RefreshJob> = {}): RefreshJob {
   return {
@@ -42,57 +38,6 @@ function job(overrides: Partial<RefreshJob> = {}): RefreshJob {
   };
 }
 
-function refresh(overrides: Partial<RefreshState> = {}): RefreshState {
-  return {
-    activeJobId: null,
-    latestJob: job(),
-    latestFullJob: job(),
-    latestIntradayJob: null,
-    nightly: {
-      enabled: true,
-      timezone: "Europe/London",
-      localTime: "06:30 · 12:00 · 17:30 · 22:30",
-      localTimes: ["06:30", "12:00", "17:30", "22:30"],
-      nextRunAt: "2026-08-12T05:30:00.000Z",
-      lastJob: null,
-    },
-    intraday: {
-      enabled: true,
-      timezone: "Europe/London",
-      intervalSeconds: 600,
-      windowStart: "00:00",
-      windowEnd: "00:00",
-      weekdays: [1, 2, 3, 4, 5, 6, 7],
-      nextRunAt: "2026-08-11T08:10:00.000Z",
-      lastJob: null,
-      consecutiveFailures: 0,
-      submittedCount: 10,
-      succeededCount: 10,
-      failedCount: 0,
-      flowUnverifiedCount: 0,
-      flowAnchorCount: 25,
-      flowSnapshotRunId: "run-1",
-      flowVerificationStatus: "available",
-      skippedBusyCount: 0,
-      lastError: null,
-    },
-    alerts: {
-      enabled: true,
-      phase: "running",
-      heldIntervalSeconds: 300,
-      watchlistIntervalSeconds: 900,
-      lastAttemptAt: null,
-      lastSuccessAt: null,
-      heldUpdatedAt: null,
-      watchlistUpdatedAt: null,
-      quoteCount: 0,
-      activeAlertCount: 0,
-      lastError: null,
-    },
-    ...overrides,
-  };
-}
-
 function details(overrides: Partial<HealthDetails> = {}): HealthDetails {
   return {
     checkedAt: "2026-08-11T08:00:05.000Z",
@@ -103,7 +48,7 @@ function details(overrides: Partial<HealthDetails> = {}): HealthDetails {
       activeJobId: null,
       queue: { queued: 0, running: 0 },
     },
-    refresh: refresh(),
+    refresh: null,
     jobs: [job()],
     errors: [],
     ...overrides,
@@ -122,43 +67,8 @@ describe("update formatting", () => {
 });
 
 describe("unresolved scope failures", () => {
-  it("keeps a later-finishing failure visible when older services return overlapping jobs", () => {
-    const slowFailure = job({
-      jobId: "slow-failure",
-      scope: "cfd",
-      status: "failed",
-      createdAt: "2026-11-01T00:00:00+00:00",
-      startedAt: null,
-      finishedAt: "2026-11-03T00:00:00+00:00",
-    });
-    const quickSuccess = job({
-      jobId: "quick-success",
-      scope: "cfd",
-      status: "succeeded",
-      createdAt: "2026-11-02T00:00:00+00:00",
-      startedAt: null,
-      finishedAt: "2026-11-02T00:00:00+00:00",
-    });
-    const olderService = details({ jobs: [quickSuccess, slowFailure] });
-
-    expect(unresolvedScopeFailures(olderService)).toEqual([slowFailure]);
-  });
-
-  it("uses start time, creation time and job ID to resolve legacy terminal outcomes", () => {
-    const failure = job({
-      jobId: "z-failure",
-      status: "interrupted",
-      finishedAt: null,
-      startedAt: "2026-08-11T07:58:30.000001Z",
-    });
-    const success = job({ jobId: "a-success" });
-    const failuresFor = (jobs: RefreshJob[]) =>
-      unresolvedScopeFailures(details({ refresh: null, jobs }));
-
-    expect(failuresFor([success, failure])).toEqual([failure]);
-    const sameOutcomeTime = { ...success, finishedAt: failure.startedAt };
-    expect(failuresFor([sameOutcomeTime, failure])).toEqual([failure]);
-    expect(failuresFor([{ ...sameOutcomeTime, createdAt: "2026-08-11T07:58:01Z" }, failure])).toEqual([]);
+  it("does not infer a failure from partial history when terminal jobs are unavailable", () => {
+    expect(unresolvedScopeFailures(details({ jobs: [job({ status: "failed" })] }))).toEqual([]);
   });
 
   it("tracks unresolved failures per scope across recent successes and clears on recovery", () => {
@@ -185,10 +95,7 @@ describe("unresolved scope failures", () => {
       createdAt: "2026-08-11T08:00:00.000Z",
     });
     const degraded = details({
-      refresh: refresh({
-        latestJob: liveSucceeded,
-        performance: { ...refresh().intraday, lastJob: perfFailed },
-      }),
+      latestTerminalJobs: [perfFailed, liveSucceeded],
       jobs: [liveSucceeded],
     });
     expect(unresolvedScopeFailures(degraded).map((item) => item.jobId)).toEqual(["perf-failed"]);
@@ -197,17 +104,13 @@ describe("unresolved scope failures", () => {
       const retry = { ...perfSucceeded, jobId: "perf-retry", status };
       const retrying = unresolvedScopeFailures({
         ...degraded,
-        refresh: refresh({ latestJob: retry }),
         jobs: [retry, liveSucceeded, perfFailed],
       });
       expect(retrying.map((item) => item.jobId)).toEqual(["perf-failed"]);
     }
 
     const recovered = details({
-      refresh: refresh({
-        latestJob: perfSucceeded,
-        performance: { ...refresh().intraday, lastJob: perfSucceeded },
-      }),
+      latestTerminalJobs: [perfSucceeded, liveSucceeded],
       jobs: [perfSucceeded, liveSucceeded, perfFailed],
     });
     expect(unresolvedScopeFailures(recovered)).toEqual([]);
