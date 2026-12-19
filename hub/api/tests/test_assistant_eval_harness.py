@@ -32,6 +32,7 @@ from trading_max.llm import ProviderError
 from trading_max.llm import model as llm_model_mod
 from trading_max.llm.model import ModelConnection, TimedCodexCredentials, _make_model, build_model
 from trading_max_api.credentials import InMemoryCredentialStore
+from trading_max_api.llm_routing import LLMRouteError
 
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
@@ -1058,3 +1059,85 @@ def test_retired_evaluate_assistant_bench_and_paired_eval_exit_with_guidance(
         err = capsys.readouterr().err
         assert "retired" in err.lower()
         assert "assistant_eval_suite_a.py" in err
+
+
+def test_suite_a_requires_explicit_provider_and_model(monkeypatch, capsys):
+    def forbidden():
+        pytest.fail("CLI touched credentials before argument validation")
+
+    monkeypatch.setattr(ea, "default_credential_store", forbidden)
+    for args in ([], ["--provider", "openai"], ["--model", "gpt-6-luna"]):
+        with pytest.raises(SystemExit) as error:
+            sa.main(["--real", *args])
+        assert error.value.code == 2
+        assert "--real requires --provider and --model" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as error:
+        ea.main(["--provider", "openai", "--model", "gpt-6-luna"])
+    assert error.value.code == 2
+    assert "assistant_eval_suite_a.py" in capsys.readouterr().err
+
+
+def test_suite_a_provider_error_does_not_expose_credentials(tmp_path, monkeypatch, capsys):
+    dev = sa.load_dataset()
+    monkeypatch.setattr(
+        sa, "load_dataset", lambda: dev.model_copy(update={"questions": dev.questions[:1]})
+    )
+    monkeypatch.setattr(ea, "default_data_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        ea,
+        "default_credential_store",
+        lambda: InMemoryCredentialStore({"openai-codex:default": "synthetic-secret"}),
+    )
+
+    def fail_stream(*args, **kwargs):
+        raise OSError("provider echoed synthetic-secret")
+
+    model = _StreamingUsageFakeModel()
+    monkeypatch.setattr(model, "request_stream", fail_stream)
+    monkeypatch.setattr(ea, "build_model", lambda *args, **kwargs: model)
+    path = tmp_path / "suite-a.json"
+    status = sa.main(
+        [
+            "--real",
+            "--provider",
+            "openai-codex",
+            "--model",
+            "gpt-6-luna",
+            "--billing",
+            "subscription",
+            "--repeat",
+            "1",
+            "--high-risk-repeat",
+            "1",
+            "--json",
+            str(path),
+        ]
+    )
+    assert status == 1
+    saved = path.read_text()
+    printed = capsys.readouterr()
+    assert "synthetic-secret" not in saved + printed.out + printed.err
+    assert "provider echoed" not in saved + printed.out + printed.err
+    attempt = json.loads(saved)["questions"][0]["attempts"][0]
+    assert not attempt["passed"]
+    assert "stream_incomplete" in attempt["failure_codes"]
+
+
+def test_provider_resolution_only_uses_registered_os_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-secret")
+    store = InMemoryCredentialStore()
+    with pytest.raises(ea.EvalConfigurationError):
+        ea._connection("openai", "gpt-6-luna", None, store)
+    store.put("openai:default", "synthetic-keychain-item")
+    conn = ea._connection("openai", "gpt-6-luna", None, store)
+    assert conn.api_key == "synthetic-keychain-item"
+    assert "synthetic-keychain-item" not in repr(conn)
+    with pytest.raises(LLMRouteError):
+        ea._connection("openai", "gpt-6-luna", "http://localhost:11434", store)
+    local = ea._connection("ollama", "synthetic-model", "http://localhost:11434/v1", store)
+    assert local.api_key is None
+    store.put("openai-codex:default", "synthetic-oauth-item")
+    monkeypatch.setattr(ea, "default_data_root", lambda: tmp_path)
+    codex = ea._connection("openai-codex", "gpt-6-luna", None, store)
+    assert codex.api_key is None
+    assert codex.codex_credentials is not None
