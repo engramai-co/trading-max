@@ -1,7 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  clearOverviewBriefLayout,
+  clearOverviewBriefLayout, clearOverviewLayout,
   OVERVIEW_LAYOUT_ACTIVE_KEY, OVERVIEW_LAYOUT_GENERATION_SUFFIX, OVERVIEW_LAYOUT_VERSION_PREFIX,
   overviewLayoutInitScript, parseOverviewLayout,
 } from "./overview-layout-storage";
@@ -49,6 +49,20 @@ function runBootstrap(raw?: string, legacy: Record<string, string> = {}, extra: 
 describe("Overview layout bootstrap", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("clears both layout copies and rotates the generation without randomUUID", () => {
+    const generation = key + OVERVIEW_LAYOUT_GENERATION_SUFFIX;
+    const local = testStorage({ [key]: "old", [generation]: "previous" });
+    const session = testStorage({ [key]: "legacy" });
+    vi.stubGlobal("localStorage", local);
+    vi.stubGlobal("sessionStorage", session);
+    vi.stubGlobal("crypto", { getRandomValues: (values: Uint32Array) => values.fill(1) });
+    clearOverviewLayout(key);
+    expect(local.getItem(key)).toBeNull();
+    expect(session.getItem(key)).toBeNull();
+    expect(local.getItem(generation)).toBeTruthy();
+    expect(local.getItem(generation)).not.toBe("previous");
   });
 
   it("uses valid counts and subpixel geometry", () => {
