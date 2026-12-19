@@ -411,7 +411,7 @@ def test_paid_output_cap_required_and_codex_subscription_allowed(
             api_key=None if provider == "openai-codex" else "synthetic-secret",
             codex_credentials=_FakeCodexSource() if provider == "openai-codex" else None,
         )
-        raw_model = _make_model(conn, base_url, make_client, timeout_s=5.0)
+        raw_model = _make_model(conn, base_url, make_client(), timeout_s=5.0)
         ledger = bench.BudgetLedger(
             limit=bench.BudgetLimit(billing="subscription", max_requests=2)
             if subscription
@@ -579,7 +579,7 @@ def test_subscription_reads_selected_oauth_reference_without_refreshing(
         adapter = _make_model(
             connection,
             connection.base_url,
-            lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(outbound)),
+            httpx2.AsyncClient(transport=httpx2.MockTransport(outbound)),
             timeout_s=5.0,
         )
         async with adapter:
@@ -762,7 +762,7 @@ def test_reasoning_history_counted_in_input_budget_and_blocks_before_send() -> N
         raw_model = _make_model(
             conn,
             "https://api.openai.com/v1",
-            lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
+            httpx2.AsyncClient(transport=httpx2.MockTransport(handler)),
             timeout_s=5.0,
         )
         ledger = bench.BudgetLedger(
@@ -840,7 +840,7 @@ def test_reasoning_history_counted_in_input_budget_and_blocks_before_send() -> N
         raw_or = _make_model(
             conn,
             "https://openrouter.ai/api/v1",
-            lambda: httpx2.AsyncClient(
+            httpx2.AsyncClient(
                 transport=httpx2.MockTransport(
                     lambda req: (or_seen.append(bytes(req.content)), httpx2.Response(400))[1]
                 )

@@ -26,6 +26,9 @@ All Trading Max LLM inference runs in native Python via Pydantic AI and pinned `
 
 ### Provider-specific model profiles and options
 
+- The model wrapper owns the HTTP client, closes it on the last context exit, and rebuilds the provider with a fresh client on re-entry.
+- Pydantic AI maps required tool use to Anthropic `any` and Gemini `ANY`. Where an Anthropic profile forbids forcing, the entity resolver requests `auto` and still requires exactly one web search.
+
 - **`GPT-6.2` reasoning effort and temperature constraint** — [`hub/backend/src/trading_max/llm/completion.py`](../../hub/backend/src/trading_max/llm/completion.py) (`_options`) and [`hub/backend/src/trading_max/llm/model.py`](../../hub/backend/src/trading_max/llm/model.py) (`_make_model`):
   - When `is_gpt_6_2_model` matches for provider `'openai'`, set reasoning effort to `'low'` and omit `temperature` because `GPT-6.2` always reasons and rejects effort `'none'` and custom sampling temperature.
   - Restrict the custom profile enabling `openai_supports_reasoning_effort_none` in `_make_model` to model names starting with `('gpt-5', 'o')` (excluding `'chat'`) so `GPT-6` and `GPT-6.2` inherit Pydantic AI's built-in model profiles.

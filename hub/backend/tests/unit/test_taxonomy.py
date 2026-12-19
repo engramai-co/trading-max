@@ -114,7 +114,7 @@ def test_manual_override_is_not_replaced_by_llm() -> None:
     assert result.warning == "manual override is authoritative"
 
 
-@pytest.mark.parametrize("theme_id", ["", "bad theme", "A_THEME"])
+@pytest.mark.parametrize("theme_id", ["", "bad theme", "A_THEME", "new-ideas"])
 def test_theme_ids_are_strictly_validated(theme_id: str) -> None:
     with pytest.raises(ValueError, match="invalid taxonomy theme id"):
         GrowingTaxonomy().apply_llm(
@@ -123,23 +123,6 @@ def test_theme_ids_are_strictly_validated(theme_id: str) -> None:
             label="Invalid",
             confidence=0.8,
         )
-
-
-def test_legacy_queue_theme_is_removed_without_fabricating_an_assignment() -> None:
-    legacy = TaxonomyCatalog(
-        themes=[
-            TaxonomyTheme(
-                id="new-ideas",
-                label_zh="新想法",
-                label_en="New ideas",
-            )
-        ]
-    )
-
-    taxonomy = GrowingTaxonomy(legacy)
-
-    assert taxonomy.catalog.themes == []
-    assert taxonomy.catalog.assignments == []
 
 
 def test_existing_assignment_requires_two_of_three_votes_confidence_and_margin() -> None:

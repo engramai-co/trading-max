@@ -71,4 +71,33 @@ def test_taxonomy_stage_publishes_versioned_artifact(tmp_path: Path) -> None:
     stored = artifacts.get_json(result.artifacts[0].artifact_id)
     assert stored.ref.key == "research/taxonomy.json"
     assert stored.ref.quality.status == "warning"
-    assert stored.payload["schema_version"] == 2
+    assert stored.payload["schema_version"] == 3
+
+
+def test_catalog_migrates_legacy_queue_without_losing_other_themes(tmp_path):
+    path = tmp_path / "taxonomy.json"
+    path.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 2,
+                "themes": [
+                    {"id": name, "labelEn": name, "labelZh": name}
+                    for name in ("new-ideas", "chips")
+                ],
+                "assignments": [
+                    {
+                        "instrument": {"ticker": "AAA"},
+                        "taxonomyId": "new-ideas",
+                        "label": "New ideas",
+                    }
+                ],
+            }
+        )
+    )
+    provider = RawTaxonomyCatalogProvider(tmp_path)
+    catalog, _ = provider.load()
+    assert catalog.schema_version == 3
+    assert [theme.id for theme in catalog.themes] == ["chips"]
+    assert not catalog.assignments
+    path.write_text(catalog.model_dump_json())
+    assert provider.load()[0] == catalog

@@ -582,7 +582,7 @@ def build_valuation(
         total_revenue = _positive_number(total_revenue)
         free_cashflow = _number(free_cashflow)
         net_debt = _net_debt(metrics, fx_rate=fx_rate)
-        sector, profile_label = _sector_profile(
+        sector = _sector_profile(
             str(fundamental.get("sector") or ""),
             str(fundamental.get("industry") or metrics.get("industry") or ""),
         )
@@ -601,7 +601,7 @@ def build_valuation(
                 financial_rows.get(ticker, {}),
             )
             if ticker == "IREN":
-                sector, _ = _sector_profile("Technology", "Data Infrastructure")
+                sector = _sector_profile("Technology", "Data Infrastructure")
                 cost_of_equity, discount_inputs = _company_cost_of_equity(metrics, sector)
             matching_catalog = {
                 "companies": [
@@ -714,7 +714,7 @@ def build_valuation(
             "shareCagr": sector.share_cagr,
             "fxRate": fx_rate if fx_rate else None,
             "discountRateInputs": discount_inputs,
-            "profile": profile_label,
+            "profile": sector.label,
             "assumptionSource": scenario_source,
         }
 
@@ -907,7 +907,7 @@ def _net_debt(
 
 
 _SECTOR_PROFILES = {
-    "semiconductor": _SectorProfile(
+    "semiconductors": _SectorProfile(
         "semiconductors",
         growth_cap=0.35,
         margin_cap=0.22,
@@ -931,7 +931,7 @@ _SECTOR_PROFILES = {
         exit_multiple=16.0,
         share_cagr=0.01,
     ),
-    "power": _SectorProfile(
+    "power-industrial": _SectorProfile(
         "power-industrial",
         growth_cap=0.4,
         margin_cap=0.2,
@@ -948,7 +948,7 @@ _SECTOR_PROFILES = {
         share_cagr=0.005,
         method="analyst",
     ),
-    "consumer": _SectorProfile(
+    "consumer-internet": _SectorProfile(
         "consumer-internet",
         growth_cap=0.35,
         margin_cap=0.28,
@@ -969,14 +969,10 @@ _SECTOR_PROFILES = {
 
 def sector_profile_by_label(label: str | None) -> _SectorProfile:
     """Reopen the template selected when the statement valuation was published."""
-    if label in _SECTOR_PROFILES:
-        return _SECTOR_PROFILES[label]
-    return next(
-        (p for p in _SECTOR_PROFILES.values() if p.label == label), _SECTOR_PROFILES["default"]
-    )
+    return _SECTOR_PROFILES.get(label, _SECTOR_PROFILES["default"])
 
 
-def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
+def _sector_profile(sector: str, industry: str) -> _SectorProfile:
     text = f"{sector} {industry}".upper()
     if any(
         token in text
@@ -987,7 +983,7 @@ def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
             "ELECTRONIC COMPONENTS",
         )
     ):
-        return sector_profile_by_label("semiconductor"), "semiconductor"
+        return _SECTOR_PROFILES["semiconductors"]
     if any(
         token in text
         for token in (
@@ -997,7 +993,7 @@ def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
             "DATA INFRASTRUCTURE",
         )
     ):
-        return sector_profile_by_label("software"), "software"
+        return _SECTOR_PROFILES["software"]
     if any(
         token in text
         for token in (
@@ -1007,7 +1003,7 @@ def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
             "TECHNOLOGY HARDWARE",
         )
     ):
-        return sector_profile_by_label("hardware"), "hardware"
+        return _SECTOR_PROFILES["hardware"]
     if any(
         token in text
         for token in (
@@ -1017,7 +1013,7 @@ def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
             "ENGINEERING & CONSTRUCTION",
         )
     ):
-        return sector_profile_by_label("power"), "power"
+        return _SECTOR_PROFILES["power-industrial"]
     if any(
         token in text
         for token in (
@@ -1027,10 +1023,10 @@ def _sector_profile(sector: str, industry: str) -> tuple[_SectorProfile, str]:
             "FINANCIAL SERVICES",
         )
     ):
-        return sector_profile_by_label("financial"), "financial"
+        return _SECTOR_PROFILES["financial"]
     if any(token in text for token in ("CONSUMER", "RETAIL", "ENTERTAINMENT", "MEDIA")):
-        return sector_profile_by_label("consumer"), "consumer"
-    return sector_profile_by_label("default"), "default"
+        return _SECTOR_PROFILES["consumer-internet"]
+    return _SECTOR_PROFILES["default"]
 
 
 def _company_cost_of_equity(

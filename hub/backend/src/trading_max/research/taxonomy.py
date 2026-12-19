@@ -21,7 +21,6 @@ from trading_max.domain import DomainModel, InstrumentId
 
 THEME_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
 UNCLASSIFIED_THEME_ID = ""
-DEFAULT_THEME_ID = UNCLASSIFIED_THEME_ID
 
 TaxonomyWorkflowStatus = Literal["classifying", "assigned", "needs-review", "unclassified"]
 TaxonomyWorkflowOutcome = Literal[
@@ -66,7 +65,7 @@ class TaxonomyAssignmentRecord(DomainModel):
 
 
 class TaxonomyCatalog(DomainModel):
-    schema_version: int = Field(default=2, ge=1)
+    schema_version: int = Field(default=3, ge=1)
     taxonomy_version: int = Field(default=1, ge=1)
     themes: list[TaxonomyTheme] = Field(default_factory=list)
     assignments: list[TaxonomyAssignmentRecord] = Field(default_factory=list)
@@ -176,12 +175,6 @@ class GrowingTaxonomy:
             raise ValueError("min_new_theme_confidence must be between 0 and 1")
         self.catalog = catalog or TaxonomyCatalog()
         self.min_new_theme_confidence = min_new_theme_confidence
-        self.catalog.themes = [theme for theme in self.catalog.themes if theme.id != "new-ideas"]
-        self.catalog.assignments = [
-            assignment
-            for assignment in self.catalog.assignments
-            if assignment.taxonomy_id != "new-ideas"
-        ]
 
     def _theme(self, theme_id: str) -> TaxonomyTheme | None:
         return next((theme for theme in self.catalog.themes if theme.id == theme_id), None)
@@ -220,7 +213,7 @@ class GrowingTaxonomy:
         workflow_decision_id: str | None = None,
         input_hash: str | None = None,
     ) -> TaxonomyApplyResult:
-        if not THEME_ID_PATTERN.fullmatch(theme_id):
+        if theme_id == "new-ideas" or not THEME_ID_PATTERN.fullmatch(theme_id):
             raise ValueError(f"invalid taxonomy theme id: {theme_id}")
         if not 0.0 <= confidence <= 1.0:
             raise ValueError("taxonomy confidence must be between 0 and 1")
@@ -645,7 +638,6 @@ class TaxonomyWorkflowEngine:
 
 
 __all__ = [
-    "DEFAULT_THEME_ID",
     "UNCLASSIFIED_THEME_ID",
     "GrowingTaxonomy",
     "TaxonomyApplyResult",

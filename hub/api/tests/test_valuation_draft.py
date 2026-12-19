@@ -1043,9 +1043,23 @@ def test_pending_capacity_excludes_previously_saved_reviews(desk):
 def test_each_published_profile_identifier_reopens_the_same_template(industry):
     from trading_max.research.fundamentals import _sector_profile, sector_profile_by_label
 
-    profile, key = _sector_profile("", industry)
-    assert sector_profile_by_label(key) == profile
+    profile = _sector_profile("", industry)
     assert sector_profile_by_label(profile.label) == profile
+
+
+@pytest.mark.parametrize(
+    ("legacy", "industry"),
+    [("semiconductor", "Semiconductors"), ("power", "Power"), ("consumer", "Retail")],
+)
+def test_old_sector_keys_reopen_the_same_valuation_assumptions(legacy, industry):
+    from trading_max.research.fundamentals import _sector_profile, sector_profile_by_label
+    from trading_max_api.projections.research import valuation_rows
+
+    row = {"assumptions": {"profile": legacy, "discountRate": 0.105}}
+    projected = valuation_rows({"rows": [row]})[0]["assumptions"]
+    assert projected["discountRate"] == row["assumptions"]["discountRate"]
+    assert sector_profile_by_label(projected["profile"]) == _sector_profile("", industry)
+    assert row["assumptions"]["profile"] == legacy
 
 
 def test_final_consent_check_cleans_up_a_revoked_pending_write(desk, monkeypatch):

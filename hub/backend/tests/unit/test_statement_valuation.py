@@ -201,7 +201,7 @@ def test_residual_income_does_not_require_a_revenue_observation():
         quote_id="q",
     )
     assert basis.revenue is None
-    defaults, refs = scenario_defaults(basis, facts, _sector_profile("", "")[0], 0.1)
+    defaults, refs = scenario_defaults(basis, facts, _sector_profile("", ""), 0.1)
     assert defaults["base"].initial_roe == pytest.approx(0.15) and not refs
     assert preview(basis, ValuationPreviewRequest(scenarios=defaults)).scenarios["base"].value > 0
 

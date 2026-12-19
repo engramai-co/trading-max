@@ -129,7 +129,6 @@ def _daily_proxy_csv(
             "GBPConversionStatus": "unavailable"
             if point.realised_cash_equity_proxy is None
             else "available",
-            "SyntheticNAVGBP": _number_text(point.realised_cash_equity_proxy),
             "RealisedCashEquityProxyGBP": _number_text(point.realised_cash_equity_proxy),
             "CumulativeAccountCashFlowGBP": _number_text(point.cumulative_account_cash_flow),
             "CumulativeHouseholdExternalFlowGBP": _number_text(household_external),
@@ -158,7 +157,6 @@ def _daily_proxy_csv(
         "NavQuality",
         "TrueNavAvailable",
         "GBPConversionStatus",
-        "SyntheticNAVGBP",
         "RealisedCashEquityProxyGBP",
         "CumulativeAccountCashFlowGBP",
         "CumulativeHouseholdExternalFlowGBP",

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.1] - 2026-12-19
+
+### Changed
+
+- Code-comment follow-ups: NAV and FX share one price loader, provider errors are narrowed and logged while cached quotes still serve, new CFD exports drop a duplicated NAV column, Anthropic and Gemini models use their native tool-choice settings, model HTTP clients are closed by their owner, and sector template labels are normalized while old keys and taxonomy files still read. Amounts, costs, FX and valuations are unchanged (CMT-2).
+
 ## [1.99.0] - 2026-12-19
 
 ### Changed

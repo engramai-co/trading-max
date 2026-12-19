@@ -208,6 +208,7 @@ def test_cfd_stage_publishes_typed_realised_proxy_artifacts(tmp_path: Path) -> N
     nav_rows = list(csv.DictReader(io.StringIO(nav_text)))
     assert nav_rows[-1]["NavQuality"] == "realised_cash_equity_proxy"
     assert nav_rows[-1]["TrueNavAvailable"] == "false"
+    assert "SyntheticNAVGBP" not in nav_rows[-1]
     assert nav_rows[-1]["RealisedCashEquityProxyGBP"] == "157"
     assert nav_rows[-1]["CumulativeAccountCashFlowGBP"] == "150"
     assert nav_rows[-1]["CumulativeHouseholdExternalFlowGBP"] == "100"

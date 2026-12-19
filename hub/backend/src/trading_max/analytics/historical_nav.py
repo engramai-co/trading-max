@@ -20,14 +20,13 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 from trading_max.analytics.cash_flow_history import AccountCashFlow, AccountCashFlowHistory
 from trading_max.analytics.fx import MAX_FX_AGE, normalized_currency
@@ -39,6 +38,7 @@ from trading_max.analytics.ledger import (
     load_transactions,
     unsourced_positions,
 )
+from trading_max.analytics.market_history import daily_history
 from trading_max.domain.broker_balance import (
     BROKER_BALANCE_RELATIVE_TOLERANCE,
     BROKER_BALANCE_TOLERANCE_GBP,
@@ -744,24 +744,6 @@ def ledger_events(
     return sorted(events, key=lambda event: event.timestamp)
 
 
-def _default_history(symbol: str, start: date, end: date) -> pd.DataFrame:
-    raw = yf.download(
-        symbol,
-        start=start.isoformat(),
-        end=(end + timedelta(days=1)).isoformat(),
-        auto_adjust=False,
-        actions=True,
-        progress=False,
-        threads=False,
-    )
-    if isinstance(raw.columns, pd.MultiIndex):
-        if symbol in raw.columns.get_level_values(0):
-            raw = raw[symbol]
-        elif symbol in raw.columns.get_level_values(1):
-            raw = raw.xs(symbol, axis=1, level=1)
-    return raw
-
-
 def _business_date(value: pd.Timestamp) -> pd.Timestamp:
     day = value.tz_convert("UTC").tz_localize(None).normalize()
     return pd.offsets.BDay().rollback(day)
@@ -1333,7 +1315,7 @@ def reconstruct_historical_nav(
     *,
     export_path,
     account: Mapping[str, Any],
-    history_loader: HistoryLoader = _default_history,
+    history_loader: HistoryLoader = daily_history,
     cash_transactions_path: Path | None = None,
     previous_nav: bytes | None = None,
     listing_cache: HistoricalListingCache | None = None,

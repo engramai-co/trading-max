@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from decimal import Decimal
-from typing import Any
+from typing import TYPE_CHECKING
 
 from trading_max.domain import DomainModel
+
+if TYPE_CHECKING:
+    from .ledger import Campaign
 
 
 class DilutedCostMetrics(DomainModel):
@@ -19,40 +21,19 @@ class DilutedCostMetrics(DomainModel):
     capital_recovery_ratio: Decimal | None
 
 
-def _decimal(value: Any) -> Decimal:
-    return value if isinstance(value, Decimal) else Decimal(str(value or 0))
-
-
-def _campaign_value(campaign: Mapping[str, Any] | object, name: str) -> Decimal:
-    if isinstance(campaign, Mapping):
-        return _decimal(campaign.get(name))
-    return _decimal(getattr(campaign, name))
-
-
 def calculate_diluted_cost(
-    campaign: Mapping[str, Any] | object,
+    campaign: Campaign,
     remaining_shares: Decimal | int | float | str,
 ) -> DilutedCostMetrics:
     """Calculate negative-capable diluted cost without float accumulation."""
 
-    if (isinstance(campaign, Mapping) and campaign.get("status") == "unavailable") or not getattr(
-        campaign, "available", True
-    ):
+    if not campaign.available:
         raise ValueError("diluted cost requires verified GBP campaign amounts")
 
-    if not isinstance(campaign, Mapping) and hasattr(campaign, "buy_cash_out"):
-        buy_cash_out = _campaign_value(campaign, "buy_cash_out")
-        recovered_cash = _campaign_value(campaign, "recovered_cash")
-    else:
-        buy_cash_out = _campaign_value(campaign, "gross_buy_cash") + _campaign_value(
-            campaign, "buy_fees"
-        )
-        sell_cash_in = _campaign_value(campaign, "gross_sell_cash") - _campaign_value(
-            campaign, "sell_fees"
-        )
-        recovered_cash = sell_cash_in + _campaign_value(campaign, "distributions")
+    buy_cash_out = Decimal(str(campaign.buy_cash_out))
+    recovered_cash = Decimal(str(campaign.recovered_cash))
     diluted_cost = buy_cash_out - recovered_cash
-    shares = _decimal(remaining_shares)
+    shares = Decimal(str(remaining_shares or 0))
     per_share = diluted_cost / shares if shares > Decimal("1e-9") else None
     return DilutedCostMetrics(
         diluted_cost_gbp=diluted_cost,

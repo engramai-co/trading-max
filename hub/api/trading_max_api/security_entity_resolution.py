@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from pydantic_ai.profiles.anthropic import anthropic_model_profile
 from trading_max.llm.spend import shared_turn_budget
 from trading_max.synthesis.providers.model import ProviderError, decode_json, user_message
 
@@ -129,6 +130,12 @@ class OpenCodeWebSearchResolver:
             return None
         request_model = str(getattr(provider, "model", ""))
 
+        tool_choice = "required"
+        if provider.name == "anthropic":
+            profile = anthropic_model_profile(request_model) or {}
+            if not profile.get("supports_forced_tool_choice", True):
+                tool_choice = "auto"
+
         system = (
             "Resolve a user's colloquial company name to the corresponding publicly "
             "traded US equity ticker or tickers. You must call websearch exactly once "
@@ -148,7 +155,7 @@ class OpenCodeWebSearchResolver:
                 system=system,
                 messages=messages,
                 tools=[self._tool_definition()],
-                tool_choice="required",
+                tool_choice=tool_choice,
                 max_tokens=1_200,
                 temperature=0,
                 timeout=self.timeout,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import tempfile
@@ -13,6 +14,11 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 import pandas as pd
+from yfinance.exceptions import YFException
+
+from . import market_history
+
+LOGGER = logging.getLogger(__name__)
 
 FX_CACHE_VERSION = "historical-fx-v1"
 MAX_FX_AGE = timedelta(days=7)
@@ -158,35 +164,32 @@ class HistoricalFxResolver:
             return old
         if end < start:
             return old
+        loader = self.history_loader or market_history.daily_history
+        symbol = f"GBP{currency}=X"
+        request_start = max(start, covered_until - MAX_FX_AGE) if old else start
         try:
-            loader = self.history_loader
-            if loader is None:
-                from .historical_nav import _default_history
-
-                loader = _default_history
-            symbol = f"GBP{currency}=X"
-            request_start = max(start, covered_until - MAX_FX_AGE) if old else start
             frame = loader(symbol, request_start, end)
-            fresh = []
-            if not frame.empty and "Close" in frame:
-                for stamp, value in frame["Close"].items():
-                    close_date = pd.Timestamp(stamp).date()
-                    if not request_start <= close_date <= end:
-                        continue
-                    rate = Decimal(str(value))
-                    if not rate.is_finite() or rate <= 0:
-                        continue
-                    available = close_date + timedelta(days=1)
-                    fresh.append(
-                        FxQuote(
-                            currency,
-                            rate,
-                            datetime.combine(available, datetime.min.time(), tzinfo=UTC),
-                            f"yahoo-daily-close:{symbol}",
-                        )
-                    )
-        except Exception:
+        except (OSError, RuntimeError, YFException):
+            LOGGER.warning("FX history provider unavailable")
             return old
+        fresh = []
+        if not frame.empty and "Close" in frame:
+            for stamp, value in frame["Close"].items():
+                close_date = pd.Timestamp(stamp).date()
+                if not request_start <= close_date <= end:
+                    continue
+                rate = Decimal(str(value))
+                if not rate.is_finite() or rate <= 0:
+                    continue
+                available = close_date + timedelta(days=1)
+                fresh.append(
+                    FxQuote(
+                        currency,
+                        rate,
+                        datetime.combine(available, datetime.min.time(), tzinfo=UTC),
+                        f"yahoo-daily-close:{symbol}",
+                    )
+                )
         quotes = {quote.observed_at: quote for quote in [*old, *fresh]}
         result = sorted(quotes.values(), key=lambda quote: quote.observed_at)
         if fresh:

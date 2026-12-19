@@ -202,11 +202,7 @@ class WatchlistStore:
         Pending classification is workflow state, not a semantic category.
         """
 
-        themes = [
-            theme
-            for theme in (state.research_themes or state.categories)
-            if theme.id != "new-ideas"
-        ]
+        themes = state.research_themes or state.categories
         theme_ids = {theme.id for theme in themes}
         state.categories = [
             theme.model_copy(update={"taxonomy": "llm-taxonomy"}) for theme in themes
@@ -591,7 +587,6 @@ class WatchlistStore:
                     taxonomy="llm-taxonomy",
                 )
                 for theme in catalog.themes
-                if theme.id != "new-ideas"
             ]
             state.categories.sort(key=lambda category: (category.order, category.id))
             state.research_themes = [category.model_copy() for category in state.categories]

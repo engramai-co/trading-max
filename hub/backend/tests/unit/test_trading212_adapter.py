@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
+import pandas as pd
 import pytest
 from trading_max.analytics import (
     PerformancePoint,
@@ -17,6 +18,7 @@ from trading_max.analytics import (
     calculate_performance,
     metrics_from_snapshot_file,
 )
+from trading_max.analytics.ledger import Campaign
 from trading_max.application import BrokerSyncRequest, Trading212BrokerSync
 from trading_max.ingestion.brokers.trading212 import (
     REQUIRED_EXPORT_COLUMNS,
@@ -1895,13 +1897,16 @@ def test_account_analytics_accepts_normalized_broker_snapshot() -> None:
 
 def test_typed_diluted_cost_preserves_negative_cost_semantics() -> None:
     metrics = calculate_diluted_cost(
-        {
-            "gross_buy_cash": "100.00",
-            "buy_fees": "2.00",
-            "gross_sell_cash": "80.00",
-            "sell_fees": "1.00",
-            "distributions": "25.00",
-        },
+        Campaign(
+            ticker="AAA",
+            name="Synthetic",
+            start=pd.Timestamp("2026-01-01"),
+            buy_settlement_cash=102,
+            buy_fees=2,
+            sell_settlement_cash=79,
+            sell_fees=1,
+            distributions=25,
+        ),
         "2",
     )
 

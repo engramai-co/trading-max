@@ -11,11 +11,13 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 from typing import Any
 
+import anyio
 import pytest
 from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
 from starlette.requests import Request
+from trading_max.llm import REMOTE_BASE_URLS
 from trading_max_api.agent import runtime, service, tools
 
 from tools import assistant_eval_bench as bench
@@ -1560,6 +1562,19 @@ def test_suite_a_development_fact_answers(qid: str) -> None:
     ]
     assert len(citations) == len(_FACT_PLACEHOLDER.findall(reply))
     assert all(cite["arguments"]["field"].startswith("/data/") for cite in citations)
+
+
+def test_real_adapter_recognizes_managed_google_client_and_rejects_test_model():
+    connection = sa.ea.ModelConnection(
+        "google", "gemini-3.8-flash", REMOTE_BASE_URLS["google"], api_key="synthetic-secret"
+    )
+
+    async def check():
+        async with sa.ea.build_model(connection) as model:
+            assert sa._is_real_adapter(model)
+        assert not sa._is_real_adapter(sa.test.TestModel())
+
+    anyio.run(check)
 
 
 def test_run_suite_a_authoritative_full_quota_gate(

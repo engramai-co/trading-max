@@ -10,6 +10,8 @@ Valuation previews, maintenance checks, and LLM-assisted valuation drafts operat
 
 ## Decision
 
+Summary and statement valuations store the same sector profile label. The read projection translates earlier summary keys before preview and draft defaults are selected. Immutable source rows stay intact.
+
 - **Public evidence isolation & unit safety:**
   - `valuation_evidence._read_row` reads only the typed `technical` market artifact and refuses legacy daily-market projections because the latter could contain account-derived fields.
   - `research/valuation.json` rows are allow-listed before `fingerprint()` so private user scenarios are never retained or hashed into public evidence versions.

@@ -124,3 +124,21 @@ def test_disconnect_clears_legacy_slots_across_restarts(monkeypatch, reference):
         else:
             assert trading212._keychain_credentials("invest") is None
         assert not entries
+
+
+@pytest.mark.parametrize("text", ["synthetic-secret", "[]", '{"api_key":"synthetic-secret"}'])
+def test_invalid_scoped_credentials_never_fall_through_to_another_source(monkeypatch, text):
+    calls = []
+
+    def lookup(*slot):
+        calls.append(slot)
+        return text
+
+    monkeypatch.setattr("keyring.get_password", lookup)
+    monkeypatch.setattr(
+        trading212.subprocess, "run", lambda *a, **kw: pytest.fail("unexpected fallback")
+    )
+    with pytest.raises(trading212.Trading212CredentialsError) as failure:
+        trading212.Trading212Credentials.from_sources("invest")
+    assert len(calls) == 1
+    assert "synthetic-secret" not in str(failure.value)

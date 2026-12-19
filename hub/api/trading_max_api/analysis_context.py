@@ -313,7 +313,6 @@ class AnalysisContextBuilder:
             payload["taxonomyCategories"] = [
                 category.model_dump(mode="json", by_alias=True)
                 for category in self.watchlist.categories()
-                if category.id != "new-ideas"
             ]
             payload["instruments"] = [
                 {

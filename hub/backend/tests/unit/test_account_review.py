@@ -341,6 +341,9 @@ def test_trade_quality_attribution_and_counterfactuals_conserve_realised_results
 
     assert quality["trade_count"] == 4
     assert quality["win_rate"] == 0.5
+    assert quality["average_win_gbp"] == 70
+    assert quality["average_loss_gbp"] == -25
+    assert quality["payoff_ratio"] == 2.8
     assert quality["profit_factor"] == pytest.approx(2.8)
     assert quality["expectancy_gbp"] == pytest.approx(22.5)
     assert quality["same_day_count"] == 1
