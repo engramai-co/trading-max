@@ -54,6 +54,7 @@ DIAGNOSTICS = _checksums("""
 a2ca61c1113b30a59b7ee29a92220adf4abe21630c94b92de5be1f3a5cf092fb  0001_initial.sql
 b68b674717c2457e81829d5f6bb5194b070c2962b53ba65d229d061c73b7ad9c  0002_single_active_admin_credential.sql
 02fb98c285de9c391ce87bfe981ae2fb527eb96fe88c4cc2834de7bd85316401  0003_merged_issues_and_last_gap_seq.sql
+6b9d908435befc0a4f057fdccb7147daab1464c14688df283a64cfcc756cae56  0004_stale_price_count.sql
 """)
 
 _ADDITIVE = re.compile(

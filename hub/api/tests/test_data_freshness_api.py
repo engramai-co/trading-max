@@ -5576,12 +5576,14 @@ def test_stale_nav_price_is_private_and_resolves_with_new_prices(tmp_path):
             timezone="UTC",
             now=now,
         )
-        public = build_freshness_report([source], now=now).redacted()
-        issues = evaluate_freshness_rule(public, now=now).active
+        report = build_freshness_report([source], now=now)
+        public = report.redacted()
+        issues = evaluate_freshness_rule(report, now=now).active
         if warnings:
             price = next(line for line in source.lines if line.key == "stale_price:invest:AAA")
             assert price.stale and price.data_as_of.date() == date(2026, 1, 6)
             assert "AAA" not in public.model_dump_json()
+            assert issues[0].stale_price_count == 1
             assert [(i.issue_code, i.subject) for i in issues] == [
                 ("data_source_partial", "source:performance")
             ]

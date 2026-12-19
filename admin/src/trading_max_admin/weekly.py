@@ -94,7 +94,7 @@ def settings_summary(db, start, end):
 def summary(db, start, end):
     active, lost, recovered = [], [], []
     for row in db.execute(
-        """SELECT code, subject, impact, started, ended, lost FROM issues
+        """SELECT * FROM issues
            WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
         (end, end, start),
     ):

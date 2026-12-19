@@ -1031,7 +1031,7 @@ class DiagnosticsMonitor:
             preferences=ro_preferences,
             broker_profiles=profiles,
             now=now,
-            redact_private=True,
+            redact_private=False,
         )
         return evaluate_freshness_rule(report, now=now)
 

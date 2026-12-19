@@ -91,6 +91,7 @@ def test_diagnostics_db_is_separate_migrated_and_survives_restart(tmp_path: Path
         "0001_initial.sql",
         "0002_single_active_admin_credential.sql",
         "0003_merged_issues_and_last_gap_seq.sql",
+        "0004_stale_price_count.sql",
     ]
 
     reopened = DiagnosticsStore(tmp_path)
@@ -2632,3 +2633,19 @@ def test_w1_late_start_merges_overlapping_restart_events_into_earliest_id(tmp_pa
         assert chain_store.read_issues().issues == []
     finally:
         chain_store.close()
+
+
+def test_performance_price_count_changes_advance_cursor(tmp_path: Path) -> None:
+    store = DiagnosticsStore(tmp_path)
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+    cursor = None
+    for count in (2, 1, None):
+        issue = ObservedIssue("data_source_partial", "source:performance", "degraded", now, count)
+        result = RuleEvaluationResult(succeeded=True, active=(issue,))
+        store.reconcile_rules(rule_results={"freshness": result}, now=now)
+        page = store.read_issues(cursor=cursor)
+        assert len(page.issues) == 1
+        assert page.issues[0].stale_price_count == count
+        assert page.issues == store.read_state().active_issues
+        cursor = page.next_cursor
+        now += timedelta(seconds=30)

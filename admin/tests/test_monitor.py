@@ -60,7 +60,7 @@ def test_taipei_trend_separates_recoveries_and_incomplete_hours(connection, tmp_
             ),
         )
         connection.executemany(
-            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
             [
                 ("old", midnight - store.DAY, midnight - 1, midnight),
                 ("today", midnight, midnight + 1, None),
@@ -464,11 +464,11 @@ def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection,
         )
         for subject in ("research_market", "research_technical", "alert_quotes_watchlist"):
             connection.execute(
-                "INSERT INTO issues VALUES (?,'data_source_partial',?,'degraded',?,?,NULL,NULL)",
+                "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,'data_source_partial',?,'degraded',?,?,NULL,NULL)",
                 (subject, f"source:{subject}", NOW - 3600, NOW),
             )
         connection.executemany(
-            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
             (
                 (f"done-{i}", NOW - 1800 - i * 180, NOW - 1750 - i * 180, NOW - 1700 - i * 180)
                 for i in range(5)
@@ -493,7 +493,7 @@ def test_unfamiliar_event_stays_in_escaped_details(connection, tmp_path):
             "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok',0)", (NOW, NOW)
         )
         connection.execute(
-            "INSERT INTO issues VALUES ('event','new','<img src=x>','minor',?,?,NULL,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES ('event','new','<img src=x>','minor',?,?,NULL,NULL)",
             (NOW - 50, NOW),
         )
     html = dashboard.render(
@@ -549,3 +549,23 @@ def test_missing_settings_changes_is_unknown(connection, tmp_path):
         connection, NOW, Mock(side_effect=[STATE, dict(PAGE, settingsChanges=[])])
     )[1]
     assert "暂无变更" in dashboard.render(tmp_path / "ops.db", now).decode()
+
+
+@pytest.mark.parametrize("extra", [{"stalePriceCount": 2}, {"stalePriceCount": None}, {}])
+def test_performance_price_guidance(connection, tmp_path, extra):
+    issue = dict(ISSUE, issueCode="data_source_partial", subject="source:performance", **extra)
+    fetch = Mock(side_effect=[dict(STATE, activeIssues=[issue]), dict(PAGE, issues=[issue])])
+    assert probe.observe(connection, NOW, fetch) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    report = weekly.summary(connection, NOW, NOW + 1)
+    for body in (html, *weekly.bodies("week", report, "https://example.org/")):
+        if extra.get("stalePriceCount"):
+            assert "持仓价格超过 7 天没更新（2 只）" in body
+            assert "等重算结束" not in body
+        else:
+            assert "收益数据未完全核实" in body
+            assert "持仓价格超过" not in body

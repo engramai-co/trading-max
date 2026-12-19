@@ -8221,6 +8221,18 @@
             ],
             "title": "Resolvedat"
           },
+          "stalePriceCount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stalepricecount"
+          },
           "status": {
             "enum": [
               "active",

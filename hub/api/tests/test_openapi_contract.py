@@ -270,6 +270,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "lastConfirmedAt",
         "resolvedAt",
         "mergedIntoEventId",
+        "stalePriceCount",
     }
     assert set(issue["properties"]["issueCode"]["enum"]) == {
         "data_source_stale",

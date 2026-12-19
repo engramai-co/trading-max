@@ -81,6 +81,8 @@ def writer(path: Path) -> sqlite3.Connection:
     """)
     existing = {row[1] for row in conn.execute("PRAGMA table_info(rounds)")}
     with conn:
+        if "stale_price_count" not in {r[1] for r in conn.execute("PRAGMA table_info(issues)")}:
+            conn.execute("ALTER TABLE issues ADD COLUMN stale_price_count INTEGER")
         if "settings_known" not in existing:
             conn.execute("ALTER TABLE rounds ADD COLUMN settings_known INTEGER NOT NULL DEFAULT 0")
         for column in SAFETY_COLUMNS:
@@ -100,7 +102,9 @@ def record(db, now, *, batch=None, fault=None, resync=False):
     with db:
         if batch:
             db.executemany(
-                "INSERT OR REPLACE INTO issues VALUES (?,?,?,?,?,?,?,NULL)",
+                "INSERT OR REPLACE INTO issues "
+                "(id,code,subject,impact,started,confirmed,stale_price_count,ended) "
+                "VALUES (?,?,?,?,?,?,?,?)",
                 batch.updates.values(),
             )
             current = {

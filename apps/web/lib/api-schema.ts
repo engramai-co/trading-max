@@ -4504,6 +4504,8 @@ export interface components {
             mergedIntoEventId?: string | null;
             /** Resolvedat */
             resolvedAt?: string | null;
+            /** Stalepricecount */
+            stalePriceCount?: number | null;
             /**
              * Status
              * @enum {string}

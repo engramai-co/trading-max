@@ -83,7 +83,7 @@ def test_incidents_at_week_boundaries(db, offline):
     with db:
         for index, (code, began, ended, lost) in enumerate(cases):
             db.execute(
-                "INSERT INTO issues VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,?,?,?,?,?,?,?)",
                 (f"{AMOUNT}-{index}", code, AMOUNT, AMOUNT, began, began, ended, lost),
             )
     weekly.deliver(NOW)
@@ -154,7 +154,7 @@ def test_daily_counts_preserve_backfilled_events_and_distinguish_unknown_from_ze
     observe(db, range(START + 2 * DAY, END, 120))
     with db:
         db.executemany(
-            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
             [
                 ("earlier", START - 1, START, START + 30),
                 ("backfilled", START, START, START + DAY),
@@ -238,14 +238,14 @@ def test_prioritises_effect_and_bounds_a_noisy_week(db, offline):
     ]
     with db:
         db.executemany(
-            "INSERT INTO issues VALUES (?,?,?,?,?,?,NULL,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,?,?,?,?,?,NULL,NULL)",
             (
                 (str(i), code, subject, impact, START + i, END - 1)
                 for i, (code, subject, impact) in enumerate(rows)
             ),
         )
         db.executemany(
-            "INSERT INTO issues VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES (?,'worker_stalled','worker:main','outage',?,?,?,NULL)",
             (
                 (f"worker-{i}", START + i * 600, START + i * 600 + 10, START + i * 600 + 300)
                 for i in range(70)
@@ -277,7 +277,7 @@ def test_ended_issue_can_cross_summer_time_without_inventing_an_hour(db):
     observe(db, range(start, end, 120))
     with db:
         db.execute(
-            "INSERT INTO issues VALUES ('x','worker_stalled','worker:main','outage',?,?,?,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES ('x','worker_stalled','worker:main','outage',?,?,?,NULL)",
             (start - 600, start, end - 60),
         )
     report = weekly.summary(db, start, end)
@@ -332,7 +332,7 @@ def test_unobserved_weekend_does_not_claim_old_problems_are_current(db):
     observe(db, range(START, END - 7200, 120))
     with db:
         db.execute(
-            "INSERT INTO issues VALUES ('x','worker_stalled','worker:main','outage',?,?,NULL,NULL)",
+            "INSERT INTO issues (id,code,subject,impact,started,confirmed,ended,lost) VALUES ('x','worker_stalled','worker:main','outage',?,?,NULL,NULL)",
             (START, START),
         )
     report = weekly.summary(db, START, END)

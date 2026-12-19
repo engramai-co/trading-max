@@ -341,11 +341,29 @@ def evaluate_freshness_rule(
         if not source.enabled or not source.failed:
             continue
         subject = f"source:{_sanitize_key(source.source_id)}"
+        stale_price_count = None
+        if source.source_id == "performance":
+            stale_price_count = (
+                len(
+                    {
+                        line.key.split(":", 2)[2]
+                        for line in source.lines
+                        if line.stale and line.key.startswith("stale_price:")
+                    }
+                )
+                or None
+            )
         if source.status == "partial":
-            active.append(ObservedIssue("data_source_partial", subject, "degraded", now_utc))
+            active.append(
+                ObservedIssue(
+                    "data_source_partial", subject, "degraded", now_utc, stale_price_count
+                )
+            )
         elif source.status in {"stale", "never_succeeded"}:
             impact = "outage" if source.tier == "core" else "degraded"
-            active.append(ObservedIssue("data_source_stale", subject, impact, now_utc))
+            active.append(
+                ObservedIssue("data_source_stale", subject, impact, now_utc, stale_price_count)
+            )
     return RuleEvaluationResult(succeeded=True, active=tuple(active))
 
 
