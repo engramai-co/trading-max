@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.8] - 2026-12-20
+
+### Changed
+
+- SEC-10, first of two releases: the Hub and the operations dashboard can read value-free settings change events, but this version records none, so a later rollback stays readable. MON-11: NAV still carries the last close for a held security with missing prices and now marks performance data partial when that close is more than seven days old; NAV values are unchanged.
+
 ## [1.99.7] - 2026-12-19
 
 ### Changed
