@@ -157,7 +157,9 @@ def test_partial_research_publish_merges_market_snapshot_nested_rows(
     market_old = store.artifacts.put_json(
         key="research/market_snapshot.json",
         payload={
-            "tickers": ["TSM", "BE"],
+            "tickers": ["TSM", "BE", "FUND.L"],
+            "equity_tickers": ["TSM", "BE"],
+            "fund_listings": {"FUND.L": {"mic": "XLON"}},
             "technical": {
                 "tickers": ["TSM", "BE"],
                 "rows": [
@@ -183,6 +185,8 @@ def test_partial_research_publish_merges_market_snapshot_nested_rows(
         key="research/market_snapshot.json",
         payload={
             "tickers": ["BE"],
+            "equity_tickers": [],
+            "fund_listings": {"BE": {"mic": ""}},
             "technical": {
                 "tickers": ["BE"],
                 "rows": [{"ticker": "BE", "score": 52}],
@@ -212,7 +216,9 @@ def test_partial_research_publish_merges_market_snapshot_nested_rows(
     payload = store.artifacts.get_json(ref.artifact_id).payload
     assert {row["ticker"] for row in payload["technical"]["rows"]} == {"TSM", "BE"}
     assert {row["ticker"] for row in payload["options"]["rows"]} == {"TSM", "BE"}
-    assert payload["tickers"] == ["TSM", "BE"]
+    assert payload["tickers"] == ["TSM", "BE", "FUND.L"]
+    assert payload["equity_tickers"] == ["TSM"]
+    assert payload["fund_listings"] == {"FUND.L": {"mic": "XLON"}, "BE": {"mic": ""}}
 
 
 def test_intraday_snapshot_does_not_invoke_synthesis_callback(tmp_path: Path) -> None:

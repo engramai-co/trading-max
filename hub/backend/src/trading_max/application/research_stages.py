@@ -189,6 +189,18 @@ def merge_partial_market_snapshot(
     current_tickers = payload.get("tickers")
     if isinstance(previous_tickers, list) and isinstance(current_tickers, list):
         merged["tickers"] = list(dict.fromkeys([*previous_tickers, *current_tickers]))
+        if "equity_tickers" in payload and "fund_listings" in payload:
+            replaced = set(current_tickers)
+            equities = set(previous.get("equity_tickers", ())) - replaced
+            equities.update(payload["equity_tickers"])
+            merged["equity_tickers"] = [
+                ticker for ticker in merged["tickers"] if ticker in equities
+            ]
+            merged["fund_listings"] = {
+                ticker: listing
+                for ticker, listing in previous.get("fund_listings", {}).items()
+                if ticker not in replaced
+            } | payload["fund_listings"]
     return merged
 
 
