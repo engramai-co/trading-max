@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.3] - 2026-12-19
+
+### Changed
+
+- Removes compatibility code that production no longer needs: live jobs read only live-lane broker artifacts, attribution reads observations directly, and Trading 212 credentials come only from the current Keychain slot written by Settings. Installs that still relied on an old Keychain slot or Trading 212 environment variables must reconnect the account in Settings after upgrading. Older snapshot formats still read as before (CMT-2b).
+
 ## [1.99.2] - 2026-12-19
 
 ### Changed
