@@ -604,23 +604,6 @@ def test_independent_broker_snapshot_baseline_verification() -> None:
     assert pie_embedded.investments_gbp == Decimal("100.00")
     assert pie_embedded.total_gbp == Decimal("510.00")
 
-    pie_omitted_payload = {
-        "fetched_at_utc": "2026-01-06T20:00:00Z",
-        "account_summary": {
-            "currency": "GBP",
-            "totalValue": "500.00",
-            "cash": {"availableToTrade": "400.00", "reservedForOrders": "0.00", "inPies": "10.00"},
-            "investments": {"currentValue": "100.00"},
-        },
-        "positions": [
-            {"walletImpact": {"currency": "GBP", "currentValue": "100.00"}},
-        ],
-    }
-    pie_omitted = verify_broker_snapshot_baseline(pie_omitted_payload)
-    assert pie_omitted.cash_gbp == Decimal("400.00")
-    assert pie_omitted.investments_gbp == Decimal("100.00")
-    assert pie_omitted.total_gbp == Decimal("500.00")
-
     unreconciled = {
         **pie_counted_payload,
         "positions": [],
@@ -637,3 +620,24 @@ def test_independent_broker_snapshot_baseline_verification() -> None:
     }
     with pytest.raises(ValueError, match="totalValue"):
         verify_broker_snapshot_baseline(mismatched_total)
+
+
+def test_independent_ledger_rejects_omitted_pie_cash_beyond_tolerance() -> None:
+    cash = {"availableToTrade": "400.00", "reservedForOrders": "0.00", "inPies": "10.00"}
+    payload = {
+        "fetched_at_utc": "2026-01-06T20:00:00Z",
+        "account_summary": {
+            "currency": "GBP",
+            "totalValue": "500.00",
+            "cash": cash,
+            "investments": {"currentValue": "100.00"},
+        },
+        "positions": [{"walletImpact": {"currency": "GBP", "currentValue": "100.00"}}],
+    }
+    with pytest.raises(ValueError, match=r"inPies=10\.00.*totalValue 500\.00"):
+        verify_broker_snapshot_baseline(payload)
+
+    cash["inPies"] = "0.02"
+    baseline = verify_broker_snapshot_baseline(payload)
+    assert baseline.cash_gbp == Decimal("400.02")
+    assert baseline.total_gbp == Decimal("500.00")
