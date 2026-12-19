@@ -1302,18 +1302,10 @@ class TypedPublishSnapshotStage:
     ) -> tuple[str, dict] | None:
         """Find the normalized observation behind a selected attribution row."""
         account_keys = {f"account/{profile}.json", f"account/intraday/{profile}.json"}
-        pending = list(ref.dependency_artifact_ids)
-        seen: set[str] = set()
-        while pending:
-            artifact_id = pending.pop()
-            if artifact_id in seen:
-                continue
-            seen.add(artifact_id)
+        for artifact_id in reversed(ref.dependency_artifact_ids):
             try:
                 dependency = self.artifacts.get_ref(artifact_id)
-                if dependency.key == ref.key:
-                    pending.extend(dependency.dependency_artifact_ids)
-                elif dependency.key in account_keys:
+                if dependency.key in account_keys:
                     payload = self.artifacts.get_json(artifact_id).payload
                     observed_at = datetime.fromisoformat(payload["fetched_at"])
                     if as_of is None or observed_at == as_of:
@@ -1486,15 +1478,10 @@ class TypedPublishSnapshotStage:
                 )
             )
         reconciled = []
-        legacy_raw_keys = {
-            broker_snapshot_key(profile, intraday=False) for profile in ("invest", "isa")
-        }
         for ref in new_refs:
             previous_ref = previous_by_key.get(ref.key)
             if previous_ref is None:
                 reconciled.append(ref)
-            elif is_live and ref.key in legacy_raw_keys:
-                reconciled.append(previous_ref)
             elif ref.key == VALUATION_HISTORY_KEY:
                 reconciled.append(
                     self._merge_valuation_history_ref(previous_ref, ref, is_live=is_live)
