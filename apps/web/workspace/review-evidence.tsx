@@ -123,7 +123,7 @@ export function StrategyEvidence({ data }: { data: Json }) {
   return (
     <Panel
       title={t("策略收益与风险", "Strategy returns and risk")}
-      help={t("使用全部可用历史的 TWR，剔除出入金影响。", "Uses TWR over the full available history, excluding the effect of deposits and withdrawals.")}
+      help={t("使用全部可用历史的 TWR，剔除出入金影响。Sharpe 和 Sortino 按 0% 无风险利率计算。", "Uses TWR over the full available history, excluding the effect of deposits and withdrawals. Sharpe and Sortino assume a 0% risk-free rate.")}
     >
       <Availability data={data} />
       <DetailFacts
