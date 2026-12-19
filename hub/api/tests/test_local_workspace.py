@@ -1232,7 +1232,7 @@ def test_synced_account_fingerprints_requires_exact_selected_profile_key_set(
     assert _synced_account_fingerprints(store, job, (artifact.ref.artifact_id,)) is None
 
 
-def test_legacy_keychain_source_install_refreshes_and_confirms_with_worker_accounts(
+def test_scoped_keychain_source_install_refreshes_and_confirms_with_worker_accounts(
     tmp_path, monkeypatch
 ):
     state_root = tmp_path / "legacy-keychain-workspace"
@@ -1269,10 +1269,10 @@ def test_legacy_keychain_source_install_refreshes_and_confirms_with_worker_accou
     monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
 
     legacy_entries = {
-        (trading212.KEYCHAIN_SERVICE, "invest"): _t212_secret(
+        (DEFAULT_CREDENTIAL_SERVICE, "trading212:invest"): _t212_secret(
             "synthetic-legacy-invest-key", "synthetic-legacy-invest-secret"
         ),
-        (trading212.LEGACY_KEYCHAIN_SERVICE, "isa"): _t212_secret(
+        (DEFAULT_CREDENTIAL_SERVICE, "trading212:isa"): _t212_secret(
             "synthetic-legacy-isa-key", "synthetic-legacy-isa-secret"
         ),
     }
@@ -1378,7 +1378,7 @@ def test_legacy_keychain_source_install_refreshes_and_confirms_with_worker_accou
             assert confirmed.json()["confirmed"]
             assert client.get("/v1/local-workspace").json()["confirmed"]
 
-            legacy_entries[(trading212.KEYCHAIN_SERVICE, "invest")] = _t212_secret(
+            legacy_entries[(DEFAULT_CREDENTIAL_SERVICE, "trading212:invest")] = _t212_secret(
                 "synthetic-legacy-invest-key", "synthetic-rotated-secret"
             )
             after_rotation = client.get("/v1/local-workspace").json()
@@ -1397,9 +1397,7 @@ def test_legacy_keychain_source_install_refreshes_and_confirms_with_worker_accou
         preferences.close()
 
 
-def test_legacy_env_source_install_confirms_while_fresh_empty_workspace_stays_unconnected(
-    tmp_path, monkeypatch
-):
+def test_ambient_broker_credentials_leave_a_fresh_workspace_unconnected(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
     monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
     monkeypatch.setenv("T212_INVEST_API_KEY", "synthetic-env-key")
@@ -1408,98 +1406,6 @@ def test_legacy_env_source_install_confirms_while_fresh_empty_workspace_stays_un
     monkeypatch.delenv("T212_ISA_API_SECRET", raising=False)
     _stub_legacy_keychain(monkeypatch)
 
-    legacy_root = tmp_path / "legacy-env-workspace"
-    legacy_root.mkdir()
-    store = ArtifactStore(legacy_root)
-    watchlist = WatchlistStore(legacy_root)
-    preferences = SettingsRepository(legacy_root)
-    credentials = InMemoryCredentialStore()
-    profiles_loader = broker_profiles_loader(
-        preferences, credentials, deployment_mode="local_workstation"
-    )
-    fingerprints_loader = broker_account_fingerprints_loader(
-        preferences, credentials, deployment_mode="local_workstation"
-    )
-
-    class EnvBrokerSync:
-        def sync(self, request):
-            creds = Trading212Credentials.from_sources(request.profile)
-            return _synthetic_broker_result(
-                legacy_root,
-                request.profile,
-                credential_fingerprint=creds.fingerprint(),
-            )
-
-    jobs = TypedJobManager(
-        store,
-        watchlist,
-        broker_profiles_loader=profiles_loader,
-        broker_account_fingerprints_loader=fingerprints_loader,
-    )
-    try:
-        broker_stage = BrokerSyncStage(
-            legacy_root,
-            store.immutable_artifacts,
-            sync=EnvBrokerSync(),
-            profiles_loader=profiles_loader,
-            account_fingerprints_loader=fingerprints_loader,
-        )
-        publish_stage = TypedPublishSnapshotStage(
-            store.immutable_artifacts,
-            store.immutable_snapshots,
-        )
-        jobs.registry = StageRegistry([broker_stage, publish_stage])
-        worker = jobs._build_worker(worker_id="legacy-env-worker", lease_seconds=60)
-
-        app = FastAPI()
-        app.include_router(router)
-        app.state.settings = SimpleNamespace(
-            data_root=legacy_root,
-            deployment_mode="local_workstation",
-            api_token="synthetic-token",
-        )
-        app.state.settings_repository = preferences
-        app.state.credential_store = credentials
-        app.state.store = store
-        app.state.bootstrap_error = None
-        app.state.jobs = jobs
-
-        with TestClient(app) as client:
-            assert client.get("/v1/local-workspace").json()["connectedAccounts"] == ["invest"]
-            jobs._stage_specs = lambda scope, *, skip_sync, trigger="on_demand": [
-                ("broker.sync", broker_stage.version, "Sync broker data"),
-                ("snapshot.publish", publish_stage.version, "Publish immutable snapshot"),
-            ]
-            refresh = client.post(
-                "/v1/local-workspace/refresh",
-                json={},
-                headers={"Authorization": "Bearer synthetic-token"},
-            )
-            assert refresh.status_code == 202
-            assert worker.run_once()
-            finished = jobs.get(refresh.json()["jobId"])
-            assert finished.status == JobStatus.SUCCEEDED
-            assert finished.snapshot_run_id
-
-            status = client.get("/v1/local-workspace").json()
-            assert status["connectedAccounts"] == ["invest"]
-            assert status["canConfirm"]
-            assert not status["confirmed"]
-
-            confirm = client.post(
-                "/v1/local-workspace/confirm",
-                json={"runId": finished.snapshot_run_id},
-                headers={"Authorization": "Bearer synthetic-token"},
-            )
-            assert confirm.status_code == 200
-            assert confirm.json()["confirmed"]
-            assert client.get("/v1/local-workspace").json()["confirmed"]
-    finally:
-        jobs.close()
-        preferences.close()
-
-    monkeypatch.delenv("T212_INVEST_API_KEY", raising=False)
-    monkeypatch.delenv("T212_INVEST_API_SECRET", raising=False)
     empty_root = tmp_path / "fresh-empty-workspace"
     empty_root.mkdir()
     empty_store = ArtifactStore(empty_root)

@@ -10,22 +10,18 @@ from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Protocol
 
-from trading_max.credentials import (
-    DEFAULT_CREDENTIAL_SERVICE,
-    configured_credential_service,
-    legacy_credential_lookup_enabled,
-)
-from trading_max.ingestion.brokers.trading212 import KEYCHAIN_SERVICE, LEGACY_KEYCHAIN_SERVICE
-
-LEGACY_DEEPSEEK = ("com.engram.trading-max.deepseek", "trading-max-api")
+from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE, configured_credential_service
 
 
 def legacy_slots(reference: str) -> tuple[tuple[str, str], ...]:
     if reference == "deepseek:default":
-        return (LEGACY_DEEPSEEK,)
+        return (("com.engram.trading-max.deepseek", "trading-max-api"),)
     if reference in {"trading212:invest", "trading212:isa"}:
         profile = reference.split(":")[1]
-        return ((KEYCHAIN_SERVICE, profile), (LEGACY_KEYCHAIN_SERVICE, profile))
+        return (
+            ("com.engram.trading-max.trading212", profile),
+            ("portfolio-research-trading212-api", profile),
+        )
     return ()
 
 
@@ -73,7 +69,7 @@ class InMemoryCredentialStore:
 class KeyringCredentialStore:
     """Adapter backed by macOS Keychain, Windows Credential Manager, or Secret Service."""
 
-    def __init__(self, *, service: str = "com.engram.trading-max.credentials") -> None:
+    def __init__(self, *, service: str = DEFAULT_CREDENTIAL_SERVICE) -> None:
         try:
             import keyring
         except ImportError as exc:  # pragma: no cover
@@ -158,36 +154,20 @@ class KeyringCredentialStore:
                 raise CredentialStoreError("cannot confirm Keychain deletion")
 
 
-class LegacyAwareCredentialStore:
-    """Migrate reads and remove obsolete slots on disconnect."""
-
-    def __init__(self, primary: KeyringCredentialStore) -> None:
-        self.primary = primary
-        self.service = primary.service
-        self.legacy_deepseek = KeyringCredentialStore(service=LEGACY_DEEPSEEK[0])
-
-    def get(self, reference: str) -> str | None:
-        value = self.primary.get(reference)
-        if value or reference != "deepseek:default" or not legacy_credential_lookup_enabled():
-            return value
-        return self.legacy_deepseek.get(LEGACY_DEEPSEEK[1])
-
-    def put(self, reference: str, secret: str) -> None:
-        self.primary.put(reference, secret)
-
+class _DefaultCredentialStore(KeyringCredentialStore):
     def delete(self, reference: str) -> None:
         for service, account in legacy_slots(reference):
             KeyringCredentialStore(service=service).delete(account)
-        self.primary.delete(reference)
+        super().delete(reference)
 
 
 def default_credential_store() -> CredentialStore:
     """Create the native OS adapter; never silently fall back to plaintext."""
 
-    primary = KeyringCredentialStore(service=configured_credential_service())
-    if primary.service == DEFAULT_CREDENTIAL_SERVICE:
-        return LegacyAwareCredentialStore(primary)
-    return primary
+    service = configured_credential_service()
+    if service == DEFAULT_CREDENTIAL_SERVICE:
+        return _DefaultCredentialStore()
+    return KeyringCredentialStore(service=service)
 
 
 __all__ = [
@@ -195,7 +175,6 @@ __all__ = [
     "CredentialStoreError",
     "InMemoryCredentialStore",
     "KeyringCredentialStore",
-    "LegacyAwareCredentialStore",
     "default_credential_store",
     "secret_fingerprint",
 ]

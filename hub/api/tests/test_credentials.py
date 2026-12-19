@@ -29,13 +29,10 @@ def test_isolated_namespace_does_not_construct_a_legacy_store(monkeypatch) -> No
     assert store.service == service
 
 
-def test_historical_default_namespace_keeps_explicit_migration_adapter(monkeypatch) -> None:
+def test_default_namespace_never_reads_the_shared_deepseek_slot(monkeypatch) -> None:
+    calls = []
     monkeypatch.delenv("TRADING_MAX_CREDENTIAL_SERVICE", raising=False)
-    monkeypatch.delenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", raising=False)
-    monkeypatch.setattr(credentials, "KeyringCredentialStore", _StubKeyringCredentialStore)
+    monkeypatch.setattr("keyring.get_password", lambda *slot: calls.append(slot))
 
-    store = credentials.default_credential_store()
-
-    assert isinstance(store, credentials.LegacyAwareCredentialStore)
-    assert store.primary.service == "com.engram.trading-max.credentials"
-    assert store.legacy_deepseek.service == "com.engram.trading-max.deepseek"
+    assert credentials.default_credential_store().get("deepseek:default") is None
+    assert calls == [("com.engram.trading-max.credentials", "deepseek:default")]

@@ -22,7 +22,7 @@ def test_isolated_namespace_cannot_enable_legacy_lookup(enabled: str) -> None:
 
 
 @pytest.mark.parametrize(("enabled", "expected"), [(None, True), ("true", True), ("false", False)])
-def test_default_namespace_preserves_legacy_migration_compatibility(
+def test_default_namespace_controls_discovery_before_enrollment(
     enabled: str | None,
     expected: bool,
 ) -> None:
@@ -32,10 +32,10 @@ def test_default_namespace_preserves_legacy_migration_compatibility(
     assert legacy_credential_lookup_enabled(environment) is expected
 
 
-def test_custom_installation_queries_only_its_own_fake_keyring_even_when_legacy_is_enabled(
-    monkeypatch,
-) -> None:
-    service = f"{DEFAULT_CREDENTIAL_SERVICE}.isolated"
+@pytest.mark.parametrize(
+    "service", [DEFAULT_CREDENTIAL_SERVICE, f"{DEFAULT_CREDENTIAL_SERVICE}.isolated"]
+)
+def test_only_the_configured_keyring_is_queried(monkeypatch, service) -> None:
     calls: list[tuple[str, str]] = []
 
     def lookup(requested_service: str, reference: str) -> str | None:
@@ -55,14 +55,15 @@ def test_custom_installation_queries_only_its_own_fake_keyring_even_when_legacy_
 
     assert api_credentials.default_credential_store().get("deepseek:default") is None
     assert trading212._keychain_credentials("invest") is None
-    assert calls
-    assert all(requested_service == service for requested_service, _reference in calls)
+    assert calls == [
+        (service, "deepseek:default"),
+        (service, "trading212:invest"),
+        (service, "trading212:invest"),
+    ]
 
 
-def test_custom_installation_does_not_inherit_ambient_broker_secrets_when_legacy_is_enabled(
-    monkeypatch,
-) -> None:
-    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", f"{DEFAULT_CREDENTIAL_SERVICE}.isolated")
+def test_default_installation_ignores_ambient_broker_secrets(monkeypatch) -> None:
+    monkeypatch.delenv("TRADING_MAX_CREDENTIAL_SERVICE", raising=False)
     monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
     monkeypatch.setenv("T212_INVEST_API_KEY", "other-installation")
     monkeypatch.setenv("T212_INVEST_API_SECRET", "synthetic")
@@ -72,27 +73,6 @@ def test_custom_installation_does_not_inherit_ambient_broker_secrets_when_legacy
         trading212.Trading212Credentials.from_sources("invest")
 
 
-def test_default_installation_can_still_query_legacy_fake_keyring(monkeypatch) -> None:
-    calls: list[tuple[str, str]] = []
-
-    def lookup(service: str, reference: str) -> str | None:
-        calls.append((service, reference))
-        return "synthetic-legacy-secret" if service == "com.engram.trading-max.deepseek" else None
-
-    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
-    monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
-    monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=lookup))
-
-    assert (
-        api_credentials.default_credential_store().get("deepseek:default")
-        == "synthetic-legacy-secret"
-    )
-    assert calls == [
-        (DEFAULT_CREDENTIAL_SERVICE, "deepseek:default"),
-        ("com.engram.trading-max.deepseek", "trading-max-api"),
-    ]
-
-
 @pytest.mark.parametrize("reference", ["deepseek:default", "trading212:invest"])
 def test_disconnect_clears_legacy_slots_across_restarts(monkeypatch, reference):
     secret = json.dumps({"api_key": "synthetic", "api_secret": "synthetic-secret"})
@@ -100,8 +80,8 @@ def test_disconnect_clears_legacy_slots_across_restarts(monkeypatch, reference):
     if reference == "deepseek:default":
         entries["com.engram.trading-max.deepseek", "trading-max-api"] = secret
     else:
-        entries[trading212.KEYCHAIN_SERVICE, "invest"] = secret
-        entries[trading212.LEGACY_KEYCHAIN_SERVICE, "invest"] = secret
+        entries["com.engram.trading-max.trading212", "invest"] = secret
+        entries["portfolio-research-trading212-api", "invest"] = secret
     monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
     monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
     monkeypatch.setitem(

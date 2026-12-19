@@ -1055,17 +1055,6 @@ def test_typed_snapshot_cannot_relabel_foreign_account_amounts_as_gbp() -> None:
         account_snapshot_metrics("invest", snapshot)
 
 
-def test_isolated_installation_never_falls_back_to_global_keychain(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    isolated = "com.engram.trading-max.credentials.install-b"
-    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", isolated)
-
-    from trading_max.ingestion.brokers.trading212 import _keychain_locations
-
-    assert _keychain_locations("invest") == ((isolated, "trading212:invest"),)
-
-
 def test_isolated_installation_ignores_ambient_environment_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1083,20 +1072,6 @@ def test_isolated_installation_ignores_ambient_environment_credentials(
         pytest.raises(Trading212CredentialsError, match="missing credentials"),
     ):
         Trading212Credentials.from_sources("invest")
-
-
-def test_default_installation_preserves_legacy_lookup_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("TRADING_MAX_CREDENTIAL_SERVICE", raising=False)
-
-    from trading_max.ingestion.brokers.trading212 import _keychain_locations
-
-    assert _keychain_locations("invest") == (
-        ("com.engram.trading-max.credentials", "trading212:invest"),
-        ("com.engram.trading-max.trading212", "invest"),
-        ("portfolio-research-trading212-api", "invest"),
-    )
 
 
 def test_default_data_root_uses_trading_max_namespace(
