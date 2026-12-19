@@ -21,6 +21,8 @@ from .diagnostics import (
     revoke_admin_credential_direct,
 )
 from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_state_root
+from .infrastructure.durable_files import storage_lock
+from .infrastructure.object_packs import ObjectPacks
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -562,7 +564,24 @@ def main(argv: list[str] | None = None) -> int:
         help="list Hub admin credential IDs and status without secrets",
     )
     list_parser.add_argument("--state-root", type=Path)
+    rebuild = subparsers.add_parser(
+        "rebuild-pack-index", help="rebuild the sealed pack index offline"
+    )
+    rebuild.add_argument("--state-root", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "rebuild-pack-index":
+        root = args.state_root.expanduser().resolve()
+        try:
+            with storage_lock(root, offline=True):
+                packs = ObjectPacks(root / "artifacts/object-packs")
+                if not any(packs.directory.glob("*.pack")):
+                    raise ValueError("no sealed packs found")
+                result = packs.rebuild()
+                print(f"indexed {result['records']} packed records")
+        except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+            print(f"{args.command} failed: {exc}", file=sys.stderr)
+            return 1
+        return 0
     if args.command == "admin-credential":
         try:
             state_root = resolve_hub_state_root(

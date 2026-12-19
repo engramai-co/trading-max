@@ -46,6 +46,11 @@ Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7
 
 Pre-`1.97.16` sealed packs under `artifacts/object-packs/` stay readable; no packing CLI runs and new records are written as loose files ([format details](../architecture/history-storage.md#read-only-object-packs)).
 
+Stop the API, worker and all other writers before running
+`trading-max rebuild-pack-index --state-root "$STATE_ROOT"`. The command refuses
+an active Hub or an empty pack directory. It verifies sealed packs before
+replacing the SQLite index. A corrupt pack leaves the old index intact.
+
 ## Shared installed dependencies
 
 `deploy/macos/release-manager.py` hard-links identical read-only files (`0444`/`0555`, including `<4 KiB` nonempty files) across releases into `toolchains/package-blobs` under `SERVICE/.deployment.lock`: Python `site-packages`, standalone web `node_modules`/`.next/static`/`public`, and `.git/objects/pack/*.{pack,idx}`. Empty files, `.pth` files, bytecode, `__pycache__`/`.cache` and symlinks are excluded; new blobs are copied, SHA-256 verified and atomically linked (falling back to independent files on `EXDEV`/`EPERM`/`ENOTSUP`).

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 
@@ -84,4 +85,22 @@ def exclusive_lock(path: Path, *, create_parent: bool = True):
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             raise RuntimeError("another operation holds the lock") from exc
+        yield
+
+
+@contextmanager
+def storage_lock(root: Path, *, offline: bool = False):
+    path = root / ".storage.lock"
+    if path.is_symlink():
+        raise ValueError("lock path must not be a symlink")
+    if not offline:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with closing(sqlite3.connect(path, timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE" if offline else "BEGIN")
+            lock.execute("SELECT count(*) FROM sqlite_schema").fetchone()
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError(
+                "storage in use; stop the API, worker and maintenance commands"
+            ) from exc
         yield

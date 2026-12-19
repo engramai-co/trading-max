@@ -30,6 +30,7 @@ from trading_max.infrastructure import (
     get_runtime_build_info,
     get_sqlite_runtime_info,
 )
+from trading_max.infrastructure.durable_files import storage_lock
 from trading_max.infrastructure.eodhd_index_prices import EodhdIndexPrices
 from trading_max.infrastructure.sector_universe import SectorUniverseProvider
 from trading_max.infrastructure.shared_market_prices import SharedMarketPrices
@@ -624,6 +625,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
+        with storage_lock(settings.data_root):
+            async with service_lifespan(lifespan_app):
+                yield
+
+    @asynccontextmanager
+    async def service_lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
         def report_bootstrap_error(exc: Exception) -> None:
             if (
                 type(exc) is FileNotFoundError
