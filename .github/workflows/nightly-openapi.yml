@@ -21,3 +21,42 @@ jobs:
           python-version: "3.12"
       - run: uv sync --all-packages --group dev --frozen
       - run: uv run --no-sync pytest hub/api/tests/nightly_openapi.py
+
+      - name: Report money and reconciliation branch coverage
+        shell: bash
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage
+        run: |
+          files=(
+            hub/backend/src/trading_max/analytics/{accounts,diluted_cost,fx,historical_nav,ledger,nav}.py
+            hub/backend/src/trading_max/application/{broker_stages,broker_sync}.py
+            hub/backend/src/trading_max/domain/{broker_balance,transaction_identity}.py
+            hub/backend/src/trading_max/ingestion/brokers/trading212.py
+          )
+          uv run --no-sync coverage run --branch --source=hub/backend/src/trading_max -m pytest \
+            hub/backend/tests/unit/test_{account_policy_stage,account_stages,fx,gbp_ledger,ledger}.py \
+            hub/backend/tests/unit/test_{historical_nav,intraday_reconstruction,live_cash_flows,nav,nav_stage}.py \
+            hub/backend/tests/unit/test_{trading212_adapter,transaction_identity}.py \
+            hub/backend/tests/integration/test_live_worker_lane.py \
+            hub/api/tests/test_counterexamples_{broker_money,first_sync_and_history,ledger_and_fx,nav_boundaries}.py \
+            hub/api/tests/test_{independent_money_ledger,reconciliation_follow_up}.py
+          uv run --no-sync coverage json -o "$RUNNER_TEMP/money-coverage.json" "${files[@]}"
+          uv run --no-sync python - "$RUNNER_TEMP/money-coverage.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          rows = {Path(name).name: data["summary"] for name, data in report["files"].items()}
+          rows["Total"] = report["totals"]
+          print("Module                     Covered branches")
+          for name, row in rows.items():
+              print(f"{name:<24} {row['covered_branches']:>5}/{row['num_branches']:<5} {row['percent_branches_covered']:>6.2f}%")
+          PY
+
+      - name: Upload money coverage report
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: money-coverage
+          path: ${{ runner.temp }}/money-coverage.json
+          if-no-files-found: error

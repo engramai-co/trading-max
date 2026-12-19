@@ -15,6 +15,7 @@ Repository = "https://github.com/engramai-co/trading-max"
 
 [dependency-groups]
 dev = [
+    "coverage>=7.14,<8",
     "jsonschema>=4.25,<5",
     "pydantic-evals==2.80.0",
     "pytest>=9.1,<10",
