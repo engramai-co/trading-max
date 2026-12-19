@@ -15,7 +15,6 @@ from typing import Any, Protocol
 from trading_max.domain import ArtifactQuality, InstrumentId
 from trading_max.infrastructure import ContentAddressedArtifactStore
 from trading_max.research.taxonomy import (
-    GrowingTaxonomy,
     TaxonomyAssignmentRecord,
     TaxonomyCatalog,
     TaxonomyTheme,
@@ -46,7 +45,14 @@ class RawTaxonomyCatalogProvider:
             payload = json.loads(explicit.read_text(encoding="utf-8"))
             if not isinstance(payload, Mapping):
                 raise ValueError("taxonomy.json must contain an object")
-            return GrowingTaxonomy(TaxonomyCatalog.model_validate(payload)).catalog, []
+            catalog = TaxonomyCatalog.model_validate(payload)
+            if catalog.schema_version < 3 or "schema_version" not in catalog.model_fields_set:
+                catalog.themes = [theme for theme in catalog.themes if theme.id != "new-ideas"]
+                catalog.assignments = [
+                    row for row in catalog.assignments if row.taxonomy_id != "new-ideas"
+                ]
+                catalog.schema_version = 3
+            return catalog, []
 
         watchlist = self.state_root / "watchlist.json"
         if not watchlist.is_file():
@@ -67,7 +73,7 @@ class RawTaxonomyCatalogProvider:
             theme_id = _text(raw.get("id"))
             label_en = _text(raw.get("labelEn") or raw.get("label_en"))
             label_zh = _text(raw.get("labelZh") or raw.get("label_zh"))
-            if not theme_id or not label_en or not label_zh:
+            if not theme_id or theme_id == "new-ideas" or not label_en or not label_zh:
                 continue
             themes.append(
                 TaxonomyTheme(
@@ -79,9 +85,9 @@ class RawTaxonomyCatalogProvider:
                     order=int(raw.get("order") or len(themes) + 1),
                 )
             )
-        taxonomy = GrowingTaxonomy(TaxonomyCatalog(themes=themes))
+        catalog = TaxonomyCatalog(themes=themes)
         assignments: list[TaxonomyAssignmentRecord] = []
-        theme_ids = {theme.id for theme in taxonomy.catalog.themes}
+        theme_ids = {theme.id for theme in catalog.themes}
         for raw in payload.get("items", []):
             if not isinstance(raw, Mapping):
                 continue
@@ -94,7 +100,7 @@ class RawTaxonomyCatalogProvider:
             )
             if not ticker or theme_id not in theme_ids:
                 continue
-            theme = next(theme for theme in taxonomy.catalog.themes if theme.id == theme_id)
+            theme = next(theme for theme in catalog.themes if theme.id == theme_id)
             assignments.append(
                 TaxonomyAssignmentRecord(
                     instrument=InstrumentId(
@@ -112,8 +118,8 @@ class RawTaxonomyCatalogProvider:
                     rationale=("normalized from watchlist state without assignment provenance"),
                 )
             )
-        taxonomy.catalog.assignments = assignments
-        return taxonomy.catalog, [
+        catalog.assignments = assignments
+        return catalog, [
             "taxonomy provenance is not explicit in watchlist.json; assignments are marked fallback"
         ]
 
@@ -122,7 +128,7 @@ class TaxonomyArtifactStage:
     """Publish the current watchlist taxonomy as an immutable research artifact."""
 
     name = "research.taxonomy"
-    version = "taxonomy-v2"
+    version = "taxonomy-v3"
     required_for = frozenset({"all", "research"})
     dependencies: tuple[str, ...] = ()
 

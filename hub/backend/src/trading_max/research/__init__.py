@@ -1,7 +1,6 @@
 """Versioned security research modules."""
 
 from .taxonomy import (
-    DEFAULT_THEME_ID,
     UNCLASSIFIED_THEME_ID,
     GrowingTaxonomy,
     TaxonomyApplyResult,
@@ -24,7 +23,6 @@ from .technical import (
 
 __all__ = [
     "ADR_CONFIG",
-    "DEFAULT_THEME_ID",
     "UNCLASSIFIED_THEME_ID",
     "GrowingTaxonomy",
     "MarketDataError",

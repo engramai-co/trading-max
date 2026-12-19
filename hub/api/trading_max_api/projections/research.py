@@ -239,12 +239,22 @@ def option_rows(raw: JsonObject) -> list[JsonObject]:
     return result
 
 
+_LEGACY_PROFILE_LABELS = {
+    "semiconductor": "semiconductors",
+    "power": "power-industrial",
+    "consumer": "consumer-internet",
+}
+
+
 def valuation_rows(raw: JsonObject) -> list[JsonObject]:
     result: list[JsonObject] = []
     for row in raw.get("rows", []):
         if not isinstance(row, dict):
             continue
         lenses = row.get("lenses") or {}
+        assumptions = row.get("assumptions") or {}
+        if label := _LEGACY_PROFILE_LABELS.get(assumptions.get("profile")):
+            assumptions = {**assumptions, "profile": label}
         spot = number_value(row.get("price") if "price" in row else row.get("spot"))
         ev5 = nullable_number(row.get("ev5"))
         ev10 = nullable_number(row.get("ev10"))
@@ -276,7 +286,7 @@ def valuation_rows(raw: JsonObject) -> list[JsonObject]:
                 "valueRange": row.get("valueRange") or {},
                 "valueRange10": row.get("valueRange10") or {},
                 "scenarios": row.get("scenarios") or {},
-                "assumptions": row.get("assumptions") or {},
+                "assumptions": assumptions,
                 "terminalCheck": row.get("terminalCheck") or {},
                 "sensitivity": row.get("sensitivity") or None,
             }

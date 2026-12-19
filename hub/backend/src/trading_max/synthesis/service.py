@@ -26,7 +26,6 @@ class SynthesisArtifact(DomainModel):
     schema_version: int = 1
     generated_at: datetime = Field(default_factory=utc_now)
     analysis_id: str
-    page: str | None = None
     ticker: str | None = None
     snapshot_run_id: str
     input_hash: str = ""
