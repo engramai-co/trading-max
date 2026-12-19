@@ -225,7 +225,7 @@ function recordHref(ref: Evidence): string | null {
     }
     params.set("view", ref.tool === "read_valuation_evidence" ? "valuation" : a.lens || "overview");
   }
-  const section = a.analystView === "ratings" ? "actions" : a.analystView;
+  const section = a.analystView;
   if (eventSource && a.lens === "analyst" && ["actions", "events"].includes(section)) {
     params.set("analystView", section);
     if (a.snapshotId) params.set("snapshotId", a.snapshotId);

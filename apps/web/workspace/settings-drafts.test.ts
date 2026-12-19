@@ -70,7 +70,8 @@ describe("settings save reconciliation", () => {
       baseRevision: 5,
       overrides: { portfolio: "openai/gpt-5" },
     });
-    expect(reconcileModelRoutingDraft(draft, submitted, { ...committed, revision: 6 })).toBeUndefined();
+    const newer = { ...draft, baseRevision: 6 };
+    expect(reconcileModelRoutingDraft(newer, submitted, committed)).toBe(newer);
     expect(sameStringRecord({ a: "A", b: "B" }, { b: "B", a: "A" })).toBe(true);
   });
 });

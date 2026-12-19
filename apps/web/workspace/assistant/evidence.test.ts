@@ -209,15 +209,15 @@ describe("page readings in the sidebar", () => {
 });
 
 it("opens the earnings and ratings sections from their own evidence", () => {
-  for (const section of ["events","actions","ratings"]) {
+  for (const section of ["events","actions"]) {
     const href = evidenceHref({evidenceId:"ev_source",tool:"news_and_events",source:section === "events" ? "financials" : "analysts",arguments:{ticker:"TEST",lens:"analyst",analystView:section}});
     const url = new URL(href!, "http://localhost");
-    expect(url.searchParams.get("analystView")).toBe(section === "ratings" ? "actions" : section);
-    expect(url.hash).toBe("#research-" + (section === "ratings" ? "actions" : section));
+    expect(url.searchParams.get("analystView")).toBe(section);
+    expect(url.hash).toBe("#research-" + section);
   }
 });
 
-it.each(["events", "actions", "ratings"])("opens the selected listing’s %s section from a decision", section => {
+it.each(["events", "actions"])("opens the selected listing’s %s section from a decision", section => {
   const href = evidenceHref({evidenceId: "ev_decision", tool: "decision_timing_and_habits",
     source: section === "events" ? "financials" : "analysts",
     arguments: {ticker: "TEST", listing: "TEST.L", lens: "analyst", analystView: section,
@@ -227,7 +227,7 @@ it.each(["events", "actions", "ratings"])("opens the selected listing’s %s sec
   expect(opened.searchParams.get("ticker")).toBe("TEST.L");
   expect(opened.search).toMatch(/ticker=TEST\.L&.*analystView=/);
   expect(Object.fromEntries(opened.searchParams)).toMatchObject({snapshotId:"saved-run", calendarEventId:"ev_0123456789abcdef", date:"2026-08-28"});
-  expect(opened.hash).toBe("#research-" + (section === "ratings" ? "actions" : section));
+  expect(opened.hash).toBe("#research-" + section);
 });
 
 it.each([

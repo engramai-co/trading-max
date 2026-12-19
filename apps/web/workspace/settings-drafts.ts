@@ -70,7 +70,6 @@ export function reconcileModelRoutingDraft(
   committed: LLMRoutePolicy,
 ): ModelRoutingDraft | undefined {
   if (!current || current.baseRevision !== submitted.expectedRevision) return current;
-  if (committed.revision !== submitted.expectedRevision + 1) return undefined;
 
   const overrides = { ...committed.overrides };
   if (current.overrides) {

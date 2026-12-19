@@ -19,4 +19,4 @@ Live keystroke searches exhaust rate-limited upstream market-data providers, loo
 ## Consequences
 
 - Upstream search runs only on intentional submission, and tier changes never flash prior cached data.
-- `SecurityHeader.heldValue`'s `directValueGbp ?? exposureGbp` fallback ([research-header.tsx](../../apps/web/workspace/research-header.tsx#L142)) is tracked in `cmt1-e-excuses.md`.
+- The holding badge uses the direct value in the directory, excluding indirect fund exposure.

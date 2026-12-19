@@ -19,4 +19,4 @@ Unchecked citation URLs risk off-origin navigation, mutable views (`/sectors`) c
 ## Consequences
 
 - Mutable rankings cannot reopen stale cards as verified snapshots.
-- Legacy `"ratings"` → `"actions"` aliasing in `recordHref` is tracked in `cmt1-e-excuses.md`.
+- Analyst event citations address the published `events` or `actions` section directly.

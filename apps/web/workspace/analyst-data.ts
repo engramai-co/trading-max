@@ -50,8 +50,7 @@ export function ratingSummary(rows: Json[]) {
 }
 
 export function targetUnitScale(unit: string | null | undefined, currency: string | null | undefined) {
-  if (!currency) return null;
-  if (!unit) return currency === "GBP" ? null : 1;
+  if (!currency || !unit) return null;
   const native = quoteUnit(unit);
   return native.currency === currency ? 1 / native.divisor : null;
 }
@@ -181,24 +180,11 @@ export function analystVerdict(analyst: Json, price: unknown, today: string) {
 export function nextEarningsDate(
   data: {
     nextEarningsDate?: string | null;
-    analyst?: unknown;
-    fundamentals?: unknown;
     context?: { quote?: { timezone?: string | null } } | null;
   },
   now: Date,
 ) {
   const today = exchangeDate(now, data.context?.quote?.timezone);
-  if (data.nextEarningsDate !== undefined)
-    return data.nextEarningsDate && data.nextEarningsDate >= today ? data.nextEarningsDate : null;
-  const upcoming = (dates: string[]) => dates.filter((date) => date >= today).sort()[0];
-  const events = objects(object(data.analyst).earningsEvents)
-    .filter((row) => str(row.status) !== "reported")
-    .map((row) => str(row.date).slice(0, 10));
-  const calendar = object(object(data.fundamentals).earningsCalendar).earningsDates;
-  return (
-    upcoming(events) ??
-    upcoming((Array.isArray(calendar) ? calendar : []).map((date) => str(date).slice(0, 10))) ??
-    null
-  );
+  return data.nextEarningsDate && data.nextEarningsDate >= today ? data.nextEarningsDate : null;
 }
 

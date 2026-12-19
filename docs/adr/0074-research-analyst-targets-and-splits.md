@@ -17,4 +17,4 @@ Analyst targets span stock splits, rating breakdowns can be incomplete, and tabs
 
 ## Consequences
 
-- The fallback when older Hub services omit `nextEarningsDate` is tracked in `cmt1-e-excuses.md` ([analyst-verdict.test.ts](../../apps/web/workspace/analyst-verdict.test.ts#L62)).
+- The client never infers a replacement report date from events or the fundamentals calendar.

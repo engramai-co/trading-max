@@ -112,7 +112,7 @@ export function SecurityHeader({
   onSwitch,
 }: {
   ticker: string;
-  selected: Pick<ResearchInstrument, "name" | "exchange" | "held" | "directValueGbp" | "exposureGbp"> &
+  selected: Pick<ResearchInstrument, "name" | "exchange" | "held" | "directValueGbp"> &
     Partial<Pick<ResearchInstrument, "brokerPrice" | "brokerPriceCurrency" | "brokerAsOf" | "brokerListing" | "usFundPeers">> &
     { fundIsin?: string | null };
   quote: ResearchLensSnapshot | undefined;
@@ -128,8 +128,7 @@ export function SecurityHeader({
     lensFallback(quote),
     new Date(now),
   );
-  const heldValue = selected.directValueGbp ?? selected.exposureGbp;
-  const holding = selected.held ? t("已持有 ", "Held ") + currency(heldValue, "GBP", 2) : undefined;
+  const holding = selected.held ? t("已持有 ", "Held ") + currency(selected.directValueGbp, "GBP", 2) : undefined;
   const amount = basis.price == null ? undefined : quoteValue(
     basis.price, basis.currency, { unknownLabel: t("币种未提供", "Currency unavailable") },
   );

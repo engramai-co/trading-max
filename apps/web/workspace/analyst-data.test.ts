@@ -81,13 +81,22 @@ describe("analyst evidence", () => {
     expect(targets.rows[2].change).toBeCloseTo(0.2);
     expect(targetSnapshot({ median: 120 }, 0).rows[2].change).toBeNull();
   });
+  it.each([
+    ["USD", "USD", 1], ["EUR", "EUR", 1], ["GBP", "GBP", 1],
+    ["GBp", "GBP", 0.01], ["GBX", "GBP", 0.01], ["GBx", "GBP", 0.01],
+  ] as const)("preserves %s target amounts and relative returns", (unit, currency, scale) => {
+    const targets = { low: 900, mean: 1100, median: 1200, high: 1450 };
+    const spot = 1000 * scale;
+    expect(targetSnapshot(targets, spot, targetUnitScale(unit, currency))).toEqual(targetSnapshot(targets, spot, scale));
+  });
   it("converts pence exactly once and withholds ambiguous or mismatched target units", () => {
     for (const unit of ["GBp", "GBX", "GBx"]) expect(targetUnitScale(unit, "GBP")).toBe(0.01);
     expect(targetUnitScale("GBP", "GBP")).toBe(1);
     expect(targetUnitScale(undefined, "GBP")).toBeNull();
     expect(targetUnitScale("GBp", "USD")).toBeNull();
     expect(targetUnitScale("EUR", "USD")).toBeNull();
-    expect(targetUnitScale(undefined, "USD")).toBe(1);
+    expect(targetUnitScale(undefined, "USD")).toBeNull();
+    expect(targetUnitScale(null, "EUR")).toBeNull();
   });
   it("rebases an older snapshot through splits and reverse splits once per effective date", () => {
     const bar = { high: null, low: null, open: null, sma20: null, sma50: null, sma200: null, volume: null };

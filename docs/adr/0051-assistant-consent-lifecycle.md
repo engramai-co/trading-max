@@ -18,4 +18,4 @@ MaxAI disclosures govern whether user data may be sent to configured model route
 ## Consequences
 
 - Updating disclosure text requires bumping `DISCLOSURE_REVISION` to re-prompt existing browsers.
-- The temporary `legacyConsent` fallback probing `/assistant/status` for older Hub servers that omit boolean `assistantEnabled` on `/profile` is tracked in the CMT-1E Excuse checklist (`cmt1-e-excuses.md`).
+- Status requests require an enabled, visible profile and confirmation of any cross-window consent change.

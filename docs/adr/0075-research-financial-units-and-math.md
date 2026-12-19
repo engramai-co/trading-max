@@ -19,4 +19,4 @@ London feeds mix pence (`GBp`, `GBX`, `GBx`) with pounds (`GBP`), labels such as
 ## Consequences
 
 - New statement metrics must be registered in `statementUnits`.
-- The missing-`quoteUnit` fallback in `targetUnitScale` is tracked in `cmt1-e-excuses.md`.
+- Analyst targets require an explicit quote unit matching the displayed currency, including for non-GBP listings.
