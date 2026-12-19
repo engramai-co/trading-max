@@ -631,6 +631,7 @@ describe("tailscale status derivation and run-web.sh integration", () => {
     writeFileSync(
       path.join(serviceApp, "apps/web/.next/standalone/server.js"),
       `
+require("node:assert/strict").equal(process.env.PORTFOLIO_BACKEND_TOKEN, "synthetic-secret");
 const http = require("node:http");
 const net = require("node:net");
 const warnings = [];
@@ -710,10 +711,13 @@ server.listen(0, "127.0.0.1", async () => {
       extraAliases?: string;
       statusJson?: Record<string, unknown>;
       tailscaleBin?: string;
+      apiTokenOnly?: boolean;
     }) => {
       const envLines = [
         "TRADING_MAX_DEPLOYMENT_MODE='personal_tailnet'",
-        "TRADING_MAX_API_TOKEN='synthetic-secret'",
+        options.apiTokenOnly
+          ? "TRADING_MAX_API_TOKEN='synthetic-secret'"
+          : "PORTFOLIO_BACKEND_TOKEN='synthetic-secret'",
       ];
       if (options.extraAliases) {
         envLines.push(`TRADING_MAX_ALLOWED_HOSTS='${options.extraAliases}'`);
@@ -724,6 +728,7 @@ server.listen(0, "127.0.0.1", async () => {
       }
       const stdout = execFileSync("/bin/zsh", [path.join(serviceApp, "deploy/macos/run-web.sh")], {
         encoding: "utf8",
+        stdio: "pipe",
         env: {
           NODE_ENV: "production",
           HOME: root,
@@ -859,5 +864,9 @@ server.listen(0, "127.0.0.1", async () => {
       expect(out.connectStatus, item.label).toBe("HTTP/1.1 403 Forbidden");
       expect(out.connectHits, item.label).toBe(0);
     }
+
+    expect(() => runCase({ apiTokenOnly: true })).toThrow("PORTFOLIO_BACKEND_TOKEN");
+    rmSync(path.join(serviceApp, ".node-runtime", "node"));
+    expect(() => runCase({})).toThrow(".node-runtime/node");
   });
 });

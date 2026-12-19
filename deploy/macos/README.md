@@ -10,7 +10,7 @@ Three user LaunchAgents bind to loopback:
 - `com.engram.trading-max-web` (`127.0.0.1:3413`) — Next.js standalone server talking to the API server-side. Expose only the web process behind any private reverse proxy.
 - `com.engram.trading-max-worker` — executes leased refresh jobs and publishes immutable snapshots.
 
-Legacy `com.engram.trading-max-backup` (up to `1.97.15`) was removed in `1.97.16`; each deployment unloads it and deletes its plist. This profile does not create state backups (unlike `deploy/local/upgrade.sh` for local workstations). Operational monitoring is moving out of the product to a separate admin dashboard.
+Hosts upgrading from `1.97.15` or earlier must first retire `com.engram.trading-max-backup` using a release such as `1.97.16`. This profile does not create state backups (unlike `deploy/local/upgrade.sh` for local workstations). Operational monitoring is moving out of the product to a separate admin dashboard.
 
 ## Host allowlist
 
@@ -46,14 +46,14 @@ deploy/macos/deploy.sh <40-character-main-commit-sha>
 ```
 
 - Target must be reachable from freshly fetched `origin/main` (branch names and PR refs are rejected).
-- Requires Node.js 22; set `TRADING_MAX_NODE_BINARY` if the host default differs. The chosen binary is retained inside the candidate release and restored on rollback.
+- Requires Node.js 22; set `TRADING_MAX_NODE_BINARY` if the host default differs. The web service runs only the binary retained inside the release, including after rollback.
 - Override `TRADING_MAX_SERVICE_ROOT`, `TRADING_MAX_APP_ROOT` or `TRADING_MAX_STATE_ROOT` only when matching host provisioning.
 - Builds in `releases/<sha>-<unique-id>` without modifying the active `app` symlink; host lock wait is capped at 30 seconds.
 
 Cutover sequence:
 
 1. Capture service definitions and env under `state/secrets/deployment-backups`.
-2. Stop the three services (and legacy backup agent), rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
+2. Stop the three services, rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
 4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (ops pins main for implicit releases and the target for explicit SHAs). Either failure triggers rollback.
 5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
@@ -66,11 +66,11 @@ Bootstrap env file (**sensitive** — mode `0600`; stricter `0400` preserved):
 ~/Library/Application Support/Trading Max/secrets/trading_max.env
 ```
 
-It stores the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN`, and older hosts with deferred or preserved migration may retain unmigrated provider credentials. When troubleshooting, inspect only path, permissions and needed non-sensitive fields — never print the whole file. Provider secrets belong in the login Keychain under `com.engram.trading-max.credentials`. `deploy.sh` runs `configure-host.py --preserve-credentials` without opening Keychain; credential migration requires an explicit operator run in an unlocked login session.
+The web service requires an explicit `PORTFOLIO_BACKEND_TOKEN`. The file stores the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN`, and older hosts with deferred or preserved migration may retain unmigrated provider credentials. When troubleshooting, inspect only path, permissions and needed non-sensitive fields — never print the whole file. Provider secrets belong in the login Keychain under `com.engram.trading-max.credentials`. `deploy.sh` runs `configure-host.py --preserve-credentials` without opening Keychain; credential migration requires an explicit operator run in an unlocked login session.
 
 The API and worker ignore provider keys in the environment. Reconnect via **Settings → Model connections** before upgrading an environment-only installation.
 
-`run-web.sh` clears inherited exports before starting Node. Tailnet discovery gets only the search path and optional Tailscale binary override. The server gets loopback binding, backend URL and token, host policy, state paths and cache scope. Only `PORTFOLIO_BACKEND_TOKEN` carries the internal token, using `TRADING_MAX_API_TOKEN` as its default.
+`run-web.sh` clears inherited exports before starting Node. Tailnet discovery gets only the search path and optional Tailscale binary override. The server gets loopback binding, backend URL and token, host policy, state paths and cache scope. Only `PORTFOLIO_BACKEND_TOKEN` carries the internal token.
 
 Defaults written by `configure-host.py`:
 
@@ -112,7 +112,7 @@ On `ENOSPC`, check the reported phase and journal. Services stay up if writing `
 
 If cutover was interrupted before `app` switched (for example during `stopping` or `activating`, including first-time directory conversion), run the interrupted deployment's new candidate controller (`releases/<interrupted-candidate>/.venv/bin/python releases/<interrupted-candidate>/deploy/macos/release-manager.py --recover deployments/<transaction>.json`). Always invoke a controller that includes the current-target `--recover` guard—never an older historical release's `release-manager.py`.
 
-Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. `--recover` and `deployments/` scanning accept only regular deployer transaction files (`<12-hex>-<8-chars>.json`, checked with `lstat` before reading) whose filename stem matches `candidate` and whose `phase` is a known deployer phase; other JSON files in `deployments/` are ignored during scanning and rejected by `--recover`. `--recover` only permits restoring the **current rollback target** (or restoring services in place if a first-time directory conversion stopped before renaming `app`). A completed rollback (`rolled-back`) is terminal, so older records cannot be chained for multi-hop rollback. Legacy `preflight-backup` records report no-op success only when the previous release is confirmed at the active `app` path. Missing targets, inapplicable `preflight-backup` records, or non-regular, unreadable, corrupt, mismatched, or unknown-phase deployer transaction records are rejected before stopping services (reporting the offending filename).
+Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. `--recover` and `deployments/` scanning accept only regular deployer transaction files (`<12-hex>-<8-chars>.json`, checked with `lstat` before reading) whose filename stem matches `candidate` and whose `phase` is a known deployer phase; other JSON files in `deployments/` are ignored during scanning and rejected by `--recover`. `--recover` only permits restoring the **current rollback target** (or restoring services in place if a first-time directory conversion stopped before renaming `app`). A completed rollback (`rolled-back`) is terminal, so older records cannot be chained for multi-hop rollback. Records with phase `preflight-backup` or a retired `backup` service are ineligible for recovery. Missing targets or non-regular, unreadable, corrupt, mismatched, or unknown-phase deployer transaction records are rejected before stopping services (reporting the offending filename).
 
 ## Release retention and cleanup
 

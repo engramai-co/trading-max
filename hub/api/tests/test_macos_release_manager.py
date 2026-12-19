@@ -405,74 +405,36 @@ def test_success_retains_old_build_and_recovery_uses_it(tmp_path: Path):
     assert "compatible migration" in (host.state / "trading_max.db").read_text()
 
 
-@pytest.mark.parametrize("legacy", ["loaded", "unloaded", "absent", "symlink", "folder"])
-def test_stop_retires_the_legacy_backup_agent(tmp_path: Path, caplog, legacy: str):
+def test_stop_unloads_only_current_services(tmp_path: Path):
     host = SimulatedHost(tmp_path)
-    plist = host.agents / "com.engram.trading-max-backup.plist"
-    elsewhere = tmp_path / "elsewhere.plist"
-    elsewhere.write_bytes(b"synthetic")
-    if legacy == "symlink":
-        plist.symlink_to(elsewhere)
-    elif legacy == "folder":
-        plist.mkdir()
-    elif legacy != "absent":
-        plist.write_bytes(b"synthetic")
     calls = []
 
     def launchctl(*args, **kwargs):
         calls.append(args)
-        loaded = args[1] == "print" and args[2].endswith("-backup") and legacy == "loaded"
-        return subprocess.CompletedProcess(args, 0 if loaded else 113, stdout="")
+        return subprocess.CompletedProcess(args, 0, stdout="")
 
     host.run = launchctl
-    with caplog.at_level("WARNING"):
-        manager.Deployment.stop(host)
-    booted = [args[2] for args in calls if args[1] == "bootout"]
-    expected = [f"gui/{host.uid}/com.engram.trading-max-backup"] if legacy == "loaded" else []
-    assert booted == expected
-    kept = legacy in {"symlink", "folder"}
-    assert plist.is_symlink() == (legacy == "symlink")
-    assert plist.exists() == kept
-    assert elsewhere.read_bytes() == b"synthetic"
-    assert ("left the legacy backup agent in place" in caplog.text) == kept
+    manager.Deployment.stop(host)
+    assert calls == [
+        ("launchctl", action, f"gui/{host.uid}/com.engram.trading-max-{service}")
+        for service in ("worker", "web", "api")
+        for action in ("print", "bootout")
+    ]
 
 
-@pytest.mark.parametrize("phase", ["backing-up", "preflight-backup"])
-def test_recovering_an_older_record_never_restores_the_backup_agent(tmp_path, monkeypatch, phase):
-    service = tmp_path / "service"
-    (service / "deployments").mkdir(parents=True)
-    old = service / "releases/000000000001-00000001"
-    new = service / "releases/000000000002-00000002"
-    old.mkdir(parents=True)
-    (service / "app").symlink_to(old)
-    state = tmp_path / "state"
-    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
-    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(service / "app"))
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
-    record = service / f"deployments/{new.name}.json"
-    record.write_text(
-        json.dumps(
-            {
-                "phase": phase,
-                "target": "a" * 40,
-                "app": str(service / "app"),
-                "candidate": str(new),
-                "previous": str(old),
-                "originalActive": str(old),
-                "state": str(state),
-                "privateBackup": str(state / f"secrets/deployment-backups/{new.name}"),
-                "loadedServices": ["api", "web", "worker", "backup"],
-                "backupManifest": "synthetic",
-            }
-        )
-    )
-    restored = []
-    monkeypatch.setattr(
-        manager.Deployment, "rollback", lambda self: restored.append(self.started_services)
-    )
-    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(record)])
-    assert manager.main() == 0
-    assert restored == ([] if phase == "preflight-backup" else [["api", "web", "worker"]])
+def test_rejects_retired_backup_service_before_stop(tmp_path, monkeypatch, capsys):
+    host = SimulatedHost(tmp_path)
+    host.started_services = [*manager.SERVICES, "backup"]
+    host.save_record("backing-up")
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(host.record)])
+    monkeypatch.setattr(manager.Deployment, "rollback", lambda self: pytest.fail("rollback"))
+    with pytest.raises(SystemExit) as exc:
+        manager.main()
+    assert exc.value.code == 2
+    assert "unknown services" in capsys.readouterr().err
 
 
 def test_pointer_switch_does_not_relocate_previous_symlink_target(tmp_path: Path):
@@ -5161,131 +5123,6 @@ def test_release_cleanup_failing_trash_does_not_starve_small_batch_and_caps_erro
             locked_sub.chmod(0o700)
 
 
-def test_recover_preflight_backup_verifies_target_and_rejects_stale_or_mismatched_records(
-    tmp_path: Path, monkeypatch
-) -> None:
-    service = tmp_path / "service"
-    releases = service / "releases"
-    deployments = service / "deployments"
-    state = tmp_path / "state"
-    releases.mkdir(parents=True)
-    deployments.mkdir(parents=True)
-    (state / "secrets/deployment-backups").mkdir(parents=True)
-
-    r0 = releases / _release_name(0)
-    r1 = releases / _release_name(1)
-    r2 = releases / _release_name(2)
-    for release_dir in (r0, r1, r2):
-        release_dir.mkdir()
-    app = service / "app"
-    app.symlink_to(r2)
-
-    def write_record(
-        name: str,
-        *,
-        phase: str,
-        cand: Path,
-        prev: Path,
-        mtime: float,
-        rec_state: Path | None = None,
-    ) -> Path:
-        path = deployments / name
-        path.write_text(
-            json.dumps(
-                {
-                    "phase": phase,
-                    "target": "a" * 40,
-                    "app": str(app),
-                    "candidate": str(cand),
-                    "previous": str(prev),
-                    "originalActive": str(prev),
-                    "state": str(rec_state or state),
-                    "privateBackup": str(
-                        (rec_state or state) / "secrets/deployment-backups" / path.stem
-                    ),
-                    "loadedServices": ["api", "web", "worker", "backup"],
-                }
-            ),
-            encoding="utf-8",
-        )
-        os.utime(path, (mtime, mtime))
-        return path
-
-    old_preflight = write_record(
-        f"{r1.name}.json", phase="preflight-backup", cand=r1, prev=r0, mtime=100
-    )
-    cur_healthy = write_record(f"{r2.name}.json", phase="healthy", cand=r2, prev=r0, mtime=200)
-    r_other = releases / _release_name(9)
-    wrong_host = write_record(
-        f"{r_other.name}.json",
-        phase="preflight-backup",
-        cand=r_other,
-        prev=r0,
-        mtime=300,
-        rec_state=tmp_path / "other-state",
-    )
-
-    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(service))
-    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(app))
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state))
-
-    stop_calls: list[Path] = []
-    monkeypatch.setattr(manager.Deployment, "stop", lambda self: stop_calls.append(self.previous))
-    monkeypatch.setattr(manager.Deployment, "rollback", lambda self: self.stop())
-
-    for rejected in (old_preflight, wrong_host):
-        monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(rejected)])
-        with pytest.raises(SystemExit) as exc_info:
-            manager.main()
-        assert exc_info.value.code == 2
-        assert stop_calls == []
-
-    app.unlink()
-    app.symlink_to(r0)
-    cur_healthy.unlink()
-    write_record(f"{r2.name}.json", phase="stopping", cand=r2, prev=r0, mtime=200)
-    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(old_preflight)])
-    with pytest.raises(SystemExit) as exc_info:
-        manager.main()
-    assert exc_info.value.code == 2
-    assert stop_calls == []
-
-    (deployments / f"{r2.name}.json").unlink()
-    write_record(f"{r0.name}.json", phase="healthy", cand=r0, prev=r0, mtime=50)
-    assert manager.main() == 0
-    assert stop_calls == []
-
-    app.unlink()
-    assert not app.exists() and not app.is_symlink() and r0.is_dir()
-    with pytest.raises(SystemExit) as exc_info:
-        manager.main()
-    assert exc_info.value.code == 2
-    assert stop_calls == []
-
-    app.symlink_to(r0)
-    shutil.rmtree(r0)
-    with pytest.raises(SystemExit) as exc_info:
-        manager.main()
-    assert exc_info.value.code == 2
-    assert stop_calls == []
-
-    host = SimulatedHost(tmp_path / "preflight-first-conversion")
-    host.save_record("preflight-backup")
-    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
-    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
-    monkeypatch.setattr(sys, "argv", ["release-manager.py", "--recover", str(host.record)])
-    assert manager.main() == 0
-    assert stop_calls == []
-
-    shutil.rmtree(host.app)
-    host.previous.mkdir()
-    with pytest.raises(SystemExit) as exc_info:
-        manager.main()
-    assert exc_info.value.code == 2
-    assert stop_calls == []
-
-
 def test_recover_ignores_auxiliary_json_and_enforces_candidate_filename_match(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -5444,7 +5281,7 @@ def test_recover_rejects_unknown_phase_with_filename_and_skips_known_pre_cutover
         assert stop_calls == []
         assert rollback_calls == []
 
-    for pre_phase in ("building", "built", "failed-before-cutover"):
+    for pre_phase in ("building", "built", "preflight-backup", "failed-before-cutover"):
         stop_calls.clear()
         rollback_calls.clear()
         write_record(r_c, r_b, phase=pre_phase, mtime=200)

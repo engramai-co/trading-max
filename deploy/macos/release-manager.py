@@ -41,7 +41,6 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 SERVICES = ("api", "web", "worker")
-LEGACY_BACKUP_SERVICE = "backup"
 LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
 DEPLOYMENT_LOCK_TIMEOUT = 30
@@ -2359,7 +2358,7 @@ def _read_deploy_record(path: Path) -> tuple[os.stat_result, dict]:
     return st, data
 
 
-def _verify_recovery_target(deployment: Deployment) -> bool:
+def _verify_recovery_target(deployment: Deployment) -> None:
     service, app, state = deployment.service, deployment.app, deployment.state
     deployments, releases = service / "deployments", service / "releases"
     cand, prev = deployment.candidate, deployment.previous
@@ -2403,19 +2402,6 @@ def _verify_recovery_target(deployment: Deployment) -> bool:
         and _is_real_dir(app)
         and app.resolve() == deployment.active
     )
-    if deployment.phase == "preflight-backup":
-        target_ok = (
-            (active_name == prev.name and _is_real_dir(prev)) if app.is_symlink() else in_place
-        )
-        latest_ok = latest is None or (
-            latest[1] == "healthy"
-            and latest[3] == prev
-            and latest[0][0] <= deployment.record.lstat().st_mtime_ns
-        )
-        if not (target_ok and latest_ok):
-            raise RuntimeError("preflight-backup record does not apply to this active release")
-        LOGGER.info("record stopped before cutover; the previous release is still active")
-        return False
     if latest is None:
         raise RuntimeError("recovery target is missing or is not the current rollback target")
     _, l_phase, l_rec, l_cand, l_prev = latest
@@ -2426,7 +2412,6 @@ def _verify_recovery_target(deployment: Deployment) -> bool:
     target_ok = _is_real_dir(prev) or (deployment.phase in _IN_PROGRESS_PHASES and in_place)
     if not matched or (l_rec, l_cand, l_prev) != (deployment.record, cand, prev) or not target_ok:
         raise RuntimeError("recovery target is missing or is not the current rollback target")
-    return True
 
 
 def _remove_trash_dir(path: Path, timeout: float) -> str:
@@ -2859,7 +2844,7 @@ class Deployment:
         self.save_record("built")
 
     def stop(self) -> None:
-        for service in (LEGACY_BACKUP_SERVICE, *reversed(SERVICES)):
+        for service in reversed(SERVICES):
             domain = f"gui/{self.uid}/com.engram.trading-max-{service}"
             status = self.run("launchctl", "print", domain, capture=True, check=False)
             if status.returncode == 0:
@@ -2874,15 +2859,6 @@ class Deployment:
                         time.sleep(1)
                     else:
                         raise RuntimeError(f"service did not stop: {service}")
-        legacy_plist = self.agents / f"com.engram.trading-max-{LEGACY_BACKUP_SERVICE}.plist"
-        try:
-            legacy = legacy_plist.lstat()
-        except FileNotFoundError:
-            return
-        if stat.S_ISREG(legacy.st_mode) and legacy.st_uid == self.uid:
-            legacy_plist.unlink()
-        else:
-            LOGGER.warning("left the legacy backup agent in place: %s", legacy_plist)
 
     def capture_models(self) -> None:
         capture_llm_settings(self.state / "trading_max.db", self.private / "previous-models.json")
@@ -3208,7 +3184,7 @@ def main() -> int:
                 not isinstance(data.get(k), str) for k in (*_RECORD_FIELDS, *_RECORD_PATH_FIELDS)
             ) or not isinstance(data.get("loadedServices"), list):
                 parser.error(f"unreadable deployment record: {record.name}")
-            if data["phase"] not in _RECOVERABLE_PHASES | {"preflight-backup"}:
+            if data["phase"] not in _RECOVERABLE_PHASES:
                 parser.error("record has no active cutover to recover")
             if Path(data["app"]) != app or Path(data["state"]) != state:
                 parser.error("record paths do not match this host")
@@ -3233,9 +3209,9 @@ def main() -> int:
             deployment.uid = os.getuid()
             deployment._rotation_plan = None
             loaded = data["loadedServices"]
-            if not set(loaded).issubset({*SERVICES, LEGACY_BACKUP_SERVICE}):
+            if not set(loaded).issubset(SERVICES):
                 parser.error("record contains unknown services")
-            deployment.started_services = [service for service in loaded if service in SERVICES]
+            deployment.started_services = loaded
             deployment.phase = data["phase"]
             deployment.environment = {
                 **os.environ,
@@ -3243,8 +3219,7 @@ def main() -> int:
                 "TRADING_MAX_STATE_ROOT": str(state),
             }
             try:
-                if not _verify_recovery_target(deployment):
-                    return 0
+                _verify_recovery_target(deployment)
             except RuntimeError as exc:
                 parser.error(str(exc))
             try:
