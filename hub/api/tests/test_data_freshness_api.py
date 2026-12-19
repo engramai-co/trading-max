@@ -5452,3 +5452,45 @@ def test_publication_grace_is_limited_to_active_scheduled_jobs(tmp_path: Path) -
     assert statuses(760, "queued") == ["stale", "due", "due"]
     assert statuses(901, "running") == ["stale"] * 3
     assert statuses(32, "failed") == ["stale"] * 3
+
+
+@pytest.mark.parametrize("held, interval", [(True, 300), (False, 900), (True, 60)])
+def test_alert_quote_poll_grace(tmp_path: Path, held: bool, interval: int) -> None:
+    success = datetime(2026, 12, 16, 15, tzinfo=UTC)
+    due = success + timedelta(seconds=interval)
+    grace = min(interval, 90)
+    manifest = SnapshotManifest(
+        run_id="quotes", created_at=success, scope="all", source="synthetic", artifacts=[]
+    )
+    items = [SimpleNamespace(ticker=ticker, held=held) for ticker in ("SYN1", "SYN2")]
+    states = {
+        item.ticker: {"calendar": "XNYS", "lastSuccessAt": success.isoformat()} for item in items
+    }
+    monitor = SimpleNamespace(
+        enabled=True,
+        held_interval_seconds=interval,
+        watchlist_interval_seconds=interval,
+        research=SimpleNamespace(instruments=lambda _: items),
+        status=lambda: {"tickerStates": states},
+    )
+    source_id = "alert_quotes_held" if held else "alert_quotes_watchlist"
+
+    def quotes(delay):
+        report = evaluate_runtime_freshness(
+            store=SimpleNamespace(),
+            latest=manifest,
+            settings=Settings(data_root=tmp_path),
+            alert_monitor=monitor,
+            now=due + timedelta(seconds=delay),
+        )
+        return next(source for source in report.sources if source.source_id == source_id)
+
+    assert quotes(-1).status == "fresh"
+    assert quotes(0).status == "due"
+    assert quotes(30).status == "due"
+    assert quotes(grace).status == "due"
+    assert quotes(grace + 1).status == "stale"
+    states["SYN1"].update(lastAttemptAt=due.isoformat(), reason="empty_response")
+    missing = quotes(1)
+    assert missing.status == "partial"
+    assert missing.counts.empty == 1

@@ -192,3 +192,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0150](0150-monitoring-sessions-and-publication.md) | Use regular OTC sessions and bounded publication grace | Accepted |
 | [ADR-0151](0151-performance.md) | Export aggregate latency and settled model usage | Accepted |
 | [ADR-0152](0152-rollback-hold-and-smoke.md) | Hold deliberate rollbacks and gate cutover on protected-main smoke | Accepted |
+| [ADR-0153](0153-alert-quote-poll-grace.md) | Allow time to publish alert quotes | Accepted |
