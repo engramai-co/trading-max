@@ -129,6 +129,9 @@ showed the same pattern.
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the
   summary's failed count; the tail of its output lists failures, not skips.
+- Require only `CI required` for PRs. It checks release policy and accepts
+  only path-authorized skips ([ADR-0154](docs/adr/0154-ci-required.md)).
+  Main keeps the path filter for macOS upgrades. Manual CI runs all suites.
 - Pushes to `main` on `engramai-co/trading-max` run all required checks in
   `.github/workflows/ci.yml`, tag only on the commit that introduced the
   current `VERSION` (`tools/prepare_release.py`), and publish in the same run

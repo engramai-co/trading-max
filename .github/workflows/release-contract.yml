@@ -1,12 +1,7 @@
 name: Release contract
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-
-concurrency:
-  group: release-contract-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  workflow_call:
 
 permissions:
   contents: read
@@ -48,9 +43,11 @@ jobs:
             initial="true"
           fi
           head_version="$(tr -d '[:space:]' < VERSION)"
-          echo "base=${base_version}" >> "$GITHUB_OUTPUT"
-          echo "head=${head_version}" >> "$GITHUB_OUTPUT"
-          echo "initial=${initial}" >> "$GITHUB_OUTPUT"
+          {
+            echo "base=${base_version}"
+            echo "head=${head_version}"
+            echo "initial=${initial}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Resolve release policy
         id: policy

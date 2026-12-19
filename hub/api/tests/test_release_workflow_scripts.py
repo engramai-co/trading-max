@@ -455,6 +455,57 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     }
 
 
+def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
+    ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    jobs = ci["jobs"]
+    gate = jobs["required"]
+    assert gate["name"] == "CI required"
+    assert gate["if"] == "always() && github.event_name == 'pull_request'"
+    assert set(gate["needs"]) == jobs.keys() - {"required", "prepare-release", "publish-release"}
+    assert jobs["release-contract"]["uses"] == "./.github/workflows/release-contract.yml"
+    assert {"labeled", "unlabeled"} <= set(ci[True]["pull_request"]["types"])
+    action = gate["steps"][0]
+    assert action["uses"].startswith("re-actors/alls-green@")
+    assert action["with"]["jobs"] == "${{ toJSON(needs) }}"
+    assert "allowed-failures" not in action["with"]
+    skips = action["with"]["allowed-skips"]
+    for job_id in gate["needs"]:
+        if job_id in {
+            "release-contract",
+            "changes",
+            "backend-checks",
+            "secret-scan",
+            "frontend",
+            "admin",
+            "dependency-audit",
+        }:
+            assert job_id not in skips.replace("needs.changes.outputs.", "")
+            continue
+        condition = jobs[job_id]["if"].removeprefix("always() && ")
+        key = condition.split(".")[-1].split()[0]
+        assert condition == f"needs.changes.outputs.{key} == 'true'"
+        group = skips.split(f"needs.changes.outputs.{key} == 'false' && '")[1].split("'")[0]
+        assert job_id in group.split(",")
+        if key in {"backend", "operations"}:
+            assert jobs["changes"]["outputs"][key] == (
+                f"${{{{ github.event_name != 'pull_request' || steps.filter.outputs.{key} == 'true' }}}}"
+            )
+    filters = yaml.safe_load(jobs["changes"]["steps"][-1]["with"]["filters"])
+    assert "admin/{pyproject.toml,uv.lock}" in filters["backend"]
+    assert filters["openapi"] == ["contracts/openapi.json"]
+    script = step_script("ci.yml", "Reject breaking changes")
+    assert "git show HEAD^1:contracts/openapi.json" in script
+    assert "tufin/oasdiff@sha256:" in script
+    assert "--severity-levels /levels.txt" in script
+    for rule in (
+        "response-optional-property-added",
+        "response-property-enum-value-added",
+        "response-body-any-of-added",
+    ):
+        assert rule in script
+    assert "--fail-on WARN /base.json /revision.json" in script
+
+
 def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     security_workflow = yaml.safe_load(
@@ -474,7 +525,9 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert [job_id for job_id in jobs if job_id.startswith("backend-")] == expected_backend_jobs
     for job_id in expected_backend_jobs:
         assert job_id in jobs
-        assert "if" not in jobs[job_id]
+        assert jobs[job_id]["needs"] == "changes"
+        if job_id != "backend-checks":
+            assert jobs[job_id]["if"] == "needs.changes.outputs.backend == 'true'"
         assert "strategy" not in jobs[job_id]
 
     checks_job = jobs["backend-checks"]
@@ -508,6 +561,12 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         if step.get("name") == "Backend package tests"
     )
     assert comment_step_idx < backend_pkg_tests_idx
+    assert "if" not in checks_job
+    assert "if" not in checks_job["steps"][comment_step_idx]
+    assert (
+        checks_job["steps"][backend_pkg_tests_idx]["if"]
+        == "needs.changes.outputs.backend == 'true'"
+    )
 
     core_job = jobs["backend-tests-core"]
     assert core_job["name"] == "Backend tests (core)"
@@ -588,7 +647,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
 
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"
-    assert aggregator["if"] == "always()"
+    assert aggregator["if"] == "always() && needs.changes.outputs.backend == 'true'"
     assert aggregator["needs"] == [*expected_backend_jobs, "changes", "local-upgrade-macos"]
     verify_step = aggregator["steps"][0]
     assert verify_step["env"] == {
@@ -913,7 +972,7 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     assert release_workflow["permissions"] == {"contents": "read"}
 
     operations_if = ci_workflow["jobs"]["operations"]["if"]
-    assert "github.event_name == 'push' && github.ref == 'refs/heads/main'" in operations_if
+    assert operations_if == "needs.changes.outputs.operations == 'true'"
 
     prepare_job = ci_workflow["jobs"]["prepare-release"]
     assert prepare_job["needs"] == [
