@@ -50,6 +50,8 @@ Run `trading-max repair-latest --state-root "$STATE_ROOT"`. It restores only
 manifest digest and referenced artifacts. Missing or inconsistent evidence,
 including older installations without a receipt, stops repair. Preserve the
 snapshots and investigate the failed check. Never choose a run by timestamp.
+The queue check opens SQLite in immutable mode to avoid creating sidecars.
+If `trading_max.db-wal` is nonempty, start and cleanly stop the Hub before retrying.
 
 ## Read-only object packs
 

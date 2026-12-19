@@ -208,7 +208,12 @@ class SnapshotStore:
             content = _canonical_json(manifest.model_dump(mode="json", by_alias=False))
             if receipt != _snapshot_pointer(manifest, content):
                 raise SnapshotIntegrityError("publication receipt does not match manifest")
-            database = (self.root / "trading_max.db").as_uri() + "?mode=ro"
+            wal = self.root / "trading_max.db-wal"
+            if wal.exists() and wal.stat().st_size:
+                raise SnapshotIntegrityError(
+                    "nonempty queue WAL; start and cleanly stop the Hub first"
+                )
+            database = (self.root / "trading_max.db").as_uri() + "?mode=ro&immutable=1"
             with closing(sqlite3.connect(database, uri=True)) as connection:
                 jobs = connection.execute(
                     "SELECT trigger, job_id, scope FROM jobs WHERE snapshot_run_id = ? "

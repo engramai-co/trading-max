@@ -380,7 +380,7 @@ def test_publication_callback_failure_is_reported_without_rolling_back(tmp_path,
 
 
 @pytest.mark.parametrize(
-    "damage", ["pointer", "manifest", "artifact", "intent", "superseded", "job", "receipt"]
+    "damage", ["pointer", "manifest", "artifact", "intent", "superseded", "job", "receipt", "wal"]
 )
 def test_offline_repair_requires_same_generation_evidence(tmp_path, damage):
     from datetime import UTC, datetime
@@ -423,8 +423,12 @@ def test_offline_repair_requires_same_generation_evidence(tmp_path, damage):
         (tmp_path / ".latest-receipt.json").write_bytes(old_pointer)
     elif damage == "receipt":
         (tmp_path / ".latest-receipt.json").unlink(missing_ok=True)
+    elif damage == "wal":
+        (tmp_path / "trading_max.db-wal").write_bytes(b"nonempty")
+    sidecars = {p: p.read_bytes() for p in tmp_path.glob("trading_max.db-*")}
     before = {p: p.read_bytes() for p in store.snapshots_root.rglob("*") if p.is_file()}
     result = main(["repair-latest", "--state-root", str(tmp_path)])
+    assert {p: p.read_bytes() for p in tmp_path.glob("trading_max.db-*")} == sidecars
     assert {p: p.read_bytes() for p in store.snapshots_root.rglob("*") if p.is_file()} == before
     if damage == "pointer":
         assert result == 0
