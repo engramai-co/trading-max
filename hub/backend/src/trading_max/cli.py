@@ -21,7 +21,7 @@ from .diagnostics import (
     revoke_admin_credential_direct,
 )
 from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_state_root
-from .infrastructure.durable_files import storage_lock
+from .infrastructure.durable_files import atomic_bytes, storage_lock
 from .infrastructure.object_packs import ObjectPacks
 from .infrastructure.snapshots import SnapshotStore
 from .llm_defaults import DEFAULT_OPENAI_MODEL
@@ -52,13 +52,8 @@ def default_state_root() -> Path:
 
 
 def _write_env(path: Path, values: dict[str, str]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     content = "\n".join(f"{key}={shlex.quote(value)}" for key, value in values.items())
-    temporary = path.with_name(f".{path.name}.{secrets.token_hex(6)}.tmp")
-    temporary.write_text(content + "\n", encoding="utf-8")
-    temporary.chmod(0o600)
-    temporary.replace(path)
-    path.chmod(0o600)
+    atomic_bytes(path, (content + "\n").encode("utf-8"))
 
 
 def _read_env(path: Path) -> dict[str, str]:

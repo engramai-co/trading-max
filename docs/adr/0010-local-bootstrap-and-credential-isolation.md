@@ -18,7 +18,7 @@ In [`hub/backend/src/trading_max/cli.py`](../../hub/backend/src/trading_max/cli.
 
 ## Consequences
 
-- Custom state roots remain isolated from the default workstation installation's OS credentials, while re-running `setup` preserves existing explicit `TRADING_MAX_CREDENTIAL_SERVICE` and token entries (keeping `secrets/trading_max.env` mode `0600`).
+- Custom state roots remain isolated from the default workstation installation's OS credentials, while re-running `setup` preserves existing explicit `TRADING_MAX_CREDENTIAL_SERVICE` and token entries (keeping `secrets/trading_max.env` mode `0600`). The CLI creates a private temporary file with `mkstemp` before writing any bootstrap values, then replaces the file atomically.
 - If an operator already configured conflicting values for `TRADING_MAX_API_TOKEN` and `PORTFOLIO_BACKEND_TOKEN`, `setup` leaves them intact rather than silently overwriting them (`doctor` flags broken internal auth separately).
 - First-run workstations trade complete single-pass look-through enrichment for fast onboarding; tail ETF constituents emit deferred warnings and converge over subsequent refreshes unless the operator raises `TRADING_MAX_SECURITY_PROFILE_REQUEST_BUDGET`.
 - Verified by [`hub/backend/tests/unit/test_cli.py`](../../hub/backend/tests/unit/test_cli.py) (`test_setup_creates_external_bootstrap_and_latest_schema`, `test_setup_is_idempotent_and_preserves_existing_configuration`, `test_custom_state_roots_receive_distinct_credential_namespaces`, `test_doctor_allows_the_historical_namespace_at_the_default_state_root`).

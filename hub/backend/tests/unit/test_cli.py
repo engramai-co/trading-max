@@ -714,3 +714,29 @@ def test_doctor_app_root_compares_against_target_checkout_migrations(
         == 1
     )
     assert "packaged database migrations are unavailable" in capsys.readouterr().out
+
+
+def test_bootstrap_is_private_before_rename_or_chmod(tmp_path, monkeypatch):
+    import os
+
+    path = tmp_path / "trading_max.env"
+    chmod, replace = Path.chmod, Path.replace
+    modes = []
+
+    def check_chmod(file, mode):
+        modes.append(stat.S_IMODE(file.stat().st_mode))
+        return chmod(file, mode)
+
+    def check_replace(file, target):
+        modes.append(stat.S_IMODE(file.stat().st_mode))
+        return replace(file, target)
+
+    monkeypatch.setattr(Path, "chmod", check_chmod)
+    monkeypatch.setattr(Path, "replace", check_replace)
+    previous = os.umask(0o022)
+    try:
+        cli._write_env(path, {"TRADING_MAX_API_TOKEN": "synthetic-secret"})
+    finally:
+        os.umask(previous)
+    assert modes and set(modes) == {0o600}
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
