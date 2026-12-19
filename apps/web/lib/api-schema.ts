@@ -2861,8 +2861,6 @@ export interface components {
             code?: string | null;
             /** Complexmodel */
             complexModel?: string | null;
-            /** Model */
-            model?: string | null;
             /** Models */
             models?: components["schemas"]["AssistantModelOption"][];
             /** Provider */

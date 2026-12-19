@@ -955,8 +955,11 @@ def test_intent_context_roles_on_wire_and_absence_from_sqlite(
     prompt = "Read the Invest account total."
     with TestClient(app) as client:
         response = client.post(
-            "/v1/assistant/chat?page=overview&tz=UTC",
-            json=_user_turn("intent-context", "u1", prompt),
+            "/v1/assistant/chat",
+            json={
+                **_user_turn("intent-context", "u1", prompt),
+                "context": {"page": "overview", "timezone": "UTC"},
+            },
         )
         assert response.status_code == 200
         assert not [event for event in _parse_sse(response.text) if event["type"] == "error"]
@@ -1005,8 +1008,11 @@ def test_sse_tool_continuation_and_retry_match_2_68_baseline(tmp_path):
         ),
     )
     res1 = TestClient(app1).post(
-        "/v1/assistant/chat?page=overview&tz=Europe/London&format=references",
-        json=_user_turn("sse-tool", "u1", "What is my total?"),
+        "/v1/assistant/chat?format=references",
+        json={
+            **_user_turn("sse-tool", "u1", "What is my total?"),
+            "context": {"page": "overview", "timezone": "Europe/London"},
+        },
     )
     exp1 = _SSE_FIXTURE["cases"]["tool_continuation"]
     chunks1 = _parse_sse(res1.text)

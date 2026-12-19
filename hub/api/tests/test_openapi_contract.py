@@ -62,9 +62,15 @@ def test_openapi_describes_both_assistant_tiers() -> None:
         assert "complexRoute" not in schemas[schema].get("required", [])
     assert "complexModels" in schemas["AssistantProviderDescriptor"]["properties"]
     assert "assistantModels" in schemas["IntegrationSummary"]["properties"]
-    assert {"model", "quickModel", "complexModel", "quickReady"} <= schemas["AssistantStatus"][
-        "properties"
-    ].keys()
+    assert set(schemas["AssistantStatus"]["properties"]) == {
+        "ready",
+        "quickReady",
+        "code",
+        "provider",
+        "quickModel",
+        "complexModel",
+        "models",
+    }
 
     endpoint = contract["paths"]["/v1/settings/llm/providers/{provider}/assistant/models"]["post"]
     assert endpoint["requestBody"]["content"]["application/json"]["schema"] == {

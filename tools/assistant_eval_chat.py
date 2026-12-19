@@ -5769,10 +5769,6 @@ def audit_held_out_dataset(
         registered_tools = set(toolset.tools.keys())
         roles = role_registry()
 
-        class _DummyRequest:
-            def __init__(self) -> None:
-                self.query_params: dict[str, str] = {}
-
         context_errors: list[str] = []
         schema_errors: list[str] = []
         pages: dict[str, int] = {}
@@ -5782,7 +5778,7 @@ def audit_held_out_dataset(
             pages[ci.page] = pages.get(ci.page, 0) + 1
             resolved_ctx = _resolve_placeholders({"timezone": ci.timezone, **ci.context}, ws)
             try:
-                _context({"context": resolved_ctx}, _DummyRequest())  # type: ignore[arg-type]
+                _context({"context": resolved_ctx})
             except Exception as exc:
                 context_errors.append(f"{ci.case_id}: {type(exc).__name__}")
 

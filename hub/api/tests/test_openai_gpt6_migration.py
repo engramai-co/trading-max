@@ -260,7 +260,6 @@ def test_read_time_normalisation_preserves_sqlite_until_settings_save(
             "quickReady": True,
             "code": None,
             "provider": provider,
-            "model": expected_quick,
             "quickModel": expected_quick,
             "complexModel": effective_complex,
             "models": [

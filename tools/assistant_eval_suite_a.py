@@ -230,7 +230,7 @@ def run_suite_a_turn(q: SuiteAQuestion, *, model_for: Any, **kw: Any) -> SuiteAT
             res = (resp.status_code, hdrs, snap, newer, tuple(chunks), done, smsgs, exp_t, ms)
             actual_context = ctx
             if resp.status_code == 200:
-                context = service._context({"context": ctx}, service.Request({"type": "http"}))
+                context = service._context({"context": ctx})
                 actual_context = (
                     service._turn_context_metadata(context, hdrs.get("x-assistant-snapshot-id"))
                     or {}

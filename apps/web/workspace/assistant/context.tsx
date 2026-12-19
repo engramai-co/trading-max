@@ -348,7 +348,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   );
   const pending = profile.isPending ||
     (visible && ((waitingForConsent && !profile.isError) || (checkStatus && (status.isPending || status.isFetching))));
-  return <Context.Provider value={{ visible, open: effectiveOpen, ready, chatReady, suspended, consented: visible && !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? status.data?.model ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff: visible ? handoff : null }}>
+  return <Context.Provider value={{ visible, open: effectiveOpen, ready, chatReady, suspended, consented: visible && !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff: visible ? handoff : null }}>
     {children}
   </Context.Provider>;
 }

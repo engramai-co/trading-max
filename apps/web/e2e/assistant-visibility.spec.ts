@@ -22,7 +22,7 @@ const assistantSurfaces = [
   ".mx-why",
   ".mx-summary-trigger",
 ].join(", ");
-const readyStatus = { ready: true, quickReady: true, code: null, provider: "openai", model: "synthetic", quickModel: "synthetic", complexModel: "synthetic" };
+const readyStatus = { ready: true, quickReady: true, code: null, provider: "openai", quickModel: "synthetic", complexModel: "synthetic" };
 const dailyReading = {
   type: "result",
   reading: {

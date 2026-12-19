@@ -55,7 +55,7 @@ const settings: AssistantSettings = {
   ],
   integrations: [
     { provider: "openai", integrationId: "openai:default", revision: 1, lastTestStatus: "succeeded", configured: true, enabled: true, model: "current", needsSecret: false, updatedAt: "" },
-    { provider: "ollama", integrationId: "ollama:default", revision: 1, configured: true, enabled: true, model: "local/model", assistantModels: ["local/model", "local/second"], needsSecret: false, lastTestStatus: "succeeded", updatedAt: "" },
+    { provider: "ollama", integrationId: "ollama:default", revision: 1, configured: true, enabled: true, model: "unregistered", assistantModels: ["local/model", "local/second"], needsSecret: false, lastTestStatus: "succeeded", updatedAt: "" },
   ],
 };
 

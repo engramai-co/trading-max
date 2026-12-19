@@ -2791,17 +2791,6 @@
             ],
             "title": "Complexmodel"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AssistantModelOption"

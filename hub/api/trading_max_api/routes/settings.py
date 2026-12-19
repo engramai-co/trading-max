@@ -783,10 +783,6 @@ def _assistant_settings(
         preferences = repository.get_assistant_preferences()
     specs = [spec for spec in PROVIDER_REGISTRY.values() if "assistant" in spec.allowed_workloads]
     integrations = {item.provider: item for item in repository.list_integrations()}
-    provider, _, quick_model = (preferences.route or "").partition("/")
-    integration = integrations.get(provider)
-    if integration is not None and quick_model in integration.assistant_models:
-        integrations[provider] = integration.model_copy(update={"model": quick_model})
     return AssistantSettingsResponse(
         **preferences.model_dump(by_alias=False),
         consent_revision=ASSISTANT_CONSENT_REVISION,
