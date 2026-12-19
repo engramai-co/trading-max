@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import io
 import json
@@ -1038,6 +1039,37 @@ def _collect_descendants(root_pid: int) -> tuple[list[int], list[int]]:
                 seen.add(cpid)
                 queue.append(cpid)
     return pids, sorted(pgids)
+
+
+def _wait_for_upgrade_locks(checkout: Path, state: Path) -> None:
+    deadline = time.monotonic() + 5
+    for path in (
+        checkout / ".git/trading-max-upgrade.lock",
+        state.with_name(f".{state.name}.trading-max-upgrade.lock"),
+        state / "runtime/upgrade.lock",
+    ):
+        with path.open("r+") as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        pytest.fail(f"upgrade lock still held after SIGKILL: {path}")
+                    time.sleep(0.05)
+
+
+def _wait_for_process_group_exit(pid: int, pgid: int) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        table = subprocess.check_output([PS, "-axo", "pid=,pgid="], text=True, timeout=5)
+        if all(
+            int(process) != pid and int(group) != pgid
+            for process, group in (line.split() for line in table.splitlines())
+        ):
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process {pid} or group {pgid} still present after SIGKILL")
 
 
 def _pid_running(pid: int) -> bool:
@@ -2568,8 +2600,7 @@ def test_concurrent_upgrade_lock_and_sigkill_recover(upgrade_env: dict) -> None:
             p1.kill()
             p1.wait(timeout=5)
 
-    time.sleep(0.5)
-
+    _wait_for_upgrade_locks(checkout, upgrade_env["state_root"])
     blocked = subprocess.run(
         ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
         cwd=checkout,
@@ -2702,10 +2733,10 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
             "        _s.signal(_s.SIGTERM, _s.SIG_IGN)\n"
             "        if os.fork() == 0:\n"
             "            _s.signal(_s.SIGTERM, _s.SIG_IGN)\n"
+            f"            __import__('pathlib').Path({str(paused_flag)!r}).write_text(str(os.getpid()))\n"
             "            _t.sleep(1.2)\n"
             f"            __import__('pathlib').Path({str(late_write)!r}).write_text('late-child', encoding='utf-8')\n"
             "            os._exit(0)\n"
-            f"        __import__('pathlib').Path({str(paused_flag)!r}).write_text('1', encoding='utf-8')\n"
             "        for _ in range(150):\n"
             "            _t.sleep(0.1)\n"
             f"        __import__('pathlib').Path({str(late_write)!r}).write_text('late-main', encoding='utf-8')\n"
@@ -2721,10 +2752,9 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    recorded_pgid = None
     try:
         deadline = time.monotonic() + 20.0
-        while not paused_flag.exists():
+        while not paused_flag.exists() or not paused_flag.stat().st_size:
             if p1.poll() is not None:
                 pytest.fail(
                     f"p1 exited early: {p1.stdout.read().decode('utf-8', errors='replace') if p1.stdout else ''}"
@@ -2737,6 +2767,7 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
             (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
         )
         assert cj["active_subprocesses"], "active_subprocesses must be recorded in journal"
+        child_pid = int(paused_flag.read_text())
         recorded_pgid = int(cj["active_subprocesses"][0]["pgid"])
 
         calls_before_kill = (
@@ -2747,20 +2778,14 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
         if p1.stdout:
             p1.stdout.close()
 
-        time.sleep(1.6)
+        _wait_for_process_group_exit(child_pid, recorded_pgid)
+        _wait_for_upgrade_locks(checkout, state_root)
         assert not late_write.exists(), (
             "SIGTERM-ignoring subprocess or child wrote after upgrade SIGKILL"
         )
         if calls_log.is_file():
             after_lines = calls_log.read_text(encoding="utf-8").splitlines()[calls_before_kill:]
             assert not any("oauth:install" in ln or "npm " in ln for ln in after_lines)
-        ps_pgid = subprocess.run(
-            [PS, "-axo", "pgid="],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert str(recorded_pgid) not in {line.strip() for line in ps_pgid.stdout.splitlines()}
     finally:
         pause_marker.unlink(missing_ok=True)
         paused_flag.unlink(missing_ok=True)
@@ -3902,8 +3927,11 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
             "            _t.sleep(1.2)\n"
             f"            __import__('pathlib').Path({str(late_write)!r}).write_text('late-descendant-write', encoding='utf-8')\n"
             "            os._exit(0)\n"
-            "        _t.sleep(0.08)\n"
-            "        raise SystemExit(0)",
+            f"        ready = __import__('pathlib').Path({str(desc_pid_file)!r})\n"
+            "        for _ in range(500):\n"
+            "            if ready.exists() and ready.stat().st_size: raise SystemExit(0)\n"
+            "            _t.sleep(0.01)\n"
+            "        raise TimeoutError('descendant did not signal readiness')",
         ),
         encoding="utf-8",
     )
@@ -3940,24 +3968,23 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
                 pytest.fail("next phase oauth:install never started")
             time.sleep(0.03)
 
+        d_pid, d_pgid = map(int, desc_pid_file.read_text().split())
         p1.kill()
         p1.wait(timeout=5)
         if p1.stdout:
             p1.stdout.close()
 
-        time.sleep(1.5)
+        _wait_for_process_group_exit(d_pid, d_pgid)
+        _wait_for_upgrade_locks(checkout, upgrade_env["state_root"])
         assert not late_write.exists(), (
             "descendant left behind by early-exiting build command wrote after main SIGKILL"
         )
-        assert desc_pid_file.is_file()
-        d_pid, d_pgid = (int(x) for x in desc_pid_file.read_text(encoding="utf-8").split())
-        assert not _pid_running(d_pid), f"descendant pid {d_pid} (pgid {d_pgid}) stayed alive"
     finally:
         for f in (spawn_marker, pause_oauth, oauth_paused, late_write):
             f.unlink(missing_ok=True)
         if desc_pid_file.is_file():
-            with suppress(Exception):
-                d_pid, d_pgid = (int(x) for x in desc_pid_file.read_text(encoding="utf-8").split())
+            with suppress(ProcessLookupError, ValueError):
+                _, d_pgid = map(int, desc_pid_file.read_text().split())
                 os.killpg(d_pgid, signal.SIGKILL)
         uv_path.write_text(orig_uv, encoding="utf-8")
         npm_path.write_text(orig_npm, encoding="utf-8")
@@ -4030,7 +4057,7 @@ def test_service_installer_stops_after_upgrade_sigkill(upgrade_env: dict) -> Non
     )
     try:
         deadline = time.monotonic() + 25.0
-        while not install_paused.exists():
+        while not install_paused.exists() or not install_paused.stat().st_size:
             if p2.poll() is not None:
                 pytest.fail(
                     f"p2 exited early: {p2.stdout.read().decode('utf-8', errors='replace') if p2.stdout else ''}"
@@ -4041,14 +4068,15 @@ def test_service_installer_stops_after_upgrade_sigkill(upgrade_env: dict) -> Non
         cj = json.loads(
             (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
         )
-        assert any(
-            item.get("role") == "install-services" for item in cj.get("active_subprocesses") or []
-        ), f"expected install-services in active_subprocesses, got {cj.get('active_subprocesses')}"
+        installer_pid = int(install_paused.read_text())
+        installer = next(
+            item for item in cj["active_subprocesses"] if item["role"] == "install-services"
+        )
         p2.kill()
         p2.wait(timeout=5)
         if p2.stdout:
             p2.stdout.close()
-        time.sleep(1.5)
+        _wait_for_process_group_exit(installer_pid, int(installer["pgid"]))
         assert not install_late.exists(), "install-macos-service child kept writing after SIGKILL"
     finally:
         for f in (install_pause, install_paused, install_late):
