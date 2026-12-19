@@ -18,4 +18,4 @@ Overlapping saves to different notes can overwrite newer state if patched with `
 ## Consequences
 
 - Unsaved edits survive editor dismiss/reopen within the current page session even when `sessionStorage` refuses writes.
-- Known defect: `removeStored` ([research-note-draft.ts](../../apps/web/workspace/research-note-draft.ts#L97-L106)) drops `memoryDrafts` and swallows `removeItem` failures without a deletion tombstone, letting a persisted draft reappear on reopen; tracked in `cmt1-e-excuses.md`.
+- When deletion fails, a null entry hides the discarded draft for this page session. Saving again replaces or clears that entry.

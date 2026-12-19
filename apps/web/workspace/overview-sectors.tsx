@@ -31,11 +31,12 @@ import {
   TILE_TIER_PADDING,
   TILE_TIER_TEXT,
   useMeasuredBox,
+  type TileNames,
 } from "./tile-layout";
 
 const GAP = 3;
 
-function box(tile: Tile): Tile {
+function box<K extends string>(tile: Tile<K>): Tile<K> {
   const x = Math.round(tile.x);
   const y = Math.round(tile.y);
   return { key: tile.key, x, y, w: Math.max(0, Math.round(tile.x + tile.w) - x - GAP), h: Math.max(0, Math.round(tile.y + tile.h) - y - GAP) };
@@ -402,36 +403,23 @@ function WorldBlocks({ markets, acwiMove, label, weighted }: {
   );
 }
 
-function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: number; label: string }) {
-  const t = useCopy();
-  const { locale } = useLocale();
-  const scheme = useComputedColorScheme("dark");
+function useMapTiles<K extends string>(entries: { key: K; weight: number; names: TileNames }[]) {
   const map = useRef<HTMLDivElement>(null);
   const { size, measure, budgets } = useMeasuredBox(map);
-  const names = useCallback((key: WorldKey) => {
-    if (key === "other") {
-      const name = locale === "zh" ? "其他" : "Other";
-      return { full: name, short: name, tiny: name };
-    }
-    const place = WORLD[key];
-    const full = locale === "zh" ? place.name[0] : place.name[1];
-    const short = locale === "zh" ? full : place.short;
-    return { full, short, tiny: short };
-  }, [locale]);
-  const items = useMemo(() => [
-    ...markets.map((item) => ({ key: item.market as WorldKey, weight: item.weight ?? 0 })),
-    { key: "other" as WorldKey, weight: other },
-  ], [markets, other]);
-  const weights = items.map((item) => item.key + ":" + item.weight.toFixed(5)).join(",");
+  const layout = JSON.stringify(entries.map(({ key, weight, names }) => ({
+    key, weight: Number(weight.toFixed(5)), names,
+  })));
   const tiles = useMemo(() => {
     if (!size) return [];
-    let best: { tiles: Tile<WorldKey>[]; lost: number } | null = null;
+    const items: typeof entries = JSON.parse(layout);
+    const byKey = new Map(items.map((item) => [item.key, item.names]));
+    let best: { tiles: Tile<K>[]; lost: number } | null = null;
     for (const aspect of ASPECTS) {
       const laid = squarify(items, { x: 0, y: 0, w: size.w + GAP, h: (size.h + GAP) * aspect })
-        .map((tile) => box({ ...tile, y: tile.y / aspect, h: tile.h / aspect }) as Tile<WorldKey>);
+        .map((tile) => box({ ...tile, y: tile.y / aspect, h: tile.h / aspect }));
       const lost = laid.reduce((sum, tile) => {
         const shown = fitTileLabel({
-          names: names(tile.key),
+          names: byKey.get(tile.key)!,
           change: SAMPLE_MOVE.full,
           rounded: SAMPLE_MOVE.rounded,
           width: tile.w,
@@ -447,8 +435,28 @@ function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: numb
       if (lost === 0) break;
     }
     return best?.tiles ?? [];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weights, size, measure, budgets, names]);
+  }, [layout, size, measure, budgets]);
+  return { map, tiles, measure, budgets };
+}
+
+function WorldMap({ markets, other, label }: { markets: WorldMove[]; other: number; label: string }) {
+  const t = useCopy();
+  const { locale } = useLocale();
+  const scheme = useComputedColorScheme("dark");
+  const names = (key: WorldKey) => {
+    if (key === "other") {
+      const name = locale === "zh" ? "其他" : "Other";
+      return { full: name, short: name, tiny: name };
+    }
+    const place = WORLD[key];
+    const full = locale === "zh" ? place.name[0] : place.name[1];
+    const short = locale === "zh" ? full : place.short;
+    return { full, short, tiny: short };
+  };
+  const { map, tiles, measure, budgets } = useMapTiles<WorldKey>([
+    ...markets.map((item) => ({ key: item.market, weight: item.weight ?? 0, names: names(item.market) })),
+    { key: "other", weight: other, names: names("other") },
+  ]);
   const byMarket = new Map(markets.map((item) => [item.market as WorldKey, item]));
   return (
     <div ref={map} className={cn(sectorMap, "mx-overview-world-map")} role="group" aria-label={label}
@@ -530,42 +538,14 @@ function SectorMap({ groups, market, label }: { groups: SectorGroup[]; market: S
   const { locale } = useLocale();
   const scheme = useComputedColorScheme("dark");
   const spoken = useSpoken();
-  const map = useRef<HTMLDivElement>(null);
-  const { size, measure, budgets } = useMeasuredBox(map);
-  const names = useCallback((group: SectorGroup) => {
+  const names = (group: SectorGroup) => {
     const full = groupName(group, "gics", locale);
     const short = SHORT[group.key]?.[locale === "zh" ? 0 : 1] ?? full;
     return { full, short, tiny: (locale === "en" && TINY[group.key]) || short };
-  }, [locale]);
-  const weights = groups.map((group) => group.key + ":" + group.weight).join(",");
-  const tiles = useMemo(() => {
-    if (!size) return [];
-    const items = groups.map((group) => ({ key: group.key, weight: group.weight }));
-    const byKey = new Map(groups.map((group) => [group.key, group]));
-    let best: { tiles: Tile[]; lost: number } | null = null;
-    for (const aspect of ASPECTS) {
-      const laid = squarify(items, { x: 0, y: 0, w: size.w + GAP, h: (size.h + GAP) * aspect })
-        .map((tile) => box({ ...tile, y: tile.y / aspect, h: tile.h / aspect }));
-      const lost = laid.reduce((sum, tile) => {
-        const shown = fitTileLabel({
-          names: names(byKey.get(tile.key)!),
-          change: SAMPLE_MOVE.full,
-          rounded: SAMPLE_MOVE.rounded,
-          width: tile.w,
-          height: tile.h,
-          measure,
-          tiers: budgets.tiers,
-          gapX: budgets.gapInline,
-          gapY: 1,
-        });
-        return sum + (shown.showName ? 0 : 2) + (shown.showChange ? 0 : 1);
-      }, 0);
-      if (!best || lost < best.lost) best = { tiles: laid, lost };
-      if (lost === 0) break;
-    }
-    return best?.tiles ?? [];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [weights, size, measure, budgets, names]);
+  };
+  const { map, tiles, measure, budgets } = useMapTiles(
+    groups.map((group) => ({ key: group.key, weight: group.weight, names: names(group) })),
+  );
   const byKey = new Map(groups.map((group) => [group.key, group]));
   return (
     <div ref={map} className={sectorMap} role="group" aria-label={label}>

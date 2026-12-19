@@ -41,7 +41,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
   const detailId = useId();
   const [preview, setPreview] = useState<number | null>(null);
   const chart = useRef<ECharts | null>(null);
-  const bound = useRef<WeakSet<ECharts>>(new WeakSet());
   const slices = useMemo(() => {
     const visible = rows.slice(0, 12);
     const rest = rows.slice(12);
@@ -100,17 +99,9 @@ export function AllocationComposition({ rows, companies = false, remainder, init
   const { ref: canvas } = useECharts(option, "core", chart, undefined, (event) => {
     if (event.componentType === "series" && event.seriesType === "pie")
       select(event.dataIndex);
+  }, false, false, (event) => {
+    setPreview(event?.componentType === "series" && event.seriesType === "pie" ? event.dataIndex : null);
   });
-  const bind = () => {
-    const instance = chart.current;
-    if (!instance || bound.current.has(instance)) return;
-    bound.current.add(instance);
-    instance.on("mouseover", (event) => {
-      if (event.componentType === "series" && event.seriesType === "pie") setPreview(event.dataIndex);
-    });
-    instance.on("mouseout", () => setPreview(null));
-    instance.on("globalout", () => setPreview(null));
-  };
   const highlight = (index: number | null) => {
     setPreview(index);
     chart.current?.dispatchAction({ type: "downplay", seriesIndex: 0 });
@@ -132,7 +123,6 @@ export function AllocationComposition({ rows, companies = false, remainder, init
           aria-describedby={description}
           aria-controls={detailId}
           tabIndex={0}
-          onPointerEnter={bind}
           onKeyDown={(event) => {
             if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
             event.preventDefault();

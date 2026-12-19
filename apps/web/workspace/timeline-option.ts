@@ -1,6 +1,5 @@
 import type { EChartsOption, SeriesOption } from "echarts";
 import type { ChartColours } from "@/ui/charts/palette";
-import { FONT_STACK } from "@/ui/charts/font";
 import { LINE_DASH_PATTERNS } from "./chart-readout";
 import type { ChartLine } from "./charts";
 import { sampleLine } from "@/lib/portfolio/line-sampling";
@@ -71,7 +70,7 @@ export function timelineOption(
   formatDay: (time: number) => string,
   baseCalendar?: CalendarTimeline,
   { display, estimated, moneyLayout, plotHeight, plotWidth = 1000 }: TimelineOptions = {},
-): EChartsOption & { series: SeriesOption[] } {
+): EChartsOption & { series: SeriesOption[]; grid: { top: number }[] } {
   const calendar = baseCalendar && moneyLayout ? includeDailyMarkers(baseCalendar, dates, layers) : baseCalendar;
   const times = dates.map(Date.parse);
   const timestampRows = calendar ? undefined : new Map(times.map((time, index) => [time, index]));
@@ -139,18 +138,6 @@ export function timelineOption(
       right: 12,
       top: top(index),
       height: moneyLayout?.grids[index]?.height ?? (index === 0 ? singleHeight : 150),
-    })),
-    graphic: moneyLayout ? [] : layers.slice(1).map((layer, index) => ({
-      type: "text",
-      left: 0,
-      top: top(index + 1) - 28,
-      style: {
-        text: layer.label,
-        fill: colours.text,
-        fontSize: 12,
-        fontFamily: FONT_STACK,
-        fontWeight: 500,
-      },
     })),
     axisPointer: { link: [{ xAxisIndex: "all" }] },
     xAxis: layers.map((_, index) => ({

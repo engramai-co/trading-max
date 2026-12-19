@@ -51,8 +51,10 @@ export async function exportChartPng(
   foreground: string,
   muted: string = foreground,
 ) {
+  const pixelRatio = 2;
+  const headings = chart.getDom().parentElement?.querySelectorAll<HTMLElement>(":scope > [data-chart-heading]");
   const image = new Image();
-  image.src = chart.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: background });
+  image.src = chart.getDataURL({ type: "png", pixelRatio, backgroundColor: background });
   await image.decode();
   const canvas = document.createElement("canvas");
   const rows = reading.split("\n").slice(0, 3);
@@ -70,5 +72,10 @@ export async function exportChartPng(
   ctx.font = `24px ${FONT_STACK}`;
   rows.forEach((row, index) => ctx.fillText(row, 22, 68 + index * 33, canvas.width - 44));
   ctx.drawImage(image, 0, header, canvas.width, image.height);
+  ctx.fillStyle = foreground;
+  ctx.textBaseline = "top";
+  headings?.forEach((heading) => {
+    ctx.fillText(heading.innerText, heading.offsetLeft * pixelRatio, header + heading.offsetTop * pixelRatio);
+  });
   downloadChartFile(canvas.toDataURL("image/png"), "chart.png");
 }
