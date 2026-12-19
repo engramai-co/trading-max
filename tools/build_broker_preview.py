@@ -286,6 +286,8 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     if resume:
         checkpoint = json.loads(checkpoint_path.read_text())
         tickers = tuple(checkpoint["tickers"])
+        if "stage_artifacts" not in checkpoint:
+            checkpoint.update(completed={}, artifacts={}, stage_artifacts={})
     else:
         tickers, markets = create_broker_inputs(state, fixture)
         initialize_preferences(state, tickers, markets)
@@ -295,18 +297,13 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
             "completed": {},
             "failures": {},
             "artifacts": {},
+            "stage_artifacts": {},
         }
         write_json(checkpoint_path, checkpoint)
     refs = {
         key: ArtifactRef.model_validate(value) for key, value in checkpoint["artifacts"].items()
     }
-    outputs = checkpoint.setdefault(
-        "stage_artifacts",
-        {
-            name: [key for key, ref in refs.items() if ref.producer_version == version]
-            for name, version in checkpoint["completed"].items()
-        },
-    )
+    outputs = checkpoint["stage_artifacts"]
     runtime = TypedWorkerRuntime(state)
     registry = runtime.registry()
     pending = [name for name, _ in stage_plan("all", skip_sync=True) if name != "snapshot.publish"]

@@ -16,6 +16,8 @@ from pathlib import Path
 import pandas as pd
 from yfinance.exceptions import YFException
 
+from trading_max.domain.contracts import utc_now
+
 from . import market_history
 
 LOGGER = logging.getLogger(__name__)
@@ -117,7 +119,14 @@ class HistoricalFxResolver:
     The selected quote retains its source and availability timestamp.
     """
 
-    def __init__(self, cache_root: Path, *, history_loader: FxHistoryLoader | None = None) -> None:
+    def __init__(
+        self,
+        cache_root: Path,
+        *,
+        history_loader: FxHistoryLoader | None = None,
+        clock: Callable[[], datetime] = utc_now,
+    ) -> None:
+        self.clock = clock
         self.cache_root = cache_root
         self.history_loader = history_loader
         self._quotes: dict[tuple[str, int], list[FxQuote]] = {}
@@ -129,9 +138,10 @@ class HistoricalFxResolver:
             return None
         occurred_at = occurred_at.astimezone(UTC)
         key = (currency, occurred_at.year)
-        through = min(date(occurred_at.year, 12, 31), datetime.now(UTC).date() - timedelta(days=1))
+        yesterday = self.clock().astimezone(UTC).date() - timedelta(days=1)
+        through = min(date(occurred_at.year, 12, 31), yesterday)
         if key not in self._quotes or self._loaded_through[key] < through:
-            self._quotes[key] = self._load(currency, occurred_at.year)
+            self._quotes[key] = self._load(currency, occurred_at.year, through)
             self._loaded_through[key] = through
         eligible = [
             quote
@@ -140,9 +150,8 @@ class HistoricalFxResolver:
         ]
         return max(eligible, key=lambda quote: quote.observed_at) if eligible else None
 
-    def _load(self, currency: str, year: int) -> list[FxQuote]:
+    def _load(self, currency: str, year: int, end: date) -> list[FxQuote]:
         start = date(year, 1, 1) - MAX_FX_AGE
-        end = min(date(year, 12, 31), datetime.now(UTC).date() - timedelta(days=1))
         path = self.cache_root / f"{FX_CACHE_VERSION}-{currency}-{year}.json"
         old: list[FxQuote] = []
         covered_until = date.min

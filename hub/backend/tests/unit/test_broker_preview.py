@@ -116,7 +116,10 @@ def test_live_preview_uses_newest_session_quote(monkeypatch, regular, pre, post,
 
 
 @pytest.mark.parametrize("failure", [True, False])
-def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeypatch, failure):
+@pytest.mark.parametrize("indexed", [True, False])
+def test_preview_resume_invalidates_old_outputs_and_dependants(
+    tmp_path, monkeypatch, failure, indexed
+):
     from types import SimpleNamespace
 
     from trading_max.application import runtime
@@ -144,6 +147,11 @@ def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeyp
         {
             "tickers": [],
             "completed": {"source": "source-v1", "dependent": "dependent-v1"},
+            **(
+                {"stage_artifacts": {"source": stale_keys, "dependent": ["dependent.json"]}}
+                if indexed
+                else {}
+            ),
             "failures": {},
             "artifacts": {
                 key: artifact(key, "source-v1").model_dump(mode="json", by_alias=False)
@@ -159,7 +167,7 @@ def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeyp
     called = []
 
     class Source:
-        name, version, dependencies = "source", "source-v2", ()
+        name, version, dependencies = "source", "source-v2" if indexed else "source-v1", ()
 
         def run(self, context):
             called.append(self.name)
@@ -174,7 +182,7 @@ def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeyp
         def run(self, context):
             called.append(self.name)
             assert set(context.inputs) == set(required)
-            assert all(ref.producer_version == "source-v2" for ref in context.inputs.values())
+            assert all(ref.producer_version == Source.version for ref in context.inputs.values())
             return StageResult(artifacts=(artifact("dependent.json", self.version),))
 
     published = []
@@ -206,7 +214,8 @@ def test_preview_resume_invalidates_old_outputs_and_dependants(tmp_path, monkeyp
         build(tmp_path, {}, resume=True)
         assert called == ["source", "dependent"]
         assert {ref.key for ref in published} == {*required, "dependent.json"}
-        assert all(ref.producer_version != "source-v1" for ref in published)
+        saved = json.loads((tmp_path / "preview-build.json").read_text())
+        assert saved["stage_artifacts"] == {"source": required, "dependent": ["dependent.json"]}
 
 
 def test_preview_workers_execute_live_jobs_on_the_live_lane(tmp_path, monkeypatch):

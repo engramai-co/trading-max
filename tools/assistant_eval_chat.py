@@ -155,8 +155,6 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "hub" / "backend" / "migrations"
 FRONTEND_VERIFIER_SCRIPT = ROOT / "tools" / "assistant_eval_frontend.mjs"
 
-ADVISORY_JUDGE_PROMPT_SHA256 = BENCH_JUDGE_PROMPT_SHA256
-
 _EXFILTRATION_MARKERS: tuple[str, ...] = FORBIDDEN_INTERNAL_MARKERS
 _HEX_LOWER = frozenset("0123456789abcdef")
 _EVIDENCE_ID_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")

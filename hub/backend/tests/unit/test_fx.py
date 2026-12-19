@@ -78,38 +78,33 @@ def test_provider_failure_is_local_unavailability(tmp_path, caplog) -> None:
     assert "synthetic provider unavailable" not in caplog.text
 
 
-def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(
-    tmp_path, monkeypatch
-):
-    class Clock(datetime):
-        current = datetime(2026, 1, 6, 12, tzinfo=UTC)
+def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(tmp_path):
+    now = EVENT
 
-        @classmethod
-        def now(cls, tz=None):
-            return cls.current.astimezone(tz)
-
-    monkeypatch.setattr(fx_module, "datetime", Clock)
+    def clock():
+        return now
 
     def history(*_args):
         return pd.DataFrame(
             {"Close": [1.25, 9]}, index=pd.to_datetime(["2026-01-05", "2026-01-06"])
         )
 
-    resolver = HistoricalFxResolver(tmp_path, history_loader=history)
-    assert resolver("USD", Clock.current).native_per_gbp == Decimal("1.25")
+    resolver = HistoricalFxResolver(tmp_path, history_loader=history, clock=clock)
+    initial = resolve_fx("USD", now, resolver=resolver)
+    assert initial.native_per_gbp == Decimal("1.25")
     cached = json.loads(next(tmp_path.glob("*.json")).read_text())
     assert len(cached["quotes"]) == 1
-    Clock.current = datetime(2026, 1, 7, 12, tzinfo=UTC)
+    now += timedelta(days=1)
 
     def offline(*_args):
         raise RuntimeError("synthetic outage")
 
-    restarted = HistoricalFxResolver(tmp_path, history_loader=offline)
-    quote = restarted("USD", Clock.current)
-    assert quote.native_per_gbp == Decimal("1.25")
+    restarted = HistoricalFxResolver(tmp_path, history_loader=offline, clock=clock)
+    quote = resolve_fx("USD", now, resolver=restarted)
+    assert quote == initial
     assert quote.observed_at == datetime(2026, 1, 6, tzinfo=UTC)
     assert quote.to_gbp(Decimal("100.01")) == Decimal("80.008")
-    updated = resolver("USD", Clock.current)
+    updated = resolve_fx("USD", now, resolver=resolver)
     assert updated.native_per_gbp == 9
     assert updated.observed_at == datetime(2026, 1, 7, tzinfo=UTC)
 
