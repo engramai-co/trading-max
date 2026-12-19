@@ -503,7 +503,18 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         "response-body-any-of-added",
     ):
         assert rule in script
-    assert "--fail-on WARN /base.json /revision.json" in script
+    assert "fail_on=(--fail-on WARN)" in script
+    assert '"${fail_on[@]}" /base.json /revision.json' in script
+    step = next(
+        s
+        for s in yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))[
+            "jobs"
+        ]["openapi"]["steps"]
+        if s.get("name") == "Reject breaking changes"
+    )
+    assert step["env"]["APPROVED_BREAK"] == (
+        "${{ contains(github.event.pull_request.labels.*.name, 'api-break-approved') }}"
+    )
 
 
 def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():

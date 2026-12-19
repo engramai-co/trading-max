@@ -28,3 +28,6 @@ For contracts/openapi.json changes, digest-pinned oasdiff v1.46.0 compares
 the PR merge result with its first parent. Clients tolerate new optional
 response fields, enum values and anyOf alternatives, so these additions
 are informational. Other warnings and errors block merging.
+A pull request labelled `api-break-approved` still prints the report but
+does not fail. Apply the label only when the owner has recorded the
+breaking change as a decision and the pull request body cites it.
