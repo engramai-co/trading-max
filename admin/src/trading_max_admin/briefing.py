@@ -170,7 +170,11 @@ def guidance(row):
         return SPECIAL[code, subject]
     if subject in SOURCES and code in ("data_source_partial", "data_source_stale"):
         name, effect, action = SOURCES[subject]
-        if subject == "source:performance" and (count := dict(row).get("stale_price_count")):
+        if (
+            code == "data_source_partial"
+            and subject == "source:performance"
+            and (count := row["stale_price_count"])
+        ):
             return Guidance(
                 f"持仓价格超过 7 天没更新（{count} 只）",
                 "收益曲线可能沿用了旧收盘价。",

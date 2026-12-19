@@ -73,6 +73,9 @@ def writer(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS settings_changes (
             at REAL NOT NULL, code TEXT NOT NULL, PRIMARY KEY(at,code)
         );
+        CREATE TABLE IF NOT EXISTS stale_prices (
+            id TEXT PRIMARY KEY, stale_price_count INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
             impact TEXT NOT NULL, started INTEGER NOT NULL, confirmed INTEGER NOT NULL,
@@ -81,8 +84,6 @@ def writer(path: Path) -> sqlite3.Connection:
     """)
     existing = {row[1] for row in conn.execute("PRAGMA table_info(rounds)")}
     with conn:
-        if "stale_price_count" not in {r[1] for r in conn.execute("PRAGMA table_info(issues)")}:
-            conn.execute("ALTER TABLE issues ADD COLUMN stale_price_count INTEGER")
         if "settings_known" not in existing:
             conn.execute("ALTER TABLE rounds ADD COLUMN settings_known INTEGER NOT NULL DEFAULT 0")
         for column in SAFETY_COLUMNS:
@@ -101,12 +102,14 @@ def record(db, now, *, batch=None, fault=None, resync=False):
     previous = latest(db)
     with db:
         if batch:
-            db.executemany(
-                "INSERT OR REPLACE INTO issues "
-                "(id,code,subject,impact,started,confirmed,stale_price_count,ended) "
-                "VALUES (?,?,?,?,?,?,?,?)",
-                batch.updates.values(),
-            )
+            for key, *fields, count, end in batch.updates.values():
+                db.execute(
+                    "INSERT OR REPLACE INTO issues VALUES (?,?,?,?,?,?,?,NULL)", (key, *fields, end)
+                )
+                if count is None:
+                    db.execute("DELETE FROM stale_prices WHERE id=?", (key,))
+                else:
+                    db.execute("INSERT OR REPLACE INTO stale_prices VALUES (?,?)", (key, count))
             current = {
                 row[0]
                 for row in db.execute("SELECT id FROM issues WHERE ended IS NULL AND lost IS NULL")
@@ -138,6 +141,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
         db.execute("DELETE FROM installation_sizes WHERE measured < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM settings_changes WHERE at < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM stale_prices WHERE id NOT IN (SELECT id FROM issues)")
         prev_map = dict(previous) if previous else {}
         host_guard, api_sqlite, worker_sqlite = (
             batch.runtime_safety
@@ -198,7 +202,8 @@ def snapshot(path: Path, now: datetime, week_start: int):
         last = latest(db)
         issues = list(
             db.execute(
-                "SELECT * FROM issues WHERE ended IS NULL OR ended >= ? ORDER BY started DESC",
+                "SELECT * FROM issues LEFT JOIN stale_prices USING (id) "
+                "WHERE ended IS NULL OR ended >= ? ORDER BY started DESC",
                 (int(now.timestamp()) - 30 * DAY,),
             )
         )
