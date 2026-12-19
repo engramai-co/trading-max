@@ -2362,6 +2362,7 @@ def _eval_alert_quotes(
         enabled=enabled,
         schedule_kind="exchange_session",
         expected_interval_seconds=interval_seconds,
+        grace_seconds=min(interval_seconds, 90),
         market_hours_only=True,
     )
     if not enabled:

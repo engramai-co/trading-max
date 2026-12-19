@@ -75,7 +75,13 @@ def _ons_provisional(value):
 
 
 def ons(source, content, today):
-    releases = json.loads(content)["releases"]
+    payload = json.loads(content)
+    releases = payload["releases"]
+    if source.key == "ons-cancelled" and releases is None:
+        breakdown = payload.get("breakdown")
+        total = breakdown.get("total") if isinstance(breakdown, dict) else None
+        if type(total) is int and total == 0:
+            return
     if not isinstance(releases, list) or len(releases) >= 1000:
         raise ValueError("invalid or truncated release index")
     for row in releases:

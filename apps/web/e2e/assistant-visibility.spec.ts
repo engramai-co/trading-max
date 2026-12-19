@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { backendFixture } from "../tests/loading/fixtures";
 
 const pages = [
   "/",
@@ -62,6 +63,8 @@ test("a workspace keeps MaxAI out of every page and ignores the shortcut until i
   await page.route("**/api/backend/assistant/roles/*/reading", (route) => route.fulfill({
     contentType: "application/x-ndjson", body: JSON.stringify(dailyReading) + "\n",
   }));
+  await page.route(/\/api\/backend\/indices(?:\?scope=global|\/global-contribution)$/, (intercept) =>
+    intercept.fulfill({ json: backendFixture(new URL(intercept.request().url()), true) }));
 
   let shortcut: string | undefined;
   for (const path of pages) {

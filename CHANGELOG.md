@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.98.10] - 2026-12-19
+
+### Changed
+
+- Alert quote freshness allows up to one poll interval, capped at 90 seconds, after each held and watchlist quote round before reporting staleness; explicit failures still report at once. The ONS cancelled-release check treats an empty result with null releases as empty instead of an error (MON-7).
+
 ## [1.98.9] - 2026-12-19
 
 ### Changed
