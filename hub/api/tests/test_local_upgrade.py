@@ -672,14 +672,10 @@ def _rewrite_api_uvicorn_and_imports(api_pkg_dir: Path, *, legacy: bool) -> None
     main_py = api_pkg_dir / "__main__.py"
     if main_py.is_file():
         main_text = main_py.read_text(encoding="utf-8")
-        target = (
-            '"services.api.trading_max_api.app:create_app"'
-            if legacy
-            else '"trading_max_api.app:create_app"'
-        )
+        prefix = "services.api." if legacy else ""
         updated_main = re.sub(
-            r'"(?:services\.api\.)?trading_max_api\.app:create_app"',
-            target,
+            r'"(?:services\.api\.)?trading_max_api\.app:(app|create_app)"',
+            rf'"{prefix}trading_max_api.app:\1"',
             main_text,
         )
         if updated_main != main_text:
@@ -697,14 +693,10 @@ def _rewrite_package_json_api_scripts(checkout: Path, *, legacy: bool) -> None:
     if not pkg_path.is_file():
         return
     text = pkg_path.read_text(encoding="utf-8")
-    target = (
-        "uvicorn services.api.trading_max_api.app:create_app"
-        if legacy
-        else "uvicorn trading_max_api.app:create_app"
-    )
+    prefix = "services.api." if legacy else ""
     updated = re.sub(
-        r"uvicorn\s+(?:services\.api\.)?trading_max_api\.app:create_app",
-        target,
+        r"uvicorn\s+(?:services\.api\.)?trading_max_api\.app:(app|create_app)\b",
+        rf"uvicorn {prefix}trading_max_api.app:\1",
         text,
     )
     if updated != text:
