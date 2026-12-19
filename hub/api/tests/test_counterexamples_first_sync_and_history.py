@@ -118,14 +118,6 @@ def test_deposit_only_first_sync(
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-3.9: single valuation date on same-day deposit and buy fails first sync in "
-        "accounts.nav (broker ledger does not span two valuation dates)"
-    ),
-)
 def test_same_day_deposit_and_trade_first_sync(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -209,31 +201,22 @@ def test_same_day_deposit_and_trade_first_sync(
         completed_day1 = run_job_via_sqlite(manager)
         assert_stage_succeeded(completed_day1, "broker.sync")
         assert_stage_succeeded(completed_day1, "portfolio.lookthrough")
-        assert_job_succeeded_or_known_defect(
-            completed_day1,
-            defect_id="AUD-3.9",
-            expected_stage_errors={"accounts.nav": ("account a:", "two valuation dates")},
-        )
+        assert completed_day1.status.value == "succeeded", completed_day1.error
 
         with api_client(tmp_path) as api:
             dash1 = api.get("/v1/dashboard")
             assert dash1.status_code == 200, dash1.text
             body1 = dash1.json()
             acct1 = body1["accounts"][0]
-            with expect_defect("AUD-3.9"):
-                assert expected_day1.cash_gbp is not None
-                assert expected_day1.market_value_gbp is not None
-                assert expected_day1.nav_gbp is not None
-                assert expected_day1.external_flow_gbp is not None
-                assert close_decimal(acct1["cashGbp"], expected_day1.cash_gbp)
-                assert close_decimal(acct1["investedGbp"], expected_day1.market_value_gbp)
-                assert close_decimal(acct1["totalValueGbp"], expected_day1.nav_gbp)
-                assert close_decimal(acct1["netExternalFlowsGbp"], expected_day1.external_flow_gbp)
-                assert acct1["twr"] is None
-                assert (
-                    Decimal(str(body1["holdings"][0]["quantity"]))
-                    == expected_day1.positions["isin:US0000000001"]
-                )
+            assert Decimal(str(acct1["cashGbp"])) == expected_day1.cash_gbp
+            assert Decimal(str(acct1["investedGbp"])) == expected_day1.market_value_gbp
+            assert Decimal(str(acct1["totalValueGbp"])) == expected_day1.nav_gbp
+            assert Decimal(str(acct1["netExternalFlowsGbp"])) == expected_day1.external_flow_gbp
+            assert acct1["twr"] is None
+            assert (
+                Decimal(str(body1["holdings"][0]["quantity"]))
+                == expected_day1.positions["isin:US0000000001"]
+            )
 
         monkeypatch.setattr(
             BrokerSyncStage,
@@ -273,14 +256,11 @@ def test_same_day_deposit_and_trade_first_sync(
         assert hist2.status_code == 200, hist2.text
         nav2 = hist2.json()["nav"]
 
-    with expect_defect("AUD-3.9"):
-        assert expected_day2.nav_gbp is not None
-        assert expected_day2.twr is not None
-        assert close_decimal(acct2["totalValueGbp"], expected_day2.nav_gbp)
-        assert close_decimal(acct2["twr"], expected_day2.twr, tol=Decimal("1e-9"))
-        assert [p["date"] for p in nav2] == ["2026-11-05", "2026-11-06"]
-        assert close_decimal(nav2[-1]["invest"], expected_day2.nav_gbp)
-        assert close_decimal(nav2[-1].get("investTwr"), expected_day2.twr, tol=Decimal("1e-9"))
+    assert Decimal(str(acct2["totalValueGbp"])) == expected_day2.nav_gbp
+    assert close_decimal(acct2["twr"], expected_day2.twr, tol=Decimal("1e-9"))
+    assert [p["date"] for p in nav2] == ["2026-11-05", "2026-11-06"]
+    assert [Decimal(str(p["invest"])) for p in nav2] == [Decimal("101.00"), Decimal("111.10")]
+    assert close_decimal(nav2[-1].get("investTwr"), expected_day2.twr, tol=Decimal("1e-9"))
 
 
 def test_empty_year_preserves_prior_closed_campaign_and_cash_history(

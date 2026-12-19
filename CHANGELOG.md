@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.6] - 2026-12-19
+
+### Changed
+
+- Accounts whose first day already has trades now publish that day's NAV when its prices and FX are verified, and returns start the next day; missing or stale prices or FX still block publication with a reason. Existing multi-day histories are unchanged (AUD-3).
+
 ## [1.99.5] - 2026-12-19
 
 ### Changed

@@ -1213,6 +1213,7 @@ def _resolve_price_series(
     cash_fx: pd.DataFrame,
     history_loader: HistoryLoader,
     allow_trade_only: bool,
+    required_close: pd.Timestamp | None = None,
     listing_cache: HistoricalListingCache | None = None,
 ) -> tuple[str, pd.Series]:
     trades = rows[
@@ -1230,6 +1231,9 @@ def _resolve_price_series(
             if _is_control_or_queue_error(exc):
                 raise
             failures.append(f"{symbol}: {type(exc).__name__}")
+            return None
+        if required_close is not None and required_close not in nominal.index:
+            failures.append(f"{symbol}: no close on {required_close.date()}")
             return None
         if nominal.empty:
             failures.append(f"{symbol}: empty")
@@ -1382,8 +1386,7 @@ def reconstruct_historical_nav(
         .union(pd.DatetimeIndex(observed_days).unique())
         .sort_values()
     )
-    if days.empty or (not is_cash_only and len(days) < 2):
-        raise HistoricalNavError("broker ledger does not span two valuation dates")
+    single_valuation = len(days) == 1
 
     valuation_times = [
         day.tz_localize("UTC") + pd.Timedelta(days=1) - pd.Timedelta(nanoseconds=1) for day in days
@@ -1495,7 +1498,8 @@ def reconstruct_historical_nav(
             cash_fx=cash_fx,
             history_loader=history_loader,
             allow_trade_only=identity not in current_positions,
-            listing_cache=listing_cache,
+            required_close=end_day if single_valuation and not held_days.empty else None,
+            listing_cache=None if single_valuation else listing_cache,
         )
         if (
             identity not in current_positions
@@ -1596,11 +1600,15 @@ def reconstruct_historical_nav(
     market_value = (quantities * price_gbp).where(quantities != 0, 0.0).sum(axis=1, skipna=False)
     for code, rates in quotes.items():
         used = fx_usage[code] & ~days.isin(observed_days)
+        if single_valuation:
+            used |= fx_usage[code] & cash_fx[code].isna()
         if code in native_cash:
             used |= (native_cash[code] != 0) & (~days.isin(observed_days) | (days == end_day))
         for day in days[used]:
             fx = cash_fx.at[day, code], rates.index.asof(day), "valuation"
             record(day, code, fx, day.date())
+    if single_valuation and fx_gaps:
+        raise HistoricalNavError(fx_gaps[end_day])
     modeled_nav = cash + market_value
     has_cash = account.get("cash_gbp") is not None
     has_invested = account.get("investments_value_gbp") is not None

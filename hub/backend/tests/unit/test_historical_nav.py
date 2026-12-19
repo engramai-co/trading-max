@@ -85,6 +85,71 @@ def _account(*, quantity: float = 10.0) -> dict:
     }
 
 
+@pytest.fixture
+def first_day_holding(tmp_path):
+    path = _export(tmp_path / "transfer.csv")
+    buy = pd.read_csv(path).iloc[1:].copy()
+    buy["Total"] = 0
+    buy.to_csv(path, index=False)
+    account = {
+        **_account(),
+        "fetched_at": "2026-01-05T20:00:00Z",
+        "cash_gbp": 0,
+        "investments_value_gbp": 50,
+        "total_value_gbp": 50,
+    }
+    return path, account
+
+
+def test_first_day_holding_without_cash_movement(first_day_holding):
+    path, account = first_day_holding
+    result = reconstruct_historical_nav(export_path=path, account=account, history_loader=_history)
+    [row] = csv.DictReader(io.StringIO(result.content.decode()))
+    assert row["Date"] == "2026-01-05"
+    assert row["ValuationSource"] == "broker_native"
+    assert row["CashGBP"] == row["ExternalFlowGBP"] == "0.00000000"
+    assert row["MarketValueGBP"] == row["SyntheticNAVGBP"] == "50.00000000"
+    assert row["DailyReturn"] == row["TWRWealth"] == ""
+    assert result.cash_flows.events == []
+    assert result.terminal_value_gap_gbp == 0
+
+    next_day = reconstruct_historical_nav(
+        export_path=path,
+        account={**_account(), "cash_gbp": 0, "total_value_gbp": 60},
+        history_loader=_history,
+        previous_nav=result.content,
+    )
+    first, second = csv.DictReader(io.StringIO(next_day.content.decode()))
+    assert first == row
+    assert second["SyntheticNAVGBP"] == "60.00000000"
+    assert second["DailyReturn"] == "0.200000000000"
+
+
+@pytest.mark.parametrize(
+    ("missing", "reason"),
+    [
+        ("AAA", "AAA: no usable market history"),
+        ("GBPUSD=X", "GBPUSD history is unavailable"),
+        ("stale_fx", "USD FX stale"),
+        ("prior_close_only", "AAA: no usable market history"),
+    ],
+)
+def test_first_day_holding_requires_price_and_fx(first_day_holding, missing, reason):
+    path, account = first_day_holding
+
+    def history(symbol, start, end):
+        if symbol == missing:
+            return pd.DataFrame()
+        if symbol == "GBPUSD=X" and missing == "stale_fx":
+            return pd.DataFrame({"Close": [2]}, index=pd.to_datetime(["2025-12-26"]))
+        if symbol == "AAA" and missing == "prior_close_only":
+            return pd.DataFrame({"Close": [10]}, index=pd.to_datetime(["2026-01-02"]))
+        return _history(symbol, start, end)
+
+    with pytest.raises(HistoricalNavError, match=reason):
+        reconstruct_historical_nav(export_path=path, account=account, history_loader=history)
+
+
 def test_cash_flow_timeline_preserves_timing_and_reconciles_daily_amounts(tmp_path):
     path = _export(tmp_path / "ledger.csv")
     rows = pd.read_csv(path).fillna("").to_dict("records")
