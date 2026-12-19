@@ -10,7 +10,14 @@ from collections.abc import MutableMapping
 from pathlib import Path
 from typing import Protocol
 
-from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE, configured_credential_service
+from trading_max.credentials import (
+    DEFAULT_CREDENTIAL_SERVICE,
+    READ_TIMEOUT_SECONDS,
+    CredentialReadTimeout,
+    CredentialStoreError,
+    configured_credential_service,
+    read_credential,
+)
 
 
 def legacy_slots(reference: str) -> tuple[tuple[str, str], ...]:
@@ -23,10 +30,6 @@ def legacy_slots(reference: str) -> tuple[tuple[str, str], ...]:
             ("portfolio-research-trading212-api", profile),
         )
     return ()
-
-
-class CredentialStoreError(RuntimeError):
-    """Raised when the host credential manager cannot store or read a secret."""
 
 
 class CredentialStore(Protocol):
@@ -83,12 +86,16 @@ class KeyringCredentialStore:
         executable = Path("/usr/bin/security")
         if not executable.is_file():
             raise CredentialStoreError("macOS security CLI is unavailable")
-        return subprocess.run(  # noqa: S603
-            [str(executable), *arguments],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        try:
+            return subprocess.run(  # noqa: S603
+                [str(executable), *arguments],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=READ_TIMEOUT_SECONDS,
+            )
+        except subprocess.TimeoutExpired:
+            raise CredentialReadTimeout("credential operation timed out") from None
 
     @staticmethod
     def _not_found(result: subprocess.CompletedProcess[str]) -> bool:
@@ -96,27 +103,7 @@ class KeyringCredentialStore:
         return "could not be found" in error or "item not found" in error
 
     def get(self, reference: str) -> str | None:
-        try:
-            return self._keyring.get_password(self.service, reference)
-        except Exception as exc:
-            try:
-                result = self._security(
-                    "find-generic-password",
-                    "-a",
-                    reference,
-                    "-s",
-                    self.service,
-                    "-w",
-                )
-            except CredentialStoreError:
-                raise CredentialStoreError(
-                    "operating-system credential store is unavailable"
-                ) from exc
-            if result.returncode == 0:
-                return result.stdout.rstrip("\n")
-            if self._not_found(result):
-                return None
-            raise CredentialStoreError("operating-system credential store is unavailable") from exc
+        return read_credential(self.service, reference, self._keyring.get_password)
 
     def put(self, reference: str, secret: str) -> None:
         try:

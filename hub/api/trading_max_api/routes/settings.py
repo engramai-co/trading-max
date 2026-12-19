@@ -238,7 +238,7 @@ def _safe_integration_error(exc: Exception) -> HTTPException:
         return HTTPException(
             status_code=503,
             detail={
-                "code": "credential_store_unavailable",
+                "code": exc.code,
                 "message": "the operating-system credential store is unavailable",
             },
         )

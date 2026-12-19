@@ -281,7 +281,6 @@ def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true
 
     from fastapi.testclient import TestClient
     from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
-    from trading_max.ingestion.brokers import trading212
     from trading_max_api import credentials as api_credentials
 
     from tools import serve_broker_preview
@@ -305,7 +304,6 @@ def test_serve_broker_preview_disables_legacy_credential_lookup_when_env_is_true
         return SimpleNamespace(returncode=44, stdout="", stderr="")
 
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=forbid_keyring))
-    monkeypatch.setattr(trading212.subprocess, "run", forbid_security)
     monkeypatch.setattr(api_credentials.subprocess, "run", forbid_security)
 
     served: list[tuple[str, int]] = []

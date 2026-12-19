@@ -39,7 +39,9 @@ def _legacy_verified_broker_accounts() -> dict[str, str]:
     for profile in ("invest", "isa"):
         try:
             credentials = Trading212Credentials.from_sources(profile)
-        except Trading212CredentialsError:
+        except Trading212CredentialsError as exc:
+            if isinstance(exc.__cause__, CredentialStoreError):
+                raise exc.__cause__ from None
             continue
         resolved[profile] = f"legacy:0:{credentials.fingerprint()}"
     return dict(sorted(resolved.items()))
@@ -61,13 +63,7 @@ def connected_broker_accounts(
         latest_updated_at: datetime | None = None
         for item in configured:
             if item.enabled and not item.needs_secret:
-                if credential_store is None:
-                    secret = None
-                else:
-                    try:
-                        secret = credential_store.get(item.integration_id)
-                    except CredentialStoreError:
-                        secret = None
+                secret = credential_store.get(item.integration_id) if credential_store else None
                 if secret:
                     accounts.append(item.profile)
                     fingerprints[item.profile] = (

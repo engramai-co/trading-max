@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from email.utils import format_datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import httpx
 import pandas as pd
@@ -990,7 +990,7 @@ def test_keyring_failure_reaches_scoped_macos_read_fallback(
     with (
         patch("keyring.get_password", side_effect=RuntimeError("store unavailable")),
         patch(
-            "trading_max.ingestion.brokers.trading212.subprocess.run",
+            "trading_max.credentials.subprocess.run",
             return_value=subprocess.CompletedProcess(
                 args=[],
                 returncode=0,
@@ -1013,6 +1013,7 @@ def test_keyring_failure_reaches_scoped_macos_read_fallback(
         ],
         check=False,
         capture_output=True,
+        timeout=ANY,
         text=True,
     )
 

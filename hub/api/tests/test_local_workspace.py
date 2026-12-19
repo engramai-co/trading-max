@@ -20,7 +20,6 @@ from trading_max.application.errors import StageExecutionError
 from trading_max.application.research_stages import TypedPublishSnapshotStage
 from trading_max.application.stages import StageContext, StageRegistry
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
-from trading_max.ingestion.brokers import trading212
 from trading_max.ingestion.brokers.trading212 import (
     BrokerAccountSummary,
     BrokerSnapshot,
@@ -183,7 +182,7 @@ def _stub_legacy_keychain(monkeypatch, entries: dict[tuple[str, str], str] | Non
         return subprocess.CompletedProcess(arguments, 44, "", "item not found")
 
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=lookup))
-    monkeypatch.setattr(trading212.subprocess, "run", fake_security)
+    monkeypatch.setattr(subprocess, "run", fake_security)
 
 
 @pytest.fixture
@@ -1616,3 +1615,23 @@ def test_local_workstation_retained_snapshot_only_aligns_panel_and_online_sync_w
         )
         assert "account/isa.json" in {ref.key for ref in recompute.artifacts}
         assert "account/invest.json" not in {ref.key for ref in recompute.artifacts}
+
+
+@pytest.mark.parametrize("configured", [False, True])
+def test_credential_timeout_does_not_report_disconnected(local_client, monkeypatch, configured):
+    from trading_max_api.credentials import default_credential_store
+
+    client, app, _job = local_client
+    monkeypatch.setenv("TRADING_MAX_CREDENTIAL_SERVICE", DEFAULT_CREDENTIAL_SERVICE)
+    monkeypatch.setenv("TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP", "true")
+    lookup = Mock(side_effect=TimeoutError("synthetic-secret"))
+    monkeypatch.setattr("keyring.get_password", lookup)
+    app.state.credential_store = default_credential_store()
+    if not configured:
+        app.state.settings_repository.list_integrations.return_value = []
+        app.state.settings_repository.has_broker_settings_history.return_value = False
+    response = client.get("/v1/local-workspace")
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "credential_store_timeout"
+    assert "synthetic-secret" not in response.text
+    assert lookup.call_count == 1

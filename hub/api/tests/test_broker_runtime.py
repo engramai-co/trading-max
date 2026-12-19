@@ -37,7 +37,7 @@ def _stub_empty_keychain(monkeypatch, entries: dict[tuple[str, str], str] | None
         return subprocess.CompletedProcess(arguments, 44, "", "item not found")
 
     monkeypatch.setitem(sys.modules, "keyring", SimpleNamespace(get_password=lookup))
-    monkeypatch.setattr(trading212.subprocess, "run", fake_security)
+    monkeypatch.setattr(subprocess, "run", fake_security)
 
 
 def _fake_sync(tmp_path, synced_profiles: list[str]):
