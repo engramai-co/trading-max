@@ -25,7 +25,7 @@ def _settings(root: Path, *, provider: str) -> Settings:
 
 @pytest.fixture
 def ambient_provider_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     monkeypatch.setenv("TRADING_MAX_LLM_PROVIDER", "openai")
     for provider in ("OPENAI", "OPENCODE", "DEEPSEEK"):
         monkeypatch.setenv(f"{provider}_API_KEY", "synthetic-secret")

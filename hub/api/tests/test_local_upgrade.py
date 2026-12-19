@@ -1328,6 +1328,16 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     assert web_before == "synthetic-1.97.16"
 
     env_file = state_root / "secrets/trading_max.env"
+    expected_env = env_file.read_bytes()
+    legacy_env = expected_env.replace(b"TRADING_MAX_STATE_ROOT=", b"TRADING_MAX_DATA_ROOT=")
+    env_file.write_bytes(legacy_env)
+    agents = list((home / "Library/LaunchAgents").glob("com.engram.trading-max.local.*.plist"))
+    assert len(agents) == 3
+    for agent in agents:
+        payload = plistlib.loads(agent.read_bytes())
+        variables = payload["EnvironmentVariables"]
+        variables["TRADING_MAX_DATA_ROOT"] = variables.pop("TRADING_MAX_STATE_ROOT")
+        agent.write_bytes(plistlib.dumps(payload))
     env_file.chmod(0o644)
     (state_root / "runtime/start.pid").write_text("999999\n", encoding="utf-8")
 
@@ -1400,6 +1410,11 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
         (state_root / "runtime/start.pid").unlink(missing_ok=True)
 
     assert up_res.returncode == 0, up_res.stdout + up_res.stderr
+    assert env_file.read_bytes() == expected_env
+    for agent in agents:
+        variables = plistlib.loads(agent.read_bytes())["EnvironmentVariables"]
+        assert variables["TRADING_MAX_STATE_ROOT"] == str(state_root)
+        assert "TRADING_MAX_DATA_ROOT" not in variables
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     ready_after, web_after = _wait_ready(api_port, web_port)
     assert ready_after["status"] == "ready"
@@ -1458,6 +1473,7 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     assert web_rb1 == "synthetic-1.97.17"
     assert not global_uv_fail.exists() and not global_npm_fail.exists()
 
+    env_file.write_bytes(legacy_env)
     fail_ready_env = {
         **env,
         "TRADING_MAX_UPGRADE_WAIT_SECONDS": "4",
@@ -1473,6 +1489,7 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
         timeout=90,
     )
     assert fail_ready.returncode != 0
+    assert env_file.read_bytes() == expected_env
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     backups_v19 = sorted(backup_root.glob("upgrade-*-to-v1.97.19"))
     assert len(backups_v19) == 1
@@ -1667,7 +1684,6 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -3226,6 +3242,9 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
             ),
             encoding="utf-8",
         )
+        if tag == "v1.97.33":
+            (checkout / "deploy/local/start.sh").write_text("exit 1\n")
+            _git("add", "deploy/local/start.sh", cwd=checkout)
         orig_cli = cli_py.read_text(encoding="utf-8")
         assert setup_marker_target in orig_cli
         cli_py.write_text(
@@ -3248,9 +3267,7 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
     make_setup_mutator_tag(
         "v1.97.30",
         "1.97.30",
-        "        import os, sqlite3\n"
-        "        _sr = Path(os.environ['TRADING_MAX_DATA_ROOT'])\n"
-        "        with sqlite3.connect(_sr / 'trading_max.db') as _c:\n"
+        "        with sqlite3.connect(state_root / 'trading_max.db') as _c:\n"
         "            _tbl = _c.execute(\"SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'\").fetchone()\n"
         "            _c.execute('UPDATE app_settings SET value = value || \"_mut\" WHERE key = (SELECT key FROM app_settings LIMIT 1)' if _c.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'\").fetchone() else \"SELECT 1\")\n"
         "            if _c.execute(\"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='accounts'\").fetchone()[0]:\n"
@@ -3260,25 +3277,33 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
     make_setup_mutator_tag(
         "v1.97.31",
         "1.97.31",
-        "        import os\n"
-        "        Path(os.environ['TRADING_MAX_DATA_ROOT'], 'index.sqlite3').unlink(missing_ok=True)\n",
+        "        (state_root / 'index.sqlite3').unlink(missing_ok=True)\n",
     )
     make_setup_mutator_tag(
         "v1.97.32",
         "1.97.32",
-        "        import os\n"
-        "        _sr = Path(os.environ['TRADING_MAX_DATA_ROOT'])\n"
         "        _found = False\n"
-        "        for _art in sorted((_sr / 'artifacts' / 'sha256').rglob('*')):\n"
+        "        for _art in sorted((state_root / 'artifacts' / 'sha256').rglob('*')):\n"
         "            if _art.is_file():\n"
         "                _art.write_bytes(b'corrupted-artifact-bytes')\n"
         "                _found = True\n"
         "                break\n"
         "        assert _found, 'no artifact found under artifacts/sha256 to corrupt'\n",
     )
+    make_setup_mutator_tag(
+        "v1.97.33",
+        "1.97.33",
+        "        with (state_root / 'secrets/trading_max.env').open('a') as f:\n"
+        "            f.write('LOCAL_SETTING=changed\\n')\n",
+    )
     _git("checkout", "--detach", "refs/tags/v1.97.16", cwd=checkout)
 
-    for tag in ("v1.97.30", "v1.97.31", "v1.97.32"):
+    for tag in ("v1.97.30", "v1.97.31", "v1.97.32", "v1.97.33"):
+        if tag == "v1.97.33":
+            path = state_root / "secrets/trading_max.env"
+            path.write_bytes(
+                path.read_bytes().replace(b"TRADING_MAX_STATE_ROOT=", b"TRADING_MAX_DATA_ROOT=")
+            )
         res = subprocess.run(
             ["/bin/bash", upgrade, "--trust-local-tag", tag],
             cwd=checkout,
@@ -3292,6 +3317,8 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
         assert "keeping services STOPPED" in res.stderr, (
             f"{tag} failed to detect state change: {res.stderr}"
         )
+        if tag == "v1.97.33":
+            assert "secrets/trading_max.env changed during failed upgrade" in res.stderr
         sj = json.loads((state_root / "runtime/upgrade-journal.json").read_text(encoding="utf-8"))
         assert sj["phase"] == "stopped_incompatible"
         rest = subprocess.run(
@@ -3326,7 +3353,6 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
         cwd=checkout_other,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -3435,7 +3461,6 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6181,7 +6206,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         env={
             **env,
             "PYTHONPATH": f"{checkout_other / 'backend' / 'src'}:{checkout_other / 'services' / 'api'}",
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6217,7 +6241,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout_other,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6251,7 +6274,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6289,7 +6311,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6305,7 +6326,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6618,7 +6638,6 @@ def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
         cwd=checkout_b,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6651,7 +6670,6 @@ def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
         cwd=checkout_a,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7566,7 +7584,6 @@ def test_bridge_verify_stopped_recognizes_python_interpreter_flags(
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7676,7 +7693,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         cwd=checkout_b,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7714,7 +7730,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         env={
             **env,
             "PYTHONPATH": f"{checkout_b / 'backend' / 'src'}{os.pathsep}{checkout_b}",
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7759,7 +7774,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
     base_py = Path(sys.executable).resolve()
     cwd_only_env = {k: v for k, v in env.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}}
     cwd_only_env["PYTHONUSERBASE"] = str(userbase)
-    cwd_only_env["TRADING_MAX_DATA_ROOT"] = str(state_root)
     cwd_only_env["TRADING_MAX_STATE_ROOT"] = str(state_root)
     cwd_only_worker = subprocess.Popen(
         [str(base_py), "-m", "trading_max_api.worker_main"],
@@ -7805,7 +7819,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         )
         brew_env = {k: v for k, v in env.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}}
         brew_env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
-        brew_env["TRADING_MAX_DATA_ROOT"] = str(state_root)
         brew_env["TRADING_MAX_STATE_ROOT"] = str(state_root)
         brew_worker = subprocess.Popen(
             [str(brew_venv / "bin/python"), "-m", "trading_max_api.worker_main"],
@@ -9938,7 +9951,6 @@ def test_bridge_worker_main_exits_cleanly_on_back_to_back_sigterm(upgrade_env: d
     worker_env = {
         **env,
         "TRADING_MAX_STATE_ROOT": str(state_root),
-        "TRADING_MAX_DATA_ROOT": str(state_root),
     }
     try:
         for interp in interpreters:

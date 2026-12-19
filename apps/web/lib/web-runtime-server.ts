@@ -29,10 +29,8 @@ function isSymlinkPath(targetPath: string): boolean {
   }
 }
 
-function resolveDataRoot(): string | null {
-  const configured =
-    process.env.TRADING_MAX_DATA_ROOT?.trim() ||
-    process.env.TRADING_MAX_STATE_ROOT?.trim();
+function resolveStateRoot(): string | null {
+  const configured = process.env.TRADING_MAX_STATE_ROOT?.trim();
   return configured ? path.resolve(configured) : null;
 }
 
@@ -83,7 +81,7 @@ export function startWebRuntimeTelemetry(): void {
   if (telemetryStarted) return;
   if (process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) return;
 
-  const dataRoot = resolveDataRoot();
+  const dataRoot = resolveStateRoot();
   const status = webComponentRuntimeStatus();
   if (!dataRoot || !status) return;
 

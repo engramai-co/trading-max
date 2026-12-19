@@ -38,10 +38,24 @@ def test_setup_creates_external_bootstrap_and_latest_schema(
     env_path = state_root / "secrets" / "trading_max.env"
     assert env_path.is_file()
     bootstrap = env_path.read_text(encoding="utf-8")
+    assert cli._read_env(env_path)["TRADING_MAX_STATE_ROOT"] == str(state_root)
+    assert "TRADING_MAX_DATA_ROOT" not in bootstrap
     assert "TRADING_MAX_DEPLOYMENT_MODE=local_workstation" in bootstrap
     assert "TRADING_MAX_SECURITY_PROFILE_REQUEST_BUDGET=48" in bootstrap
     assert f"TRADING_MAX_CREDENTIAL_SERVICE={DEFAULT_CREDENTIAL_SERVICE}." in bootstrap
     assert main(["doctor", "--state-root", str(state_root)]) == 0
+
+
+def test_setup_renames_only_legacy_root_and_preserves_custom_bootstrap(tmp_path: Path) -> None:
+    state = tmp_path / "custom state"
+    assert cli.setup(state) == 0
+    path = state / "secrets/trading_max.env"
+    expected = path.read_bytes() + b"LOCAL_SETTING='custom value'\n"
+    path.write_bytes(expected.replace(b"TRADING_MAX_STATE_ROOT=", b"TRADING_MAX_DATA_ROOT="))
+    assert cli.setup(state) == 0
+    assert path.read_bytes() == expected
+    assert cli.setup(state) == 0
+    assert path.read_bytes() == expected
 
 
 def test_doctor_is_read_only_when_schema_is_stale(
@@ -359,9 +373,9 @@ def test_doctor_rejects_missing_or_relative_bootstrap_data_roots(
     path = state_root / "secrets" / "trading_max.env"
     values = cli._read_env(path)
     if configured_root is None:
-        values.pop("TRADING_MAX_DATA_ROOT")
+        values.pop("TRADING_MAX_STATE_ROOT")
     else:
-        values["TRADING_MAX_DATA_ROOT"] = configured_root
+        values["TRADING_MAX_STATE_ROOT"] = configured_root
     cli._write_env(path, values)
 
     assert main(["doctor", "--state-root", str(state_root)]) == 1

@@ -11,7 +11,7 @@ import pytest
 def isolated_api_environment(tmp_path_factory):
     root = tmp_path_factory.mktemp("api")
     with pytest.MonkeyPatch.context() as environment:
-        environment.setenv("TRADING_MAX_DATA_ROOT", str(root / "state"))
+        environment.setenv("TRADING_MAX_STATE_ROOT", str(root / "state"))
         environment.setenv("TRADING_MAX_LOG_DIR", str(root / "logs"))
         environment.setenv(
             "TRADING_MAX_CREDENTIAL_SERVICE", "com.engram.trading-max.credentials.pytest"

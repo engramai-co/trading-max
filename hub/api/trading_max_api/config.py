@@ -23,7 +23,7 @@ DEFAULT_FULL_REFRESH_TIMES = ("06:30", "12:00", "17:30", "22:30")
 def default_data_root() -> Path:
     """Return a safe state root for the current execution environment.
 
-    Production launchd services always inject TRADING_MAX_DATA_ROOT. Keeping a
+    Production launchd services always inject TRADING_MAX_STATE_ROOT. Keeping a
     repository-local development default avoids writing a developer's home
     directory merely by importing the FastAPI app in tests or tooling.
     """
@@ -291,11 +291,13 @@ class Settings:
         if environment == "production":
             data_root = self.data_root.expanduser()
             if not data_root.is_absolute():
-                raise RuntimeError("TRADING_MAX_DATA_ROOT must be an absolute path in production")
+                raise RuntimeError("TRADING_MAX_STATE_ROOT must be an absolute path in production")
             if APP_ROOT is not None and (
                 data_root.resolve() == APP_ROOT or APP_ROOT in data_root.resolve().parents
             ):
-                raise RuntimeError("TRADING_MAX_DATA_ROOT must be outside the application checkout")
+                raise RuntimeError(
+                    "TRADING_MAX_STATE_ROOT must be outside the application checkout"
+                )
             if self.embedded_worker:
                 raise RuntimeError("TRADING_MAX_EMBEDDED_WORKER=true is not allowed in production")
             if not self.api_token:

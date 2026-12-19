@@ -125,8 +125,7 @@ def test_admin_credentials_store_only_hashes_and_support_cli_issue_list_revoke(
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
-    monkeypatch.delenv("TRADING_MAX_STATE_ROOT", raising=False)
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     assert (
         cli_main(
             [
@@ -1353,29 +1352,24 @@ def test_p1_6_volume_reader_checks_all_roots_and_returns_none_on_oserror(tmp_pat
     assert read_volume_available_bytes([root_a], statvfs=failing_statvfs) is None
 
 
-def test_p2_5_cli_admin_credential_rejects_ambiguous_or_default_state_root(
+def test_cli_admin_credential_ignores_legacy_data_root(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys,
 ) -> None:
     dir_a = tmp_path / "root-a"
     dir_b = tmp_path / "root-b"
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(dir_a))
     monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(dir_b))
-    assert cli_main(["admin-credential", "issue"]) == 1
-    assert capsys.readouterr().err
-
     monkeypatch.delenv("TRADING_MAX_STATE_ROOT", raising=False)
-    monkeypatch.delenv("TRADING_MAX_DATA_ROOT", raising=False)
-    monkeypatch.delenv("TRADING_MAX_ENV", raising=False)
     assert cli_main(["admin-credential", "list"]) == 1
-    assert capsys.readouterr().err
+    assert "TRADING_MAX_STATE_ROOT" in capsys.readouterr().err
 
     monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(dir_a))
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(dir_b))
-    assert cli_main(["admin-credential", "issue", "--state-root", str(dir_a)]) == 0
+    assert cli_main(["admin-credential", "issue"]) == 0
     assert diagnostics_db_path(dir_a).is_file()
     assert not diagnostics_db_path(dir_b).exists()
+    assert cli_main(["admin-credential", "issue", "--state-root", str(dir_b)]) == 0
+    assert diagnostics_db_path(dir_b).is_file()
     capsys.readouterr()
 
 

@@ -55,7 +55,7 @@ Cutover sequence:
 1. Capture service definitions and env under `state/secrets/deployment-backups`.
 2. Stop the three services, rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
-4. Normalise bootstrap config (`configure-host.py --preserve-credentials`), apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (ops pins main for implicit releases and the target for explicit SHAs). Either failure triggers rollback.
+4. Run `configure-host.py --preserve-credentials` to replace the legacy root key with `TRADING_MAX_STATE_ROOT` in the bootstrap file. Apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (ops pins main for implicit releases and the target for explicit SHAs). Either failure triggers rollback.
 5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
 
 ## Configuration and schedules

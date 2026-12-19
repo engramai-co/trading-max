@@ -125,7 +125,7 @@ def test_single_source_of_truth_prevents_default_model_drift(
     monkeypatch.delenv("TRADING_MAX_LLM_MODEL", raising=False)
     monkeypatch.delenv("TRADING_MAX_LLM_PROVIDER", raising=False)
 
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     assert Settings(data_root=tmp_path).llm_model == DEFAULT_OPENAI_MODEL
     assert Settings.from_env().llm_model == DEFAULT_OPENAI_MODEL
     assert LLMRoutePolicyUpdate().default_route == DEFAULT_ROUTE

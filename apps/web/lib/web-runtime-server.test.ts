@@ -28,7 +28,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-03T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
     const signalSpy = vi.spyOn(process, "once");
@@ -99,7 +99,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-03T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
     startWebRuntimeTelemetry();
@@ -121,7 +121,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-15T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
     vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "personal_tailnet");
     vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "tailscale BackendState is Starting");
 

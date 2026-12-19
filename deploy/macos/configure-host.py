@@ -353,6 +353,7 @@ def main() -> int:
     args = parser.parse_args()
 
     values, existing_mode = _read_existing_env()
+    values.pop("TRADING_MAX_DATA_ROOT", None)
     previous_values = dict(values)
     stdin_credentials = credentials_from_stdin() if args.credentials_stdin else None
     deepseek_api_key: str | None = None
@@ -423,7 +424,7 @@ def main() -> int:
         {
             "TRADING_MAX_ENV": "production",
             "TRADING_MAX_DEPLOYMENT_MODE": "personal_tailnet",
-            "TRADING_MAX_DATA_ROOT": str(STATE_ROOT),
+            "TRADING_MAX_STATE_ROOT": str(STATE_ROOT),
             "TRADING_MAX_API_TOKEN": token,
             "TRADING_MAX_API_HOST": "127.0.0.1",
             "TRADING_MAX_API_PORT": "8421",
@@ -466,7 +467,7 @@ def main() -> int:
 
     if args.preserve_credentials:
         normalized = {
-            "TRADING_MAX_DATA_ROOT",
+            "TRADING_MAX_STATE_ROOT",
             "TRADING_MAX_API_TOKEN",
             "TRADING_MAX_API_HOST",
             "TRADING_MAX_API_PORT",
@@ -483,7 +484,7 @@ def main() -> int:
     preferred_order = (
         "TRADING_MAX_ENV",
         "TRADING_MAX_DEPLOYMENT_MODE",
-        "TRADING_MAX_DATA_ROOT",
+        "TRADING_MAX_STATE_ROOT",
         "TRADING_MAX_API_TOKEN",
         "TRADING_MAX_API_HOST",
         "TRADING_MAX_API_PORT",

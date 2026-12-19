@@ -410,7 +410,7 @@ def main() -> None:
     args = parser.parse_args()
     state = args.state_root.expanduser().resolve()
     prepare_destination(state)
-    os.environ["TRADING_MAX_DATA_ROOT"] = str(state)
+    os.environ["TRADING_MAX_STATE_ROOT"] = str(state)
     build(state, json.loads(args.broker_fixture.read_text()), resume=args.resume)
 
 

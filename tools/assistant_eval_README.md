@@ -50,9 +50,8 @@ Run from the evaluation checkout as the macOS user who runs the Hub, with access
   set -eu
   umask 077
   export TRADING_MAX_STATE_ROOT="${TRADING_MAX_STATE_ROOT:-$HOME/Library/Application Support/Trading Max}"
-  export TRADING_MAX_DATA_ROOT="$TRADING_MAX_STATE_ROOT"
   export TRADING_MAX_CREDENTIAL_SERVICE="${TRADING_MAX_CREDENTIAL_SERVICE:-com.engram.trading-max.credentials}"
-  test -f "$TRADING_MAX_DATA_ROOT/trading_max.db"
+  test -f "$TRADING_MAX_STATE_ROOT/trading_max.db"
   uv run --frozen python tools/assistant_eval_suite_a.py --real \
     --provider openai-codex --model gpt-6-luna --billing subscription --max-requests 600 \
     --holdout-file "$HOME/.local/state/trading-max-eval/suite-a-holdout.json" \

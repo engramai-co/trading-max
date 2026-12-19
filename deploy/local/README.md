@@ -1,14 +1,16 @@
 # Local workstation upgrades, rollback and uninstall
 
-**Upgrading from a release with Pi login to native Python login.** The old
-script always tries to install a removed package. After fetching and verifying
-the target release tag, use its script for this upgrade. Run from the checkout
-with the same state root and service user as usual.
+**Use the target tag’s script** when moving from Pi login to native Python
+login or when migrating a bootstrap file or LaunchAgent that uses
+`TRADING_MAX_DATA_ROOT`. Older scripts can try to install a removed package
+or treat the key rename as an incompatible state change. Fetch and verify
+the target tag first. Run from the checkout as the usual service user
+with the same state root.
 
 ```bash
 (
   set -eu
-  : "${TARGET_TAG:?Set TARGET_TAG to the verified native-login release tag}"
+  : "${TARGET_TAG:?Set TARGET_TAG to the verified release tag}"
   runner="$(mktemp)"
   trap 'rm -f "$runner"' EXIT
   git show "refs/tags/$TARGET_TAG:deploy/local/upgrade.sh" > "$runner"
@@ -19,7 +21,7 @@ with the same state root and service user as usual.
 
 Maintains a source checkout in `local_workstation` mode, either in the foreground with [start.sh](start.sh) or as three per-user macOS login services (`com.engram.trading-max.local.{api,worker,web}`) via [install-macos-service.py](install-macos-service.py). For first-time setup, see [local installation](../../docs/installation/local-installation.md).
 
-[run-web.sh](run-web.sh) exports only the backend URL and proxy token, deployment and environment settings, state and data roots, allowed hosts, and loopback listener settings to the web server.
+[run-web.sh](run-web.sh) exports only the backend URL and proxy token, deployment and environment settings, state root, allowed hosts, and loopback listener settings to the web server.
 
 ## Upgrade to a release tag
 
@@ -49,6 +51,11 @@ Steps performed:
 3. **Quiescent backup** to `~/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<tag>` (`0700`/`0600`), excluding transient PID/lock files, verifying `latest.json`, manifests and referenced objects. Backups are never deleted automatically; never restore `.partial-*` directories.
 4. **Runtime snapshot** of `.venv`, `.next` and helper dependencies so offline rollback needs no network.
 5. **Checkout & rebuild** (`uv sync --all-packages --frozen`, `npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund`, `npm --prefix apps/web run build`), run `trading-max setup`, start services and verify `/ready`, worker PID and fresh heartbeat, `/health` metadata, `/v1/snapshots/latest` and web root. If foreground `start.sh` was stopped before the run, temporary verification processes are stopped afterward.
+
+The upgrade checks the existing directory before stopping services. The target
+`trading-max setup` renames the bootstrap key to `TRADING_MAX_STATE_ROOT`
+and the service installer regenerates all three LaunchAgents with that key.
+For custom foreground installations, export `TRADING_MAX_STATE_ROOT` first.
 
 After `SIGKILL` or power loss, inspect the journal and run:
 

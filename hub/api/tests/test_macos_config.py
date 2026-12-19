@@ -157,6 +157,7 @@ def test_upgrade_normalizes_paths_without_opening_credential_store(tmp_path: Pat
     env_path = tmp_path / "secrets/trading_max.env"
     env_path.parent.mkdir()
     env_path.write_text(
+        f"TRADING_MAX_DATA_ROOT={tmp_path}\n"
         "T212_INVEST_API_KEY=synthetic-key\nTRADING_MAX_API_TOKEN=synthetic-token\n"
         "TRADING_MAX_FULL_REFRESH_TIMES=08:00,20:00\nTRADING_MAX_ALERT_MONITOR_ENABLED=false\n"
     )
@@ -170,6 +171,8 @@ def test_upgrade_normalizes_paths_without_opening_credential_store(tmp_path: Pat
     monkeypatch.setattr(sys, "argv", ["configure-host.py", "--preserve-credentials"])
     assert module.main() == 0
     values = module.read_existing()
+    assert "TRADING_MAX_DATA_ROOT" not in values
+    assert values["TRADING_MAX_STATE_ROOT"] == str(tmp_path)
     assert values["T212_INVEST_API_KEY"] == "synthetic-key"
     assert values["TRADING_MAX_API_TOKEN"] == "synthetic-token"
     assert values["PORTFOLIO_BACKEND_TOKEN"] == "synthetic-token"

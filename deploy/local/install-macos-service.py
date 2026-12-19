@@ -487,7 +487,7 @@ def _verify_agents_ownership(
                         )
                 env = payload.get("EnvironmentVariables") or {}
                 if isinstance(env, dict) and expected_state_root is not None:
-                    sr = env.get("TRADING_MAX_STATE_ROOT")
+                    sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
                     if isinstance(sr, str) and sr.strip():
                         sr_resolved = Path(sr).expanduser().resolve(strict=False)
                         if sr_resolved != expected_state_root:
@@ -532,7 +532,9 @@ def _verify_agents_ownership(
                     )
                 job_verified_app = True
         job_verified_sr = False
-        env_val = _launchctl_env_value(stdout, "TRADING_MAX_STATE_ROOT")
+        env_val = _launchctl_env_value(stdout, "TRADING_MAX_STATE_ROOT") or _launchctl_env_value(
+            stdout, "TRADING_MAX_DATA_ROOT"
+        )
         if env_val and expected_state_root is not None:
             if Path(env_val).expanduser().resolve(strict=False) != expected_state_root:
                 raise ValueError(
@@ -570,7 +572,9 @@ def _verify_agents_ownership(
                         else None
                     )
                     if isinstance(lenv, dict) and expected_state_root is not None:
-                        lsr = lenv.get("TRADING_MAX_STATE_ROOT")
+                        lsr = lenv.get("TRADING_MAX_STATE_ROOT") or lenv.get(
+                            "TRADING_MAX_DATA_ROOT"
+                        )
                         if (
                             isinstance(lsr, str)
                             and lsr.strip()

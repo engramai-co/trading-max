@@ -1525,28 +1525,19 @@ def test_p1_6_monitor_disk_statvfs_preserves_state_on_error_and_recovers(
     assert recovered.active_issues == []
 
 
-def test_p2_5_hub_and_cli_share_state_root_resolution_and_reject_conflicts(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
+def test_hub_ignores_legacy_data_root(tmp_path: Path, monkeypatch: Any) -> None:
     import pytest
     from trading_max.infrastructure import AmbiguousStateRootError
-    from trading_max_api.config import default_data_root
+    from trading_max_api.config import Settings
 
-    dir_a = tmp_path / "a"
-    dir_b = tmp_path / "b"
-    monkeypatch.delenv("TRADING_MAX_ENV", raising=False)
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(dir_a))
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(dir_b))
-    with pytest.raises(AmbiguousStateRootError):
-        default_data_root()
+    monkeypatch.setenv("TRADING_MAX_ENV", "production")
+    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "legacy"))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
+    assert Settings.from_env().data_root == tmp_path.resolve()
 
-    monkeypatch.delenv("TRADING_MAX_DATA_ROOT", raising=False)
-    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(dir_a))
-    assert default_data_root() == dir_a.resolve()
-
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(dir_a))
-    assert default_data_root() == dir_a.resolve()
+    monkeypatch.delenv("TRADING_MAX_STATE_ROOT")
+    with pytest.raises(AmbiguousStateRootError, match="TRADING_MAX_STATE_ROOT"):
+        Settings.from_env()
 
 
 def test_p3_2_oversized_cursor_returns_400_invalid_cursor_not_422(tmp_path: Path) -> None:

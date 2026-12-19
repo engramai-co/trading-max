@@ -24,7 +24,7 @@ def test_legacy_single_nightly_time_remains_a_supported_environment_fallback(
     monkeypatch,
     tmp_path,
 ) -> None:
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     monkeypatch.delenv("TRADING_MAX_FULL_REFRESH_TIMES", raising=False)
     monkeypatch.setenv("TRADING_MAX_NIGHTLY_HOUR", "9")
     monkeypatch.setenv("TRADING_MAX_NIGHTLY_MINUTE", "15")
@@ -54,13 +54,13 @@ def test_development_uses_typed_runtime_by_default(monkeypatch, tmp_path) -> Non
 
 def test_production_requires_external_absolute_data_root(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("TRADING_MAX_ENV", "production")
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", "relative-state")
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", "relative-state")
 
     with pytest.raises(RuntimeError, match="absolute path"):
         default_data_root()
 
     checkout_state = APP_ROOT / "runtime"
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(checkout_state))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(checkout_state))
     with pytest.raises(RuntimeError, match="outside the application checkout"):
         default_data_root()
 
@@ -88,7 +88,7 @@ def test_typed_app_wires_typed_analysis_and_job_control_planes(tmp_path: Path) -
 def test_legacy_or_custom_schedule_uses_its_final_slot_for_reconciliation(
     monkeypatch, tmp_path, times
 ):
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     monkeypatch.delenv("TRADING_MAX_DAILY_RECONCILIATION_TIME", raising=False)
     monkeypatch.setenv("TRADING_MAX_NIGHTLY_HOUR", "9")
     monkeypatch.setenv("TRADING_MAX_NIGHTLY_MINUTE", "15")
@@ -122,12 +122,12 @@ def test_api_modules_share_single_source_migrations_and_repository_root(
     monkeypatch.setattr(config, "APP_ROOT", None)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("TRADING_MAX_ENV", raising=False)
-    monkeypatch.delenv("TRADING_MAX_DATA_ROOT", raising=False)
+    monkeypatch.delenv("TRADING_MAX_STATE_ROOT", raising=False)
     assert config.default_data_root() == (tmp_path / "runtime").resolve()
 
     monkeypatch.setenv("TRADING_MAX_ENV", "production")
     external_state = tmp_path / "prod-state"
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(external_state))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(external_state))
     assert config.default_data_root() == external_state.resolve()
     prod_settings = Settings(data_root=external_state, api_token="synthetic-secret")
     prod_settings.validate_runtime_mode()

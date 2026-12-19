@@ -115,7 +115,7 @@ def _connection(
         data_root = default_data_root()
         if data_root.is_relative_to(ROOT):
             raise EvalConfigurationError(
-                "set TRADING_MAX_DATA_ROOT to the configured workspace outside the repository "
+                "set TRADING_MAX_STATE_ROOT to the configured workspace outside the repository "
                 "so OAuth refresh uses the same lock as the app"
             )
         database_path = data_root / "trading_max.db"

@@ -134,7 +134,6 @@ class AmbiguousStateRootError(RuntimeError):
 
 
 def _validate_configured_state_root(
-    name: str,
     raw_value: str,
     *,
     environment: str,
@@ -142,14 +141,14 @@ def _validate_configured_state_root(
 ) -> Path:
     raw = Path(raw_value).expanduser()
     if environment == "production" and not raw.is_absolute():
-        raise RuntimeError(f"{name} must be an absolute path in production")
+        raise RuntimeError("TRADING_MAX_STATE_ROOT must be an absolute path in production")
     resolved = raw.resolve()
     if (
         environment == "production"
         and app_root is not None
         and (resolved == app_root or app_root in resolved.parents)
     ):
-        raise RuntimeError(f"{name} must be outside the application checkout")
+        raise RuntimeError("TRADING_MAX_STATE_ROOT must be outside the application checkout")
     return resolved
 
 
@@ -166,49 +165,20 @@ def resolve_hub_state_root(
     if explicit is not None:
         return explicit.expanduser().resolve()
     environment = environ.get("TRADING_MAX_ENV", "development").strip().lower()
-    raw_data = (environ.get("TRADING_MAX_DATA_ROOT") or "").strip()
     raw_state = (environ.get("TRADING_MAX_STATE_ROOT") or "").strip()
-    if raw_data and raw_state:
-        data_root = _validate_configured_state_root(
-            "TRADING_MAX_DATA_ROOT",
-            raw_data,
-            environment=environment,
-            app_root=app_root,
-        )
-        state_root = _validate_configured_state_root(
-            "TRADING_MAX_STATE_ROOT",
-            raw_state,
-            environment=environment,
-            app_root=app_root,
-        )
-        if data_root != state_root:
-            raise AmbiguousStateRootError(
-                "TRADING_MAX_DATA_ROOT and TRADING_MAX_STATE_ROOT point to different directories; "
-                "pass --state-root or align both variables"
-            )
-        return data_root
-    if raw_data:
-        return _validate_configured_state_root(
-            "TRADING_MAX_DATA_ROOT",
-            raw_data,
-            environment=environment,
-            app_root=app_root,
-        )
     if raw_state:
         return _validate_configured_state_root(
-            "TRADING_MAX_STATE_ROOT",
             raw_state,
             environment=environment,
             app_root=app_root,
         )
     if environment == "production":
         raise AmbiguousStateRootError(
-            "TRADING_MAX_DATA_ROOT must be explicitly configured in production"
+            "TRADING_MAX_STATE_ROOT must be explicitly configured in production"
         )
     if not allow_development_fallback:
         raise AmbiguousStateRootError(
-            "state root is ambiguous when neither TRADING_MAX_DATA_ROOT nor "
-            "TRADING_MAX_STATE_ROOT is set; pass --state-root explicitly"
+            "TRADING_MAX_STATE_ROOT is not set; pass --state-root explicitly"
         )
     base_root = app_root if app_root is not None else Path.cwd()
     return (base_root / "runtime").resolve()

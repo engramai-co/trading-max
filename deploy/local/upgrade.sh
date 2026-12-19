@@ -3254,7 +3254,7 @@ for name in ("api", "worker", "web", "backup"):
                 )
             env = payload.get("EnvironmentVariables") or {}
             if isinstance(env, dict) and rec_sr is not None:
-                sr = env.get("TRADING_MAX_STATE_ROOT")
+                sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
                 if isinstance(sr, str) and sr.strip():
                     sr_resolved = Path(sr).expanduser().resolve(strict=False)
                     if sr_resolved != rec_sr:
@@ -3407,7 +3407,7 @@ for name in ("api", "worker", "web"):
         )
     env = payload.get("EnvironmentVariables") or {}
     if isinstance(env, dict):
-        sr = env.get("TRADING_MAX_STATE_ROOT")
+        sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
         if isinstance(sr, str) and sr.strip():
             state_roots.add(str(Path(sr).expanduser().resolve(strict=False)))
         nb = env.get("TRADING_MAX_NODE_BINARY")
@@ -3541,10 +3541,10 @@ deploy_mode = values.get("TRADING_MAX_DEPLOYMENT_MODE", "local_workstation").str
 if deploy_mode != "local_workstation":
     raise SystemExit("deploy/local/upgrade.sh only supports local_workstation mode")
 
-configured_root = values.get("TRADING_MAX_DATA_ROOT", "").strip()
+configured_root = (values.get("TRADING_MAX_STATE_ROOT") or values.get("TRADING_MAX_DATA_ROOT", "")).strip()
 if configured_root:
     if Path(configured_root).expanduser().resolve(strict=False) != state_root:
-        raise SystemExit(f"TRADING_MAX_DATA_ROOT in {env_file} does not match {state_root}")
+        raise SystemExit(f"configured state root in {env_file} does not match {state_root}")
 
 env_api_host = values.get("TRADING_MAX_API_HOST", "").strip()
 env_api_port = values.get("TRADING_MAX_API_PORT", "").strip()
@@ -6905,8 +6905,10 @@ check_backward_compatible_state() {
   if ! "$py" - "$APP_ROOT" "$PREVIOUS_COMMIT" "$STATE_ROOT" "$QUIESCENT_FINGERPRINT_FILE" "$CANDIDATE_WRITERS_STARTED" "$TMP_WORK_DIR" "$QUIESCENT_FINGERPRINT_SHA256" <<'PY'
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -7073,6 +7075,19 @@ if unknown_migrations:
         f"new database migrations applied ({', '.join(unknown_migrations)}) not supported by {prev_commit}"
     )
 
+env_path = state_root / "secrets/trading_max.env"
+cur_env_sha = sha256_file(env_path) if env_path.is_file() else None
+if cur_env_sha != baseline.get("env_sha256"):
+    prior = re.sub(
+        rb"(?m)^([ \t]*)TRADING_MAX_STATE_ROOT(?=[ \t]*=)",
+        rb"\1TRADING_MAX_DATA_ROOT",
+        env_path.read_bytes(),
+        count=1,
+    )
+    if hashlib.sha256(prior).hexdigest() != baseline.get("env_sha256"):
+        raise SystemExit("secrets/trading_max.env changed during failed upgrade")
+    current_files["secrets/trading_max.env"] = baseline["env_sha256"]
+
 base_files = baseline.get("files") or {}
 for rel_file, expected_sha in base_files.items():
     if rel_file not in current_files:
@@ -7090,11 +7105,6 @@ latest_path = state_root / "latest.json"
 cur_latest_sha = sha256_file(latest_path) if latest_path.is_file() else None
 if cur_latest_sha != baseline.get("latest_sha256"):
     raise SystemExit("latest.json snapshot pointer changed during failed upgrade")
-
-env_path = state_root / "secrets/trading_max.env"
-cur_env_sha = sha256_file(env_path) if env_path.is_file() else None
-if cur_env_sha != baseline.get("env_sha256"):
-    raise SystemExit("secrets/trading_max.env changed during failed upgrade")
 
 if latest_path.is_file():
     env_vals: dict[str, str] = {}
@@ -8291,9 +8301,9 @@ for line_no, line in enumerate(env_file.read_text(encoding="utf-8").splitlines()
 
 if values.get("TRADING_MAX_DEPLOYMENT_MODE", "local_workstation").strip().lower() != "local_workstation":
     raise SystemExit("backup bootstrap deployment mode is not local_workstation")
-cfg_root = values.get("TRADING_MAX_DATA_ROOT", "").strip()
+cfg_root = (values.get("TRADING_MAX_STATE_ROOT") or values.get("TRADING_MAX_DATA_ROOT", "")).strip()
 if cfg_root and Path(cfg_root).expanduser().resolve(strict=False) != state_root:
-    raise SystemExit(f"backup TRADING_MAX_DATA_ROOT ({cfg_root}) does not match target state root {state_root}")
+    raise SystemExit(f"backup state root ({cfg_root}) does not match target state root {state_root}")
 
 main_db = backup_dir / "trading_max.db"
 if not main_db.is_file():
