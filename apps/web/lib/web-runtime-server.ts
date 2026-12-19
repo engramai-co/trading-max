@@ -20,6 +20,7 @@ const WEB_RUNTIME_FILENAME = "web-runtime.json";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
 let telemetryStarted = false;
+let cleanupWarningIssued = false;
 
 function isSymlinkPath(targetPath: string): boolean {
   try {
@@ -70,10 +71,16 @@ function writeWebRuntimeFile(
       mode: 0o600,
     });
     renameSync(tempPath, filePath);
-  } finally {
+  } catch (publishError) {
     try {
       unlinkSync(tempPath);
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT" && !cleanupWarningIssued) {
+        cleanupWarningIssued = true;
+        console.warn("Web runtime cleanup failed. Check runtime/.pending-web-*.tmp");
+      }
+    }
+    throw publishError;
   }
 }
 
