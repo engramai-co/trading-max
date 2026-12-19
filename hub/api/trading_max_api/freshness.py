@@ -1282,6 +1282,24 @@ def _eval_performance(
     lines = []
     for profile in profiles:
         code = _CODE_BY_PROFILE[profile]
+        nav = refs.get(f"account/nav/daily_nav_{code.lower()}.csv")
+        if nav is not None:
+            for warning in nav.warnings:
+                if not warning.startswith("stale_price:"):
+                    continue
+                ticker, _, day = warning.removeprefix("stale_price:").rpartition(":")
+                close_date = _parse_date(day)
+                if ticker and close_date is not None:
+                    close = datetime.combine(close_date, time.min, UTC)
+                    lines.append(
+                        SourceLineObservation(
+                            key=f"stale_price:{profile}:{ticker}",
+                            last_success_at=close,
+                            data_as_of=close,
+                            expected_interval_seconds=7 * 86400,
+                            grace_seconds=0,
+                        )
+                    )
         per_account_ref = refs.get(f"account/performance_{code.lower()}.json")
         per_account_generated = (
             parse_utc_timestamp(per_account_ref.generated_at)

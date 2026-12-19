@@ -5539,3 +5539,42 @@ def test_alert_quote_poll_grace(tmp_path: Path, held: bool, interval: int) -> No
     missing = quotes(1)
     assert missing.status == "partial"
     assert missing.counts.empty == 1
+
+
+def test_stale_nav_price_is_private_and_resolves_with_new_prices(tmp_path):
+    from trading_max.diagnostics.rules import evaluate_freshness_rule
+    from trading_max.domain.freshness import build_freshness_report
+    from trading_max_api.freshness import _eval_performance
+
+    now = datetime(2026, 1, 14, 20, tzinfo=UTC)
+    store = ArtifactStore(tmp_path)
+    perf = _put_json(store, key="account/performance_a.json", payload={}, generated_at=now)
+    for warnings in (["stale_price:AAA:2026-01-06"], []):
+        nav = store.immutable_artifacts.put_bytes(
+            key="account/nav/daily_nav_a.csv",
+            content=b"Date,ValueGBP",
+            quality=ArtifactQuality(warnings=warnings),
+        ).ref
+        store.immutable_snapshots.publish(scope="accounts", source="fixture", artifacts=[perf, nav])
+        latest = store.latest_manifest()
+        source = _eval_performance(
+            store=store,
+            latest=latest,
+            refs={ref.key: ref for ref in latest.artifacts},
+            profiles=("invest",),
+            enabled=True,
+            interval_seconds=1800,
+            timezone="UTC",
+            now=now,
+        )
+        public = build_freshness_report([source], now=now).redacted()
+        issues = evaluate_freshness_rule(public, now=now).active
+        if warnings:
+            price = next(line for line in source.lines if line.key == "stale_price:invest:AAA")
+            assert price.stale and price.data_as_of.date() == date(2026, 1, 6)
+            assert "AAA" not in public.model_dump_json()
+            assert [(i.issue_code, i.subject) for i in issues] == [
+                ("data_source_partial", "source:performance")
+            ]
+        else:
+            assert not issues and source.status == "fresh"

@@ -720,6 +720,13 @@ class AccountNavStage:
                 if reconstruction is not None or is_initial_baseline
                 else []
             )
+            price_warnings = (
+                reconstruction.stale_prices
+                if reconstruction is not None
+                else tuple(w for w in previous_ref.quality.warnings if w.startswith("stale_price:"))
+                if previous_ref is not None and flow_coverage_current
+                else ()
+            )
             pending_writes.append(
                 {
                     "key": key,
@@ -730,6 +737,7 @@ class AccountNavStage:
                     "reconstruction": reconstruction,
                     "cash_anchor_warning": cash_anchor_warning,
                     "quality_warnings": quality_warnings,
+                    "price_warnings": price_warnings,
                     "flow_key": flow_key,
                     "prior_flows": prior_flows,
                     "previous_flows": previous_flows,
@@ -871,7 +879,7 @@ class AccountNavStage:
                         if is_initial_baseline
                         else "broker valuation appended; external flow not inferred"
                     ),
-                    warnings=quality_warnings,
+                    warnings=[*quality_warnings, *item["price_warnings"]],
                 ),
             )
             refs.append(stored.ref)
