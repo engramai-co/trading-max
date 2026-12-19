@@ -1918,7 +1918,7 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
     triggered: list[str] = []
 
     class FakePin:
-        base_venue = SimpleNamespace(conflict=False, calendar="XSYN", mic="XSYN")
+        base_venue = SimpleNamespace(us_otc=False, conflict=False, calendar="XSYN", mic="XSYN")
 
         def venue(self, *_claims):
             return self.base_venue
@@ -2919,7 +2919,9 @@ def test_corrupt_single_ticker_pin_listing_does_not_kill_alert_monitor_thread(
     cycle_counter = {"n": 0}
 
     class FakePin:
-        base_venue = SimpleNamespace(conflict=False, calendar="XNYS", mic="XNYS", venues=("XNYS",))
+        base_venue = SimpleNamespace(
+            us_otc=False, conflict=False, calendar="XNYS", mic="XNYS", venues=("XNYS",)
+        )
 
         def venue(self, *_claims):
             return self.base_venue
@@ -5269,6 +5271,49 @@ def test_freshness_reuses_intact_json_only_across_snapshots(tmp_path: Path) -> N
     assert values[0] is values[1]
     store.immutable_artifacts.path_for(ref.artifact_id).unlink()
     assert _read_cached_json(store, manifest, manifest.artifacts[0]) == (None, False)
+
+
+@pytest.mark.parametrize(
+    ("exchange", "age", "limit"),
+    [
+        ("PNK", 5400, 7200),
+        ("PNK", 7200, 7200),
+        ("PNK", 7201, 7200),
+        ("NYQ", 2700, 2700),
+        ("NYQ", 2701, 2700),
+    ],
+)
+def test_watchlist_quote_age_by_venue(tmp_path: Path, exchange: str, age: int, limit: int) -> None:
+    now = datetime(2026, 12, 16, 18, tzinfo=UTC)
+    manifest = SnapshotManifest(
+        run_id="age", created_at=now, scope="all", source="synthetic", artifacts=[]
+    )
+    item = SimpleNamespace(ticker="SYN", exchange=exchange, held=False)
+    triggered = []
+    quote = {
+        "price": 10.0,
+        "currency": "USD",
+        "asOf": (now - timedelta(seconds=age)).isoformat(),
+        "exchangeName": exchange,
+    }
+    monitor = AlertMonitor(
+        SimpleNamespace(latest_manifest=lambda: manifest),
+        SimpleNamespace(
+            instruments=lambda _: [item], alerts=lambda ticker, _: triggered.append(ticker) or []
+        ),
+        LiveAlertStore(tmp_path),
+        enabled=True,
+        quote_provider=SequencedQuotes([{"SYN": quote}]),
+        now=lambda: now,
+    )
+    state = monitor.run_once()
+    if age <= limit:
+        assert state["tickerStates"]["SYN"]["status"] == "fresh"
+        assert state["quotes"]["SYN"]["maxAgeSeconds"] == limit
+        assert triggered == ["SYN"]
+    else:
+        assert state["tickerStates"]["SYN"]["reason"] == "stale_quote"
+        assert not triggered
 
 
 def test_otc_watchlist_accepts_session_quotes_and_reports_stale_prices(tmp_path: Path) -> None:

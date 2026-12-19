@@ -11,6 +11,11 @@ for the remaining 2026 holidays and 2027 full-day closures. Recheck this
 choice if the schedules diverge. A US region alone supplies no venue.
 When all failing quote lines lack session coverage, report partial coverage.
 
+Thin trading and delayed publication can leave gaps between OTC prints.
+Accept the latest current-session quote for up to two hours on recognised
+US OTC venues, including for price alerts. Keep polling and reporting fetch
+failures on the usual schedule. Other venues keep their existing age limits.
+
 Market and technical checks count a held fund once under its published
 listing when the symbol identifies one holding identity and its ISIN and
 MIC agree. Keep independent watchlist symbols and ambiguous rows intact.

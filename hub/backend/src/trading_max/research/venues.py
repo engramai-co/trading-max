@@ -359,6 +359,10 @@ class VenueResolution:
         return "XNAS" if self.venues == _NASDAQ else None
 
     @property
+    def us_otc(self) -> bool:
+        return bool(self.venues) and self.venues <= _MICS["OTCM"]
+
+    @property
     def us_listing(self) -> bool:
         return bool(self.venues) and self.venues <= _MARKETS["US"]
 

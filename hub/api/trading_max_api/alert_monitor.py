@@ -64,6 +64,7 @@ MergeAlertEvaluator = Callable[
 
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_MIN_QUOTE_MAX_AGE_SECONDS = 1800
+OTC_QUOTE_MAX_AGE_SECONDS = 7200
 DEFAULT_FUTURE_SKEW_SECONDS = 60
 
 _TIMEZONES_BY_CALENDAR = {cfg.calendar: cfg.timezone for cfg in MARKETS.values()}
@@ -323,6 +324,11 @@ def _row_is_newer_attempt(existing_ts: Any, candidate_ts: Any) -> bool:
     return False
 
 
+def _row_max_age(row: JsonObject | None) -> int | None:
+    age = row.get("maxAgeSeconds") if row else None
+    return age if isinstance(age, int) and not isinstance(age, bool) and age > 0 else None
+
+
 def _valid_quote_as_of(ts: Any, quote: Any) -> datetime | None:
     quote_as_of = parse_utc_timestamp(quote.get("asOf")) if isinstance(quote, dict) else None
     state_as_of = parse_utc_timestamp(ts.get("lastValidAsOf")) if isinstance(ts, dict) else None
@@ -407,12 +413,7 @@ def _merge_ticker_row(
         if attempt_dt is None
         else (attempt_dt if quote_attempt_dt is None else max(quote_attempt_dt, attempt_dt))
     )
-    row_max_age = merged_quote.get("maxAgeSeconds") if merged_quote is not None else None
-    max_age = (
-        row_max_age
-        if isinstance(row_max_age, int) and not isinstance(row_max_age, bool) and row_max_age > 0
-        else default_max_age
-    )
+    max_age = _row_max_age(merged_quote) or default_max_age
     expired = (
         latest_attempt_dt is not None
         and quote_as_of is not None
@@ -641,14 +642,7 @@ class LiveAlertStore:
             if (observed_at - ticker_now).total_seconds() > DEFAULT_FUTURE_SKEW_SECONDS:
                 results[ticker] = {}
                 continue
-            row_max_age = quote_row.get("maxAgeSeconds")
-            max_age = (
-                row_max_age
-                if isinstance(row_max_age, int)
-                and not isinstance(row_max_age, bool)
-                and row_max_age > 0
-                else self._default_max_age_seconds
-            )
+            max_age = _row_max_age(quote_row) or self._default_max_age_seconds
             if (ticker_now - observed_at).total_seconds() > max_age:
                 results[ticker] = {}
                 continue
@@ -1128,8 +1122,7 @@ class LiveAlertStore:
     ) -> int:
         if max_age_seconds is not None:
             return max(1, int(max_age_seconds))
-        row_max_age = row.get("maxAgeSeconds")
-        if isinstance(row_max_age, int) and not isinstance(row_max_age, bool) and row_max_age > 0:
+        if row_max_age := _row_max_age(row):
             return row_max_age
         ticker_states = payload.get("tickerStates")
         ts = ticker_states.get(ticker_key) if isinstance(ticker_states, dict) else None
@@ -1312,6 +1305,17 @@ class AlertMonitor:
         interval = self._interval_for(held=held)
         return max(interval * 3, DEFAULT_MIN_QUOTE_MAX_AGE_SECONDS)
 
+    def _item_venue(
+        self, ticker: str, item: Any, observed: JsonObject | None = None
+    ) -> VenueResolution:
+        claims = watchlist_claims(
+            ticker,
+            getattr(item, "exchange", "") or "",
+            getattr(item, "bloomberg_ticker", "") or "",
+            getattr(item, "exchange_source", None),
+        )
+        return resolve_venue(ticker, *claims, *(row_claims(ticker, observed) if observed else ()))
+
     def _pin_and_calendar(
         self,
         item: Any,
@@ -1337,12 +1341,7 @@ class AlertMonitor:
             pinned_calendar = resolve_session_calendar(pinned.base_venue)
             if pinned_calendar:
                 return pinned, pinned_calendar, None
-        exchange = getattr(item, "exchange", "") or ""
-        bloomberg = getattr(item, "bloomberg_ticker", "") or ""
-        exchange_source = getattr(item, "exchange_source", None)
-        resolved = resolve_venue(
-            ticker, *watchlist_claims(ticker, exchange, bloomberg, exchange_source)
-        )
+        resolved = self._item_venue(ticker, item)
         return pinned, resolve_session_calendar(resolved), None
 
     def _clock_for(
@@ -1386,6 +1385,8 @@ class AlertMonitor:
             return False
         if (as_of - now).total_seconds() > self.future_skew_seconds:
             return False
+        if self.quote_max_age_seconds is None:
+            max_age_seconds = _row_max_age(row) or max_age_seconds
         if (now - as_of).total_seconds() > max_age_seconds:
             return False
         return clock.current_session.contains_observation(as_of)
@@ -1395,6 +1396,7 @@ class AlertMonitor:
         ticker: str,
         observed: Any,
         *,
+        item: Any,
         previous_quote: Any,
         pinned: Any | None,
         clock: MarketClockState | None,
@@ -1422,17 +1424,20 @@ class AlertMonitor:
             return None, "invalid_quote", clock
         if (as_of - now).total_seconds() > self.future_skew_seconds:
             return None, "invalid_quote", clock
-        if pinned is not None and pinned.venue(*row_claims(ticker, observed)).conflict:
-            return None, "venue_conflict", clock
+        if pinned is not None:
+            venue = pinned.venue(*row_claims(ticker, observed))
+            if venue.conflict:
+                return None, "venue_conflict", clock
+        elif clock is None:
+            venue = resolve_venue(ticker, *row_claims(ticker, observed))
+        else:
+            venue = self._item_venue(ticker, item, observed)
+        if self.quote_max_age_seconds is None and venue.us_otc:
+            max_age_seconds = OTC_QUOTE_MAX_AGE_SECONDS
 
         effective_clock = clock
         if effective_clock is None:
-            inferred_venue = (
-                pinned.venue(*row_claims(ticker, observed))
-                if pinned is not None
-                else resolve_venue(ticker, *row_claims(ticker, observed))
-            )
-            inferred_calendar = resolve_session_calendar(inferred_venue)
+            inferred_calendar = resolve_session_calendar(venue)
             if inferred_calendar:
                 effective_clock = self._clock_for(inferred_calendar, now, clock_cache)
 
@@ -2196,6 +2201,7 @@ class AlertMonitor:
                 valid_row, reason, effective_clock = self._validate_quote(
                     ticker,
                     prices.get(ticker),
+                    item=unique_items[ticker],
                     previous_quote=quotes.get(ticker),
                     pinned=pins[ticker],
                     clock=current_clock,
