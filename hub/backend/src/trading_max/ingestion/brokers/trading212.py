@@ -14,7 +14,6 @@ import math
 import os
 import random
 import re
-import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import suppress
@@ -28,10 +27,13 @@ from typing import Any, Literal, Self
 from urllib.parse import urlparse
 
 import httpx
-from keyring.errors import KeyringError
 from pydantic import Field, field_validator
 
-from trading_max.credentials import configured_credential_service
+from trading_max.credentials import (
+    CredentialStoreError,
+    configured_credential_service,
+    read_credential,
+)
 from trading_max.domain.broker_balance import (
     parse_broker_decimal,
     reconcile_broker_balance,
@@ -78,7 +80,6 @@ REQUIRED_EXPORT_COLUMNS = frozenset(
     }
 )
 CASH_EXPORT_COLUMNS = frozenset({"Action", "Time (UTC)", "ID", "Total", "Currency (Total)"})
-KEYCHAIN_EXECUTABLE = "/usr/bin/security"
 
 
 class Trading212Error(RuntimeError):
@@ -158,27 +159,21 @@ def _profile_token(profile: str) -> str:
 def _keychain_credentials(profile: str) -> tuple[str, str] | None:
     """Read one JSON credential pair without ever printing the secret."""
 
-    service = configured_credential_service()
-    account = f"trading212:{profile}"
-    try:
-        import keyring
-
-        payload_text = keyring.get_password(service, account)
-    except (ImportError, KeyringError, OSError, RuntimeError):
-        payload_text = None
-    if payload_text is not None:
-        return _decode_credentials(profile, payload_text)
+    import keyring
 
     try:
-        result = subprocess.run(  # noqa: S603
-            [KEYCHAIN_EXECUTABLE, "find-generic-password", "-a", account, "-s", service, "-w"],
-            check=False,
-            capture_output=True,
-            text=True,
+        payload = read_credential(
+            configured_credential_service(),
+            f"trading212:{profile}",
+            keyring.get_password,
+            check_missing=True,
         )
-    except FileNotFoundError:
-        return None
-    return _decode_credentials(profile, result.stdout) if result.returncode == 0 else None
+    except CredentialStoreError as exc:
+        failure = Trading212CredentialsError(str(exc))
+        failure.code = exc.code
+        failure.retryable = True
+        raise failure from exc
+    return _decode_credentials(profile, payload) if payload is not None else None
 
 
 def _decode_credentials(profile: str, text: str) -> tuple[str, str]:

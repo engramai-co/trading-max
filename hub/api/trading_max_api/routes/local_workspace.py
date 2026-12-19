@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
 from ..broker_runtime import connected_broker_accounts
+from ..credentials import CredentialStoreError
 from ..job_errors import JobConflict
 from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse
 from .dependencies import app_service, require_write_auth
@@ -78,11 +79,16 @@ def _state_binding(request: Request, root: Path) -> dict[str, str]:
 
 def _connections(request: Request) -> tuple[list[str], dict[str, str], datetime | None]:
     settings = app_service(request, "settings")
-    return connected_broker_accounts(
-        app_service(request, "settings_repository"),
-        app_service(request, "credential_store"),
-        deployment_mode=settings.deployment_mode,
-    )
+    try:
+        return connected_broker_accounts(
+            app_service(request, "settings_repository"),
+            app_service(request, "credential_store"),
+            deployment_mode=settings.deployment_mode,
+        )
+    except CredentialStoreError as exc:
+        raise HTTPException(
+            status_code=503, detail={"code": exc.code, "message": "Cannot read account credentials"}
+        ) from None
 
 
 def _synced_fingerprints(request: Request, full: JobRecord | None) -> dict[str, str] | None:

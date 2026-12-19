@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.10] - 2026-12-20
+
+### Changed
+
+- Credential reads now have a 2 second deadline per slot. A locked store or a timeout returns a distinct error (HTTP 503 in local workspace status) instead of hanging a refresh or showing the account as disconnected; missing entries still count as not connected. If timeouts persist, check the host screen for a Keychain prompt (AUD-3).
+
 ## [1.99.9] - 2026-12-20
 
 ### Changed
