@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.99.0] - 2026-12-19
+
+### Changed
+
+- API change approved by the owner as a minor release: the risk ratio fields sharpe_sonia and sortino_sonia are renamed to sharpe and sortino. Values are unchanged and use a 0% risk-free rate, and existing snapshots still read under the new names. The installed web app manifest follows the interface language, sector taxonomy title mappings reject duplicate keys, and third-party notices list every fetched publisher (FIX-40).
+
 ## [1.98.12] - 2026-12-19
 
 ### Changed
