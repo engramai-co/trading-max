@@ -389,10 +389,13 @@ def test_offline_rebuild_refuses_active_service_and_preserves_index_on_corruptio
     store.close()
     args = ["rebuild-pack-index", "--state-root", str(tmp_path)]
     store.index.unlink()
+    root_entries = set(tmp_path.iterdir())
     with storage_lock(tmp_path), storage_lock(tmp_path):
         assert main(args) == 1
         assert not store.index.exists()
+        assert set(tmp_path.iterdir()) == root_entries
     assert main(args) == 0
+    assert set(tmp_path.iterdir()) == root_entries
     before = store.index.read_bytes()
     (store.directory / ("a" * 64 + ".pack")).write_bytes(b"corrupt")
     assert main(args) == 1
