@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
   workflow_dispatch:
 
 concurrency:
@@ -15,20 +16,56 @@ permissions:
   pull-requests: read
 
 jobs:
+  release-contract:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/release-contract.yml
+
   changes:
     name: Detect operational changes
     runs-on: ubuntu-latest
     outputs:
-      operations: ${{ steps.filter.outputs.operations }}
-      local_upgrade: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}
+      backend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend == 'true' }}
+      frontend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.frontend == 'true' }}
+      admin: ${{ github.event_name != 'pull_request' || steps.filter.outputs.admin == 'true' }}
+      audit: ${{ github.event_name != 'pull_request' || steps.filter.outputs.audit == 'true' }}
+      operations: ${{ github.event_name != 'pull_request' || steps.filter.outputs.operations == 'true' }}
+      local_upgrade: ${{ github.event_name != 'pull_request' || steps.filter.outputs.local_upgrade == 'true' }}
+      openapi: ${{ steps.filter.outputs.openapi }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Detect migration and deployment changes
+      - name: Select PR checks
+        if: github.event_name == 'pull_request'
         id: filter
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
           filters: |
+            backend:
+              - ".github/workflows/**"
+              - "hub/**"
+              - "tools/**"
+              - "deploy/**"
+              - "contracts/**"
+              - "pyproject.toml"
+              - "uv.lock"
+            frontend:
+              - ".github/workflows/**"
+              - "apps/web/**"
+              - "contracts/**"
+              - "design/**"
+              - "package.json"
+            admin:
+              - ".github/workflows/**"
+              - "admin/**"
+              - "contracts/**"
+              - "pyproject.toml"
+            audit:
+              - ".github/workflows/**"
+              - "**/pyproject.toml"
+              - "**/uv.lock"
+              - "**/package*.json"
+              - "apps/web/scripts/check-{frontend-audit,lint-globs}*.mjs"
+              - "tools/audit_advisories.py"
+            openapi:
+              - "contracts/openapi.json"
             local_upgrade:
               - ".github/workflows/ci.yml"
               - "deploy/local/**"
@@ -45,6 +82,7 @@ jobs:
               - "uv.lock"
 
   backend-checks:
+    needs: changes
     name: Backend checks
     runs-on: ubuntu-latest
     steps:
@@ -73,11 +111,13 @@ jobs:
           uv run python tools/check_release_readiness.py
 
       - name: OpenAPI contract
+        if: needs.changes.outputs.backend == 'true'
         env:
           PYTHONPATH: .
         run: uv run python tools/generate_openapi.py --check
 
       - name: Backend lint
+        if: needs.changes.outputs.backend == 'true'
         run: |
           uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
           uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
@@ -147,6 +187,7 @@ jobs:
           fi
 
       - name: Test database compatibility with the two preceding releases
+        if: needs.changes.outputs.backend == 'true'
         run: |
           export TRADING_MAX_PREVIOUS_RELEASES="$RUNNER_TEMP/compatibility"
           current=$(cat VERSION)
@@ -163,6 +204,7 @@ jobs:
           uv run pytest -q hub/backend/tests/integration/test_migration_lock.py
 
       - name: Backend package tests
+        if: needs.changes.outputs.backend == 'true'
         run: >-
           uv run python tools/run_ci_pytest.py
           --label "Backend checks (hub/backend/tests)"
@@ -170,17 +212,22 @@ jobs:
           -- hub/backend/tests
 
       - name: Package entry-point smoke
+        if: needs.changes.outputs.backend == 'true'
         run: uv run python -c "import trading_max; import trading_max_api.worker_main"
 
       - name: Build backend distributions
+        if: needs.changes.outputs.backend == 'true'
         run: |
           uv build --package trading-max-backend --out-dir dist/backend
           uv run python tools/check_backend_distribution.py dist/backend
 
       - name: Python bytecode compile
+        if: needs.changes.outputs.backend == 'true'
         run: uv run python -m compileall -q hub/backend/src hub/api tools
 
   backend-tests-core:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: Backend tests (core)
     runs-on: ubuntu-latest
     steps:
@@ -217,6 +264,8 @@ jobs:
           -- hub/api/tests/maxai_it
 
   backend-tests-eval:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: Backend tests (eval)
     runs-on: ubuntu-latest
     steps:
@@ -243,6 +292,8 @@ jobs:
           hub/api/tests/test_assistant_eval_harness.py
 
   backend-tests-upgrade-1:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: Backend tests (upgrade 1/3)
     runs-on: ubuntu-latest
     steps:
@@ -285,6 +336,8 @@ jobs:
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-2:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: Backend tests (upgrade 2/3)
     runs-on: ubuntu-latest
     steps:
@@ -321,6 +374,8 @@ jobs:
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-3:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
     name: Backend tests (upgrade 3/3)
     runs-on: ubuntu-latest
     steps:
@@ -384,7 +439,7 @@ jobs:
       - backend-tests-upgrade-3
       - changes
       - local-upgrade-macos
-    if: always()
+    if: always() && needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Verify all backend jobs succeeded
@@ -423,6 +478,8 @@ jobs:
           exit "${failed}"
 
   frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
     name: Frontend (lint, types, tests, build)
     runs-on: ubuntu-latest
     defaults:
@@ -461,6 +518,8 @@ jobs:
           npm run check:initial-bundle
 
   admin:
+    needs: changes
+    if: needs.changes.outputs.admin == 'true'
     name: Admin (isolated)
     runs-on: ubuntu-latest
     steps:
@@ -528,10 +587,7 @@ jobs:
   operations:
     name: Migration and deployment contracts
     needs: changes
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      needs.changes.outputs.operations == 'true'
+    if: needs.changes.outputs.operations == 'true'
     # The deployment scripts target macOS; its runner ships zsh, so this job no
     # longer depends on an apt mirror being reachable.
     runs-on: macos-latest
@@ -626,6 +682,8 @@ jobs:
         run: python3 tools/check_repository_hygiene.py
 
   dependency-audit:
+    needs: changes
+    if: needs.changes.outputs.audit == 'true'
     name: Dependency audit
     runs-on: ubuntu-latest
     outputs:
@@ -666,6 +724,61 @@ jobs:
         id: findings
         if: ${{ !cancelled() }}
         run: python tools/audit_advisories.py >> "$GITHUB_OUTPUT"
+
+  openapi:
+    name: OpenAPI compatibility
+    needs: changes
+    if: needs.changes.outputs.openapi == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Reject breaking changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git show "$BASE_SHA:contracts/openapi.json" > "$RUNNER_TEMP/base.json"
+          docker run --rm --network none \
+            -v "$RUNNER_TEMP/base.json:/base.json:ro" \
+            -v "$GITHUB_WORKSPACE/contracts/openapi.json:/revision.json:ro" \
+            tufin/oasdiff@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf \
+            breaking --allow-external-refs=false --fail-on WARN /base.json /revision.json
+
+  required:
+    name: CI required
+    if: always() && github.event_name == 'pull_request'
+    needs:
+      - release-contract
+      - changes
+      - backend-checks
+      - backend-tests-core
+      - backend-tests-eval
+      - backend-tests-upgrade-1
+      - backend-tests-upgrade-2
+      - backend-tests-upgrade-3
+      - local-upgrade-macos
+      - backend
+      - frontend
+      - admin
+      - operations
+      - secret-scan
+      - dependency-audit
+      - openapi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: >-
+            ${{ needs.changes.outputs.backend == 'false' && 'backend,backend-tests-core,backend-tests-eval,backend-tests-upgrade-1,backend-tests-upgrade-2,backend-tests-upgrade-3' || '' }},
+            ${{ needs.changes.outputs.local_upgrade == 'false' && 'local-upgrade-macos' || '' }},
+            ${{ needs.changes.outputs.frontend == 'false' && 'frontend' || '' }},
+            ${{ needs.changes.outputs.admin == 'false' && 'admin' || '' }},
+            ${{ needs.changes.outputs.operations == 'false' && 'operations' || '' }},
+            ${{ needs.changes.outputs.audit == 'false' && 'dependency-audit' || '' }},
+            ${{ needs.changes.outputs.openapi == 'false' && 'openapi' || '' }}
+
   prepare-release:
     name: Prepare release
     needs:
