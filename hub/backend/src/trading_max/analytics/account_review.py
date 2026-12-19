@@ -24,9 +24,9 @@ import pandas as pd
 from .allocation import concentration
 from .ledger import (
     UNSOURCED_POSITION,
+    closed_campaign_statistics,
     normalize_transactions_gbp,
     reconstruct_campaigns,
-    summarize_campaigns,
     transaction_fee_issues,
     transaction_gbp_issues,
     unsourced_positions,
@@ -369,7 +369,7 @@ def _trade_quality(
             [],
         )
 
-    established = summarize_campaigns(list(campaigns), pd.DataFrame({"TotalN": []}))
+    established = closed_campaign_statistics(campaigns)
     values = [float(trade["net_result_gbp"]) for trade in trades]
     durations = [float(trade["duration_days"]) for trade in trades]
     wins = [trade for trade in trades if float(trade["net_result_gbp"]) > 0]

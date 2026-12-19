@@ -19,7 +19,7 @@ Trading 212 provides no historical daily account-valuation endpoint. Reconstruct
 ### Historical FX caching and outage handling
 
 - **Reject still-forming daily candles** — Yahoo Finance daily history responses can return the current UTC day's unfinalized candle even when queried through `end = today_utc - 1d`. Because cached rows become eligible at `available = close_date + 1d`, [`hub/backend/src/trading_max/analytics/fx.py`](../../hub/backend/src/trading_max/analytics/fx.py) (`HistoricalFxResolver._load`) discards any row whose `close_date` lies outside `[request_start, end]` before creating `FxQuote` records or writing the cache file.
-- **Local coverage on FX fetch failures** — When enriching native-currency ledgers (for example CFD exports in [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/trading_max/analytics/cfd.py)) with GBP analytics, [`hub/backend/src/trading_max/analytics/fx.py`](../../hub/backend/src/trading_max/analytics/fx.py#L161-L189) (`HistoricalFxResolver._load`, lines `161–189`) treats remote FX lookup failure as local metric unavailability by returning cached `old` quotes instead of aborting; callers record missing FX (such as `missing_event_ids` in `cfd.py`) and leave the native ledger intact. Today a single `try ... except Exception` block spans lazy loader import, remote fetch, date/`Decimal` parsing, and `FxQuote` construction, so internal processing errors also return cached `old` quotes silently (narrowing expected provider failures away from internal errors with diagnostics is tracked in the Excuses list).
+- **Local coverage on FX fetch failures** — `HistoricalFxResolver` logs a fixed warning on provider outages and reuses verified closes within the usual seven-day limit. Parsing and quote construction run outside the outage handler.
 
 ### Provider symbol discovery, caching, and listing reconciliation
 
@@ -72,7 +72,7 @@ Trading 212 provides no historical daily account-valuation endpoint. Reconstruct
 
 ## Consequences
 
-- Persistent FX caches hold only finalized UTC daily closes. Returning cached `old` quotes keeps native ledgers available during provider outages with explicit `missing_event_ids`, though the current broad `except Exception` in `HistoricalFxResolver._load` also masks import, parsing, and quote-construction errors until narrowed.
+- Persistent FX caches hold only finalized UTC daily closes. Native ledgers remain available during provider outages and report missing conversions through `missing_event_ids`.
 - Multi-candidate venue discovery (`YAHOO_VENUE_SUFFIXES_BY_CURRENCY` and `.L`) prevents cross-listing mismatches and recovers London foreign-currency ETPs, adding cold-run fetch overhead mitigated by `HistoricalListingCache`. Candidate-list changes trigger automatic cache misses without manual version bumps.
 - Multi-day closed positions with zero market history now fail closed with `HistoricalNavError` instead of interpolating stale trade prices; normal closed positions pay no penalty for the split-factor full-window retry unless truncated discovery returns `broker-trades:*`.
 - Legacy `v1.31.1` and `nav-v6` recovery preserves irreplaceable historical `broker_native` marks without silent pie-cash double counting; those branches can only be retired if support for unmigrated workspace backups from those releases is explicitly dropped.

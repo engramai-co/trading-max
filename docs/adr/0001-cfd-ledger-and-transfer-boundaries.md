@@ -40,6 +40,7 @@ In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/tradin
 
 In [`hub/backend/src/trading_max/application/cfd_stages.py`](../../hub/backend/src/trading_max/application/cfd_stages.py) (`_daily_proxy_csv`):
 
+- Publish the realised proxy only as `RealisedCashEquityProxyGBP`. The dashboard can still read `SyntheticNAVGBP` from older CFD exports.
 - Treat the broker's `Info` counter-account label (`_transfer_profile`) as authoritative for classifying a transfer as household-internal and including it in `CumulativeInternalTransferCounterflowGBP`.
 - Use exact same-day GBP cross-ledger matching against Invest/ISA NAV external flows—requiring non-zero transfer and counterpart, available GBP FX, and `abs(transfer + counterpart) <= Decimal('0.01')`—solely to set verification status (`verified` vs `partial`/`unavailable`), populate `CumulativeMatchedInternalTransferCounterflowGBP` vs `CumulativeUnmatchedInternalTransferGBP`, and emit warnings.
 - Accumulate the CFD-side signed `transfer_amount` so summing Invest/ISA external flows with the CFD counterflow cancels internal `CFD <-> Invest/ISA` reallocations at the household boundary without mutating individual Invest/ISA NAV ledgers.

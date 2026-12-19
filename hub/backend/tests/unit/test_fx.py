@@ -63,7 +63,7 @@ def test_cached_daily_rates_are_available_only_after_their_close_date(tmp_path) 
     assert resolve_fx("USD", datetime(2026, 2, 1, tzinfo=UTC), resolver=again) is None
 
 
-def test_provider_failure_is_local_unavailability(tmp_path) -> None:
+def test_provider_failure_is_local_unavailability(tmp_path, caplog) -> None:
     def unavailable(*_args):
         raise RuntimeError("synthetic provider unavailable")
 
@@ -74,6 +74,8 @@ def test_provider_failure_is_local_unavailability(tmp_path) -> None:
         is None
     )
     assert list(tmp_path.iterdir()) == []
+    assert "FX history provider unavailable" in caplog.text
+    assert "synthetic provider unavailable" not in caplog.text
 
 
 def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(
@@ -106,6 +108,7 @@ def test_incomplete_daily_candle_cannot_become_evidence_after_offline_restart(
     quote = restarted("USD", Clock.current)
     assert quote.native_per_gbp == Decimal("1.25")
     assert quote.observed_at == datetime(2026, 1, 6, tzinfo=UTC)
+    assert quote.to_gbp(Decimal("100.01")) == Decimal("80.008")
     updated = resolver("USD", Clock.current)
     assert updated.native_per_gbp == 9
     assert updated.observed_at == datetime(2026, 1, 7, tzinfo=UTC)
@@ -116,3 +119,28 @@ def test_malformed_cache_is_local_unavailability(tmp_path, content):
     (tmp_path / "historical-fx-v1-USD-2026.json").write_text(content)
     resolver = HistoricalFxResolver(tmp_path, history_loader=lambda *_args: pd.DataFrame())
     assert resolve_fx("USD", EVENT, resolver=resolver) is None
+
+
+def test_fx_does_not_hide_internal_or_parsing_errors_behind_cached_quotes(tmp_path):
+    (tmp_path / "historical-fx-v1-USD-2026.json").write_text(
+        json.dumps(
+            {
+                "version": fx_module.FX_CACHE_VERSION,
+                "currency": "USD",
+                "covered_until": "2026-01-05",
+                "quotes": [FxQuote("USD", Decimal("1.25"), EVENT, "fixture").as_dict()],
+            }
+        )
+    )
+
+    def broken(*_args):
+        raise AssertionError("broken loader")
+
+    with pytest.raises(AssertionError, match="broken loader"):
+        HistoricalFxResolver(tmp_path, history_loader=broken)("USD", EVENT)
+
+    def malformed(*_args):
+        return pd.DataFrame({"Close": ["1.2"]}, index=["invalid date"])
+
+    with pytest.raises(ValueError):
+        HistoricalFxResolver(tmp_path, history_loader=malformed)("USD", EVENT)

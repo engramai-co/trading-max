@@ -16,6 +16,7 @@ from trading_max.analytics.ledger import (
     reconstruct_campaigns,
     transaction_marker_rows,
 )
+from trading_max.analytics.trade_prices import average_fill_price
 
 
 def _write_export(path: Path, rows: list[str]) -> None:
@@ -382,3 +383,12 @@ def test_buy_after_split_changes_isin_fails_open_security_reconciliation(tmp_pat
     assert checks[0]["check"] == "open_security_set"
     assert checks[0]["status"] == "FAIL"
     assert checks[0]["difference"] == ["isin:ISIN1"]
+
+
+def test_legacy_fill_without_unit_price_evidence_invalidates_only_its_side():
+    priced = {"side": "buy", "quantity": 2, "price": 25, "price_currency": "GBP"}
+    archived = {"side": "buy", "quantity": 1}
+    sale = {**priced, "side": "sell", "price": 30}
+    fills = [priced, archived, sale]
+    assert average_fill_price(fills, "buy", "GBP") is None
+    assert average_fill_price(fills, "sell", "GBP") == 30

@@ -460,7 +460,7 @@ def forbid_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr("yfinance.download", fail_provider)
     monkeypatch.setattr("yfinance.Ticker", fail_provider)
-    monkeypatch.setattr("trading_max.analytics.historical_nav._default_history", fail_provider)
+    monkeypatch.setattr("trading_max.analytics.market_history.daily_history", fail_provider)
     monkeypatch.setattr(socket, "getaddrinfo", fail_dns)
     monkeypatch.setattr(socket, "create_connection", fail_connect)
     monkeypatch.setattr(urllib.request, "urlopen", fail_provider)

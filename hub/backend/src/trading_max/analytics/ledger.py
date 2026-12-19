@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import csv
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from math import isfinite
@@ -633,6 +633,22 @@ def _open_campaign_entry_for_position(
     raise KeyError(identity or f"ticker:{ticker}")
 
 
+def closed_campaign_statistics(closed: Sequence[Mapping[str, Any]]) -> dict[str, float | None]:
+    values = [float(row["NetResult"]) for row in closed]
+    wins = [value for value in values if value > 0]
+    losses = [value for value in values if value < 0]
+    gross_wins = sum(wins)
+    gross_losses = -sum(losses)
+    return {
+        "win_rate": sum(value > 0 for value in values) / len(values) if values else None,
+        "avg_win": sum(wins) / len(wins) if wins else None,
+        "avg_loss": sum(losses) / len(losses) if losses else None,
+        "payoff": sum(wins) / len(wins) / (-sum(losses) / len(losses)) if wins and losses else None,
+        "profit_factor": gross_wins / gross_losses if gross_losses else None,
+        "expectancy": sum(values) / len(values) if values else None,
+    }
+
+
 def summarize_campaigns(
     closed: list[dict[str, Any]],
     transactions: pd.DataFrame,
@@ -674,22 +690,12 @@ def summarize_campaigns(
             "best": [],
             "worst": [],
         }
-    values = [float(row["NetResult"]) for row in closed]
-    wins = [value for value in values if value > 0]
-    losses = [value for value in values if value < 0]
-    gross_wins = sum(wins)
-    gross_losses = -sum(losses)
     return {
         **fee_coverage,
         "status": "available",
         "unavailable_reason": None,
         "closed_campaigns": len(closed),
-        "win_rate": sum(value > 0 for value in values) / len(values) if values else None,
-        "avg_win": sum(wins) / len(wins) if wins else None,
-        "avg_loss": sum(losses) / len(losses) if losses else None,
-        "payoff": sum(wins) / len(wins) / (-sum(losses) / len(losses)) if wins and losses else None,
-        "profit_factor": gross_wins / gross_losses if gross_losses else None,
-        "expectancy": sum(values) / len(values) if values else None,
+        **closed_campaign_statistics(closed),
         "turnover": sum(
             abs(float(row["TotalGBP"]))
             for _, row in normalized.iterrows()
