@@ -23,6 +23,7 @@ from .diagnostics import (
 from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_state_root
 from .infrastructure.durable_files import storage_lock
 from .infrastructure.object_packs import ObjectPacks
+from .infrastructure.snapshots import SnapshotStore
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -568,11 +569,19 @@ def main(argv: list[str] | None = None) -> int:
         "rebuild-pack-index", help="rebuild the sealed pack index offline"
     )
     rebuild.add_argument("--state-root", type=Path, required=True)
+    repair = subparsers.add_parser(
+        "repair-latest", help="restore the latest snapshot pointer offline"
+    )
+    repair.add_argument("--state-root", type=Path, required=True)
     args = parser.parse_args(argv)
-    if args.command == "rebuild-pack-index":
+    if args.command in {"rebuild-pack-index", "repair-latest"}:
         root = args.state_root.expanduser().resolve()
         try:
             with storage_lock(root, offline=True):
+                if args.command == "repair-latest":
+                    snapshot = SnapshotStore(root).repair_latest()
+                    print(f"restored snapshot {snapshot.manifest.run_id}")
+                    return 0
                 packs = ObjectPacks(root / "artifacts/object-packs")
                 if not any(packs.directory.glob("*.pack")):
                     raise ValueError("no sealed packs found")

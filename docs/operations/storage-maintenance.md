@@ -42,6 +42,15 @@ uv run python tools/storage_budget.py --service-root "$SERVICE_ROOT" --state-roo
 
 Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails above `100%`. The budget never authorises deleting permanent financial records.
 
+## Damaged latest snapshot pointer
+
+Stop the API, worker and other writers. Keep a private copy of the state root.
+Run `trading-max repair-latest --state-root "$STATE_ROOT"`. It restores only
+`latest.json` after checking the publication receipt, successful queue job,
+manifest digest and referenced artifacts. Missing or inconsistent evidence,
+including older installations without a receipt, stops repair. Preserve the
+snapshots and investigate the failed check. Never choose a run by timestamp.
+
 ## Read-only object packs
 
 Pre-`1.97.16` sealed packs under `artifacts/object-packs/` stay readable; no packing CLI runs and new records are written as loose files ([format details](../architecture/history-storage.md#read-only-object-packs)).

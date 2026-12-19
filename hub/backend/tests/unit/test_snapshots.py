@@ -377,3 +377,60 @@ def test_publication_callback_failure_is_reported_without_rolling_back(tmp_path,
     assert store.latest().manifest.run_id == result.metadata["snapshot_run_id"]
     assert "Snapshot publication callback failed" in caplog.text
     assert "synthetic-secret" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "damage", ["pointer", "manifest", "artifact", "intent", "superseded", "job", "receipt"]
+)
+def test_offline_repair_requires_same_generation_evidence(tmp_path, damage):
+    from datetime import UTC, datetime
+
+    from trading_max.cli import main
+    from trading_max.infrastructure import SqliteDatabase, SqliteJobQueue
+
+    store = SnapshotStore(tmp_path)
+    queue = SqliteJobQueue(SqliteDatabase(tmp_path / "trading_max.db"))
+    runs = []
+    for job_id, year in (("first", 2026), ("second", 2025)):
+        queue.enqueue("research", job_id=job_id)
+        assert queue.claim("worker", lease_seconds=60)
+        item = store.artifacts.put_json(key="research/test.json", payload={"job": job_id})
+        snapshot = store.publish(
+            scope="research",
+            source=f"on_demand:{job_id}",
+            artifacts=[item],
+            created_at=datetime(year, 1, 1, tzinfo=UTC),
+            prepare=lambda run_id, job_id=job_id: queue.prepare_publication(
+                job_id, "worker", run_id
+            ),
+        )
+        runs.append(snapshot)
+        if job_id == "first" or damage != "intent":
+            queue.complete(job_id, "worker", snapshot_run_id=snapshot.manifest.run_id)
+        if job_id == "first":
+            old_pointer = store.latest_path.read_bytes()
+    if damage == "job":
+        with queue.database.transaction() as connection:
+            connection.execute("UPDATE jobs SET trigger='nightly' WHERE job_id='second'")
+    queue.database.close()
+    pointer = store.latest_path.read_bytes()
+    store.latest_path.write_bytes(b"{")
+    if damage == "manifest":
+        snapshot.path.write_bytes(snapshot.path.read_bytes().replace(b"test.json", b"next.json"))
+    elif damage == "artifact":
+        store.artifacts.path_for(item.ref.artifact_id).unlink()
+    elif damage == "superseded":
+        (tmp_path / ".latest-receipt.json").write_bytes(old_pointer)
+    elif damage == "receipt":
+        (tmp_path / ".latest-receipt.json").unlink(missing_ok=True)
+    before = {p: p.read_bytes() for p in store.snapshots_root.rglob("*") if p.is_file()}
+    result = main(["repair-latest", "--state-root", str(tmp_path)])
+    assert {p: p.read_bytes() for p in store.snapshots_root.rglob("*") if p.is_file()} == before
+    if damage == "pointer":
+        assert result == 0
+        assert store.latest_path.read_bytes() == pointer
+        assert store.latest() == runs[1]
+        assert store.load(runs[0].manifest.run_id) == runs[0]
+    else:
+        assert result == 1
+        assert store.latest_path.read_bytes() == b"{"
