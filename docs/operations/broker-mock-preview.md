@@ -73,7 +73,8 @@ Main builds can publish while the full browser suite runs.
   retry still fails the job.
 - [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC
   or manually. It runs all mobile tests and `@mac-desktop` layouts with
-  loopback networking. Use `@mac-mobile` or `@mac-desktop` only for the
+  loopback networking. It has not yet finished within its 50-minute limit, so
+  local full runs remain the release check. Use `@mac-mobile` or `@mac-desktop` only for the
   affected project after comparing both platforms. The default local config
   includes both tags.
 
