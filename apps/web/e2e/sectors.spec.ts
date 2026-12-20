@@ -343,7 +343,7 @@ test.describe("sector map", () => {
       buttons.every((button) => button.getBoundingClientRect().height >= 64))).toBe(true);
   });
 
-  test("a focused sector tile keeps focus when a resize toggles its tooltip", async ({ page }, testInfo) => {
+  test("a focused sector tile keeps focus when a resize toggles its tooltip", { tag: "@mac-desktop" }, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1517,7 +1517,7 @@ test.describe("market index layer", () => {
     }
   });
 
-  test("preserves global sector map height on tablets, exposes full precision names, and guards 20px root labels", async ({ page }, testInfo) => {
+  test("preserves global sector map height on tablets, exposes full precision names, and guards 20px root labels", { tag: "@mac-desktop" }, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await page.addInitScript(() => {
       localStorage.setItem("trading_max-locale", "en");

@@ -508,7 +508,7 @@ test.describe("Overview loading and recovery", () => {
 
   const ledgerSizes = [[320, false], [320, true], [390, false], [390, true], [1440, false], [1440, true]] as const;
   for (const [width, doubleText] of ledgerSizes) {
-    test("240 holdings reserve their height on reload at " + width + "px with " + (doubleText ? "200%" : "100%") + " text", async ({ page }) => {
+    test("240 holdings reserve their height on reload at " + width + "px with " + (doubleText ? "200%" : "100%") + " text", { tag: "@solo" }, async ({ page }) => {
       test.setTimeout(60_000);
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: "reduce" });

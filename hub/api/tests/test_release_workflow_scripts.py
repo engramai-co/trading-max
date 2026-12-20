@@ -498,6 +498,19 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert gate["name"] == "CI required"
     assert gate["if"] == "always() && github.event_name == 'pull_request'"
     assert set(gate["needs"]) == jobs.keys() - {"required", "prepare-release", "publish-release"}
+    e2e = jobs["e2e"]
+    assert e2e["continue-on-error"] == "${{ github.event_name != 'pull_request' }}"
+    assert e2e["strategy"]["fail-fast"] is False
+    matrix = e2e["strategy"]["matrix"]
+    assert matrix["project"] == ["desktop", "mobile"]
+    assert "github.event_name == 'pull_request' && '[1,2]' || '[1,2,3]'" in matrix["shard"]
+    assert matrix["exclude"] == [{"project": "desktop", "shard": 3}]
+    nightly = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
+    assert set(nightly[True]) == {"schedule", "workflow_dispatch"}
+    assert nightly["jobs"]["nightly"]["runs-on"] == "macos-latest"
+    assert "sandbox-exec" in nightly["jobs"]["nightly"]["steps"][-1]["run"]
+    assert "e2e" not in jobs["prepare-release"]["needs"]
+    assert "unshare --net" in e2e["steps"][-1]["run"]
     assert jobs["release-contract"]["uses"] == "./.github/workflows/release-contract.yml"
     assert {"labeled", "unlabeled"} <= set(ci[True]["pull_request"]["types"])
     action = gate["steps"][0]
@@ -508,6 +521,7 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     for job_id in gate["needs"]:
         if job_id in {
             "release-contract",
+            "e2e",
             "changes",
             "backend-checks",
             "secret-scan",

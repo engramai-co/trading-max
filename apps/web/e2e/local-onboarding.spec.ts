@@ -47,7 +47,7 @@ test("indeterminate first sync keeps its native progress cycle under reduced mot
   }
 });
 
-test("idle local setup announces a failed poll and successful retry with cached status", async ({ page, request }) => {
+test("idle local setup announces a failed poll and successful retry with cached status", { tag: "@critical" }, async ({ page, request }) => {
   await requireLocalWorkstation(request);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   const idle = { ...state, canConfirm: false, readiness: { status: "not_ready" } };
@@ -83,7 +83,7 @@ test("idle local setup announces a failed poll and successful retry with cached 
 });
 
 for (const trigger of ["retry", "reconnect"] as const) {
-  test(`first-sync balance ${trigger} announces recovery only after validating the run`, async ({ page, request, context }) => {
+  test(`first-sync balance ${trigger} announces recovery only after validating the run`, { tag: "@critical" }, async ({ page, request, context }) => {
     await requireLocalWorkstation(request);
     let balanceRun = "synthetic-wrong-run";
     let reads = 0;
@@ -124,7 +124,7 @@ for (const trigger of ["retry", "reconnect"] as const) {
   });
 }
 
-test("first-sync panel sits at the top of Accounts & data without health links or App copy and hides after confirmation", async ({ page, request }) => {
+test("first-sync panel sits at the top of Accounts & data without health links or App copy and hides after confirmation", { tag: "@critical" }, async ({ page, request }) => {
   await requireLocalWorkstation(request);
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   let confirmed = false;

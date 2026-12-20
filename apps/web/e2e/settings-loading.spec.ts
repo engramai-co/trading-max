@@ -58,7 +58,9 @@ function connectedAccounts(lastTestAt: string | null): IntegrationSummary[] {
 
 for (const tab of ["accounts", "models", "assistant", "automation", "preferences"] as const) {
   for (const locale of ["en", "zh"] as const) {
-    test(`Settings review reserves the ${tab} panel on first load in ${locale}`, async ({ page, isMobile }) => {
+    const layout = { accounts: "@mac-mobile", models: "@mac-desktop" };
+    const tag = locale === "en" && (tab === "accounts" || tab === "models") ? layout[tab] : [];
+    test(`Settings review reserves the ${tab} panel on first load in ${locale}`, { tag }, async ({ page, isMobile }) => {
       test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
       const { before, after, panels } = await reservedPanel(page, isMobile, tab, locale, (route) => route.continue());
       expectReserved(before, after, panels);
@@ -68,7 +70,7 @@ for (const tab of ["accounts", "models", "assistant", "automation", "preferences
 
 for (const tested of ["untested", "tested"] as const) {
   for (const locale of ["en", "zh"] as const) {
-    test(`Settings review reserves the accounts panel for ${tested} connected accounts in ${locale}`, async ({ page, isMobile, request }) => {
+    test(`Settings review reserves the accounts panel for ${tested} connected accounts in ${locale}`, { tag: locale === "en" ? "@mac-mobile" : [] }, async ({ page, isMobile, request }) => {
       test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a synthetic web preview.");
       const overview = await (await request.get("/api/backend/settings/integrations")).json() as IntegrationOverview;
       overview.integrations = [

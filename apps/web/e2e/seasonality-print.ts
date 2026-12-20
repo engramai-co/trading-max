@@ -29,8 +29,10 @@ export async function printSeasonality(page: Page, paper: Parameters<Page["pdf"]
 }
 
 export function seasonalityStrokeWidth(pdf: { path: string; text: string }, [red, green, blue]: readonly number[]) {
-  const page = pdf.text.split("\f").findIndex((text) => text.includes("Within-year price paths")) + 1;
-  expect(page).toBeGreaterThan(0);
+  const [before, chart] = pdf.text.split("Within-year price paths");
+  const plot = chart.split("\f", 2).findIndex((text) => /Mar.*Jul.*Nov/.test(text));
+  expect(plot).toBeGreaterThanOrEqual(0);
+  const page = before.split("\f").length + plot;
   const bitmap = execFileSync("pdftoppm", ["-f", String(page), "-l", String(page), "-r", "150", pdf.path], {
     maxBuffer: 10 * 1024 * 1024,
   });

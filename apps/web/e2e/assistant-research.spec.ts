@@ -713,7 +713,7 @@ test("chat follows a newly selected chart day and keeps the zoomed window", asyn
   const first = await submit();
   expect(first.date).toBe(selected);
   if (!isMobile) {
-    await track(otherDay).click();
+    await page.locator(".mx-key-marker").filter({ hasText: /^2$/ }).click();
     await expect(card.locator(".mx-reading-line")).toHaveCount(2);
     await expect(composer).toBeVisible();
     expect(await submit()).toMatchObject({date:otherDay, start:first.start, end:first.end});

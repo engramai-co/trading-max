@@ -59,6 +59,55 @@ caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
   --project=desktop --grep @perf --workers=1
 ```
 
+## Browser checks in CI
+
+Keep the full local pre-release run above. Only the PR subset gates merging.
+Main builds can publish while the full browser suite runs.
+
+- PRs run `@critical` on two shards per project. All four must pass for
+  `CI required`, including on the first attempt of each test. Each checks readiness and
+  the research lens before exercising onboarding, portfolio views, recovery,
+  preferences, navigation and 404s.
+- Main pushes and manual CI observe two desktop and three mobile shards on Linux.
+  Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
+  retry still fails the job.
+- [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC
+  or manually. It runs all mobile tests and `@mac-desktop` layouts with
+  loopback networking. It has not yet finished within its 50-minute limit, so
+  local full runs remain the release check. Use `@mac-mobile` or `@mac-desktop` only for the
+  affected project after comparing both platforms. The default local config
+  includes both tags.
+
+After installing dependencies (including Poppler, Inter and Noto CJK), the workflow
+builds and serves inside a loopback-only network namespace. Each job generates
+its own data, SQLite files and worker state. The synthetic provider uses a
+fixed business date, including broker events, FX, statements and fund holdings.
+It never consumes an online preview. See [ADR-0172](../adr/0172-ci-preview.md).
+
+To reproduce one shard on Linux, install the workspace dependencies, both
+Playwright engines and the CI clock, then run the script in a fresh network
+namespace from the repository root.
+
+```bash
+uv pip install --no-deps time-machine==2.19.0
+sudo unshare --net bash -ec '
+  ip link set lo up
+  ip link add signal type dummy
+  ip link set signal addrgenmode none
+  ip addr add 192.0.2.1/32 scope host dev signal
+  ip link set signal up
+  exec "$@"
+' isolated \
+  runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP=/tmp \
+  bash tools/run_ci_preview.sh desktop 1 pull_request
+```
+
+Use `workflow_dispatch` instead of `pull_request` to reproduce a full Linux shard.
+
+For the seed alone use `uv run --frozen --with time-machine==2.19.0 python -m tools.ci_preview --state-root "$preview_state"` with a fresh external directory.
+Serving this state also requires the clock package. Use the default Playwright
+config for the online-built seed.
+
 ## Resume, markers and refresh scopes
 
 - **Resume:** pass `--resume` to retry an interrupted build (`--broker-fixture` is still required by the CLI parser, though tickers are read from `preview-build.json`). Retried stages invalidate their dependents even on failure. Checkpoints without a `stage_artifacts` index rerun all stages with the saved broker inputs. Start a fresh state root when changing fixtures.

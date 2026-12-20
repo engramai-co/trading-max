@@ -494,6 +494,44 @@ jobs:
           npm run build -- --analyze
           npm run check:initial-bundle
 
+  e2e:
+    name: E2E ${{ github.event_name == 'pull_request' && 'critical' || 'observation' }} (${{ matrix.project }} ${{ matrix.shard }}/${{ github.event_name != 'pull_request' && matrix.project == 'mobile' && 3 || 2 }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1,2]' || '[1,2,3]') }}
+        exclude:
+          - project: desktop
+            shard: 3
+    steps:
+      - *upgrade-checkout
+      - *upgrade-node
+      - *upgrade-uv
+      - *upgrade-python
+      - *upgrade-sync
+      - name: Install browser dependencies
+        run: |
+          uv pip install --no-deps time-machine==2.19.0
+          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+          apps/web/node_modules/.bin/playwright install --with-deps chromium webkit
+          sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
+      - name: Build and test with only loopback networking
+        run: |
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            ip link add signal type dummy
+            ip link set signal addrgenmode none
+            ip addr add 192.0.2.1/32 scope host dev signal
+            ip link set signal up
+            exec "$@"
+          ' isolated \
+            runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            bash tools/run_ci_preview.sh "${{ matrix.project }}" "${{ matrix.shard }}" "${{ github.event_name }}"
+
   admin:
     name: Admin (isolated)
     runs-on: ubuntu-latest
@@ -731,6 +769,7 @@ jobs:
     if: always() && github.event_name == 'pull_request'
     needs:
       - release-contract
+      - e2e
       - changes
       - backend-checks
       - backend-tests-core

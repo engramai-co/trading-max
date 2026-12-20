@@ -1233,7 +1233,7 @@ test("decisions sharing a day stay points of their own, read one at a time", asy
   expect(reviews).toEqual([]);
 });
 
-test("the closed records disclosure preserves phone heading and plot geometry in English", async ({ page, isMobile }) => {
+test("the closed records disclosure preserves phone heading and plot geometry in English", { tag: "@mac-mobile" }, async ({ page, isMobile }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL || !isMobile, "Requires the phone project and a local preview.");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -1331,7 +1331,7 @@ test.describe("review audit follow-up", () => {
     });
   }
 
-  test("the Chinese title and scope selector share a phone header row", async ({ page }) => {
+  test("the Chinese title and scope selector share a phone header row", { tag: ["@mac-desktop", "@mac-mobile"] }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "zh"));
     await page.setViewportSize({ width: 390, height: 844 });
     await serve(page, () => ({ benchmark: 0.02, events: false, isa: true }));
@@ -1358,11 +1358,11 @@ test.describe("review audit follow-up", () => {
     await expect(contributor).toBeHidden();
 
     if (browserName === "chromium") {
-      await page.evaluate(() => {
+      await page.getByRole("main").evaluate((main) => {
         const link = document.createElement("a");
         link.href = "#:~:text=Synthetic%20phase%20contributor";
         link.textContent = "Find phase contributor";
-        document.body.prepend(link);
+        main.prepend(link);
       });
       await page.getByRole("link", { name: "Find phase contributor" }).click();
       await expect(disclosure).toHaveJSProperty("open", true);

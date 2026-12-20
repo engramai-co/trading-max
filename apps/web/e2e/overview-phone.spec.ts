@@ -362,7 +362,7 @@ test.describe("overview on phones", () => {
   }
 
 
-  test("a ten-digit loss stays in its box with its minus sign on a 320px phone", async ({ page, isMobile }) => {
+  test("a ten-digit loss stays in its box with its minus sign on a 320px phone", { tag: "@mac-mobile" }, async ({ page, isMobile }) => {
     test.skip(!isMobile, "The phone layout");
     await page.setViewportSize({ width: 320, height: 844 });
     await prepare(page, "en", { loss: 1_234_567_890 });
@@ -465,7 +465,7 @@ test.describe("overview on phones", () => {
     await expect(page.locator(".mx-overview-lead")).toBeHidden();
   });
 
-  test("sector grid measures the 13px label font at an enlarged root so fitting names stay unabbreviated", async ({ page, isMobile }) => {
+  test("sector grid measures the 13px label font at an enlarged root so fitting names stay unabbreviated", { tag: "@mac-mobile" }, async ({ page, isMobile }) => {
     test.skip(!isMobile, "The phone layout");
     await page.addInitScript(() => {
       const apply = () => {

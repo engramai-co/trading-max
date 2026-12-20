@@ -381,7 +381,7 @@ test.describe("valuation refresh", () => {
   }
 
   for (const example of ["large", "floored"] as const) {
-    test(`the readout keeps its space and shows the signed gap for a ${example} base value`, async ({ page, isMobile }) => {
+    test(`the readout keeps its space and shows the signed gap for a ${example} base value`, { tag: example === "large" ? "@mac-mobile" : [] }, async ({ page, isMobile }) => {
       if (isMobile) await page.setViewportSize({ width: example === "large" ? 320 : 390, height: 844 });
       await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
       await synthetic(page, false);
@@ -704,6 +704,7 @@ test.describe("valuation refresh", () => {
 
       await page.goto("/research?ticker=SYNT&view=ledger&notebook=models");
       const comparison = page.getByRole("region", { name: "Saved model comparison" });
+      await expect(comparison).toBeVisible();
       await expect.soft(comparison.getByRole("row", { name: /^Base value/ })).toContainText(value, { timeout: 1000 });
       await expect.soft(comparison.getByRole("row", { name: /^Price at save/ })).toContainText(symbol + "31.00", { timeout: 1000 });
       await comparison.getByRole("button", { name: "Open worksheet" }).click();
@@ -1741,7 +1742,7 @@ test.describe("frozen draft review", () => {
     await expect(bear.locator(".mx-draft-reading")).toContainText("141.00");
   });
 
-  test("a pending base review keeps settled bear and bull readings visible", async ({page}, info) => {
+  test("a pending base review keeps settled bear and bull readings visible", { tag: ["@mac-desktop", "@mac-mobile"] }, async ({page}, info) => {
     const {comparison, readings, plot, accept, release} = await pendingBaseReview(page);
     const reading = comparison.getByRole("status");
     const lines = () => Promise.all([settledStroke(plot, "bear"), settledStroke(plot, "bull")]);

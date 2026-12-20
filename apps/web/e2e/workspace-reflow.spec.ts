@@ -111,7 +111,7 @@ test("Research section switcher fits at 200% text", async ({ page, isMobile }) =
 
 test("holding drawer keeps the £28,832.10 purchase cost on one line at 200% text", async ({ page, isMobile }) => {
   test.skip(isMobile, "Exercises the fixed-width desktop drawer.");
-  await page.route("**/api/backend/dashboard/lens/holdings-positions?*", (route) => {
+  await page.route("**/api/backend/dashboard/lens/holdings-positions*", (route) => {
     const lens = backendFixture(new URL(route.request().url())) as DashboardLens;
     const holding = lens.holdings![0];
     return route.fulfill({ json: {
@@ -141,9 +141,10 @@ test("Review highlights keep the signed amount together at 320px", async ({ page
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "zh"));
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/review?account=A");
+  const loss = process.env.CI_PREVIEW ? "£14,511.20" : "£15,926.46";
   const amount = page.locator(".mx-review-highlights-panel .mx-highlight-figure > .mx-down")
-    .filter({ hasText: "£15,926.46" });
-  await expect(amount).toHaveText("−£15,926.46");
+    .filter({ hasText: loss });
+  await expect(amount).toHaveText("−" + loss);
   await expectSingleLine(amount);
   await expectNoPageOverflow(page);
 });

@@ -21,7 +21,7 @@ test.describe("portfolio workspace", () => {
   );
 
   for (const route of routes) {
-    test(`${route} has a usable heading, no horizontal overflow, and accessible controls`, async ({
+    test(`${route} has a usable heading, no horizontal overflow, and accessible controls`, { tag: "@critical" }, async ({
       page,
     }) => {
       if (route === "/sectors") {
@@ -53,7 +53,7 @@ test.describe("portfolio workspace", () => {
     });
   }
 
-  test("fallback headings follow the page title", async ({ page }) => {
+  test("fallback headings follow the page title", { tag: "@critical" }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     const notFound = await page.goto("/this-page-does-not-exist");
     expect(notFound?.status()).toBe(404);
@@ -76,7 +76,7 @@ test.describe("portfolio workspace", () => {
     await expect(main.getByRole("heading", { level: 2, name: /未找到此指数|Index not found/ })).toBeVisible();
   });
 
-  test("retired desktop routes return 404", async ({ request }) => {
+  test("retired desktop routes return 404", { tag: "@critical" }, async ({ request }) => {
     for (const url of ["/api/desktop", "/desktop", "/desktop/activity", "/desktop/account-analysis"]) {
       expect((await request.get(url, { maxRedirects: 0 })).status()).toBe(404);
     }
@@ -161,7 +161,7 @@ test.describe("portfolio workspace", () => {
     expect(lines).toBe(1);
   });
 
-  test("settings tabs update both content and URL without reloading", async ({
+  test("settings tabs update both content and URL without reloading", { tag: "@critical" }, async ({
     page,
   }) => {
     await page.goto("/settings");
@@ -237,7 +237,7 @@ test.describe("portfolio workspace", () => {
     await expect(dialog.getByLabel(/^API Secret/)).toHaveAttribute("name", "trading212-isa-secret");
   });
 
-  test("failed data requests offer a retry and recover", async ({ page }) => {
+  test("failed data requests offer a retry and recover", { tag: "@critical" }, async ({ page }) => {
     await page.route("**/api/backend/dashboard/lens/overview?**", (route) =>
       route.fulfill({ status: 503, body: "{}" }),
     );
@@ -374,7 +374,7 @@ test.describe("portfolio workspace", () => {
     expect(documentNavigations).toEqual([]);
   });
 
-  test("Holdings announces a failed read and announces its recovery once", async ({ page }) => {
+  test("Holdings announces a failed read and announces its recovery once", { tag: "@critical" }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let unavailable = true;
     await page.route("**/api/backend/dashboard/lens/holdings-positions", (route) => unavailable
@@ -389,7 +389,7 @@ test.describe("portfolio workspace", () => {
     await expect(failure).toHaveCount(0);
   });
 
-  test("Holdings announces recovery after an automatic reconnect", async ({ page, context }) => {
+  test("Holdings announces recovery after an automatic reconnect", { tag: "@critical" }, async ({ page, context }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     let unavailable = true;
     await page.route("**/api/backend/dashboard/lens/holdings-positions", (route) => unavailable
@@ -404,7 +404,7 @@ test.describe("portfolio workspace", () => {
     await expect(main.getByRole("status").filter({ hasText: /Holdings.*Data is available again/ })).toHaveCount(1);
   });
 
-  test("command search supports keyboard selection and closes after navigation", async ({
+  test("command search supports keyboard selection and closes after navigation", { tag: "@critical" }, async ({
     page,
   }) => {
     await page.goto("/");

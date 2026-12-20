@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "hub" / "backend" / "src"), str(ROOT / "hub" / "api")]
 
 MARKER = "BROKER_MOCK_ONLY"
+CI_MARKER = "CI_SYNTHETIC_V1"
 
 
 def write_json(path: Path, payload: object) -> None:
@@ -33,7 +34,7 @@ def prepare_destination(state: Path) -> None:
     """Never mix provider-backed preview data with old all-synthetic artifacts."""
     if state == ROOT or ROOT in state.parents:
         raise ValueError("preview runtime state must be outside the checkout")
-    if (state / "SYNTHETIC_DEMO_ONLY").exists():
+    if (state / "SYNTHETIC_DEMO_ONLY").exists() or (state / CI_MARKER).exists():
         raise ValueError("a fully synthetic preview cannot be reused; use a clean directory")
     if state.exists() and any(state.iterdir()) and not (state / MARKER).is_file():
         raise ValueError("destination is not a broker-only mock preview; use a clean directory")
@@ -111,7 +112,9 @@ def gbp_factor(currency: str, markets: dict, day: str | None = None) -> float:
     return prior_close(fx, day) if day else fx["quote"]
 
 
-def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], dict]:
+def create_broker_inputs(
+    state: Path, fixture: dict, *, synthetic=None
+) -> tuple[tuple[str, ...], dict]:
     """Produce only the managed Trading 212 input boundary, not analytics."""
     import pandas as pd
     from trading_max.ingestion.brokers.trading212 import (
@@ -120,15 +123,16 @@ def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], d
         snapshot_from_payload,
     )
 
+    load_market = synthetic.market if synthetic else fetch_market_inputs
     symbols = sorted({s for account in fixture["accounts"].values() for s in account["positions"]})
     research = tuple(dict.fromkeys([*symbols, *fixture.get("research_tickers", [])]))
     cache = state / "cache" / "preview-broker-marks"
     start = fixture["start_date"]
     with ThreadPoolExecutor(max_workers=4) as pool:
-        markets = dict(pool.map(lambda s: fetch_market_inputs(s, start, cache), research))
+        markets = dict(pool.map(lambda s: load_market(s, start, cache), research))
     currencies = {m["currency"] for m in markets.values()} - {"GBP", "GBX"}
     for currency in sorted(currencies):
-        symbol, market = fetch_market_inputs(f"GBP{currency}=X", start, cache)
+        symbol, market = load_market(f"GBP{currency}=X", start, cache)
         markets[symbol] = market
 
     stamp = datetime.now(UTC).isoformat()
@@ -202,7 +206,6 @@ def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], d
         path = managed.export_destination(
             report_id=1, start=pd.Timestamp(start).date(), end=datetime.now(UTC).date()
         )
-        pd.DataFrame(events).sort_values("Time (UTC)").to_csv(path, index=False)
         investment = sum(p["walletImpact"]["currentValue"] for p in positions)
         cost = sum(p["walletImpact"]["totalCost"] for p in positions)
         summary = {
@@ -218,6 +221,10 @@ def create_broker_inputs(state: Path, fixture: dict) -> tuple[tuple[str, ...], d
             },
         }
         payload = {"fetched_at_utc": stamp, "account_summary": summary, "positions": positions}
+        if synthetic:
+            payload, events = synthetic.campaigns(profile, payload, events, markets)
+            summary = payload["account_summary"]
+        pd.DataFrame(events).sort_values("Time (UTC)").to_csv(path, index=False)
         snapshot = snapshot_from_payload(profile, "demo", payload)
         reconciliation = reconcile_csv_files(path, snapshot.positions)
         managed.write_snapshot(payload)
@@ -276,7 +283,7 @@ def initialize_preferences(state: Path, tickers: tuple[str, ...], markets: dict)
     )
 
 
-def build(state: Path, fixture: dict, *, resume: bool) -> None:
+def build(state: Path, fixture: dict, *, resume: bool, synthetic=None) -> None:
     from trading_max.application.runtime import TypedWorkerRuntime
     from trading_max.application.stages import StageContext
     from trading_max.domain.contracts import ArtifactRef
@@ -289,7 +296,7 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
         if "stage_artifacts" not in checkpoint:
             checkpoint.update(completed={}, artifacts={}, stage_artifacts={})
     else:
-        tickers, markets = create_broker_inputs(state, fixture)
+        tickers, markets = create_broker_inputs(state, fixture, synthetic=synthetic)
         initialize_preferences(state, tickers, markets)
         checkpoint = {
             "started_at": datetime.now(UTC).isoformat(),
@@ -306,6 +313,8 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     outputs = checkpoint["stage_artifacts"]
     runtime = TypedWorkerRuntime(state)
     registry = runtime.registry()
+    if synthetic:
+        synthetic.configure(registry, state)
     pending = [name for name, _ in stage_plan("all", skip_sync=True) if name != "snapshot.publish"]
     registry.validate_order(pending)
     changed_stages: set[str] = set()
@@ -368,17 +377,25 @@ def build(state: Path, fixture: dict, *, resume: bool) -> None:
     }
     if missing := required - set(refs):
         raise RuntimeError(f"preview not published; required data unavailable: {sorted(missing)}")
+    if synthetic and checkpoint["failures"]:
+        raise RuntimeError(checkpoint["failures"])
     snapshot = runtime.snapshots.publish(
-        scope="all", source="broker-mock-live-market", artifacts=list(refs.values())
+        scope="all",
+        source=synthetic.VERSION if synthetic else "broker-mock-live-market",
+        artifacts=list(refs.values()),
     )
     write_json(
         state / "preview-provenance.json",
         {
             "run_id": snapshot.manifest.run_id,
             "published_at": datetime.now(UTC).isoformat(),
-            "mock_boundary": "Trading 212 account inputs only",
-            "market_and_research": "Production provider adapters; no synthetic fallback",
-            "nav": "Production ledger replay with observed historical market and FX prices",
+            "mock_boundary": synthetic.VERSION if synthetic else "Trading 212 account inputs only",
+            "market_and_research": "Synthetic"
+            if synthetic
+            else "Production provider adapters; no synthetic fallback",
+            "nav": "Synthetic prices and FX"
+            if synthetic
+            else "Production ledger replay with observed historical market and FX prices",
             "failures": checkpoint["failures"],
             "producers": {key: ref.producer_version for key, ref in refs.items()},
         },

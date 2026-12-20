@@ -256,7 +256,7 @@ test.describe("look-through 5,100 companies", () => {
   test.describe.configure({ mode: "default" });
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
-  test("Show all keeps every row available to Find, assistive technology and keyboard navigation", async ({ page, isMobile, browserName }) => {
+  test("Show all keeps every row available to Find, assistive technology and keyboard navigation", { tag: "@solo" }, async ({ page, isMobile, browserName }) => {
     test.setTimeout(120_000);
     await open(page, "en", undefined, largePositions);
 
@@ -346,7 +346,7 @@ test.describe("look-through 5,100 companies", () => {
     await expect(nextButton).toBeFocused();
   });
 
-  test("expanded results preserve sorting, filtering and pagination", async ({ page, isMobile }) => {
+  test("expanded results preserve sorting, filtering and pagination", { tag: "@solo" }, async ({ page, isMobile }) => {
     const holdings = [...largePositions.slice(0, 259), largePositions[5099]];
     await open(page, "en", undefined, holdings);
     const footer = page.locator(".mx-exposure-paging").last();
