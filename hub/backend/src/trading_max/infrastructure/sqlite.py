@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from .durable_files import durable_directory
-from .migration_lock import verified_scripts
+from .migration_lock import migration_statements, verified_scripts
 from .paths import backend_package_root
 
 
@@ -252,10 +252,8 @@ class SqliteDatabase:
                         ).fetchone()
                         if already_applied is not None:
                             continue
-                        statements = (statement.strip() for statement in sql.split(";"))
-                        for statement in statements:
-                            if statement:
-                                connection.execute(statement)
+                        for statement in migration_statements(sql):
+                            connection.execute(statement)
                         connection.execute(
                             "INSERT OR IGNORE INTO schema_migrations(version, applied_at) "
                             "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
