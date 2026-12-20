@@ -19,6 +19,16 @@ from .roles import BriefTarget, PageRole, RoleTools, role_registry
 
 LOGGER = logging.getLogger("trading_max.assistant.briefs")
 LONDON = ZoneInfo("Europe/London")
+_LIMITS = frozenset(
+    {
+        "model_rate_limit",
+        "model_concurrency_limit",
+        "provider_circuit_open",
+        "provider_rate_limited",
+        "model_daily_limit",
+        "model_monthly_limit",
+    }
+)
 
 
 def completed_publications(database: SqliteDatabase) -> list[JobRecord]:
@@ -50,6 +60,8 @@ class BriefWriter:
         if not self.permitted():
             return
         now = self.clock()
+        if self.readings.full(now.astimezone(LONDON).date().isoformat()):
+            return
         recent = await asyncio.to_thread(self.recent_jobs)
         if not recent:
             return
@@ -75,7 +87,8 @@ class BriefWriter:
                 else:
                     targets = role.scheduled(job) if role.scheduled else []
                 for target in targets:
-                    await self.write(job, role, target)
+                    if await self.write(job, role, target):
+                        return
         local = now.astimezone(LONDON)
         if local.weekday() != 5 or local.hour < 2:
             return
@@ -93,25 +106,26 @@ class BriefWriter:
         )
         if cutoff:
             for role in roles:
-                if role.weekly_fold:
-                    await self.write(
-                        cutoff,
-                        role,
-                        BriefTarget(role.context_schema(), fold.date().isoformat()),
-                    )
+                if role.weekly_fold and await self.write(
+                    cutoff,
+                    role,
+                    BriefTarget(role.context_schema(), fold.date().isoformat()),
+                ):
+                    return
 
-    async def write(self, job: JobRecord, role: PageRole, target: BriefTarget) -> None:
+    async def write(self, job: JobRecord, role: PageRole, target: BriefTarget) -> bool:
         if not job.snapshot_run_id:
-            return
+            return False
         if not self.permitted():
-            return
+            return False
         if self.readings.attempted(role, target.context, target.slot):
-            return
+            return False
         deps = self.readings.assistant.deps_for_run(role.page, LONDON.key)
         try:
             manifest = await asyncio.to_thread(deps.store.load_manifest, job.snapshot_run_id)
         except FileNotFoundError:
-            return
+            return False
+        stop = False
         async for event in self.readings.events(
             role,
             target.context,
@@ -126,11 +140,15 @@ class BriefWriter:
             ),
             unreserve=lambda: self.readings.unreserve(role, target.context, target.slot),
         ):
-            if event.type == "error":
+            if event.code in _LIMITS:
+                stop = True
+            elif event.type == "error":
                 LOGGER.info(
                     "Background brief deferred",
                     extra={"role_id": role.id, "error_code": event.code},
                 )
+
+        return stop or self.readings.full(self.clock().astimezone(LONDON).date().isoformat())
 
     async def run(self) -> None:
         while True:

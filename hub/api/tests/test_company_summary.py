@@ -7,14 +7,16 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pydantic_ai import ModelRetry
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
 from trading_max_api.agent import research_tools as research
 from trading_max_api.agent import tools
 from trading_max_api.agent.deps import AssistantDepsFactory
 from trading_max_api.agent.readings import ReadingService
-from trading_max_api.agent.research_roles import SecurityContext, restates
-from trading_max_api.agent.roles import ReadingEvidence, ReadingLine, role_registry
+from trading_max_api.agent.research_roles import SecurityContext
+from trading_max_api.agent.restatement import faithful
+from trading_max_api.agent.roles import role_registry
 from trading_max_api.agent.runtime import build_assistant_agent
 from trading_max_api.agent.service import AssistantService, BoundModel
 from trading_max_api.artifacts import ArtifactStore
@@ -32,9 +34,11 @@ SENTENCES = [
 ]
 DESCRIPTION = " ".join(SENTENCES)
 RESTATED = [
-    {"index": 0, "zh": "Synthetic Issuer Inc. 在 12 个市场设计并销售合成小部件。"},
-    {"index": 1, "zh": "公司还提供订阅服务 Widget Cloud。"},
+    "Synthetic Issuer Inc. 在 12 个市场设计并销售合成小部件。",
+    "公司还提供订阅服务 Widget Cloud。",
 ]
+
+SUMMARY = "[[f1]] Synthetic Issuer [[f2]] 在 [[f3]] 个市场设计并销售合成小部件。[[f4]] 公司还提供订阅服务 Widget Cloud。"
 
 
 def fundamentals(summary=DESCRIPTION, **metrics):
@@ -66,13 +70,22 @@ def workspace(tmp_path, *outputs, ready=True):
     async def bind(tier):
         assert tier == "quick"
         calls.append(1)
-        return BoundModel(TestModel(custom_output_args=outputs[len(calls) - 1]), {})
+        answer = outputs[len(calls) - 1]
+        return BoundModel(
+            TestModel(call_tools=["read_observations"], custom_output_text=answer), {}
+        )
 
     async def status():
         return {"ready": True} if ready else {"ready": False, "code": "assistant_disabled"}
 
     service = ReadingService(
-        AssistantService(None, None, bind, factory.for_run, check_ready=status),
+        AssistantService(
+            build_assistant_agent([tools.build_assistant_toolset()]),
+            None,
+            bind,
+            factory.for_run,
+            check_ready=status,
+        ),
         SqliteDatabase(tmp_path / "test.db"),
     )
 
@@ -110,11 +123,34 @@ def test_profile_tool_numbers_the_selected_company_description(tmp_path):
     }
 
 
-def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
-    publish, service, calls = workspace(tmp_path, {"items": RESTATED}, {"items": RESTATED})
+def test_summary_model_error_is_not_cached(tmp_path):
+    publish, service, _ = workspace(tmp_path, SUMMARY)
     deps = publish()
-    reading = read(service, deps)[-1].reading
-    assert [line.zh for line in reading.lines] == [item["zh"] for item in RESTATED]
+    bind = service.assistant.bind_model
+
+    async def fail(messages, info):
+        assert [tool.name for tool in info.function_tools] == ["read_observations"]
+        if len(messages) == 1:
+            yield {0: DeltaToolCall("read_observations", "{}")}
+            return
+        raise RuntimeError("synthetic")
+
+    async def broken(tier):
+        return BoundModel(FunctionModel(stream_function=fail), {})
+
+    service.assistant.bind_model = broken
+    assert read(service, deps)[-1].code == "assistant_failed"
+    service.assistant.bind_model = bind
+    assert read(service, deps)[-1].type == "result"
+
+
+def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
+    publish, service, calls = workspace(tmp_path, SUMMARY, SUMMARY)
+    deps = publish()
+    output = read(service, deps)
+    assert [len(e.lines) for e in output if e.type == "lines"] == [1, 2]
+    reading = output[-1].reading
+    assert [line.zh for line in reading.lines] == RESTATED
     assert [line.en for line in reading.lines] == SENTENCES[:2]
     assert reading.lines[1].evidence.source == "disclosure"
     assert reading.lines[1].evidence.arguments == {
@@ -128,22 +164,24 @@ def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
     assert later.snapshot_id != deps.snapshot_id
     assert read(service, later)[-1].reading == reading and len(calls) == 1
     changed = publish(" ".join([SENTENCES[0], "It also sells Widget Cloud subscriptions."]))
-    assert read(service, changed)[-1].reading.lines[0].zh == RESTATED[0]["zh"]
+    assert read(service, changed)[-1].reading.lines[0].zh == RESTATED[0]
     assert len(calls) == 2
 
 
 @pytest.mark.parametrize(
-    "items",
+    "answer",
     [
-        [{"index": 0, "zh": "公司在 13 个市场销售合成小部件。"}, RESTATED[1]],
-        [{"index": 0, "zh": "公司在 12 亿个市场设计并销售合成小部件。"}, RESTATED[1]],
-        [RESTATED[0], {"index": 1, "zh": "公司还提供 AI 订阅服务 Widget Cloud。"}],
-        [RESTATED[0], {"index": 1, "zh": "Widget Cloud is a subscription service."}],
-        [RESTATED[0], {"index": 1, "zh": SENTENCES[1] + " 中"}],
-        [RESTATED[0], RESTATED[0]],
-        [RESTATED[0], {"index": 3, "zh": "公司成立于 1999 年。"}],
+        SUMMARY.replace("[[f3]]", "12"),
+        SUMMARY.replace("[[f3]]", "13"),
+        SUMMARY.replace("[[f3]]", "[[f3]] 亿"),
+        SUMMARY.replace("订阅", "AI 订阅"),
+        SUMMARY.replace(RESTATED[1], "Widget Cloud is a subscription service."),
+        SUMMARY.replace(RESTATED[1], SENTENCES[1] + " 中"),
+        SUMMARY.replace("[[f4]]", "[[f1]]"),
+        SUMMARY.replace("[[f4]]", "[[f99]]"),
     ],
     ids=[
+        "unslotted-figure",
         "added-figure",
         "added-scale",
         "added-name",
@@ -153,11 +191,11 @@ def test_summary_restates_chosen_sentences_once_per_description(tmp_path):
         "unknown-sentence",
     ],
 )
-def test_invalid_restatement_is_not_shown_or_saved(tmp_path, items):
-    publish, service, calls = workspace(tmp_path, {"items": items}, {"items": RESTATED})
+def test_invalid_restatement_is_not_shown_or_saved(tmp_path, answer):
+    publish, service, calls = workspace(tmp_path, answer, SUMMARY)
     deps = publish()
     assert read(service, deps)[-1].code == "provider_invalid_output"
-    assert read(service, deps)[-1].reading.lines[1].zh == RESTATED[1]["zh"]
+    assert read(service, deps)[-1].reading.lines[1].zh == RESTATED[1]
     assert len(calls) == 2
 
 
@@ -191,13 +229,7 @@ def test_invalid_restatement_is_not_shown_or_saved(tmp_path, items):
     ],
 )
 def test_restatement_keeps_to_its_own_sentence(zh, sentence, valid):
-    evidence = ReadingEvidence(source="disclosure", tool="company_profile", evidence_id="ev_test")
-    assert restates(zh, ReadingLine(zh="", en=SENTENCES[sentence], evidence=evidence)) is valid
-
-
-def restated(sentence, zh):
-    evidence = ReadingEvidence(source="disclosure", tool="company_profile", evidence_id="ev_test")
-    return restates(zh, ReadingLine(zh="", en=sentence, evidence=evidence))
+    assert faithful(zh, SENTENCES[sentence]) is valid
 
 
 @pytest.mark.parametrize(
@@ -277,7 +309,7 @@ def restated(sentence, zh):
     ],
 )
 def test_restated_quantities_and_names_equal_the_sentence(sentence, zh, valid):
-    assert restated(sentence, zh) is valid
+    assert faithful(zh, sentence) is valid
 
 
 @pytest.mark.parametrize(
@@ -323,7 +355,7 @@ def test_restated_quantities_and_names_equal_the_sentence(sentence, zh, valid):
     ],
 )
 def test_check_fails_closed_on_a_quantity_or_name_it_cannot_confirm(sentence, zh):
-    assert restated(sentence, zh) is False
+    assert faithful(zh, sentence) is False
 
 
 @pytest.mark.parametrize(
@@ -351,7 +383,7 @@ def test_check_fails_closed_on_a_quantity_or_name_it_cannot_confirm(sentence, zh
     ],
 )
 def test_restatement_never_adds_advice_or_a_rating(sentence, zh, valid):
-    assert restated(sentence, zh) is valid
+    assert faithful(zh, sentence) is valid
 
 
 FAITHFUL = [
@@ -467,7 +499,7 @@ FAITHFUL = [
 
 @pytest.mark.parametrize(("sentence", "zh"), FAITHFUL)
 def test_faithful_restatement_of_a_company_description_passes(sentence, zh):
-    assert restated(sentence, zh) is True
+    assert faithful(zh, sentence) is True
 
 
 @pytest.mark.parametrize(
@@ -479,7 +511,7 @@ def test_faithful_restatement_of_a_company_description_passes(sentence, zh):
     ids=["first-check", "second-check"],
 )
 def test_summary_written_under_an_earlier_check_is_not_served(tmp_path, earlier):
-    publish, service, calls = workspace(tmp_path, {"items": RESTATED})
+    publish, service, calls = workspace(tmp_path, SUMMARY)
     deps = publish()
     role = role_registry()["company-summary"]
     context = SecurityContext(ticker="TEST")
@@ -509,16 +541,16 @@ def test_summary_written_under_an_earlier_check_is_not_served(tmp_path, earlier)
             ),
         )
     reading = read(service, deps)[-1].reading
-    assert [line.zh for line in reading.lines] == [item["zh"] for item in RESTATED]
+    assert [line.zh for line in reading.lines] == RESTATED
     assert len(calls) == 1
 
 
 def test_one_sentence_description_has_one_restatement(tmp_path):
-    only = {"index": 0, "zh": "Synthetic Issuer Inc. 设计合成小部件。"}
-    publish, service, calls = workspace(tmp_path, {"items": [only]})
+    only = "Synthetic Issuer Inc. 设计合成小部件。"
+    publish, service, calls = workspace(tmp_path, "[[f1]] Synthetic Issuer [[f2]] 设计合成小部件。")
     deps = publish("Synthetic Issuer Inc. designs synthetic widgets.")
     lines = read(service, deps)[-1].reading.lines
-    assert [line.zh for line in lines] == [only["zh"]] and len(calls) == 1
+    assert [line.zh for line in lines] == [only] and len(calls) == 1
 
 
 @pytest.mark.parametrize(

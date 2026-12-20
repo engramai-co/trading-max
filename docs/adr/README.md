@@ -197,3 +197,4 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0156](0156-offline-broker-preview.md) | Serve seeded broker previews offline | Accepted |
 | [ADR-0159](0159-settings-changes.md) | Record sensitive Settings changes without values | Accepted |
 | [ADR-0169](0169-maxai-tracing.md) | Keep MaxAI chat traces on the Hub | Accepted |
+| [ADR-0171](0171-maxai-preset-turns.md) | Generate daily briefs, company summaries and valuation drafts as MaxAI turns | Accepted |

@@ -178,7 +178,7 @@ class PageRole:
     refresh_cached_facts: bool = False
     tool_bindings: Callable[[Any, str | None], ToolBindings] | None = None
     allow_single_observation: bool = False
-    restate: Callable[[str, ReadingLine], bool] | None = None
+    preset: bool = False
     deterministic: bool = False
 
     def bind(self, deps: AssistantDeps, context: RoleContext) -> AssistantDeps:
@@ -204,7 +204,9 @@ class PageRole:
 
     @property
     def cache_id(self) -> str:
-        return ("bound:" if self.tool_bindings else "") + self.id
+        return (
+            ("preset:" if self.preset else "") + ("bound:" if self.tool_bindings else "") + self.id
+        )
 
     @property
     def is_digest(self) -> bool:

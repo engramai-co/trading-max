@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (draft)
+Accepted (draft). [ADR-0171](0171-maxai-preset-turns.md) supersedes the daily and company-summary generation paths.
 
 ## Context
 
@@ -10,16 +10,16 @@ Page readings, background briefs, and assistant tool queries summarize published
 
 ## Decision
 
-- **Selection-only readings & verbatim-English restatements:** `Selection` lets the model choose observation indices only so figures, wording, and sources stay bound together without rewriting claims. `Restatements` lets a restating role rewrite chosen numbered source sentences in Chinese; validation accepts a restatement only when it adheres to the source sentence, keeping the English line verbatim from the source. `PageRole.refresh_cached_facts` reuses the model's chosen section order while repricing a running outcome from pinned data. `map_facts` supplies observations behind both editorial angles in a single model run. `decision_facts` keeps price, return, and hindsight bound to the exact decision result while preserving individual event sources/links within the four-line reading cap.
-  - [agent/readings.py](../../hub/api/trading_max_api/agent/readings.py) (`Selection`, `Restatements`)
+- **Selection-only readings & verbatim-English restatements:** `Selection` lets the model choose observation indices only so figures, wording, and sources stay bound together without rewriting claims. Each Chinese restatement must match its original English sentence, which remains visible verbatim. `PageRole.refresh_cached_facts` reuses the model's chosen section order while repricing a running outcome from pinned data. `map_facts` supplies observations behind both editorial angles in a single model run. `decision_facts` keeps price, return, and hindsight bound to the exact decision result while preserving individual event sources/links within the four-line reading cap.
+  - [agent/readings.py](../../hub/api/trading_max_api/agent/readings.py) (`Selection`)
   - [agent/roles.py](../../hub/api/trading_max_api/agent/roles.py) (`PageRole`)
   - [agent/market_roles.py](../../hub/api/trading_max_api/agent/market_roles.py) (`map_facts`)
   - [agent/review_roles.py](../../hub/api/trading_max_api/agent/review_roles.py) (`decision_facts`)
-- **Reading versioning, anchors & cache namespaces:** Event-driven digests (`publication_targets`, `ReadingService.events`) key affected objects by a material-data digest (statements, estimates, or outcomes) so a digest from an earlier revision cannot describe a new result. `profile_version` hashes the description's wording rather than each snapshot that repeats it. `record_anchor` allows a terminal operational record to anchor diagnosis before a workspace's first snapshot publication. `STAGES` allow-lists only stable stage names so raw job labels and provider error strings never enter assistant prose. Cache-ID prefixes invalidate older editions that lacked strict guards: `OverviewRole.cache_id` prevents showing withdrawn events as upcoming, `SummaryRole.cache_id` drops summaries accepted under looser earlier checks, and `PageRole.cache_id` excludes pre-argument-binding readings lacking proof of selection.
+- **Reading versioning, anchors & cache namespaces:** Event-driven digests (`publication_targets`, `ReadingService.events`) key affected objects by a material-data digest (statements, estimates, or outcomes) so a digest from an earlier revision cannot describe a new result. `profile_version` hashes the description's wording rather than each snapshot that repeats it. `record_anchor` allows a terminal operational record to anchor diagnosis before a workspace's first snapshot publication. `STAGES` allow-lists only stable stage names so raw job labels and provider error strings never enter assistant prose. Cache prefixes in `OverviewRole.cache_id` and `PageRole.cache_id` exclude withdrawn events, obsolete summaries and readings without verified selections.
   - [agent/readings.py](../../hub/api/trading_max_api/agent/readings.py) (`ReadingService.events`)
   - [agent/roles.py](../../hub/api/trading_max_api/agent/roles.py) (`PageRole`)
   - [agent/overview_roles.py](../../hub/api/trading_max_api/agent/overview_roles.py) (`OverviewRole.cache_id`)
-  - [agent/research_roles.py](../../hub/api/trading_max_api/agent/research_roles.py) (`profile_version`, `SummaryRole.cache_id`)
+  - [agent/research_roles.py](../../hub/api/trading_max_api/agent/research_roles.py) (`profile_version`)
   - [agent/diagnosis_role.py](../../hub/api/trading_max_api/agent/diagnosis_role.py) (`STAGES`)
 - **Restatement normalization & no-advice guardrail:** `_CHINESE_PUNCTUATION` translates full-width punctuation *before* NFKC normalization so Chinese separators do not collapse into ASCII. `_ZH_ADVICE` / `_EN_ADVICE` reject advice or rating words in descriptive restatements unless the source sentence itself speaks of recommendations, ratings, or targets.
   - [agent/restatement.py](../../hub/api/trading_max_api/agent/restatement.py) (`_CHINESE_PUNCTUATION`, `_ZH_ADVICE`)

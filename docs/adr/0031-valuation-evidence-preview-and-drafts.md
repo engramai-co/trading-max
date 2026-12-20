@@ -46,8 +46,8 @@ Summary and statement valuations store the same sector profile label. The read p
   - `progress()` calls `check_preferences()` during in-flight draft runs so a privacy, consent, or route change aborts the run before another tool result leaves.
   - [routes/research.py](../../hub/api/trading_max_api/routes/research.py) (`research_model_save`)
   - [routes/valuation_draft.py](../../hub/api/trading_max_api/routes/valuation_draft.py) (`_prepare`, `valuation_draft`)
-- **Draft agent semantics & call budget:** During maintenance drafts, saved assumptions are the run's starting baseline (not a proposed change) so `chosen` begins empty and only changed fields are proposed; first drafts complete every unlocked field from the template. Candidate references outside the engine's valid range are silently filtered out instead of aborting candidate construction. `DraftAgent.deliver` caps research tool calls at 5 so the 6th call is reserved for deferred `propose_valuation` review.
-  - [agent/valuation.py](../../hub/api/trading_max_api/agent/valuation.py) (`DraftAgent`)
+- **Draft agent semantics & call budget:** During maintenance drafts, saved assumptions are the run's starting baseline (not a proposed change) so `chosen` begins empty and only changed fields are proposed; first drafts complete every unlocked field from the template. Candidate references outside the engine's valid range are silently filtered out instead of aborting candidate construction. [ADR-0171](0171-maxai-preset-turns.md) supersedes deferred proposal calls. The five read and evaluation calls supply verified scenario slots.
+  - [agent/valuation.py](../../hub/api/trading_max_api/agent/valuation.py) (`DraftEvidence`)
 
 ## Consequences
 

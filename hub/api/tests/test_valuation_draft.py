@@ -8,10 +8,11 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic_ai.messages import ModelResponse, ToolCallPart, ToolReturnPart
-from pydantic_ai.models.function import FunctionModel
+from pydantic_ai.messages import ToolCallPart, ToolReturnPart
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel as OfflineModel
-from trading_max_api.agent.service import BoundModel
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import AssistantService, BoundModel
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.models import AssistantPreferencesUpdate
 from trading_max_api.research import ResearchLedger
@@ -29,8 +30,8 @@ PATH = "/v1/research/SYNM"
 HEADERS = {"Authorization": "Bearer synthetic"}
 
 
-def selecting(transcript, choices=None):
-    def step(messages, info):
+def selecting(transcript, choices=None, answer=None):
+    async def step(messages, info):
         transcript[:] = [
             p.content for m in messages for p in m.parts if isinstance(p, ToolReturnPart)
         ]
@@ -61,14 +62,16 @@ def selecting(transcript, choices=None):
                 )
             ]
         else:
-            calls = [
-                ToolCallPart(
-                    "propose_valuation", {"evaluation_id": transcript[-1]["evaluation_id"]}
-                )
-            ]
-        return ModelResponse(parts=calls)
+            if isinstance(answer, Exception):
+                raise answer
+            yield answer or "".join(f"[[{slot['id']}]]。" for slot in transcript[-1]["fact_slots"])
+            return
+        yield {
+            i: DeltaToolCall(call.tool_name, call.args_as_json_str())
+            for i, call in enumerate(calls)
+        }
 
-    return FunctionModel(step)
+    return FunctionModel(stream_function=step)
 
 
 @pytest.fixture
@@ -97,7 +100,7 @@ def desk(tmp_path, monkeypatch):
         assert tier == "complex"
         return BoundModel(model, {})
 
-    state.assistant = SimpleNamespace(bind_model=bind)
+    state.assistant = AssistantService(build_assistant_agent([]), None, bind, None)
     with TestClient(app, headers=HEADERS) as client:
         yield client, state, prefs, transcript
 
@@ -396,7 +399,34 @@ def test_draft_fields_follow_the_selected_engine(desk, family, override):
     )
 
 
-def test_only_deferred_evaluated_candidates_can_leave_the_run(desk, monkeypatch):
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        ("[[f1]]。[[f2]]。[[f99]]。", "provider_invalid_output"),
+        ("[[f1]]。[[f1]]。[[f3]]。", "provider_invalid_output"),
+        ("[[f1]]。[[f2]]。£123。", "provider_invalid_output"),
+        (RuntimeError("synthetic"), "assistant_failed"),
+    ],
+)
+def test_draft_requires_complete_verified_scenarios(desk, answer, code):
+    client, state, _, transcript = desk
+    _, body = inputs(client)
+
+    async def bind(tier):
+        return BoundModel(selecting(transcript, answer=answer), {})
+
+    state.assistant.bind_model = bind
+    events = post(client, body)
+    assert events[-1]["code"] == code
+    assert [slot["field"] for slot in transcript[-1]["fact_slots"]] == [
+        "bear.perShare",
+        "base.perShare",
+        "bull.perShare",
+    ]
+    assert not list(state.valuation_drafts.root.glob("*.json"))
+
+
+def test_only_verified_evaluated_candidates_can_leave_the_run(desk, monkeypatch):
     client, state, _, _ = desk
     _, body = inputs(client)
 
@@ -406,13 +436,13 @@ def test_only_deferred_evaluated_candidates_can_leave_the_run(desk, monkeypatch)
 
         state.assistant.bind_model = bind
 
-    def repeating(messages, info):
-        return ModelResponse(parts=[ToolCallPart("get_valuation_basis", {})])
+    async def repeating(messages, info):
+        yield {0: DeltaToolCall("get_valuation_basis", "{}")}
 
     for model in [
         OfflineModel(call_tools=["get_valuation_basis"]),
         selecting([], ["base.discount_rate.invented"]),
-        FunctionModel(repeating),
+        FunctionModel(stream_function=repeating),
     ]:
         use_model(model)
         assert post(client, body)[-1]["phase"] == "error"
@@ -446,11 +476,12 @@ def test_revocation_or_disconnect_cancels_pending_provider_and_releases_workspac
             started.set()
             try:
                 await asyncio.Event().wait()
+                yield "unused"
             finally:
                 cancelled.set()
 
         async def bind(_tier):
-            return BoundModel(FunctionModel(block), {}, token)
+            return BoundModel(FunctionModel(stream_function=block), {}, token)
 
         state.assistant.bind_model = bind
 

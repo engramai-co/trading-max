@@ -25,9 +25,10 @@ from trading_max.research.valuation_preview import (
     preview,
 )
 
+from ..agent.deps import AssistantDeps
 from ..agent.runtime import error_code
 from ..agent.service import AssistantUnavailable
-from ..agent.valuation import DraftAgent, annual_revenue_growth
+from ..agent.valuation import DraftEvidence, annual_revenue_growth
 from ..assistant_settings import ASSISTANT_CONSENT_REVISION
 from ..valuation_drafts import (
     DRAFT_BLOCK_REASONS,
@@ -138,7 +139,7 @@ def _prepare(request, ticker, body, share_saved, progress):
         basis=public,
     )
     maintenance = view.default_source == "saved-model"
-    runner = DraftAgent(
+    runner = DraftEvidence(
         frozen,
         templates,
         template_inputs,
@@ -212,11 +213,14 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
                 )
 
                 check_preferences()
-                bound = await app_service(request, "assistant").bind_model("complex")
+                assistant = app_service(request, "assistant")
+                bound = await assistant.bind_model("complex")
                 check_preferences()
                 async with bound.model:
-                    selection = await runner.run(
-                        bound.model, bound.settings, bound.cancellation_token
+                    selection = await runner.draft(
+                        assistant,
+                        bound,
+                        AssistantDeps(manifest, frozenset(), app_service(request, "store")),
                     )
                 check_preferences()
                 proposed = {

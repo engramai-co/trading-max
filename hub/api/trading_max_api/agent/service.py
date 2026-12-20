@@ -30,11 +30,16 @@ from pydantic_ai import (
     CancellationToken,
     DeferredToolResults,
     RunContext,
+    UsageLimits,
 )
 from pydantic_ai._conversation_marks import mark_stored, stored_boundary
 from pydantic_ai.capabilities import AbstractCapability, Instrumentation
 from pydantic_ai.conversation import Conversation
-from pydantic_ai.conversation_store import ConversationEntry
+from pydantic_ai.conversation_store import (
+    ConversationEntry,
+    ConversationStore,
+    InMemoryConversationStore,
+)
 from pydantic_ai.exceptions import (
     ContentFilterError,
     ModelAPIError,
@@ -85,7 +90,14 @@ from ..llm_routing import AssistantTier, ChatRoute
 from ..models import AssistantReasoning
 from ..sector_models import SectorMarketCode
 from .cache import TurnSnapshotCache
-from .deps import ALL_ACCOUNT_SCOPES, AccountScope, ToolBindings, ToolReadKey
+from .deps import (
+    ALL_ACCOUNT_SCOPES,
+    AccountScope,
+    AssistantDeps,
+    ToolBindings,
+    ToolReadKey,
+    TurnState,
+)
 from .facts import FactTable, SentenceVerification, split_sentences, verify_sentence
 from .insights import CalendarDay
 from .manuals import manual_capabilities
@@ -289,7 +301,7 @@ class ChatContext(BaseModel):
 
 @dataclass
 class _TurnCommitter:
-    store: SqliteConversationStore
+    store: ConversationStore
     table: FactTable
     turn_scope: str | None
     timezone: ZoneInfo
@@ -1359,6 +1371,70 @@ class AssistantService:
         if self.check_ready is None:
             return {"ready": True, "code": None, "provider": None, "models": []}
         return await self.check_ready()
+
+    async def preset_blocks(
+        self,
+        question: str,
+        *,
+        deps: AssistantDeps,
+        bound: BoundModel,
+        tools: Sequence[Callable],
+        limits: UsageLimits,
+        remaining_seconds: float,
+        scope: str | None = None,
+    ) -> AsyncIterator[tuple[str, MaxAIBlockData]]:
+        state = TurnState()
+        sources = {}
+        turn = _TurnCommitter(
+            store=InMemoryConversationStore(),
+            table=state.facts,
+            turn_scope=scope,
+            timezone=deps.timezone,
+            tool_read_keys=state.tool_read_keys,
+            on_verified_block=sources.__setitem__,
+        )
+        turn.bind_conversation(Conversation(), branching=False)
+        state.retry_feedback = turn.retry_feedback
+        with self.agent.override(toolsets=[], tools=tools):
+            async with self.agent.run_stream_events(
+                question,
+                deps=replace(deps, turn_state=state),
+                model=bound.model,
+                model_settings=bound.settings,
+                capabilities=bound.capabilities,
+                cancellation_token=bound.cancellation_token,
+                usage_limits=limits,
+                timeout=remaining_seconds,
+            ) as events:
+                async for event in _with_first_event_timeout(events, FIRST_EVENT_TIMEOUT_SECONDS):
+                    if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
+                        chunks = await turn.feed_text(event.part.content)
+                    elif isinstance(event, PartDeltaEvent) and isinstance(
+                        event.delta, TextPartDelta
+                    ):
+                        chunks = await turn.feed_text(event.delta.content_delta)
+                    elif isinstance(event, FunctionToolCallEvent):
+                        chunks = await turn.end_response_buffer()
+                    elif isinstance(event, FunctionToolResultEvent):
+                        turn.record_tool_result(event.part)
+                        continue
+                    elif isinstance(event, AgentRunResultEvent):
+                        response = event.result.response
+                        if response.state != "complete" or response.finish_reason in {
+                            "length",
+                            "content_filter",
+                        }:
+                            raise AssistantUnavailable("provider_invalid_output")
+                        await turn.finish()
+                        if turn.outcome != "answered":
+                            raise AssistantUnavailable("provider_invalid_output")
+                        chunks = turn.take_terminal_chunks()
+                    else:
+                        continue
+                    for chunk in chunks:
+                        if chunk.type == MAXAI_BLOCK_DATA_TYPE:
+                            block = MaxAIBlockData.model_validate(chunk.data)
+                            yield sources.pop(block.block_id).strip(), block
 
     async def _resolve_chat_route(self, conversation_id: str, body: dict[str, Any]) -> ChatRoute:
         reasoning = body.get("reasoning")
