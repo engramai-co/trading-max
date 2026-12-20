@@ -58,6 +58,17 @@ def test_setup_renames_only_legacy_root_and_preserves_custom_bootstrap(tmp_path:
     assert path.read_bytes() == expected
 
 
+@pytest.mark.parametrize(("version", "warn"), [("3.50.4", True), ("3.51.3", False)])
+def test_doctor_warns_about_unsupported_sqlite(tmp_path, monkeypatch, capsys, version, warn):
+    from trading_max.infrastructure import sqlite_version
+
+    monkeypatch.setattr(cli, "inspect_source_checkout", _clean_source)
+    monkeypatch.setattr(sqlite_version, "read_linked_sqlite_identity", lambda: (version, "test"))
+    assert cli.setup(tmp_path) == 0
+    assert cli.doctor(tmp_path) == 0
+    assert ("install Python linked to SQLite 3.51.3" in capsys.readouterr().out) is warn
+
+
 def test_doctor_is_read_only_when_schema_is_stale(
     tmp_path: Path,
     monkeypatch,

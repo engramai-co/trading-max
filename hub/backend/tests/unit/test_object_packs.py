@@ -12,13 +12,15 @@ import pytest
 from trading_max.infrastructure import ContentAddressedArtifactStore
 from trading_max.infrastructure.object_packs import ObjectPacks, decode, encode
 
+from hub.backend.tests.legacy_packs import add_pack
+
 
 def test_independent_index_rebuild_and_byte_exact_records(tmp_path):
     store = ObjectPacks(tmp_path / "pool")
     records = {"json/a": b'{"x":null}', "json/b": "中文".encode(), "json/empty": b""}
-    result = store.add(records)
+    result = add_pack(store, records)
     assert result["records"] == 3
-    assert store.add(records)["records"] == 0
+    assert add_pack(store, records)["records"] == 0
     copy = tmp_path / "copy"
     shutil.copytree(store.root, copy)
     store.close()
@@ -34,9 +36,9 @@ def test_independent_index_rebuild_and_byte_exact_records(tmp_path):
 
 def test_record_conflict_never_changes_published_bytes(tmp_path):
     store = ObjectPacks(tmp_path)
-    store.add({"a": b"original"})
+    add_pack(store, {"a": b"original"})
     with pytest.raises(ValueError, match="conflict"):
-        store.add({"a": b"modified", "b": b"unpublished"})
+        add_pack(store, {"a": b"modified", "b": b"unpublished"})
     assert store.read("a") == b"original"
     assert not store.contains("b")
 
@@ -44,7 +46,7 @@ def test_record_conflict_never_changes_published_bytes(tmp_path):
 @pytest.mark.parametrize("damage", ["pack", "index", "delete"])
 def test_corruption_invalidates_warm_cache(tmp_path, damage):
     store = ObjectPacks(tmp_path)
-    store.add({"a": b"alpha", "b": b"beta"})
+    add_pack(store, {"a": b"alpha", "b": b"beta"})
     assert store.read("a") == b"alpha"
     if damage == "pack":
         path = store.source("a")
@@ -60,7 +62,7 @@ def test_corruption_invalidates_warm_cache(tmp_path, damage):
 
 def test_corrupt_rebuild_preserves_old_index(tmp_path):
     store = ObjectPacks(tmp_path)
-    store.add({"a": b"original"})
+    add_pack(store, {"a": b"original"})
     before = store.index.read_bytes()
     (store.directory / ("a" * 64 + ".pack")).write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="checksum"):
@@ -70,23 +72,23 @@ def test_corrupt_rebuild_preserves_old_index(tmp_path):
 
 
 def test_pack_write_failure_keeps_index_and_old_records(tmp_path, monkeypatch):
-    from trading_max.infrastructure import object_packs
+    from hub.backend.tests import legacy_packs
 
     store = ObjectPacks(tmp_path)
-    store.add({"old": b"old"})
+    add_pack(store, {"old": b"old"})
 
     def fail(*_):
         raise OSError("synthetic disk full")
 
-    monkeypatch.setattr(object_packs, "atomic_bytes", fail)
+    monkeypatch.setattr(legacy_packs, "atomic_bytes", fail)
     with pytest.raises(OSError):
-        store.add({"new": b"new"})
+        add_pack(store, {"new": b"new"})
     assert store.keys() == ["old"]
 
 
 def test_uncommitted_index_rows_are_not_visible_and_rollback(tmp_path):
     store = ObjectPacks(tmp_path)
-    store.add({"old": b"old"})
+    add_pack(store, {"old": b"old"})
     other = ObjectPacks(tmp_path)
     assert other.read("old") == b"old"
     with closing(sqlite3.connect(store.index)) as connection:
@@ -99,12 +101,12 @@ def test_uncommitted_index_rows_are_not_visible_and_rollback(tmp_path):
 
 def test_parallel_readers_and_writers_publish_distinct_immutable_batches(tmp_path):
     store = ObjectPacks(tmp_path)
-    store.add({"seed": b"seed"})
+    add_pack(store, {"seed": b"seed"})
 
     def publish(n):
         writer = ObjectPacks(tmp_path)
         try:
-            writer.add({f"item/{n}": str(n).encode()})
+            add_pack(writer, {f"item/{n}": str(n).encode()})
             return writer.read("seed")
         finally:
             writer.close()
@@ -140,7 +142,7 @@ def test_symlinked_pool_is_rejected(tmp_path):
     link = tmp_path / "link"
     link.symlink_to(external)
     with pytest.raises(ValueError, match="symlink"):
-        ObjectPacks(link).add({"key": b"value"})
+        add_pack(ObjectPacks(link), {"key": b"value"})
 
 
 def pack_artifacts(store):
@@ -153,7 +155,7 @@ def pack_artifacts(store):
     for path in store.content_root.glob("*"):
         records["artifact/" + path.name] = path.read_bytes()
         loose.append(path)
-    store.packs.add(records)
+    add_pack(store.packs, records)
     for path in loose:
         path.unlink()
 
@@ -194,22 +196,22 @@ def test_packed_artifacts_keep_identity_downloads_and_idempotent_writes(tmp_path
 def test_interrupted_commit_stays_hidden_until_rebuild_and_never_blocks_new_records(
     tmp_path, monkeypatch
 ):
-    from trading_max.infrastructure import object_packs
+    from hub.backend.tests import legacy_packs
 
     store = ObjectPacks(tmp_path)
-    store.add({"entry/0000000000000001": b"old"})
-    write = object_packs.atomic_bytes
+    add_pack(store, {"entry/0000000000000001": b"old"})
+    write = legacy_packs.atomic_bytes
 
     def interrupt(path, content):
         write(path, content)
         raise OSError("synthetic interruption after pack fsync")
 
     with monkeypatch.context() as patch:
-        patch.setattr(object_packs, "atomic_bytes", interrupt)
+        patch.setattr(legacy_packs, "atomic_bytes", interrupt)
         with pytest.raises(OSError):
-            store.add({"entry/0000000000000002": b"interrupted"})
+            add_pack(store, {"entry/0000000000000002": b"interrupted"})
     assert not store.contains("entry/0000000000000002")
-    store.add({"entry/0000000000000003": b"third"})
+    add_pack(store, {"entry/0000000000000003": b"third"})
     assert store.read("entry/0000000000000003") == b"third"
     store.rebuild()
     assert store.read("entry/0000000000000002") == b"interrupted"
@@ -218,8 +220,8 @@ def test_interrupted_commit_stays_hidden_until_rebuild_and_never_blocks_new_reco
 
 def test_batch_reads_preserve_request_order_and_detect_bad_locators(tmp_path):
     store = ObjectPacks(tmp_path)
-    store.add({"first": b"alpha", "second": b"beta"})
-    store.add({"third": b"gamma"})
+    add_pack(store, {"first": b"alpha", "second": b"beta"})
+    add_pack(store, {"third": b"gamma"})
     assert store.read_many(["third", "first", "third"]) == [b"gamma", b"alpha", b"gamma"]
     with pytest.raises(FileNotFoundError):
         store.read_many(["first", "missing"])
@@ -236,7 +238,7 @@ def test_scan_decodes_each_cold_pack_once_and_discards_cache_between_runs(tmp_pa
     expected = {}
     for block in range(4):
         records = {f"{block}/{i}": (f"synthetic-{i}" * 200).encode() for i in range(8)}
-        store.add(records)
+        add_pack(store, records)
         expected.update(records)
     decode_calls = 0
     original = object_packs.decode
@@ -261,7 +263,7 @@ def test_scan_decodes_each_cold_pack_once_and_discards_cache_between_runs(tmp_pa
 @pytest.mark.parametrize("damage", ["pack", "index", "delete"])
 def test_scan_cache_still_rejects_changed_sources_and_locators(tmp_path, damage):
     store = ObjectPacks(tmp_path, cache_bytes=1)
-    store.add({"a": b"alpha", "b": b"beta"})
+    add_pack(store, {"a": b"alpha", "b": b"beta"})
     with store.scan_reads():
         assert store.read("a") == b"alpha"
         if damage == "pack":
@@ -278,7 +280,7 @@ def test_scan_cache_still_rejects_changed_sources_and_locators(tmp_path, damage)
 def test_scan_cache_is_bounded_and_cleared_after_failure(tmp_path):
     store = ObjectPacks(tmp_path, cache_bytes=1)
     for n in range(8):
-        store.add({str(n): bytes([n]) * 1000})
+        add_pack(store, {str(n): bytes([n]) * 1000})
     with pytest.raises(RuntimeError, match="interrupted"), store.scan_reads(max_bytes=1800):
         for n in range(8):
             assert store.read(str(n)) == bytes([n]) * 1000
@@ -306,7 +308,7 @@ def test_artifact_read_survives_alias_retired_after_lookup(tmp_path, monkeypatch
         nonlocal triggered
         if path == store.path_for(aid) and not triggered:
             triggered = True
-            store.packs.add({"artifact/" + aid: path.read_bytes()})
+            add_pack(store.packs, {"artifact/" + aid: path.read_bytes()})
             path.unlink()
         return real_stamp(path)
 
@@ -328,7 +330,7 @@ def test_descriptor_open_survives_concurrent_retirement(tmp_path, monkeypatch):
 
     def retire_on_open(path):
         if path.exists():
-            store.packs.add({"artifact/" + aid: path.read_bytes()})
+            add_pack(store.packs, {"artifact/" + aid: path.read_bytes()})
             path.unlink()
         return real_read(path)
 
@@ -353,7 +355,7 @@ def test_chunk_concurrent_retirement_but_not_corruption_uses_sealed_bytes(
     path = chunks.path(digest)
     path.parent.mkdir(parents=True)
     path.write_bytes(gzip.compress(raw))
-    chunks.packs.add({family + "/" + digest: raw})
+    add_pack(chunks.packs, {family + "/" + digest: raw})
     original = verified_chunks.read_verified
 
     def retire_then_read(path, size, sha):
@@ -385,7 +387,7 @@ def test_offline_rebuild_refuses_active_service_and_preserves_index_on_corruptio
     from trading_max.infrastructure.durable_files import storage_lock
 
     store = ObjectPacks(tmp_path / "artifacts/object-packs")
-    store.add({"key": b"original"})
+    add_pack(store, {"key": b"original"})
     store.close()
     args = ["rebuild-pack-index", "--state-root", str(tmp_path)]
     store.index.unlink()

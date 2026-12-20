@@ -7,6 +7,8 @@ from trading_max.infrastructure import verified_chunks
 from trading_max.infrastructure.object_packs import ObjectPacks
 from trading_max.infrastructure.verified_chunks import VerifiedChunkCache
 
+from hub.backend.tests.legacy_packs import add_pack
+
 
 def test_cache_reuses_verified_bytes_and_bounds_memory_and_entries(tmp_path, monkeypatch):
     reads = []
@@ -66,7 +68,7 @@ def test_equal_digests_at_different_locations_do_not_share_trust(tmp_path):
 def test_packed_cache_is_bounded_and_keeps_claims_and_source_identity(tmp_path, monkeypatch, batch):
     pool = ObjectPacks(tmp_path / "packs")
     items = {f"json/{i}": bytes([i]) * 90 for i in range(4)}
-    pool.add(items)
+    add_pack(pool, items)
     reads = []
     original = pool.read
 
@@ -143,8 +145,8 @@ def test_envelope_batches_cross_pack_chunks_and_keeps_loose_corruption_visible(
     assert len(paths) > 4
     records = {family + "/" + p.stem: gzip.decompress(p.read_bytes()) for p in paths}
     keys = list(records)
-    store.packs.add({key: records[key] for key in keys[::2]})
-    store.packs.add({key: records[key] for key in keys[1::2]})
+    add_pack(store.packs, {key: records[key] for key in keys[::2]})
+    add_pack(store.packs, {key: records[key] for key in keys[1::2]})
     for path in paths:
         path.unlink()
     store.packs.cache_bytes = 0
@@ -170,7 +172,7 @@ def test_batch_budget_rejects_false_size_before_loading_blocks(tmp_path, monkeyp
     raw = b"synthetic" * 100
     digest = hashlib.sha256(raw).hexdigest()
     key = "json/" + digest
-    pool.add({key: raw})
+    add_pack(pool, {key: raw})
     loads = []
     original = pool._load
 
@@ -198,7 +200,7 @@ def test_chunk_read_error_distinguishes_unreadable_storage_from_absence_and_corr
     digest = hashlib.sha256(raw).hexdigest()
     key = "json/" + digest
     pool = ObjectPacks(tmp_path / "packs")
-    pool.add({key: raw})
+    add_pack(pool, {key: raw})
 
     loose = tmp_path / (digest + ".gz")
     loose.write_bytes(gzip.compress(raw))

@@ -20,6 +20,8 @@ from trading_max.infrastructure import (
 )
 from trading_max.infrastructure.job_queue import QueueConflict
 
+from hub.backend.tests.legacy_packs import add_pack
+
 
 def test_one_point_legacy_nav_requires_reconstruction() -> None:
     one_point = b"Date,SyntheticNAVGBP,DailyReturn,TWRWealth\n2026-08-15,100,,\n"
@@ -2727,7 +2729,9 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
     p_root, p_artifacts, p_snapshots, p_sel, _p_arch_ref, p_chunks = build_chunked_state(
         "packed-chunks-fault", include_disk_conflict=False, archive_total="110.03"
     )
-    p_artifacts.packs.add({"json/" + p.stem: gzip.decompress(p.read_bytes()) for p in p_chunks})
+    add_pack(
+        p_artifacts.packs, {"json/" + p.stem: gzip.decompress(p.read_bytes()) for p in p_chunks}
+    )
     for p in p_chunks:
         p.unlink()
     p_pack = p_artifacts.packs.source("json/" + p_chunks[0].stem)
@@ -2789,7 +2793,7 @@ def test_v6_migration_chunked_and_packed_read_failures_preserve_v6_and_recover_a
         "packed-envelope-fault", include_disk_conflict=False, archive_total="110.03"
     )
     e_loose = e_artifacts.path_for(e_arch_ref.artifact_id)
-    e_artifacts.packs.add({"artifact/" + e_arch_ref.artifact_id: e_loose.read_bytes()})
+    add_pack(e_artifacts.packs, {"artifact/" + e_arch_ref.artifact_id: e_loose.read_bytes()})
     e_loose.unlink()
     e_pack = e_artifacts.packs.source("artifact/" + e_arch_ref.artifact_id)
     e_stage = AccountNavStage(

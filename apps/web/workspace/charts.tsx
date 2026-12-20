@@ -7,7 +7,7 @@ import { useChartColours, type ChartColours } from "@/ui/charts/palette";
 import type {
   SeriesOption,
 } from "echarts";
-import { compact, number, percent } from "@/workspace/data";
+import { compactTick, number, percent } from "@/workspace/data";
 import { numeric } from "@/lib/numeric";
 import { EvidenceTable } from "./evidence-table";
 import { Empty, useCopy } from "./foundation";
@@ -188,7 +188,7 @@ export function HistoryChart({
                       })
                   : Math.abs(v) < 10000
                     ? number(v, 2)
-                    : compact(v),
+                    : compactTick(v, locale),
             },
           },
           series: lines.flatMap((line, i) => {
@@ -316,6 +316,7 @@ export function Bars({
   height?: number;
 }) {
   const t = useCopy();
+  const { locale } = useLocale();
   if (!labels.length || values.every((v) => v == null))
     return (
       <Empty title={t("暂时没有这项数据", "This data is not available yet")} />
@@ -338,7 +339,7 @@ export function Bars({
                 ? percent(v, false, 0)
                 : Math.abs(v) < 10000
                   ? number(v, 2)
-                  : compact(v),
+                  : compactTick(v, locale),
           },
         },
         yAxis: {
@@ -370,7 +371,7 @@ export function Bars({
                   ? "—"
                   : percentage
                     ? percent(p.value)
-                    : compact(p.value),
+                    : compactTick(p.value, locale),
             },
           },
         ],

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.3] - 2026-12-20
+
+### Changed
+
+- CI and release jobs install web dependencies without install scripts. doctor warns when the SQLite linked into Python is older than 3.51.3 without a verified backport; readiness is unchanged. Worker heartbeats, queue times and progress more than five seconds in the future are no longer treated as fresh. Chart axes show compact units in the interface language. An unused toast component is removed and the legacy pack writer moves into the tests; reading existing packs is unchanged. The assistant agent declares its dependency type.
+
 ## [1.100.2] - 2026-12-20
 
 ### Changed

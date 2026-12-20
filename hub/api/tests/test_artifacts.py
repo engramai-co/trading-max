@@ -6,6 +6,8 @@ import pytest
 from trading_max.infrastructure.artifacts import ArtifactIntegrityError
 from trading_max_api.artifacts import ArtifactStore
 
+from hub.backend.tests.legacy_packs import add_pack
+
 
 def test_typed_snapshot_is_immutable_and_content_addressed(
     tmp_path: Path,
@@ -203,7 +205,7 @@ def test_history_download_returns_original_envelope_not_storage_descriptor(
             for path in (writer.root / directory).rglob("*.gz"):
                 records[prefix + "/" + path.stem] = gzip.decompress(path.read_bytes())
                 paths.append(path)
-        writer.packs.add(records)
+        add_pack(writer.packs, records)
         for path in paths:
             path.unlink()
     manifest = store.publish_typed(scope="accounts", source="fixture", artifacts=[item])

@@ -140,7 +140,7 @@ jobs:
       - name: Build web release surface
         working-directory: apps/web
         run: |
-          npm ci
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run lint
           npm run typecheck
           npm run check:api-types
