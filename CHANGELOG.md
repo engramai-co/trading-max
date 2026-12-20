@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.4] - 2026-12-20
+
+### Changed
+
+- Each MaxAI chat turn produces OpenTelemetry spans through Pydantic AI instrumentation with message content, binary data and tool arguments switched off. An allowlist writes only the model, reasoning effort, stage, tool name, duration, error code and one trace ID per turn to JSONL files under the Hub logs directory, kept for seven days and capped at 160 MiB. Writing happens in the background and never delays an answer; nothing leaves the Hub and no port is opened. MaxAI stays hidden. Adds opentelemetry-sdk (ADR-0169).
+
 ## [1.100.3] - 2026-12-20
 
 ### Changed
