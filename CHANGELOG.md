@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.5] - 2026-12-20
+
+### Changed
+
+- Tests, workflows and a development dependency group only; no product change. The nightly sweep now reaches all 139 contract operations with in-process fakes for brokers, market data, OAuth and models, with no 5xx and no outbound connection. New money and reconciliation tests raise branch coverage of the 11 core modules from 81.11% to 92.84%, with expected values recomputed independently. A weekly scheduled workflow runs mutmut on those modules, enforcing an 80% score on the modules whose survivors have been triaged and reporting the rest. mutmut lives in a separate mutation dependency group that default installs skip.
+
 ## [1.100.4] - 2026-12-20
 
 ### Changed
