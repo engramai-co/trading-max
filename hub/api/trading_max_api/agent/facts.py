@@ -794,7 +794,7 @@ def _trim_decimal(value: Decimal) -> str:
 
 def format_slot_value(slot: FactSlot, *, timezone: ZoneInfo) -> str:
     """Format a minted slot's value in its original unit with figures.ts precision."""
-    if slot.unit == "ticker":
+    if slot.unit in {"ticker", "excerpt"}:
         return str(slot.value)
     if slot.unit == "date":
         raw = str(slot.value)
@@ -824,7 +824,7 @@ def format_slot_value(slot: FactSlot, *, timezone: ZoneInfo) -> str:
 def render_slot(slot: FactSlot, *, turn_scope: str | None, locale: str, timezone: ZoneInfo) -> str:
     """Render a slot value with an account-scope qualifier when the scope differs or is unclear."""
     text = format_slot_value(slot, timezone=timezone)
-    if slot.unit in {"ticker", "date"}:
+    if slot.unit in {"ticker", "date", "excerpt"}:
         return text
     if slot.scope in _SCOPE_LABELS and (turn_scope is None or slot.scope != turn_scope):
         label = _SCOPE_LABELS[slot.scope][1 if locale == "zh" else 0]

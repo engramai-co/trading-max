@@ -4,32 +4,34 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
 import anyio
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, ModelRetry, UsageLimits
+from pydantic_ai import Agent, ModelRetry, RunContext, UsageLimits
 from trading_max.infrastructure import SqliteDatabase
 
 from . import service as _service
 from .deps import AssistantDeps
+from .facts import FactSlot
+from .restatement import faithful
 from .roles import PageRole, ReadingLine, RoleContext, RoleReading
 from .runtime import error_code
 from .service import (
     _MODEL_STREAM_EVENTS,
     AssistantService,
     AssistantUnavailable,
+    BoundModel,
     _with_first_event_timeout,
 )
 
 DAILY_BRIEF_LIMIT = 12
-_ADMISSION_LIMITS = frozenset(
-    {"model_rate_limit", "model_concurrency_limit", "provider_circuit_open"}
-)
 
 
 class Selection(BaseModel):
@@ -40,42 +42,83 @@ class SingleSelection(BaseModel):
     indices: list[Literal[0]] = Field(min_length=1, max_length=1)
 
 
-class Restatement(BaseModel):
-    index: int
-    zh: str = Field(max_length=200)
-
-
-class Restatements(BaseModel):
-    items: list[Restatement] = Field(min_length=2, max_length=4)
-
-
-class SingleRestatement(BaseModel):
-    items: list[Restatement] = Field(min_length=1, max_length=1)
-
-
-def _chosen(role: PageRole, facts: list[ReadingLine], output) -> list[ReadingLine] | None:
-    """The tool-backed lines an output names, or None when any of them is invalid."""
-    if role.restate is None:
-        indices, texts = list(output.indices), []
-    else:
-        indices, texts = [item.index for item in output.items], [item.zh for item in output.items]
+def _chosen(facts: list[ReadingLine], indices: list[int]) -> list[ReadingLine] | None:
     if len(set(indices)) != len(indices) or any(i < 0 or i >= len(facts) for i in indices):
         return None
-    if role.restate is None:
-        return [facts[i] for i in indices]
-    if not all(role.restate(text, facts[i]) for i, text in zip(indices, texts, strict=True)):
-        return None
-    return [
-        facts[i].model_copy(update={"zh": text.strip()})
-        for i, text in zip(indices, texts, strict=True)
-    ]
+    return [facts[i] for i in indices]
 
 
-def _settled(role: PageRole, partial):
-    """Drop the entry that may still be receiving digits or characters."""
-    if role.restate is None:
-        return Selection.model_construct(indices=partial.indices[:-1])
-    return Restatements.model_construct(items=partial.items[:-1])
+async def _preset_lines(
+    assistant: AssistantService,
+    role: PageRole,
+    facts: list[ReadingLine],
+    deps: AssistantDeps,
+    bound: BoundModel,
+    remaining_seconds: float,
+) -> AsyncIterator[list[ReadingLine]]:
+    daily = role.id == "daily"
+    scope = "broker_total" if daily else "public_research"
+    observations: dict[str, ReadingLine] = {}
+
+    async def read_observations(ctx: RunContext[AssistantDeps]) -> dict:
+        table = ctx.deps.turn_state.facts
+        slots = []
+
+        def register(fact: ReadingLine, field: str, value: str) -> str:
+            slot_id = f"f{table.next_id + len(slots)}"
+            slots.append(
+                FactSlot(slot_id, fact.evidence.tool, field, value, "excerpt", scope, fact.evidence)
+            )
+            return slot_id
+
+        for fact in facts:
+            value = fact.zh if daily else fact.en
+            key = register(fact, fact.section or "sentence", value)
+            observations[key] = fact
+            if not daily:
+                for token in re.findall(r"[+−-]?\d+(?:[,.]\d+)*%?|\b[A-Za-z]+\.(?=\s)", value):
+                    register(fact, f"{key}.excerpt", token)
+        table.commit(slots)
+        return {"fact_slots": [slot.wire_summary() for slot in slots]}
+
+    lines = []
+    blocks = assistant.preset_blocks(
+        role.prompt,
+        deps=deps,
+        bound=bound,
+        tools=[read_observations],
+        limits=UsageLimits(request_limit=3, tool_calls_limit=1),
+        remaining_seconds=remaining_seconds,
+        scope=scope,
+    )
+    async with aclosing(blocks):
+        async for source, block in blocks:
+            match = re.match(r"\[\[(f\d+)\]\]", source)
+            if not match:
+                raise AssistantUnavailable("provider_invalid_output")
+            fact = observations.get(match[1])
+            if (
+                not fact
+                or block.citations != [fact.evidence]
+                or len(lines) >= 4
+                or any(line.evidence == fact.evidence for line in lines)
+            ):
+                raise AssistantUnavailable("provider_invalid_output")
+            if daily:
+                if (
+                    source[match.end() :].strip() != "。"
+                    or fact.section != ("market", "portfolio", "events", "next")[len(lines)]
+                ):
+                    raise AssistantUnavailable("provider_invalid_output")
+                lines.append(fact.model_copy(update={"zh": block.text.strip().removesuffix("。")}))
+            else:
+                zh = block.text.strip().removeprefix(fact.en).strip()
+                if not faithful(zh, fact.en):
+                    raise AssistantUnavailable("provider_invalid_output")
+                lines.append(fact.model_copy(update={"zh": zh}))
+            yield list(lines)
+    if len(lines) < (4 if daily else min(2, len(facts))):
+        raise AssistantUnavailable("provider_invalid_output")
 
 
 class ReadingEvent(BaseModel):
@@ -124,6 +167,15 @@ class ReadingService:
                 ("scheduled:" + role.cache_id, role.object_key(context), snapshot_id),
             ).fetchone()
         return row[0] if row else None
+
+    def full(self, day: str) -> bool:
+        with self.database.read() as db:
+            return (
+                db.execute(
+                    "SELECT COUNT(*) FROM assistant_brief_attempts WHERE day=?", (day,)
+                ).fetchone()[0]
+                >= DAILY_BRIEF_LIMIT
+            )
 
     def reserve(self, day: str, role: PageRole, context: RoleContext, slot: str) -> bool:
         with self.database.transaction(immediate=True) as db:
@@ -251,6 +303,7 @@ class ReadingService:
             code = exc.detail["code"] if isinstance(exc.detail, dict) else "assistant_busy"
             yield ReadingEvent(type="error", code=code)
             return
+        reserved = False
         try:
             yield ReadingEvent(type="reading")
             deadline = time.monotonic() + _service.RUN_TIMEOUT_SECONDS
@@ -268,7 +321,7 @@ class ReadingService:
                 yield ReadingEvent(type="error", code="assistant_disabled")
                 return
             if role.deterministic:
-                if not reserve():
+                if not (reserved := reserve()):
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
                 lines = facts
@@ -289,37 +342,50 @@ class ReadingService:
                 if not permitted():
                     yield ReadingEvent(type="error", code="assistant_disabled")
                     return
-                if role.restate is None:
-                    output_type = SingleSelection if single else Selection
-                    items = [
-                        {"index": i, "section": fact.section, "observation": fact.en}
-                        for i, fact in enumerate(facts)
-                    ]
-                else:
-                    output_type = SingleRestatement if single else Restatements
-                    items = [{"index": i, "sentence": fact.en} for i, fact in enumerate(facts)]
-                agent = Agent(
-                    output_type=output_type,
-                    instructions=role.prompt,
-                    retries=1,
-                )
-                prompt = json.dumps(items, ensure_ascii=False)
-                saw_model_event = False
-                first_event_timeout = _service.FIRST_EVENT_TIMEOUT_SECONDS
-
-                async def on_model_events(_ctx, stream: AsyncIterator[Any]) -> None:
-                    nonlocal saw_model_event
-                    if saw_model_event:
-                        return
-                    async for event in _with_first_event_timeout(stream, first_event_timeout):
-                        if isinstance(event, _MODEL_STREAM_EVENTS):
-                            saw_model_event = True
-
                 async with bound.model:
-                    if not reserve():
+                    if not (reserved := reserve()):
                         yield ReadingEvent(type="error", code="assistant_disabled")
                         return
-                    try:
+                    if role.preset:
+                        stream = _preset_lines(
+                            self.assistant,
+                            role,
+                            facts,
+                            tools.deps,
+                            bound,
+                            max(0.0, deadline - time.monotonic()),
+                        )
+                        async with aclosing(stream):
+                            async for lines in stream:
+                                if not permitted():
+                                    yield ReadingEvent(type="error", code="assistant_disabled")
+                                    return
+                                yield ReadingEvent(type="lines", lines=lines)
+                    else:
+                        output_type = SingleSelection if single else Selection
+                        items = [
+                            {"index": i, "section": fact.section, "observation": fact.en}
+                            for i, fact in enumerate(facts)
+                        ]
+                        agent = Agent(
+                            output_type=output_type,
+                            instructions=role.prompt,
+                            retries=1,
+                        )
+                        prompt = json.dumps(items, ensure_ascii=False)
+                        saw_model_event = False
+                        first_event_timeout = _service.FIRST_EVENT_TIMEOUT_SECONDS
+
+                        async def on_model_events(_ctx, stream: AsyncIterator[Any]) -> None:
+                            nonlocal saw_model_event
+                            if saw_model_event:
+                                return
+                            async for event in _with_first_event_timeout(
+                                stream, first_event_timeout
+                            ):
+                                if isinstance(event, _MODEL_STREAM_EVENTS):
+                                    saw_model_event = True
+
                         async with agent.run_stream(
                             prompt,
                             model=bound.model,
@@ -329,26 +395,18 @@ class ReadingService:
                             timeout=max(0.0, deadline - time.monotonic()),
                             event_stream_handler=on_model_events,
                         ) as stream:
-                            emitted: list[ReadingLine] = []
+                            emitted = []
                             async for partial in stream.stream_output():
-                                complete = _chosen(role, facts, _settled(role, partial))
+                                complete = _chosen(facts, partial.indices[:-1])
                                 if complete is not None and complete != emitted:
+                                    emitted = complete
                                     if not permitted():
                                         yield ReadingEvent(type="error", code="assistant_disabled")
                                         return
-                                    emitted = complete
                                     yield ReadingEvent(type="lines", lines=complete)
-                            lines = _chosen(role, facts, await stream.get_output())
-                    except Exception as exc:
-                        if (
-                            not getattr(bound.model, "admitted", False)
-                            and error_code(exc) in _ADMISSION_LIMITS
-                        ):
-                            unreserve()
-                        raise
-                if lines is None:
-                    yield ReadingEvent(type="error", code="provider_invalid_output")
-                    return
+                            lines = _chosen(facts, (await stream.get_output()).indices)
+                            if lines is None:
+                                raise AssistantUnavailable("provider_invalid_output")
                 sections = {fact.section for fact in facts if fact.section}
                 if len(sections) <= 4 and not sections.issubset({line.section for line in lines}):
                     yield ReadingEvent(type="error", code="provider_invalid_output")
@@ -372,6 +430,7 @@ class ReadingService:
                     "DELETE FROM assistant_readings WHERE role=? AND object_key=? AND version NOT IN (SELECT version FROM assistant_readings WHERE role=? AND object_key=? ORDER BY as_of DESC LIMIT 16)",
                     (*key[:2], *key[:2]),
                 )
+            reserved = False
             yield ReadingEvent(type="result", reading=reading)
         except AssistantUnavailable as exc:
             yield ReadingEvent(type="error", code=exc.code)
@@ -379,3 +438,5 @@ class ReadingService:
             yield ReadingEvent(type="error", code=error_code(exc))
         finally:
             self.assistant.release(reservation)
+            if reserved:
+                unreserve()

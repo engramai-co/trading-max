@@ -8,6 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic_ai import CancellationToken
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from trading_max.infrastructure import SqliteDatabase
 from trading_max.llm.spend import MeteredModel
@@ -22,6 +23,7 @@ from trading_max_api.agent.roles import (
     RoleTools,
     role_registry,
 )
+from trading_max_api.agent.runtime import build_assistant_agent
 from trading_max_api.agent.service import (
     AssistantService,
     AssistantUnavailable,
@@ -34,8 +36,10 @@ from trading_max_api.routes.assistant import router
 
 from tools.assistant_fixture import publication
 
+DAILY = "[[f2]]。[[f1]]。[[f3]]。[[f4]]。"
 
-def sample(tmp_path, *, metered=False):
+
+def sample(tmp_path, *, metered=False, daily=False):
     db = SqliteDatabase(tmp_path / "state.db")
     store = ArtifactStore(tmp_path)
     publication(store)
@@ -45,7 +49,14 @@ def sample(tmp_path, *, metered=False):
 
     async def bind(tier="complex"):
         calls.append(tier)
-        model = TestModel(custom_output_args={"indices": [1, 0, 2, 3]})
+        model = (
+            TestModel(
+                call_tools=["read_observations"],
+                custom_output_text=DAILY,
+            )
+            if daily and len(calls) == 1
+            else TestModel(custom_output_args={"indices": [1, 0, 2, 3]})
+        )
         return BoundModel(
             MeteredModel(model, db, "openai-codex", "gpt-6-luna") if metered else model, {}
         )
@@ -54,7 +65,12 @@ def sample(tmp_path, *, metered=False):
         return {"ready": ready[0], "code": None if ready[0] else "assistant_disabled"}
 
     service = AssistantService(
-        None, None, bind, factory.for_run, check_ready=status, bind_background_model=bind
+        build_assistant_agent([]),
+        None,
+        bind,
+        factory.for_run,
+        check_ready=status,
+        bind_background_model=bind,
     )
     return ReadingService(service, db), factory.for_run(), calls, ready
 
@@ -120,7 +136,7 @@ def job(at, version, trigger="reconciliation"):
 
 
 def test_background_daily_weekly_slots_versions_and_budget(tmp_path):
-    service, deps, calls, _ready = sample(tmp_path)
+    service, deps, calls, _ready = sample(tmp_path, daily=True)
     at = datetime(2026, 6, 13, 1, tzinfo=UTC)
     record = job(at, deps.snapshot_id)
     assert not overview_schedule(True, job(at - timedelta(minutes=1), deps.snapshot_id))
@@ -147,6 +163,109 @@ def test_background_daily_weekly_slots_versions_and_budget(tmp_path):
     assert service.reserve(
         (at + timedelta(days=1)).date().isoformat(), role, OverviewContext(), "next-day"
     )
+
+
+@pytest.mark.parametrize("failure", ["slot", "model", "limit"])
+def test_daily_releases_failed_reservations_and_retries(tmp_path, failure, caplog):
+    from trading_max.llm.spend import SpendError
+
+    service, deps, _, _ = sample(tmp_path)
+    role = role_registry()["daily"]
+    at = datetime(2026, 6, 11, 10, tzinfo=UTC)
+    record = job(at, deps.snapshot_id)
+    slot = overview_schedule(False, record)[0].slot
+    attempts = []
+
+    async def step(messages, info):
+        assert [tool.name for tool in info.function_tools] == ["read_observations"]
+        if len(messages) == 1:
+            yield {0: DeltaToolCall("read_observations", "{}")}
+        elif len(attempts) > 1:
+            yield DAILY
+        elif failure == "limit":
+            raise SpendError("model_monthly_limit")
+        elif failure == "model":
+            raise RuntimeError("synthetic")
+        else:
+            yield DAILY.replace("f4", "f999")
+
+    async def bind():
+        attempts.append(1)
+        return BoundModel(FunctionModel(stream_function=step), {})
+
+    service.assistant.bind_background_model = bind
+    jobs = [record]
+    if failure == "limit":
+        jobs.insert(0, job(at - timedelta(minutes=1), deps.snapshot_id))
+    writer = BriefWriter(service, lambda: True, lambda: jobs, lambda: at)
+    with caplog.at_level("INFO", logger="trading_max.assistant.briefs"):
+        asyncio.run(writer.tick())
+    if failure == "limit":
+        assert not any(r.name == "trading_max.assistant.briefs" for r in caplog.records)
+    assert len(attempts) == 1 and not service.attempted(role, OverviewContext(), slot)
+    with service.database.read() as db:
+        assert not db.execute("SELECT 1 FROM assistant_brief_attempts").fetchone()
+    assert service.cached(role, OverviewContext(), None) is None
+    asyncio.run(writer.tick())
+    assert len(attempts) == 2
+    assert [line.section for line in service.cached(role, OverviewContext(), None).lines] == [
+        "market",
+        "portfolio",
+        "events",
+        "next",
+    ]
+
+
+@pytest.mark.parametrize(("limited", "expected"), [(False, 3), (True, 5)])
+def test_background_retry_limit_per_target(tmp_path, caplog, limited, expected):
+    from trading_max.llm.spend import SpendError
+
+    service, deps, _, _ = sample(tmp_path)
+    now = datetime(2026, 6, 11, 10, tzinfo=UTC)
+    record = job(now, deps.snapshot_id)
+    attempts = 0
+
+    async def step(messages, info):
+        nonlocal attempts
+        if len(messages) == 1:
+            attempts += 1
+            if limited:
+                raise SpendError("model_daily_limit")
+            yield {0: DeltaToolCall("read_observations", "{}")}
+        else:
+            yield DAILY.replace("f4", "f999")
+
+    async def bind():
+        return BoundModel(FunctionModel(stream_function=step), {})
+
+    service.assistant.bind_background_model = bind
+    writer = BriefWriter(service, lambda: True, lambda: [record], lambda: now)
+    with caplog.at_level("INFO", logger="trading_max.assistant.briefs"):
+        for _ in range(5):
+            asyncio.run(writer.tick())
+            now += timedelta(seconds=30)
+    assert attempts == expected
+    logs = [r for r in caplog.records if r.name == "trading_max.assistant.briefs"]
+    assert len(logs) == (0 if limited else 1)
+    assert not service.attempted(
+        role_registry()["daily"], OverviewContext(), overview_schedule(False, record)[0].slot
+    )
+    now += timedelta(days=1)
+    record = job(now, deps.snapshot_id)
+    asyncio.run(writer.tick())
+    assert attempts == expected + 1
+
+
+def test_daily_limit_skips_publication_scan_and_model(tmp_path, caplog):
+    service, _, calls, _ = sample(tmp_path)
+    at = datetime(2026, 6, 11, 10, tzinfo=UTC)
+    for i in range(DAILY_BRIEF_LIMIT):
+        assert service.reserve("2026-06-11", role_registry()["daily"], OverviewContext(), str(i))
+    writer = BriefWriter(service, lambda: True, lambda: pytest.fail("scanned jobs"), lambda: at)
+    with caplog.at_level("INFO", logger="trading_max.assistant.briefs"):
+        asyncio.run(writer.tick())
+        asyncio.run(writer.tick())
+    assert not calls and not caplog.records
 
 
 def test_role_errors_and_cancellation_leave_no_cached_partial(tmp_path):
@@ -195,7 +314,7 @@ def test_weekly_fold_uses_friday_publication_without_a_saturday_refresh(tmp_path
 
 
 def test_full_scope_and_midnight_reservation(tmp_path):
-    service, deps, _, _ = sample(tmp_path)
+    service, deps, _, _ = sample(tmp_path, daily=True)
     before = datetime(2026, 11, 18, 23, 59, 58, tzinfo=UTC)
     after = before + timedelta(seconds=7)
     full = job(before, deps.snapshot_id, "research").model_copy(update={"scope": "research"})
@@ -778,9 +897,7 @@ def _responses_tool_sse(arguments: str, *, model: str = "gpt-6-luna") -> bytes:
     return "".join(f"data: {json.dumps(event)}\n\n" for event in events).encode()
 
 
-def test_scheduled_brief_revokes_slot_only_when_initial_admission_fails_before_dispatch(
-    tmp_path, monkeypatch
-):
+def test_scheduled_brief_releases_slot_after_initial_or_mid_run_limit(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     import httpx2
@@ -973,7 +1090,7 @@ def test_scheduled_brief_revokes_slot_only_when_initial_admission_fails_before_d
             att.finish(rejected=True, transient=True)
 
     errors.clear()
-    replies.append((_responses_text_sse("plain text retry"), trip_circuit))
+    replies.append((_responses_text_sse("[[f999]]。"), trip_circuit))
     daily_role = role_registry()["daily"]
     daily_job = job(now[0], deps.snapshot_id)
     daily_slot = overview_schedule(False, daily_job)[0].slot
@@ -981,9 +1098,10 @@ def test_scheduled_brief_revokes_slot_only_when_initial_admission_fails_before_d
     asyncio.run(daily_writer.tick())
     assert errors == ["provider_circuit_open"]
     assert len(sent) == 2
-    assert service.attempted(daily_role, OverviewContext(), daily_slot) is True
+    assert service.attempted(daily_role, OverviewContext(), daily_slot) is False
     assert service.cached(daily_role, OverviewContext(), None) is None
 
     now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + RATE_WINDOW_SECONDS + 1)
+    replies.append((_responses_text_sse("No facts"), None))
     asyncio.run(daily_writer.tick())
-    assert len(sent) == 2
+    assert len(sent) == 3

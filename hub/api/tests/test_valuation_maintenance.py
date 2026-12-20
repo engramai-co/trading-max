@@ -9,7 +9,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from trading_max.research.estimate_history import ConsensusEstimate, EstimateObservation
-from trading_max_api.agent.service import BoundModel
+from trading_max_api.agent.runtime import build_assistant_agent
+from trading_max_api.agent.service import AssistantService, BoundModel
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.research import ResearchLedger
 from trading_max_api.research_journal import ResearchJournalStore
@@ -77,7 +78,7 @@ def desk(tmp_path, monkeypatch):
         return BoundModel(selecting(transcript, state.choices), {})
 
     state.choices = None
-    state.assistant = SimpleNamespace(bind_model=bind)
+    state.assistant = AssistantService(build_assistant_agent([]), None, bind, None)
     with TestClient(app, headers=HEADERS) as client:
         yield client, state, transcript, bound
 
