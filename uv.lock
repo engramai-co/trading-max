@@ -1280,7 +1280,7 @@ wheels = [
 
 [[package]]
 name = "trading-max"
-version = "1.100.2"
+version = "1.100.3"
 source = { virtual = "." }
 dependencies = [
     { name = "trading-max-api" },
@@ -1309,7 +1309,7 @@ dev = [
 
 [[package]]
 name = "trading-max-api"
-version = "1.100.2"
+version = "1.100.3"
 source = { editable = "hub/api" }
 dependencies = [
     { name = "anyio" },
@@ -1346,7 +1346,7 @@ requires-dist = [
 
 [[package]]
 name = "trading-max-backend"
-version = "1.100.2"
+version = "1.100.3"
 source = { editable = "hub/backend" }
 dependencies = [
     { name = "exchange-calendars" },
