@@ -145,6 +145,9 @@ def test_unverified_answer_rewrite_keeps_one_attempt_id(tmp_path):
         ("model", "provider_auth_failed"),
         ("save", "save_failed"),
         ("bind", "assistant_disabled"),
+        ("bind", "assistant_reasoning_invalid"),
+        ("bind", "conversation_id_invalid"),
+        ("bind", "provider_runtime_unavailable"),
         ("timeout", "assistant_first_event_timeout"),
     ],
 )
@@ -158,7 +161,7 @@ def test_failed_chat_has_one_terminal_even_after_headers(tmp_path, monkeypatch, 
 
     async def bind(target):
         if failure == "bind":
-            raise AssistantUnavailable("assistant_disabled", 403)
+            raise AssistantUnavailable(code, 403)
         return BoundModel(FunctionModel(stream_function=stream, model_name=_MARKER), {})
 
     async def fail_save(*args, **kwargs):

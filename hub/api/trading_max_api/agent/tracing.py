@@ -21,6 +21,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from pydantic_ai.capabilities import Instrumentation
 from pydantic_ai.models.instrumented import InstrumentationSettings
+from trading_max.llm.model import _ERROR_CODES as _PROVIDER_ERROR_CODES
 
 from ..llm_routing import PROVIDER_REGISTRY
 from ..models import AssistantReasoning
@@ -32,39 +33,29 @@ _MODELS = {name for spec in PROVIDER_REGISTRY.values() for name in spec.models}
 _TOOLS = {*_INTENTS, SELECTED_CARD, "load_capability"}
 _REASONS = {*get_args(AssistantReasoning), "none", "default"}
 _OUTCOMES = {"answered", "partial", "unable", "failed", "interrupted", "deferred"}
-_ERRORS = frozenset(
-    [
-        "assistant_disabled",
-        "assistant_settings_changed",
-        "assistant_consent_required",
-        "assistant_failed",
-        "assistant_timeout",
-        "assistant_first_event_timeout",
-        "assistant_limit_reached",
-        "assistant_context_too_long",
-        "assistant_snapshot_missing",
-        "tool_data_integrity_error",
-        "credential_store_unavailable",
-        "provider_not_configured",
-        "provider_auth_failed",
-        "provider_model_rejected",
-        "provider_route_invalid",
-        "provider_rate_limited",
-        "provider_unavailable",
-        "provider_content_filtered",
-        "provider_invalid_output",
-        "provider_circuit_open",
-        "model_concurrency_limit",
-        "model_rate_limit",
-        "model_daily_limit",
-        "model_monthly_limit",
-        "model_price_unknown",
-        "model_turn_budget",
-        "save_failed",
-        "validation_failed",
-        "cancelled",
-    ]
-)
+_ERRORS = _PROVIDER_ERROR_CODES | {
+    "assistant_reasoning_invalid",
+    "conversation_id_invalid",
+    "assistant_context_invalid",
+    "assistant_busy",
+    "assistant_disabled",
+    "assistant_settings_changed",
+    "assistant_consent_required",
+    "assistant_failed",
+    "assistant_timeout",
+    "assistant_first_event_timeout",
+    "assistant_limit_reached",
+    "assistant_context_too_long",
+    "assistant_snapshot_missing",
+    "tool_data_integrity_error",
+    "credential_store_unavailable",
+    "provider_route_invalid",
+    "provider_content_filtered",
+    "model_turn_budget",
+    "save_failed",
+    "validation_failed",
+    "cancelled",
+}
 
 
 def _row(span: ReadableSpan) -> dict | None:
