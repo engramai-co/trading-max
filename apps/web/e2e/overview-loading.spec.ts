@@ -572,10 +572,24 @@ test.describe("Overview loading and recovery", () => {
         let bootstrapFrameCount = 0;
         let hydratedFrameCount = 0;
         const samples: Array<{ height: number; bootstrap: boolean }> = [];
+        const samplesBeforePaint: unknown[] = [];
+        let lastFrameHeight = 0;
+        const snapshot = (height:number) => ({
+          height,
+          ready: !!document.querySelector("[data-ledger-probe-ready]"),
+          rows: document.documentElement.style.getPropertyValue("--mx-boot-ledger-rows-size"),
+          measured: document.documentElement.hasAttribute("data-mx-boot-ledger-measured"),
+          state: document.readyState,
+        });
         const schedule = () => {
           if (!active) return;
           requestAnimationFrame(() => {
             if (!active) return;
+            const height = document.querySelector(".mx-overview-holdings .mx-ledger-pending")?.getBoundingClientRect().height;
+            if (height && height !== lastFrameHeight) {
+              samplesBeforePaint.push(snapshot(height));
+              lastFrameHeight = height;
+            }
             channel.port2.postMessage(null);
           });
         };
@@ -595,7 +609,7 @@ test.describe("Overview loading and recovery", () => {
               if (firstVisibleHeight === null) firstVisibleHeight = rect.height;
               const lastSample = samples[samples.length - 1];
               if (!lastSample || lastSample.height !== rect.height || lastSample.bootstrap !== bootstrap) {
-                samples.push({ height: rect.height, bootstrap });
+                samples.push({ ...snapshot(rect.height), bootstrap });
               }
             }
           }
@@ -607,7 +621,7 @@ test.describe("Overview loading and recovery", () => {
             firstVisibleHeight,
             bootstrapFrameCount,
             hydratedFrameCount,
-            samples: samples.slice(),
+            samples: samples.slice(), samplesBeforePaint,
           }),
           stopPendingPaintTrace: () => {
             active = false;
@@ -665,6 +679,7 @@ test.describe("Overview loading and recovery", () => {
             control.stopPendingPaintTrace();
             return control.readPendingPaintTrace();
           });
+          console.log("LedgerTiming", JSON.stringify({width,doubleText,invalidHeight,loadedHeight,trace}));
           expect(trace.firstVisibleHeight).not.toBeNull();
           const firstPaint = trace.firstVisibleHeight!;
           expect(trace.samples.some(sample => sample.bootstrap)).toBe(true);

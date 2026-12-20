@@ -502,6 +502,7 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         "prepare-release",
         "publish-release",
         "e2e",
+        "nightly-probe",
     }
     observation = jobs["e2e"]
     assert observation["continue-on-error"] is True
@@ -511,7 +512,7 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert "github.event_name == 'pull_request' && '[1,2]' || '[1,2,3]'" in matrix["shard"]
     assert matrix["exclude"] == [{"project": "desktop", "shard": 3}]
     nightly = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
-    assert set(nightly[True]) == {"schedule", "workflow_dispatch"}
+    assert set(nightly[True]) == {"schedule", "workflow_dispatch", "workflow_call"}
     assert nightly["jobs"]["nightly"]["runs-on"] == "macos-latest"
     assert "sandbox-exec" in nightly["jobs"]["nightly"]["steps"][-1]["run"]
     assert "e2e" not in jobs["prepare-release"]["needs"]

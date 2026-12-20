@@ -357,8 +357,13 @@ test.describe("look-through 5,100 companies", () => {
       { exact: true },
     );
     const rowLocator = page.locator("[data-company-records]:not([data-company-retired] *) [data-company-key]");
+    const start = Date.now();
     await expand.click();
-    await expect(rowLocator).toHaveCount(260);
+    try {
+      await expect(rowLocator).toHaveCount(260);
+    } finally {
+      console.log("RowTiming", Date.now()-start, await rowLocator.count());
+    }
     const toolbar = page.locator(isMobile ? ".mx-exposure-toolbar" : ".mx-toolbar")
       .filter({ has: page.locator(".mx-search-input") });
     const sort = toolbar.getByRole("combobox", { name: "Sort exposure", exact: true });

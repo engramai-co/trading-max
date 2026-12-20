@@ -54,6 +54,14 @@ if [[ $1 == nightly ]]; then
   run_browser_tests --project=desktop --workers=1 --grep @mac-desktop
 elif [[ $3 == pull_request ]]; then
   run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
+elif [[ $3 == workflow_dispatch ]]; then
+  case "$1-$2" in
+    desktop-1) run_browser_tests --project=desktop --grep '240 holdings' --workers=4 --repeat-each=5 ;;
+    desktop-2) run_browser_tests --project=desktop --grep '240 holdings' --workers=1 --repeat-each=3 ;;
+    mobile-1) run_browser_tests --project=mobile --grep 'expanded results preserve' --workers=4 --repeat-each=8 ;;
+    mobile-2) run_browser_tests --project=mobile --grep 'expanded results preserve|across 30 synthetic rounds' --workers=1 --repeat-each=3 ;;
+    mobile-3) run_browser_tests --project=mobile --grep 'across 30 synthetic rounds' --workers=4 --repeat-each=4 ;;
+  esac
 else
   count=2
   if [[ $1 == mobile ]]; then count=3; fi
