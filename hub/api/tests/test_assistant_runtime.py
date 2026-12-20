@@ -3207,3 +3207,9 @@ def test_outbound_pipeline_stacks_v2_trim_foreign_strip_and_compaction():
         assert history[9].parts[0].content["fact_slots"][0]["id"] == "f9"
 
     asyncio.run(run_pipeline())
+
+
+def test_assistant_agent_declares_tool_dependencies():
+    from trading_max_api.agent.deps import AssistantDeps
+
+    assert build_assistant_agent([toolset()]).deps_type is AssistantDeps

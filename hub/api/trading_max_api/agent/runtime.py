@@ -49,7 +49,7 @@ from trading_max.llm.spend import SpendError
 
 from ..llm_routing import LLMRoute
 from ..provider_runtime import ProviderRuntimeError
-from .deps import ALL_ACCOUNT_SCOPES
+from .deps import ALL_ACCOUNT_SCOPES, AssistantDeps
 from .manuals import MANUAL_IDS
 from .tools import RoleToolset, ToolArgumentValidationCapability
 
@@ -694,6 +694,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
     """
 
     agent = Agent(
+        deps_type=AssistantDeps,
         output_type=[str, DeferredToolRequests],
         instructions=INSTRUCTIONS,
         toolsets=[RoleToolset(toolset, mint_facts=True) for toolset in toolsets],
@@ -706,7 +707,7 @@ def build_assistant_agent(toolsets: Sequence[AbstractToolset]) -> Agent:
 
     @agent.output_validator
     async def retry_unverified_output(
-        ctx: RunContext[Any], output: str | DeferredToolRequests
+        ctx: RunContext[AssistantDeps], output: str | DeferredToolRequests
     ) -> str | DeferredToolRequests:
         state = getattr(ctx.deps, "turn_state", None)
         last = ctx.messages[-1] if ctx.messages else None
