@@ -36,7 +36,7 @@ jobs:
           uv run --no-sync coverage run --branch --source=hub/backend/src/trading_max -m pytest \
             hub/backend/tests/unit/test_{account_policy_stage,account_stages,fx,gbp_ledger,ledger}.py \
             hub/backend/tests/unit/test_{historical_nav,intraday_reconstruction,live_cash_flows,nav,nav_stage}.py \
-            hub/backend/tests/unit/test_{trading212_adapter,transaction_identity}.py \
+            hub/backend/tests/unit/test_{trading212_adapter,transaction_identity,broker_recovery,money_boundaries}.py \
             hub/backend/tests/integration/test_live_worker_lane.py \
             hub/api/tests/test_counterexamples_{broker_money,first_sync_and_history,ledger_and_fx,nav_boundaries}.py \
             hub/api/tests/test_{independent_money_ledger,reconciliation_follow_up}.py
