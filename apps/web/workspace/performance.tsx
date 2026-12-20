@@ -46,7 +46,6 @@ import {
 import { useAssistant, useAssistantPageContext } from "./assistant/context";
 import { PageInspection } from "./assistant/inspection-entry";
 import type { ReactNode } from "react";
-import { Narrative } from "./narrative";
 import { useRouteState } from "./route-state";
 import { accountName, useWorkspaceProfile } from "./profile";
 import { HistoryCoverage, PeriodSpan } from "./history-coverage";
@@ -618,11 +617,6 @@ export function PerformanceContent({
       )}
       </TabPanel>
       </TabsScope>
-      {data && runtime.status === "ready" && <Narrative
-        snapshot={data.runId}
-        lens="return_attribution"
-        page="analytics"
-      />}
     </ReadingBoundary.Provider>
   );
 }

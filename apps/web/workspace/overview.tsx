@@ -33,7 +33,6 @@ import { useRouteState } from "./route-state";
 import { accountName, useWorkspaceProfile } from "./profile";
 import dynamic from "next/dynamic";
 import { useAssistant, useAssistantPageContext } from "./assistant/context";
-import { Narrative } from "./narrative";
 import { EstimateTag, HistoryCoverage, HistoryHelp, PeriodSpan, estimateCoverage, periodSpan } from "./history-coverage";
 import { DayDrivers, dayDrivers, driverOpenings } from "./day-drivers";
 import { portfolioPerformanceHref, portfolioRange, selectPortfolioHistory } from "@/lib/portfolio/history";
@@ -372,7 +371,6 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
         pendingWidth={matchingRows ? layout?.ledgerWidth : undefined}
         waiting={initialWaiting} failed={initialError} error={query.error}
         retry={sharedRecovery ? undefined : query.refetch} />
-      {!initialWaiting && data && <Narrative snapshot={data.runId} lens="daily_cio_brief" page="overview" />}
       {!initialWaiting && data && assistantReady
         ? <div className={briefReservation}><OverviewBrief snapshot={data.runId} scope={scope} /></div>
         : briefWaiting &&

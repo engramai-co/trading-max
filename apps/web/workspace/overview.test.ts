@@ -62,9 +62,6 @@ vi.mock("./overview-sectors", () => ({
   OverviewSectors: () => null,
   retryOverviewMarket: vi.fn(),
 }));
-vi.mock("./narrative", () => ({
-  Narrative: () => null,
-}));
 vi.mock("./timeline-chart", async (importOriginal) => ({
   ...await importOriginal<typeof import("./timeline-chart")>(),
   TimelineChart: () => null,

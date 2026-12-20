@@ -117,8 +117,6 @@ export const formHelpClass = [
 
 export const proseClass = [
   "mx-prose [:where(&)]:text-[12px] [:where(&)]:leading-[1.95] [:where(&)]:text-(color:--mx-muted)",
-  "[:where(&_ul)]:[list-style:revert] [:where(&_ul)]:[margin-block:revert] [:where(&_ul)]:[padding-inline-start:revert]",
-  "[:where(&_li+li)]:mt-[9px] [:where(&_h3)]:text-(color:--mx-ink) [:where(&_h3)]:[margin:18px_0_8px] [:where(&_h3)]:text-[13px]",
   "phone-viewport:[:where(.mx-page_&)]:text-(length:--mx-text-body) phone-viewport:[:where(.mx-page_&)]:font-normal phone-viewport:[:where(.mx-page_&)]:leading-[1.5]",
 ].join(" ");
 

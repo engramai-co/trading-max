@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.2] - 2026-12-20
+
+### Changed
+
+- Adds a nightly sweep that sends one minimal request to 128 of 139 API operations on synthetic data with outbound network blocked and fails on unexpected 5xx, plus an independent expected-value test for attributing snapshots to the London date on the autumn clock change. Tests and workflows only; no product changes (TEST-3).
+
 ## [1.100.1] - 2026-12-20
 
 ### Changed

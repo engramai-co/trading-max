@@ -1,7 +1,11 @@
 import json
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from trading_max.analytics.accounts import metrics_from_snapshot_file
+from trading_max.analytics.day_attribution import update_day_attribution
 from trading_max.application import AccountIntradayNavStage, AccountSnapshotStage, StageContext
 from trading_max.application.errors import StageExecutionError
 from trading_max.application.nav_stages import AccountDayAttributionStage
@@ -266,3 +270,44 @@ def test_day_attribution_waits_for_an_account_still_on_an_earlier_trading_day(
     assert set(day.payload["accounts"]) == set(baseline.payload["accounts"]) == {"B"}
     assert result.warnings == ("day attribution waits for a 2026-11-09 observation: A",)
     assert day.ref.quality.coverage == "1/2"
+
+
+def test_london_fall_back_snapshots_keep_fridays_opening(tmp_path: Path) -> None:
+    for observed, value in (
+        ("2026-10-22T23:30:00Z", "100.01"),
+        ("2026-10-24T22:59:59Z", "110.00"),
+        ("2026-10-24T23:00:00Z", "100.11"),
+        ("2026-10-25T00:30:00Z", "101.22"),
+        ("2026-10-25T01:30:00Z", "99.98"),
+        ("2026-10-25T23:59:59Z", "112.34"),
+        ("2026-10-26T00:00:00Z", "120.00"),
+    ):
+        _write_snapshot(tmp_path, "invest", value, fetched_at=observed)
+
+    stage = AccountDayAttributionStage(
+        ContentAddressedArtifactStore(tmp_path / "artifacts"),
+        SnapshotStore(tmp_path),
+        state_root=tmp_path,
+    )
+    friday = date(2026, 10, 23)
+    opening = stage._raw_opening({"A": "invest"}, friday)
+    assert opening is not None
+    sunday = stage._day_snapshots("invest", date(2026, 10, 25))
+    assert [path.name for path in sunday] == [
+        "snapshot_20261024T230000Z.json",
+        "snapshot_20261025T003000Z.json",
+        "snapshot_20261025T013000Z.json",
+        "snapshot_20261025T235959Z.json",
+    ]
+    assert [path.name for path in stage._day_snapshots("invest", date(2026, 10, 26))] == [
+        "snapshot_20261026T000000Z.json"
+    ]
+    for path, expected in zip(sunday, ("0.10", "1.21", "-0.03", "12.33"), strict=True):
+        current = metrics_from_snapshot_file("invest", path)
+        _, result = update_day_attribution(
+            opening.model_dump(by_alias=False), {"A": current.model_dump(by_alias=False)}
+        )
+        assert result.day == friday
+        (position,) = result.accounts["A"].contributions
+        assert position.opening_value_gbp == Decimal("100.01")
+        assert position.contribution_gbp == Decimal(expected)
