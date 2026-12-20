@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.1] - 2026-12-20
+
+### Changed
+
+- The API starts from the create_app factory (python -m trading_max_api is unchanged; external launchers of trading_max_api.app:app must use trading_max_api.app:create_app --factory). Per Q63, setup, hosted configuration and launchers write only TRADING_MAX_STATE_ROOT and the API, worker and web no longer read TRADING_MAX_DATA_ROOT; deploys and local upgrades rewrite existing env files before services start, and after rolling back to 1.99.x run that version's trading-max setup to silence a doctor warning. Per Q64, the 25 direct MaxAI evaluation scenarios run in MaxAI-Bench and the old evaluator and CLI mode are removed. Web follow-ups: /account-analysis redirects permanently, retired /desktop routes return 404, overlays share one size cap, research, review, chart, map, input and draft handling are tightened, and connection test tokens stay out of the query cache. Values are unchanged (CMT-2).
+
 ## [1.100.0] - 2026-12-20
 
 ### Changed
