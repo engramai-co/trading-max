@@ -11,7 +11,10 @@ export PLAYWRIGHT_BASE_URL=http://127.0.0.1:3791
 export DESKTOP_DEMO_QA_URL=http://127.0.0.1:4791
 export TRADING_MAX_STATE_ROOT="$work/state"
 
-test "$(ip -o link show | wc -l)" -eq 1
+test "$(ip -o link show | wc -l)" -eq 2
+for family in -4 -6; do
+  ip -j "$family" route show table main | jq -e 'all(.[]; .dev == "lo")'
+done
 npm --prefix apps/web run build
 .venv/bin/python -m tools.ci_preview --state-root "$TRADING_MAX_STATE_ROOT"
 .venv/bin/python tools/serve_broker_preview.py --state-root "$TRADING_MAX_STATE_ROOT" --port 8791 --web-port 3791 >"$work/api.log" 2>&1 &

@@ -77,7 +77,14 @@ namespace from the repository root.
 
 ```bash
 uv pip install --no-deps time-machine==2.19.0
-sudo unshare --net bash -c 'ip link set lo up && exec "$@"' isolated \
+sudo unshare --net bash -ec '
+  ip link set lo up
+  ip link add signal type dummy
+  ip link set signal addrgenmode none
+  ip addr add 192.0.2.1/32 scope host dev signal
+  ip link set signal up
+  exec "$@"
+' isolated \
   runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP=/tmp \
   bash tools/run_ci_preview.sh desktop 1
 ```

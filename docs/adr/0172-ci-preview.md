@@ -10,7 +10,12 @@ Reuse the broker importer, worker stages, typed snapshot publication and
 research lenses. Reject a failed build. Keep the provider-backed preview
 separate and refuse to mix its state with synthetic data.
 
-Run the build and tests with loopback only. Use UTC for processes and browser
+Only loopback can carry traffic. Chromium ignores loopback when determining
+`navigator.onLine`. Give it a host-only /32 on a dummy link with no peer,
+no IPv6 address and no route off the host. Check both routing tables before
+the build. This preserves browser offline and reconnect events.
+
+Use UTC for processes and browser
 contexts. Freeze the Python clock at 2026-11-11 12:00 UTC during generation.
 Start the server at that instant and let time advance for worker leases and
 polling. Set the Playwright clock for date-sensitive readings and allow tests
