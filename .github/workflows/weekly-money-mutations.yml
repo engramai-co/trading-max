@@ -11,7 +11,7 @@ permissions:
 jobs:
   mutate:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 185
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +27,13 @@ jobs:
           - domain/broker_balance
           - domain/transaction_identity
           - ingestion/brokers/trading212
+        include:
+          - module: analytics/historical_nav
+            minutes: 180
+          - module: analytics/ledger
+            minutes: 90
+          - module: ingestion/brokers/trading212
+            minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,10 +41,10 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: "3.12"
-      - run: uv sync --all-packages --group dev --frozen
+      - run: uv sync --all-packages --group mutation --frozen
 
       - name: Mutate one money module
-        timeout-minutes: 30
+        timeout-minutes: ${{ matrix.minutes || 30 }}
         env:
           MODULE: ${{ matrix.module }}
         shell: bash

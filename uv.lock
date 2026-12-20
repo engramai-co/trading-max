@@ -1415,10 +1415,12 @@ dependencies = [
 dev = [
     { name = "coverage" },
     { name = "jsonschema" },
-    { name = "mutmut" },
     { name = "pydantic-evals" },
     { name = "pytest" },
     { name = "ruff" },
+]
+mutation = [
+    { name = "mutmut" },
 ]
 
 [package.metadata]
@@ -1428,11 +1430,11 @@ requires-dist = [{ name = "trading-max-api", editable = "hub/api" }]
 dev = [
     { name = "coverage", specifier = ">=7.14,<8" },
     { name = "jsonschema", specifier = ">=4.25,<5" },
-    { name = "mutmut", specifier = ">=3.4,<4" },
     { name = "pydantic-evals", specifier = "==2.80.0" },
     { name = "pytest", specifier = ">=9.1,<10" },
     { name = "ruff", specifier = ">=0.16,<1" },
 ]
+mutation = [{ name = "mutmut", specifier = ">=3.4,<4" }]
 
 [[package]]
 name = "trading-max-api"

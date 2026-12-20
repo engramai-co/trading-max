@@ -37,9 +37,7 @@ def test_saved_snapshot_recovers_missing_fx_impact(tmp_path, ticker, currency, i
     payload = _snapshot_payload()
     position = payload["positions"][0]
     position["instrument"].update(currency=currency, ticker=ticker)
-    if currency == "GBX":
-        position.update(currentPrice="5000", averagePricePaid="4500")
-    else:
+    if currency == "USD":
         position["averagePricePaid"] = "43.82"
     del position["walletImpact"]["fxImpact"]
     path = store.write_snapshot(payload)
@@ -154,13 +152,16 @@ def test_failed_export_merge_keeps_last_good_cash_ledger(tmp_path, bad, reason):
     assert destination.read_text() == CASH
 
 
-@pytest.mark.parametrize("link", ["http://fixture.invalid/7", "https://fixture.invalid/7"])
-def test_rejected_download_keeps_verified_file(tmp_path, link):
+@pytest.mark.parametrize(
+    ("link", "reason"),
+    [("http://fixture.invalid/7", "HTTPS URL"), ("https://fixture.invalid/7", "403")],
+)
+def test_rejected_download_keeps_verified_file(tmp_path, link, reason):
     destination = tmp_path / "verified.csv"
     destination.write_text(CASH)
     with (
         httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403))) as http,
-        pytest.raises(broker.Trading212ExportError, match=r"HTTPS|403"),
+        pytest.raises(broker.Trading212ExportError, match=reason),
     ):
         FakeClock().client(http).download_export(link, destination)
     assert destination.read_text() == CASH

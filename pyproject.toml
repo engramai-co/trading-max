@@ -17,11 +17,11 @@ Repository = "https://github.com/engramai-co/trading-max"
 dev = [
     "coverage>=7.14,<8",
     "jsonschema>=4.25,<5",
-    "mutmut>=3.4,<4",
     "pydantic-evals==2.80.0",
     "pytest>=9.1,<10",
     "ruff>=0.16,<1",
 ]
+mutation = ["mutmut>=3.4,<4"]
 
 [tool.uv]
 package = false
