@@ -474,7 +474,6 @@ class _TurnCommitter:
         if not rejected:
             return None
         self._retried = True
-        self.attempt_id = f"att_{uuid4().hex}"
         self._buffer = ""
         self._pending_preface.clear()
         self._rejected.pop(None, None)

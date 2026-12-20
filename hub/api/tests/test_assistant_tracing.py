@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from trading_max.llm_defaults import OPENAI_ASTRA_MODEL
 from trading_max_api.agent import tracing
+from trading_max_api.agent.deps import TurnState
 from trading_max_api.agent.runtime import build_assistant_agent, run_settings
 from trading_max_api.agent.service import AssistantUnavailable, BoundModel
 
@@ -105,6 +107,36 @@ def test_chat_span_chain_is_allowlisted_and_isolated(tmp_path):
         assert turn[-1]["outcome"] == outcome["outcome"] == "answered"
         assert turn[-1]["model"] == OPENAI_ASTRA_MODEL
         assert turn[-1]["reasoning"] == "high"
+
+
+def test_unverified_answer_rewrite_keeps_one_attempt_id(tmp_path):
+    replies = iter([f"Your balance is £{_AMOUNT}.", "I cannot verify your balance."])
+
+    async def stream(messages, info):
+        yield next(replies)
+
+    app, service = make_app(tmp_path, stream)
+    service.deps_for_run = lambda page, tz: SimpleNamespace(turn_state=TurnState())
+
+    async def scenario():
+        async with _client(app, service, tmp_path) as client:
+            response = await client.post(
+                "/v1/assistant/chat", json=user_turn("chat", "u", "Balance?")
+            )
+            saved = (await client.get("/v1/assistant/conversations/chat")).json()["messages"]
+            return events(response.text), saved[-1]["parts"]
+
+    live, stored = asyncio.run(scenario())
+    rows = _rows(tmp_path)
+    assert sum(row["stage"] == "chat" for row in rows) == 2
+    assert any(row.get("error_code") == "validation_failed" for row in rows)
+    (terminal,) = [row for row in rows if row["stage"] == "terminal"]
+    assert {row["trace_id"] for row in rows} == {terminal["trace_id"]}
+    for parts in (live, stored):
+        for kind in ("data-maxai-block", "data-turn-outcome"):
+            assert {part["data"]["attempt_id"] for part in parts if part["type"] == kind} == {
+                "att_" + terminal["trace_id"]
+            }
 
 
 @pytest.mark.parametrize(
