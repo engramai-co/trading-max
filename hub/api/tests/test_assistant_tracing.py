@@ -36,7 +36,7 @@ async def _client(app, service, root):
 
 
 def _rows(root):
-    text = "".join(p.read_text() for p in sorted((root / "diagnostics/maxai").glob("*.jsonl")))
+    text = "".join(p.read_text() for p in sorted((root / "logs/maxai").glob("*.jsonl")))
     assert _MARKER not in text and str(_AMOUNT) not in text
     return [json.loads(line) for line in text.splitlines()]
 
@@ -226,7 +226,7 @@ def test_failed_export_runs_off_request_thread_and_keeps_answer(tmp_path, monkey
         results.append((threading.get_ident() != caller, status))
 
     monkeypatch.setattr(tracing.ChatExporter, "export", export)
-    (tmp_path / "diagnostics").write_text("Not a directory")
+    (tmp_path / "logs").write_text("Not a directory")
 
     async def stream(messages, info):
         yield "Reply."

@@ -107,7 +107,7 @@ def _hour(timestamp: float) -> str:
 
 class ChatExporter(SpanExporter):
     def __init__(self, root: Path):
-        self.directory = root / "diagnostics" / "maxai"
+        self.directory = root / "logs" / "maxai"
         self.lock = threading.Lock()
 
     def prune(self) -> None:
