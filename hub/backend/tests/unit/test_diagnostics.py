@@ -323,6 +323,35 @@ def test_retention_prunes_resolved_after_90_days_and_expires_old_cursors(tmp_pat
     store.close()
 
 
+@pytest.mark.parametrize(("offset", "healthy"), [(-10, True), (5, True), (6, False)])
+def test_worker_clock_skew(tmp_path: Path, monkeypatch, offset: int, healthy: bool) -> None:
+    from trading_max.diagnostics import QueueLaneBacklog
+    from trading_max.diagnostics.rules import read_worker_sqlite_status_readonly
+    from trading_max.infrastructure import job_queue
+
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+    seen = now + timedelta(seconds=offset)
+    monkeypatch.setattr(job_queue, "_now", lambda: seen)
+    queue = job_queue.SqliteJobQueue(SqliteDatabase(tmp_path / "trading_max.db"))
+    queue.register_worker("worker", worker_version="test", pid=1)
+    monkeypatch.setattr(job_queue, "_now", lambda: now)
+    assert queue.worker_health()["healthy"] is healthy
+    assert queue.workers_health()[0]["healthy"] is healthy
+    assert (read_worker_sqlite_status_readonly(tmp_path, now=now) != "unknown") is healthy
+    queue.register_worker("peer", worker_version="test", pid=2)
+    workers = json.loads((tmp_path / "runtime" / "worker-sqlite.json").read_text())["workers"]
+    assert ("worker" in workers) is healthy
+    snapshot = WorkerSnapshot(
+        heartbeats=(WorkerLaneHeartbeat("worker", "main", "idle", 1, now, seen),),
+        queue_lanes=(QueueLaneBacklog("live", queued=1, oldest_queued_at=seen),),
+        running_jobs=(RunningJobProgress("analysis", seen),),
+    )
+    result = evaluate_worker_rule(snapshot, default_lease_seconds=300, now=now)
+    assert {issue.subject for issue in result.active} == (
+        set() if healthy else {"worker:main", "worker:live", "worker:analysis"}
+    )
+
+
 def test_worker_rule_detects_lease_renewing_no_progress_and_stale_heartbeat() -> None:
     now = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
     snapshot = WorkerSnapshot(

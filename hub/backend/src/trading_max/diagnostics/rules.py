@@ -18,13 +18,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
 
-from trading_max.domain.freshness import DataFreshnessReport, parse_utc_timestamp
+from trading_max.domain.freshness import (
+    CLOCK_SKEW_TOLERANCE_SECONDS,
+    DataFreshnessReport,
+    parse_utc_timestamp,
+)
 from trading_max.infrastructure import sqlite_version
 from trading_max.infrastructure.job_queue import (
     LIVE_LANE_WORKER_VERSION,
     SqliteJobQueue,
     base_worker_id,
     infer_worker_lane,
+    worker_age_seconds,
 )
 from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.storage_budget import budget_status, configured_budget
@@ -49,7 +54,6 @@ DEFAULT_RECENT_WINDOW_HOURS = 48
 _WEB_RUNTIME_FILENAME = "web-runtime.json"
 _MAX_WEB_RUNTIME_BYTES = 64 * 1024
 _WEB_HEARTBEAT_MAX_AGE_SECONDS = 120
-_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS = 5
 _MAX_WEB_PID = 2**31 - 1
 _WORKER_SQLITE_HEARTBEAT_LIMIT = 200
 _SERVICE_RESTART_LOOKBACK_SECONDS = 7 * 86400
@@ -504,12 +508,8 @@ def evaluate_worker_rule(
             if hb.lease_seconds and hb.lease_seconds > 0
             else fallback_lease
         )
-        is_healthy = (
-            hb.last_seen_at is not None
-            and (now_utc - _as_utc(hb.last_seen_at)).total_seconds()
-            <= WORKER_HEARTBEAT_MAX_AGE_SECONDS
-        )
-        if is_healthy:
+        age = worker_age_seconds(now_utc, _as_utc(hb.last_seen_at) if hb.last_seen_at else None)
+        if age is not None and age <= WORKER_HEARTBEAT_MAX_AGE_SECONDS:
             healthy_lanes.add(lane)
             healthy_lease[lane] = lease
         else:
@@ -528,18 +528,25 @@ def evaluate_worker_rule(
         lane = summary.lane
         if lane not in lease_by_lane or summary.queued <= 0 or summary.oldest_queued_at is None:
             continue
-        age = max(0.0, (now_utc - _as_utc(summary.oldest_queued_at)).total_seconds())
-        if (lane not in healthy_lanes and age > WORKER_HEARTBEAT_MAX_AGE_SECONDS) or (
-            lane in healthy_lanes
-            and summary.running == 0
-            and age > max(lease_by_lane[lane], WORKER_HEARTBEAT_MAX_AGE_SECONDS)
+        age = worker_age_seconds(now_utc, _as_utc(summary.oldest_queued_at))
+        if (
+            age is None
+            or (lane not in healthy_lanes and age > WORKER_HEARTBEAT_MAX_AGE_SECONDS)
+            or (
+                lane in healthy_lanes
+                and summary.running == 0
+                and age > max(lease_by_lane[lane], WORKER_HEARTBEAT_MAX_AGE_SECONDS)
+            )
         ):
             stalled.add(lane)
 
     for job in snapshot.running_jobs:
         lane = job.lane if job.lane in lease_by_lane else "main"
-        if (now_utc - _as_utc(job.last_progress_at)).total_seconds() > lease_by_lane[lane] or (
-            job.lease_expires_at is not None and _as_utc(job.lease_expires_at) <= now_utc
+        age = worker_age_seconds(now_utc, _as_utc(job.last_progress_at))
+        if (
+            age is None
+            or age > lease_by_lane[lane]
+            or (job.lease_expires_at is not None and _as_utc(job.lease_expires_at) <= now_utc)
         ):
             stalled.add(lane)
 
@@ -1506,10 +1513,7 @@ def read_host_guard_status_readonly(
     if last_seen is None:
         return "unknown"
     age_seconds = (now_utc - last_seen).total_seconds()
-    if (
-        age_seconds < -_WEB_HEARTBEAT_MAX_FUTURE_SKEW_SECONDS
-        or age_seconds > _WEB_HEARTBEAT_MAX_AGE_SECONDS
-    ):
+    if age_seconds < -CLOCK_SKEW_TOLERANCE_SECONDS or age_seconds > _WEB_HEARTBEAT_MAX_AGE_SECONDS:
         return "unknown"
     guard = payload.get("host_guard")
     if guard == "ok":
@@ -1559,8 +1563,8 @@ def read_worker_sqlite_status_readonly(
         if last_seen is None:
             saw_unknown = True
             continue
-        age_seconds = max(0.0, (now_utc - last_seen).total_seconds())
-        if age_seconds <= WORKER_HEARTBEAT_MAX_AGE_SECONDS:
+        age_seconds = worker_age_seconds(now_utc, last_seen)
+        if age_seconds is not None and age_seconds <= WORKER_HEARTBEAT_MAX_AGE_SECONDS:
             live_rows.append(row)
     if not live_rows:
         return "unknown"

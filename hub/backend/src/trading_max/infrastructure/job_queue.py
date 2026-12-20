@@ -21,6 +21,7 @@ from trading_max.domain.contracts import (
     JobStatus,
     StageStatus,
 )
+from trading_max.domain.freshness import CLOCK_SKEW_TOLERANCE_SECONDS
 
 from .build_info import RuntimeBuildInfo, get_runtime_build_info
 from .durable_files import atomic_bytes
@@ -82,6 +83,13 @@ def base_worker_id(worker_id: str, lane: str | None = None) -> str:
     if resolved_lane == "analysis" and worker_id.endswith("-analysis"):
         return worker_id[: -len("-analysis")]
     return worker_id
+
+
+def worker_age_seconds(now: datetime, timestamp: datetime | None) -> float | None:
+    if timestamp is None:
+        return None
+    age = (now - timestamp).total_seconds()
+    return None if age < -CLOCK_SKEW_TOLERANCE_SECONDS else max(0.0, age)
 
 
 def _now() -> datetime:
@@ -827,7 +835,7 @@ class SqliteJobQueue:
                     if last_seen.utcoffset() is None:
                         raise ValueError("worker telemetry timestamp missing timezone")
                     last_seen = last_seen.astimezone(UTC)
-                    age_seconds = max(0.0, (reference_time - last_seen).total_seconds())
+                    age_seconds = worker_age_seconds(reference_time, last_seen)
                 except _TELEMETRY_ERRORS:
                     LOGGER.warning(
                         "ignoring invalid worker heartbeat timestamp for %s",
@@ -835,7 +843,7 @@ class SqliteJobQueue:
                         exc_info=True,
                     )
                     continue
-                if age_seconds <= _WORKER_HEARTBEAT_MAX_AGE_SECONDS:
+                if age_seconds is not None and age_seconds <= _WORKER_HEARTBEAT_MAX_AGE_SECONDS:
                     fresh_rows.append(row)
 
             self._update_worker_telemetry_file(
@@ -1035,7 +1043,7 @@ class SqliteJobQueue:
 
         def row_age(heartbeat: Any) -> float | None:
             last_seen = _parse_telemetry_utc(heartbeat["last_seen_at"])
-            return max(0.0, (now - last_seen).total_seconds()) if last_seen is not None else None
+            return worker_age_seconds(now, last_seen)
 
         def row_is_healthy(heartbeat: Any) -> bool:
             if heartbeat is None or heartbeat["status"] not in _LIVE_WORKER_STATUSES:
@@ -1138,7 +1146,7 @@ class SqliteJobQueue:
 
         def age(heartbeat: Any) -> float | None:
             last_seen = _parse_telemetry_utc(heartbeat["last_seen_at"])
-            return max(0.0, (now - last_seen).total_seconds()) if last_seen is not None else None
+            return worker_age_seconds(now, last_seen)
 
         def healthy(heartbeat: Any) -> bool:
             if heartbeat is None or heartbeat["status"] not in _LIVE_WORKER_STATUSES:
