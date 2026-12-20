@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.6] - 2026-12-20
+
+### Changed
+
+- The daily brief, the Chinese company summary and the valuation draft now come from the same MaxAI chat agent with a fixed question each, sentence-level fact-slot checks and block rendering; numbers that fail the check are never cached. The separate selection, restatement and valuation pipelines are removed. A failed background run releases its quota and each target is tried at most three times per day; quota, rate-limit and circuit errors retry on the next round without logging every round. Read endpoints and the MaxAI visibility switch are unchanged; background generation still runs only when MaxAI is visible (ADR-0171).
+
 ## [1.100.5] - 2026-12-20
 
 ### Changed
