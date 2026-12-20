@@ -771,9 +771,11 @@ def test_running_api_blocks_offline_storage_maintenance(boundary_client):
     from trading_max.cli import main
     from trading_max.infrastructure.object_packs import ObjectPacks
 
+    from hub.backend.tests.legacy_packs import add_pack
+
     root = boundary_client.app.state.store.immutable_snapshots.root
     store = ObjectPacks(root / "artifacts/object-packs")
-    store.add({"key": b"original"})
+    add_pack(store, {"key": b"original"})
     store.close()
     store.index.unlink()
     assert main(["rebuild-pack-index", "--state-root", str(root)]) == 1

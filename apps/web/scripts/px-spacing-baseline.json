@@ -14,7 +14,6 @@
   "components/ui/switch.tsx": 3,
   "components/ui/table-styles.ts": 4,
   "components/ui/table.tsx": 1,
-  "components/ui/toast.tsx": 3,
   "ui/workspace-primitives.ts": 21,
   "workspace/allocation-composition.tsx": 2,
   "workspace/assistant/cards.tsx": 2,
