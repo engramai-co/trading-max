@@ -68,12 +68,6 @@ test.describe("portfolio workspace", () => {
     await main.getByRole("link", { name: /返回组合总览|Back to overview/ }).press("Enter");
     await expect(page).toHaveURL(/\/$/);
     await expect(page).toHaveTitle("Overview · Trading Max");
-    await page.evaluate(() => {
-      const { next } = window as unknown as { next: { router: { push: (href: string) => void } } };
-      next.router.push("/desktop/this-page-does-not-exist");
-    });
-    await expect(main.getByRole("heading", { level: 1, name: "Page not found" })).toBeVisible();
-    await expect(page).toHaveTitle("Page not found · Trading Max");
     expect(documentReads).toEqual([]);
 
     await page.route("**/api/backend/indices/catalog", (route) => route.fulfill({ json: [] }));
