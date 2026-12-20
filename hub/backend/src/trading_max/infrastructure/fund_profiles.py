@@ -6,6 +6,7 @@ import math
 import re
 from calendar import monthrange
 from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from typing import Any
 
@@ -68,15 +69,23 @@ def amount(value: Any) -> float | None:
     return result if math.isfinite(result) else None
 
 
+def _size_amount(value: Any) -> Decimal | None:
+    try:
+        result = Decimal(str(value).strip().replace(",", ""))
+    except InvalidOperation:
+        return None
+    return result if result.is_finite() else None
+
+
 def _size(raw: str) -> FundSize | None:
     match = re.fullmatch(r"([A-Z]{3})\s+([\d,.]+)([mb]?)", raw.strip(), re.I)
     if not match:
         return None
-    value = amount(match[2])
+    value = _size_amount(match[2])
     if value is None:
         return None
     return FundSize(
-        amount=value * {"m": 1e6, "b": 1e9, "": 1}[match[3].lower()], currency=match[1].upper()
+        amount=value * {"m": 10**6, "b": 10**9, "": 1}[match[3].lower()], currency=match[1].upper()
     )
 
 
@@ -610,8 +619,8 @@ def parse_vanguard_profile(
     for key, label in (("fund_size", "totalAssets"), ("share_class_size", "shareClassAssets")):
         raw = facts.get(label) or {}
         assets_currency = raw.get("options", {}).get("currency")
-        size = amount(raw.get("value"))
-        scale = {"M": 1e6, "B": 1e9}.get(raw.get("suffix", {}).get("value"))
+        size = _size_amount(raw.get("value"))
+        scale = {"M": 10**6, "B": 10**9}.get(raw.get("suffix", {}).get("value"))
         if size is not None and scale and assets_currency:
             values[key] = FundSize(amount=size * scale, currency=assets_currency)
             dates[key] = optional_date(raw.get("asOfDate") or raw.get("tooltip", {}).get("value"))
