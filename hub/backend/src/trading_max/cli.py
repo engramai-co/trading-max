@@ -26,6 +26,7 @@ from .infrastructure import SqliteDatabase, default_migrations_dir, resolve_hub_
 from .infrastructure.durable_files import atomic_bytes, storage_lock
 from .infrastructure.object_packs import ObjectPacks
 from .infrastructure.snapshots import SnapshotStore
+from .infrastructure.sqlite_version import MINIMUM_SAFE_SQLITE_VERSION_TEXT, get_sqlite_runtime_info
 from .llm_defaults import DEFAULT_OPENAI_MODEL
 from .onboarding import OnboardingError, OnboardingOptions, onboard, repository_root
 from .source_checkout import (
@@ -286,6 +287,12 @@ def doctor(
     database_path = state_root / "trading_max.db"
     bootstrap_path = state_root / "secrets" / "trading_max.env"
     failures: list[str] = []
+    sqlite = get_sqlite_runtime_info()
+    if not sqlite.allowed:
+        print(
+            f"warning: SQLite {sqlite.version} is unsupported; install Python linked to SQLite "
+            f"{MINIMUM_SAFE_SQLITE_VERSION_TEXT} or newer, or a verified fixed backport"
+        )
     if not database_path.is_file():
         print("not initialized: run `trading-max setup` first")
         return 1
