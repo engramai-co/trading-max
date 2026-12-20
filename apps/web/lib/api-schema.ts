@@ -13203,7 +13203,11 @@ export interface operations {
     };
     assistant_conversations_v1_assistant_conversations_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description X-Next-Cursor from the previous page */
+                cursor?: string | null;
+                limit?: number;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -13213,10 +13217,20 @@ export interface operations {
             /** @description Successful Response */
             200: {
                 headers: {
+                    "X-Next-Cursor"?: string;
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["AssistantConversation"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

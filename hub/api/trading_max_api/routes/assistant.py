@@ -14,6 +14,7 @@ from starlette.responses import StreamingResponse
 from ..agent.readings import ReadingEvent, ReadingService
 from ..agent.roles import role_registry
 from ..agent.service import (
+    LIST_LIMIT,
     AssistantService,
     ChatContext,
     ChatFormat,
@@ -122,9 +123,22 @@ async def assistant_status(request: Request) -> AssistantStatus:
     return AssistantStatus.model_validate(await _service(request).status())
 
 
-@router.get("/v1/assistant/conversations", response_model=list[AssistantConversation])
-async def assistant_conversations(request: Request) -> list[AssistantConversation]:
-    rows = await _service(request).conversations()
+@router.get(
+    "/v1/assistant/conversations",
+    response_model=list[AssistantConversation],
+    responses={200: {"headers": {"X-Next-Cursor": {"schema": {"type": "string"}}}}},
+)
+async def assistant_conversations(
+    request: Request,
+    response: Response,
+    cursor: Annotated[
+        str | None, Query(max_length=100, description="X-Next-Cursor from the previous page")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = LIST_LIMIT,
+) -> list[AssistantConversation]:
+    rows, next_cursor = await _service(request).conversations(cursor=cursor, limit=limit)
+    if next_cursor is not None:
+        response.headers["X-Next-Cursor"] = next_cursor
     return [AssistantConversation.model_validate(row) for row in rows]
 
 

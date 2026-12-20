@@ -266,7 +266,9 @@ def test_store_survives_a_fresh_process_and_prunes_on_delete(tmp_path):
         assert [r.conversation_id for r in await fresh.list_conversations(scope="workspace")] == [
             "c1"
         ]
-        assert (await fresh.titles(["c1"]))["c1"] == "What is my total?"
+        assert (await fresh.conversation_page("workspace", None, 1))[0][
+            "title"
+        ] == "What is my total?"
         assert len(await fresh.read_history((await fresh.read_record("c1")).head_id, limit=1)) == 1
 
         await fresh.delete("c1", scope="workspace")
@@ -1367,9 +1369,7 @@ def test_single_turn_rejects_excess_usage_before_saving(tmp_path, monkeypatch):
     assert anyio.run(service.store.read_record, "over") is None
 
 
-def test_delete_all_conversations_clears_the_workspace_beyond_the_recent_list(
-    tmp_path, monkeypatch
-):
+def test_delete_all_conversations_clears_the_workspace_beyond_the_recent_list(tmp_path):
     stream, _ = answer_after_tool("lookup_total")
     app, service = make_app(tmp_path, stream)
     client = TestClient(app)
@@ -1378,8 +1378,7 @@ def test_delete_all_conversations_clears_the_workspace_beyond_the_recent_list(
         client.post(
             "/v1/assistant/chat", json=user_turn(chat, "u1", "Synthetic question")
         ).raise_for_status()
-    monkeypatch.setattr(service_module, "LIST_LIMIT", 1)
-    assert len(client.get(path).json()) == 1
+    assert len(client.get(path, params={"limit": 1}).json()) == 1
     app.state.settings.api_token = "synthetic-token"
     assert client.delete(path).status_code == 401
     headers = {"Authorization": "Bearer synthetic-token"}
@@ -3213,3 +3212,34 @@ def test_assistant_agent_declares_tool_dependencies():
     from trading_max_api.agent.deps import AssistantDeps
 
     assert build_assistant_agent([toolset()]).deps_type is AssistantDeps
+
+
+def test_conversation_pages_skip_damaged_records_and_break_ties_by_id(tmp_path):
+    stream, _ = answer_after_tool("lookup_total")
+    app, service = make_app(tmp_path, stream)
+    path = "/v1/assistant/conversations"
+    with TestClient(app) as client:
+        for chat in ("a", "b", "c", "d"):
+            client.post(
+                "/v1/assistant/chat", json=user_turn(chat, "u1", f"Question {chat}")
+            ).raise_for_status()
+        with service.store._database.transaction() as connection:
+            connection.execute(
+                "UPDATE assistant_conversations SET updated_at='2026-12-01T12:00:00.000000+00:00'"
+            )
+            connection.execute(
+                "UPDATE assistant_conversations SET record_json='broken' WHERE conversation_id='c'"
+            )
+            connection.execute(
+                "UPDATE assistant_conversations SET updated_at='2026-12-02T12:00:00.000000+00:00' WHERE conversation_id='a'"
+            )
+        first = client.get(path, params={"limit": 2})
+        assert [item["id"] for item in first.json()] == ["a", "d"]
+        assert first.json()[0]["title"] == "Question a"
+        cursor = first.headers["x-next-cursor"]
+        client.delete(path + "/d").raise_for_status()
+        second = client.get(path, params={"cursor": cursor, "limit": 2})
+        assert [item["id"] for item in second.json()] == ["b"]
+        assert "x-next-cursor" not in second.headers
+        for query in ("limit=0", "limit=101", "cursor=invalid"):
+            assert client.get(f"{path}?{query}").status_code == 422

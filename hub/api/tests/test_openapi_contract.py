@@ -526,3 +526,13 @@ def test_post_bodies_describe_actions_chat_and_raw_csv():
     assert set(csv["content"]) == {"text/csv", "application/csv", "application/vnd.ms-excel"}
     for media in csv["content"].values():
         assert media["schema"]["format"] == "binary"
+
+
+def test_conversation_page_contract_preserves_the_list_response():
+    operation = create_app().openapi()["paths"]["/v1/assistant/conversations"]["get"]
+    parameters = {item["name"]: item for item in operation["parameters"]}
+    assert set(parameters) == {"limit", "cursor"}
+    assert parameters["limit"]["schema"]["default"] == 100
+    response = operation["responses"]["200"]
+    assert "X-Next-Cursor" in response["headers"]
+    assert response["content"]["application/json"]["schema"]["type"] == "array"
