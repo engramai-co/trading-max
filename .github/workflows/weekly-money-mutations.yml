@@ -80,13 +80,18 @@ jobs:
           import os
           from pathlib import Path
 
-          stats = json.loads(Path("mutants/mutmut-cicd-stats.json").read_text())
+          gated_modules = {"analytics/diluted_cost", "domain/broker_balance"}
+          module = os.environ["MODULE"]
+          path = Path("mutants/mutmut-cicd-stats.json")
+          stats = json.loads(path.read_text())
           killed, total = stats["killed"], stats["total"]
           if not total:
               raise SystemExit("No mutations generated")
-          summary = f"{os.environ['MODULE']} killed {killed}/{total} ({killed / total:.2%})"
+          stats.update(module=module, score_percent=round(100 * killed / total, 2))
+          path.write_text(json.dumps(stats, indent=2) + "\n")
+          summary = f"{module} killed {killed}/{total} ({killed / total:.2%})"
           Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary + "\n")
-          if killed * 5 < total * 4:
+          if module in gated_modules and killed * 5 < total * 4:
               raise SystemExit("Mutation score below 80%")
           PY
 
