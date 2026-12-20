@@ -22,6 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 from fastapi import HTTPException
+from opentelemetry.trace import use_span
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from pydantic_ai import (
     Agent,
@@ -31,7 +32,7 @@ from pydantic_ai import (
     RunContext,
 )
 from pydantic_ai._conversation_marks import mark_stored, stored_boundary
-from pydantic_ai.capabilities import AbstractCapability
+from pydantic_ai.capabilities import AbstractCapability, Instrumentation
 from pydantic_ai.conversation import Conversation
 from pydantic_ai.conversation_store import ConversationEntry
 from pydantic_ai.exceptions import (
@@ -102,6 +103,7 @@ from .runtime import (
 )
 from .store import SqliteConversationStore
 from .tools import Lens, Listing, PageRange, Ticker
+from .tracing import TurnTrace
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
@@ -291,6 +293,7 @@ class _TurnCommitter:
     table: FactTable
     turn_scope: str | None
     timezone: ZoneInfo
+    trace: TurnTrace = field(default_factory=TurnTrace)
     route_capability: ChatRouteCapability | None = None
     provider_url: str | None = None
     tool_read_keys: dict[str, ToolReadKey] = field(default_factory=dict)
@@ -422,13 +425,17 @@ class _TurnCommitter:
         self._has_tool_data |= has_data
 
     def _verify(self, sentence: str) -> SentenceVerification:
-        return verify_sentence(
-            sentence,
-            self.table,
-            turn_scope=self.turn_scope,
-            locale="zh" if _CJK_RE.search(sentence) else "en",
-            timezone=self.timezone,
-        )
+        with self.trace.phase("validation") as span:
+            result = verify_sentence(
+                sentence,
+                self.table,
+                turn_scope=self.turn_scope,
+                locale="zh" if _CJK_RE.search(sentence) else "en",
+                timezone=self.timezone,
+            )
+            if not result.ok:
+                span.set_attribute("error_code", "validation_failed")
+            return result
 
     def _metric(self, slot_id: str | None) -> tuple[Any, ...] | None:
         slot = self.table.get(slot_id) if slot_id else None
@@ -467,7 +474,6 @@ class _TurnCommitter:
         if not rejected:
             return None
         self._retried = True
-        self.attempt_id = f"att_{uuid4().hex}"
         self._buffer = ""
         self._pending_preface.clear()
         self._rejected.pop(None, None)
@@ -541,11 +547,14 @@ class _TurnCommitter:
         self.persisted.messages.extend(messages)
         if usage is not None:
             self.persisted.usage = usage
-        try:
-            entries = await self.store.save(self.persisted, scope=CONVERSATION_SCOPE)
-        except Exception:
-            del self.persisted.messages[boundary:]
-            raise
+        with self.trace.phase("save") as span:
+            try:
+                entries = await self.store.save(self.persisted, scope=CONVERSATION_SCOPE)
+            except Exception:
+                span.set_attribute("error_code", "save_failed")
+                self.trace.error = "save_failed"
+                del self.persisted.messages[boundary:]
+                raise
         self.saved_entries.extend(entries)
         self._queued_tools.clear()
         self.seq += len(chunks)
@@ -750,6 +759,9 @@ class _SanitizedEventStream(VercelAIEventStream):
         )
 
     async def on_cancelled(self, cancelled: RunCancelled) -> AsyncIterator[BaseChunk]:
+        self.committer.trace.error = (
+            error_code(cancelled) if isinstance(cancelled, RunTimedOut) else "cancelled"
+        )
         if not await self.committer.finish("interrupted", usage=cancelled.usage):
             yield ErrorChunk(error_text="assistant_failed")
             return
@@ -766,6 +778,7 @@ class _SanitizedEventStream(VercelAIEventStream):
 
     async def on_error(self, error: Exception) -> AsyncIterator[BaseChunk]:
         code = error_code(error)
+        self.committer.trace.error = self.committer.trace.error or code
         interrupted = (
             isinstance(
                 error,
@@ -795,6 +808,7 @@ class _SanitizedEventStream(VercelAIEventStream):
 async def _with_first_event_timeout(
     stream: AsyncIterator[Any],
     timeout_seconds: float,
+    trace: TurnTrace | None = None,
 ) -> AsyncIterator[Any]:
     ait = aiter(stream)
     deadline = time.monotonic() + timeout_seconds
@@ -819,6 +833,8 @@ async def _with_first_event_timeout(
                     raise FirstModelEventTimedOut()
                 if isinstance(event, _MODEL_STREAM_EVENTS):
                     saw_model_event = True
+                    if trace is not None:
+                        trace.mark("first_event")
             yield event
     finally:
         aclose = getattr(ait, "aclose", None)
@@ -896,7 +912,9 @@ class _Adapter(VercelAIAdapter):
 
     async def _save_conversation(self, result: Any) -> None:
         if isinstance(result.output, DeferredToolRequests) and self.committer.seq == 0:
-            await super()._save_conversation(result)
+            with self.committer.trace.phase("save"):
+                await super()._save_conversation(result)
+            self.committer.trace.deferred = True
             self.committer._closed = True
             return
         truncated = result.response.state != "complete" or result.response.finish_reason in {
@@ -926,7 +944,7 @@ class _Adapter(VercelAIAdapter):
         stream = super().run_stream_native(**kwargs)
         if self.first_event_timeout is None:
             return stream
-        return _with_first_event_timeout(stream, self.first_event_timeout)
+        return _with_first_event_timeout(stream, self.first_event_timeout, self.committer.trace)
 
     def sanitize_messages(
         self,
@@ -1111,7 +1129,10 @@ class _ClosingStream:
 
     async def __anext__(self) -> Any:
         try:
-            return await anext(self._iterator)
+            with use_span(
+                self._committer.trace.root, record_exception=False, set_status_on_exception=False
+            ):
+                return await anext(self._iterator)
         except BaseException:
             await self.aclose()
             raise
@@ -1131,6 +1152,7 @@ class _ClosingStream:
                         await self._model.__aexit__(None, None, None)
         finally:
             self._release()
+            self._committer.trace.finish(self._committer.outcome)
 
 
 def _log_run(status: str, started: float, model: Model, usage: RunUsage | None = None):
@@ -1311,6 +1333,7 @@ class AssistantService:
     check_ready: Callable[[], Awaitable[dict[str, Any]]] | None = None
     bind_background_model: Callable[[], Awaitable[BoundModel]] | None = None
     on_verified_block: Callable[[str, str], None] | None = None
+    instrumentation: Instrumentation | None = None
     _active: dict[str, float] = field(default_factory=dict, init=False, repr=False)
 
     def release(self, conversation_id: str) -> None:
@@ -1382,6 +1405,7 @@ class AssistantService:
         body: dict[str, Any],
     ) -> Response:
         started = time.monotonic()
+        trace = TurnTrace(self.instrumentation)
         deadline = started + RUN_TIMEOUT_SECONDS
         model: Model | None = None
         entered = False
@@ -1394,6 +1418,11 @@ class AssistantService:
                     raise HTTPException(
                         status_code=exc.status_code, detail={"code": exc.code}
                     ) from None
+                trace.root.set_attribute("model", bound.model.model_name)
+                effort = bound.settings.get("thinking")
+                trace.root.set_attribute(
+                    "reasoning", "none" if effort is False else effort or "default"
+                )
                 zone = _timezone(context.timezone)
                 deps = self.deps_for_run(context.page, zone.key)
                 if hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
@@ -1454,6 +1483,7 @@ class AssistantService:
                 )
                 raw_base_url = getattr(model, "base_url", None)
                 committer = _TurnCommitter(
+                    trace=trace,
                     store=self.store,
                     table=turn_state.facts if turn_state is not None else FactTable(),
                     turn_scope=(turn_context or {}).get("scope"),
@@ -1463,6 +1493,8 @@ class AssistantService:
                     tool_read_keys=turn_state.tool_read_keys if turn_state is not None else {},
                     on_verified_block=self.on_verified_block,
                 )
+                if trace.root.is_recording():
+                    committer.attempt_id = f"att_{trace.root.get_span_context().trace_id:032x}"
                 if turn_state is not None:
                     turn_state.retry_feedback = committer.retry_feedback
                 try:
@@ -1498,6 +1530,7 @@ class AssistantService:
                 if context.role:
                     context_summary += f"\nThe user opened the {context.role} reading card."
                 capabilities = (
+                    *((self.instrumentation,) if self.instrumentation else ()),
                     *bound.capabilities,
                     *manual_capabilities(),
                     _IntentTurn(committer, "Verified turn context\n" + context_summary),
@@ -1529,11 +1562,17 @@ class AssistantService:
                 if model is not None:
                     _log_run("timed_out", started, model)
                 raise HTTPException(status_code=504, detail={"code": "assistant_timeout"})
-        except BaseException:
+        except BaseException as error:
+            trace.mark("request")
+            trace.error = error_code(error)
+            if isinstance(error, HTTPException) and isinstance(error.detail, dict):
+                trace.error = error.detail.get("code", "assistant_failed")
+            trace.finish("failed")
             if entered and model is not None:
                 with anyio.CancelScope(shield=True):
                     await model.__aexit__(None, None, None)
             raise
+        trace.mark("request")
         if isinstance(response, StreamingResponse):
             if snapshot_id:
                 response.headers["X-Assistant-Snapshot-Id"] = snapshot_id
@@ -1544,6 +1583,7 @@ class AssistantService:
                 committer,
             )
         else:
+            trace.finish("failed")
             await model.__aexit__(None, None, None)
             self.release(conversation_id)
         return response
