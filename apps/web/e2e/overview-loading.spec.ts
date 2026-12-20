@@ -508,7 +508,7 @@ test.describe("Overview loading and recovery", () => {
 
   const ledgerSizes = [[320, false], [320, true], [390, false], [390, true], [1440, false], [1440, true]] as const;
   for (const [width, doubleText] of ledgerSizes) {
-    test("240 holdings reserve their height on reload at " + width + "px with " + (doubleText ? "200%" : "100%") + " text", async ({ page }) => {
+    test("240 holdings reserve their height on reload at " + width + "px with " + (doubleText ? "200%" : "100%") + " text", { tag: "@solo" }, async ({ page }) => {
       test.setTimeout(60_000);
       await page.setViewportSize({ width, height: 844 });
       await page.emulateMedia({ reducedMotion: "reduce" });
@@ -572,24 +572,10 @@ test.describe("Overview loading and recovery", () => {
         let bootstrapFrameCount = 0;
         let hydratedFrameCount = 0;
         const samples: Array<{ height: number; bootstrap: boolean }> = [];
-        const samplesBeforePaint: unknown[] = [];
-        let lastFrameHeight = 0;
-        const snapshot = (height:number) => ({
-          height,
-          ready: !!document.querySelector("[data-ledger-probe-ready]"),
-          rows: document.documentElement.style.getPropertyValue("--mx-boot-ledger-rows-size"),
-          measured: document.documentElement.hasAttribute("data-mx-boot-ledger-measured"),
-          state: document.readyState,
-        });
         const schedule = () => {
           if (!active) return;
           requestAnimationFrame(() => {
             if (!active) return;
-            const height = document.querySelector(".mx-overview-holdings .mx-ledger-pending")?.getBoundingClientRect().height;
-            if (height && height !== lastFrameHeight) {
-              samplesBeforePaint.push(snapshot(height));
-              lastFrameHeight = height;
-            }
             channel.port2.postMessage(null);
           });
         };
@@ -609,7 +595,7 @@ test.describe("Overview loading and recovery", () => {
               if (firstVisibleHeight === null) firstVisibleHeight = rect.height;
               const lastSample = samples[samples.length - 1];
               if (!lastSample || lastSample.height !== rect.height || lastSample.bootstrap !== bootstrap) {
-                samples.push({ ...snapshot(rect.height), bootstrap });
+                samples.push({ height: rect.height, bootstrap });
               }
             }
           }
@@ -621,7 +607,7 @@ test.describe("Overview loading and recovery", () => {
             firstVisibleHeight,
             bootstrapFrameCount,
             hydratedFrameCount,
-            samples: samples.slice(), samplesBeforePaint,
+            samples: samples.slice(),
           }),
           stopPendingPaintTrace: () => {
             active = false;
@@ -679,7 +665,6 @@ test.describe("Overview loading and recovery", () => {
             control.stopPendingPaintTrace();
             return control.readPendingPaintTrace();
           });
-          console.log("LedgerTiming", JSON.stringify({width,doubleText,invalidHeight,loadedHeight,trace}));
           expect(trace.firstVisibleHeight).not.toBeNull();
           const firstPaint = trace.firstVisibleHeight!;
           expect(trace.samples.some(sample => sample.bootstrap)).toBe(true);

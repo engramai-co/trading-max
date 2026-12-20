@@ -61,13 +61,14 @@ caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
 
 ## Browser checks in CI
 
-These jobs are observational. Keep the local pre-release run above until
-they join `CI required`. Main builds can publish while the checks run.
+Keep the full local pre-release run above. Only the PR subset gates merging.
+Main builds can publish while the full browser suite runs.
 
-- PRs run `@critical` on two shards per project. Each checks readiness and
+- PRs run `@critical` on two shards per project. All four must pass for
+  `CI required`, including on the first attempt of each test. Each checks readiness and
   the research lens before exercising onboarding, portfolio views, recovery,
   preferences, navigation and 404s.
-- Main pushes and manual CI run two desktop and three mobile shards on Linux.
+- Main pushes and manual CI observe two desktop and three mobile shards on Linux.
   Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
   retry still fails the job.
 - [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC

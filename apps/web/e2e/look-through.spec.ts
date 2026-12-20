@@ -346,7 +346,7 @@ test.describe("look-through 5,100 companies", () => {
     await expect(nextButton).toBeFocused();
   });
 
-  test("expanded results preserve sorting, filtering and pagination", async ({ page, isMobile }) => {
+  test("expanded results preserve sorting, filtering and pagination", { tag: "@solo" }, async ({ page, isMobile }) => {
     const holdings = [...largePositions.slice(0, 259), largePositions[5099]];
     await open(page, "en", undefined, holdings);
     const footer = page.locator(".mx-exposure-paging").last();
@@ -357,13 +357,8 @@ test.describe("look-through 5,100 companies", () => {
       { exact: true },
     );
     const rowLocator = page.locator("[data-company-records]:not([data-company-retired] *) [data-company-key]");
-    const start = Date.now();
     await expand.click();
-    try {
-      await expect(rowLocator).toHaveCount(260);
-    } finally {
-      console.log("RowTiming", Date.now()-start, await rowLocator.count());
-    }
+    await expect(rowLocator).toHaveCount(260);
     const toolbar = page.locator(isMobile ? ".mx-exposure-toolbar" : ".mx-toolbar")
       .filter({ has: page.locator(".mx-search-input") });
     const sort = toolbar.getByRole("combobox", { name: "Sort exposure", exact: true });

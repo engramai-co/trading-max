@@ -24,12 +24,18 @@ polling. Set the Playwright clock for date-sensitive readings and allow tests
 with their own timelines to advance them independently. Generated run IDs and
 liveness timestamps stay unique. Assertions target deterministic business data.
 
-PRs run `@critical` on both projects. Full Linux runs keep desktop in two
-shards and split the slower mobile project into three. Run the 5,100-company
-render and latency probes with a single worker. Four workers on the shared
-Linux runner pushed WebKit tool feedback p95 from 74 to 360 ms. Even isolated
-samples reached 108 ms. Record the four timings on Linux WebKit, enforce
-100 ms on macOS WebKit and both desktop environments.
+Require both PR shards of each project to pass `@critical` without retries.
+Keep Linux full runs observational with two desktop and three mobile shards.
+The local full pre-release check remains necessary.
+
+Use a single worker for the 260- and 5,100-company batch renders, the
+240-holding first-paint checks and the feedback timings. With four workers
+on the shared runner the browser can still be parsing the row sizing probe
+at the first paint, or miss the deadline for adding rows across frames.
+Keep the original height and time limits. WebKit tool feedback p95 ranged
+from 79 to 91 ms in isolated samples and 336 to 431 ms under contention.
+Record all four timings on Linux WebKit. Enforce the 100 ms limit on macOS
+WebKit and Chromium.
 
 Use the nightly Mac for project-specific geometry confirmed by paired
 screenshots. The font stack resolves differently on Ubuntu. This changes

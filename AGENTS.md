@@ -124,10 +124,10 @@ showed the same pattern.
 
 ## Web release pitfalls
 
-- PRs run offline `@critical` Playwright checks. Main pushes and manual CI
-  run the Linux suite. Nightly macOS covers mobile and Mac-specific layouts.
-  Until they join `CI required`, keep running the full suite before each release
-  pull request against the seeded broker preview
+- `CI required` includes all four offline `@critical` Playwright shards on PRs.
+  Main pushes and manual CI run the full Linux suite for observation.
+  Nightly macOS covers mobile and Mac-specific layouts. Keep running the full
+  suite locally before each release pull request against the seeded broker preview
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the
   summary's failed count; the tail of its output lists failures, not skips.

@@ -341,8 +341,6 @@ async function measureStreamPhaseLatency(
       let settled = false;
       let waitingPaint = false;
       const started = performance.now();
-      let dom = 0;
-      const frames:number[] = [];
       const timer = window.setTimeout(() => {
         if (settled) return;
         settled = true;
@@ -353,7 +351,6 @@ async function measureStreamPhaseLatency(
       const confirmPaintedAcrossTwoFrames = () => {
         requestAnimationFrame(() => {
           if (settled) return;
-          frames.push(performance.now() - started);
           if (!paintedVisible()) {
             confirmPaintedAcrossTwoFrames();
             return;
@@ -367,12 +364,7 @@ async function measureStreamPhaseLatency(
             settled = true;
             window.clearTimeout(timer);
             observer.disconnect();
-            const duration = performance.now() - started;
-            if (phase === "toolStart") {
-              const win = window as Window & { timings?: unknown[] };
-              (win.timings ??= []).push({dom,frames,duration});
-            }
-            resolve(duration);
+            resolve(performance.now() - started);
           });
         });
       };
@@ -380,7 +372,6 @@ async function measureStreamPhaseLatency(
       const check = () => {
         if (waitingPaint || settled) return;
         if (!domMatched()) return;
-        dom = performance.now() - started;
         waitingPaint = true;
         confirmPaintedAcrossTwoFrames();
       };
@@ -613,7 +604,6 @@ test("measures send, stop, toolStart, and verifying visual feedback p95 separate
     },
   };
   console.log(JSON.stringify(summary));
-  console.log("ToolTiming", JSON.stringify(await page.evaluate(() => (window as Window & {timings?:unknown[]}).timings)));
   if (isMobile && process.platform === "linux" && process.env.CI_PREVIEW) return;
 
   expect(summary.p95.sendMs).toBeLessThanOrEqual(P95_BUDGET_MS);
