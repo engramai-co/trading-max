@@ -10,7 +10,9 @@ and migrates the product database. API and worker only verify that ledger.
 The diagnostics store independently verifies and migrates on open with FULL
 synchronization so it can recover without blocking product startup.
 Local source installs retain automatic setup. Changes commit with the
-version row, one migration per transaction.
+version row, one migration per transaction. Both the recovery check and
+execution use SQLite statement boundaries so embedded semicolons stay
+inside their statement. New triggers still require a recovery plan.
 
 Append numbered SQL and its SHA-256 to the corresponding lock. Start with
 new tables, indexes or nullable columns. Use a separate idempotent backfill

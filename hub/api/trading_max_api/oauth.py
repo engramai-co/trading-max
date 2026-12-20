@@ -267,6 +267,7 @@ class OAuthCredentialVault:
         default: bool,
         *,
         stop: threading.Event | None = None,
+        actor: str = "local",
         publish: AbstractContextManager[None] | None = None,
     ):
         encoded = json.dumps(_credential(credential))
@@ -278,6 +279,7 @@ class OAuthCredentialVault:
                 raise InterruptedError("OAuth login cancelled")
             self.credentials.put(reference, encoded)
             preferences.save_integration(
+                actor=actor,
                 provider=PROVIDER,
                 profile=None,
                 enabled=True,
@@ -298,9 +300,9 @@ class OAuthCredentialVault:
             except (CredentialStoreError, OSError):
                 LOGGER.warning("Unused OAuth credentials could not be removed")
 
-    def delete(self, preferences: SettingsRepository):
+    def delete(self, preferences: SettingsRepository, *, actor: str = "local"):
         with _credential_lock(self.lock_path):
-            preferences.remove_integration(provider=PROVIDER, profile=None)
+            preferences.remove_integration(provider=PROVIDER, profile=None, actor=actor)
             self._clear_unselected(None, None)
 
 
@@ -353,7 +355,7 @@ class OAuthLoginManager:
         self._stopping = threading.Event()
         self._shutdown_deadline = math.inf
 
-    def start(self, model: str, use_as_default: bool) -> OAuthLoginStatus:
+    def start(self, model: str, use_as_default: bool, *, actor: str = "local") -> OAuthLoginStatus:
         with self._lock:
             if self._disconnecting:
                 raise RuntimeError("OAuth disconnect is in progress")
@@ -378,6 +380,7 @@ class OAuthLoginManager:
                         session_id,
                         model,
                         use_as_default,
+                        actor,
                         stop,
                         time.monotonic() + _DEVICE_LOGIN_SECONDS,
                     ),
@@ -432,7 +435,7 @@ class OAuthLoginManager:
                 if worker is not None:
                     worker.cancel()
 
-    def disconnect(self):
+    def disconnect(self, *, actor: str = "local"):
         with self._lock:
             if self._disconnecting:
                 raise CredentialStoreError("OAuth disconnect is in progress")
@@ -440,7 +443,7 @@ class OAuthLoginManager:
                 self.cancel(self._session.session_id)
             self._disconnecting = True
         try:
-            self.vault.delete(self.preferences)
+            self.vault.delete(self.preferences, actor=actor)
         finally:
             with self._lock:
                 self._disconnecting = False
@@ -536,7 +539,13 @@ class OAuthLoginManager:
                 self._workers[session_id].cancel_login = None
 
     def _run(
-        self, session_id: str, model: str, default: bool, stop: threading.Event, deadline: float
+        self,
+        session_id: str,
+        model: str,
+        default: bool,
+        actor: str,
+        stop: threading.Event,
+        deadline: float,
     ):
         try:
             credential = asyncio.run(self._login(session_id, stop, deadline))
@@ -546,6 +555,7 @@ class OAuthLoginManager:
                 model,
                 default,
                 stop=stop,
+                actor=actor,
                 publish=self._publish(session_id, stop),
             )
         except (Exception, asyncio.CancelledError) as exc:

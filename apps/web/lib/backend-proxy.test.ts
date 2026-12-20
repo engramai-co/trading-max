@@ -6,7 +6,7 @@ vi.mock("@/lib/backend", () => ({
   backendFetch: (...args: unknown[]) => backendFetch(...args),
   backendUrl: () => "http://127.0.0.1:8421",
 }));
-import { DELETE as deleteConversations } from "@/app/api/backend/assistant/conversations/route";
+import { DELETE as deleteConversations, GET as listConversations } from "@/app/api/backend/assistant/conversations/route";
 import { POST as browserEvent } from "@/app/api/browser-events/route";
 import { POST as watchlistAction } from "@/app/api/backend/watchlist/[ticker]/route";
 import { proxyAssistantChat } from "./assistant-proxy";
@@ -428,4 +428,12 @@ it("relays opaque Hub identifiers without forwarding arbitrary upstream text", (
     }));
     expect(result.headers.get("x-request-id")).toBe(candidate === id ? id : null);
   }
+});
+
+it("passes the conversation page query and next cursor through the proxy", async () => {
+  backendFetch.mockResolvedValueOnce(Response.json([], { headers: { "X-Next-Cursor": "next" } }));
+  const query = "?cursor=previous&limit=2";
+  const response = await listConversations(new Request("http://localhost/api/backend/assistant/conversations" + query));
+  expect(backendFetch.mock.calls[0][0]).toBe("/v1/assistant/conversations" + query);
+  expect(response.headers.get("X-Next-Cursor")).toBe("next");
 });

@@ -15,15 +15,15 @@ from pydantic import Field
 from ..broker_runtime import connected_broker_accounts
 from ..credentials import CredentialStoreError
 from ..job_errors import JobConflict
-from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse
-from .dependencies import app_service, require_write_auth
+from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse, WriteModel
+from .dependencies import OPTIONAL_EMPTY_BODY, app_service, require_write_auth
 from .system import readiness
 
 router = APIRouter(tags=["local-workspace"])
 RECEIPT = "workspace-confirmation.json"
 
 
-class WorkspaceConfirmation(ApiModel):
+class WorkspaceConfirmation(WriteModel):
     run_id: str = Field(min_length=1, max_length=100)
 
 
@@ -274,6 +274,7 @@ def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWor
 
 @router.post(
     "/v1/local-workspace/refresh",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=JobRecord,
     dependencies=[Depends(require_write_auth)],
     status_code=202,

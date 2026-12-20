@@ -30,6 +30,10 @@ class ApiModel(BaseModel):
     )
 
 
+class WriteModel(ApiModel):
+    model_config = ConfigDict(extra="forbid")
+
+
 JobScope = Literal[
     "all",
     "accounts",
@@ -130,7 +134,7 @@ class SnapshotManifest(ApiModel):
     artifacts: list[ArtifactInfo]
 
 
-class RefreshRequest(ApiModel):
+class RefreshRequest(WriteModel):
     scope: JobScope = "all"
     skip_sync: bool = False
     tickers: list[str] = Field(default_factory=list)
@@ -685,13 +689,13 @@ class SecuritySearchResponse(ApiModel):
     results: list[SecuritySearchResult] = Field(default_factory=list)
 
 
-class WatchlistAddRequest(ApiModel):
+class WatchlistAddRequest(WriteModel):
     security: SecuritySearchResult
     category_id: str = ""
     refresh: bool = True
 
 
-class WatchlistMoveRequest(ApiModel):
+class WatchlistMoveRequest(WriteModel):
     category_id: str
 
 
@@ -716,7 +720,7 @@ class UserProfile(ApiModel):
     updated_at: datetime
 
 
-class UserProfilePatch(ApiModel):
+class UserProfilePatch(WriteModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
     initials: str | None = Field(default=None, min_length=1, max_length=4)
     avatar_color: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
@@ -750,9 +754,7 @@ class AutomationSettings(ApiModel):
     updated_at: datetime
 
 
-class AutomationSettingsUpdate(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
+class AutomationSettingsUpdate(WriteModel):
     live_enabled: bool | None = None
     performance_enabled: bool | None = None
     research_enabled: bool | None = None
@@ -760,7 +762,7 @@ class AutomationSettingsUpdate(ApiModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
-class CfdAccountPreferenceUpdate(ApiModel):
+class CfdAccountPreferenceUpdate(WriteModel):
     account_status: Literal["active", "retired"]
 
 
@@ -826,7 +828,7 @@ class AssistantPreferences(ApiModel):
     updated_at: datetime
 
 
-class AssistantPreferencesUpdate(ApiModel):
+class AssistantPreferencesUpdate(WriteModel):
     enabled: bool | None = None
     visible: bool | None = None
     route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
@@ -857,14 +859,12 @@ class AssistantSettingsResponse(AssistantPreferences):
     integrations: list[IntegrationSummary]
 
 
-class AssistantModelRegistration(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
+class AssistantModelRegistration(WriteModel):
     model: str = Field(min_length=1, max_length=MAX_MODEL_ID_LENGTH)
     expected_revision: int = Field(ge=1, strict=True)
 
 
-class AssistantIntegrationCandidate(ApiModel):
+class AssistantIntegrationCandidate(WriteModel):
     api_key: str | None = Field(default=None, min_length=1, max_length=500, repr=False)
     model: str = Field(min_length=1, max_length=MAX_MODEL_ID_LENGTH)
     base_url: str | None = Field(default=None, max_length=2_000)
@@ -884,7 +884,7 @@ class LLMRoutePolicy(ApiModel):
     updated_at: datetime
 
 
-class LLMRoutePolicyUpdate(ApiModel):
+class LLMRoutePolicyUpdate(WriteModel):
     daily_limit_cents: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
     monthly_limit_cents: int | None = Field(default=None, strict=True, ge=0, le=100_000_000)
     default_route: str = DEFAULT_ROUTE
@@ -892,7 +892,7 @@ class LLMRoutePolicyUpdate(ApiModel):
     expected_revision: int | None = Field(default=None, ge=1)
 
 
-class LLMIntegrationCandidate(ApiModel):
+class LLMIntegrationCandidate(WriteModel):
     api_key: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=100)
 
@@ -903,7 +903,7 @@ class LLMIntegrationRequest(LLMIntegrationCandidate):
     use_as_default: bool = False
 
 
-class OAuthLoginRequest(ApiModel):
+class OAuthLoginRequest(WriteModel):
     model: str = DEFAULT_OPENAI_MODEL
     use_as_default: bool = True
 
@@ -931,7 +931,7 @@ class LLMProvidersResponse(ApiModel):
     route_policy: LLMRoutePolicy
 
 
-class Trading212IntegrationCandidate(ApiModel):
+class Trading212IntegrationCandidate(WriteModel):
     api_key_id: str = Field(min_length=1, max_length=200)
     secret_key: str = Field(min_length=1, max_length=500)
     environment: Literal["live", "demo"] = "live"
@@ -942,7 +942,7 @@ class Trading212IntegrationRequest(Trading212IntegrationCandidate):
     enabled: bool = True
 
 
-class AlpacaIntegrationCandidate(ApiModel):
+class AlpacaIntegrationCandidate(WriteModel):
     api_key_id: str = Field(min_length=1, max_length=200)
     secret_key: str = Field(min_length=1, max_length=500)
 
@@ -952,11 +952,11 @@ class AlpacaIntegrationRequest(AlpacaIntegrationCandidate):
     enabled: bool = False
 
 
-class AlpacaEnhancementUpdate(ApiModel):
+class AlpacaEnhancementUpdate(WriteModel):
     enabled: bool
 
 
-class EodhdIntegrationCandidate(ApiModel):
+class EodhdIntegrationCandidate(WriteModel):
     api_key: str = Field(min_length=1, max_length=200, pattern=r"^[A-Za-z0-9._-]+$")
 
 
@@ -965,11 +965,11 @@ class EodhdIntegrationRequest(EodhdIntegrationCandidate):
     enabled: bool = False
 
 
-class EodhdIntegrationUpdate(ApiModel):
+class EodhdIntegrationUpdate(WriteModel):
     enabled: bool
 
 
-class DeepSeekIntegrationCandidate(ApiModel):
+class DeepSeekIntegrationCandidate(WriteModel):
     api_key: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=100)
     base_url: str = Field(default="https://api.deepseek.com", max_length=200)
@@ -1048,9 +1048,7 @@ class AnalysisArtifact(ApiModel):
     fake: bool = False
 
 
-class AnalysisRunRequest(ApiModel):
-    model_config = ConfigDict(extra="forbid")
-
+class AnalysisRunRequest(WriteModel):
     lenses: list[AnalysisLens] = Field(default_factory=list)
     ticker: str | None = None
     force: bool = False

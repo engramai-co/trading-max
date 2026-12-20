@@ -131,3 +131,18 @@ def test_api_modules_share_single_source_migrations_and_repository_root(
     assert config.default_data_root() == external_state.resolve()
     prod_settings = Settings(data_root=external_state, api_token="synthetic-secret")
     prod_settings.validate_runtime_mode()
+
+
+@pytest.mark.parametrize("value", ["off", "0", "No", "false", "1", "TRUE", " yes ", "on"])
+def test_boolean_switches_accept_explicit_values(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_DIAGNOSTICS_ENABLED", value)
+    assert Settings.from_env().diagnostics_enabled is (value in {"1", "TRUE", " yes ", "on"})
+
+
+@pytest.mark.parametrize("value", ["", "treu"])
+def test_boolean_switches_reject_ambiguous_values(tmp_path, monkeypatch, value):
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_DIAGNOSTICS_ENABLED", value)
+    with pytest.raises(ValueError, match="TRADING_MAX_DIAGNOSTICS_ENABLED"):
+        Settings.from_env()

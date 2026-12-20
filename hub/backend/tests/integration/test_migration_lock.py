@@ -120,3 +120,31 @@ def test_managed_service_can_recreate_independent_diagnostics_store(tmp_path, mo
     assert db.connection.execute("PRAGMA synchronous").fetchone()[0] == 2
     assert db.connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 4
     db.close()
+
+
+def test_migration_preserves_trigger_and_literal_semicolons(tmp_path, monkeypatch):
+    directory = shutil.copytree(default_migrations_dir(), tmp_path / "migrations")
+    extra = directory / f"{len(HUB) + 1:04d}_notes.sql"
+    extra.write_text(
+        "CREATE TABLE notes(value TEXT DEFAULT 'one;two'); CREATE TABLE log(value TEXT);"
+    )
+    monkeypatch.setitem(HUB, extra.name, hashlib.sha256(extra.read_bytes()).hexdigest())
+    db = SqliteDatabase(tmp_path / "state.db", directory)
+    try:
+        trigger = """
+            CREATE TRIGGER record_note AFTER INSERT ON notes BEGIN
+                INSERT INTO log VALUES (NEW.value);
+                INSERT INTO log VALUES ('three;four');
+            END;
+            INSERT INTO notes DEFAULT VALUES;
+        """
+        with pytest.raises(sqlite3.OperationalError, match="syntax error"):
+            db._migrate({"trigger.sql": trigger + "BROKEN;"})
+        assert db.connection.execute("SELECT count(*) FROM notes").fetchone()[0] == 0
+        db._migrate({"trigger.sql": trigger})
+        assert [row[0] for row in db.connection.execute("SELECT value FROM log")] == [
+            "one;two",
+            "three;four",
+        ]
+    finally:
+        db.close()

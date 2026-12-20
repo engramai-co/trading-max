@@ -1,7 +1,10 @@
 import json
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 
+import pytest
+from pydantic import ValidationError
 from trading_max.analytics.etf_details import etf_holdings_key
 from trading_max.analytics.etf_journal import update_etf_journal
 from trading_max.analytics.etf_peers import project_peers
@@ -203,3 +206,18 @@ def test_stage_projects_only_from_published_and_already_cached_evidence(tmp_path
     assert set(outputs) == {ETF_PEERS_KEY, HMRC_REPORTING_KEY}
     assert outputs[HMRC_REPORTING_KEY][A]["state"] == "reporting"
     assert [row["isin"] for row in outputs[ETF_PEERS_KEY][A]["funds"]] == [A, B]
+
+
+def test_fund_size_reads_legacy_numbers_and_preserves_decimal_precision():
+    legacy = FundSize.model_validate_json('{"amount":33440.25,"currency":"USD"}')
+    assert isinstance(legacy.amount, Decimal)
+    assert legacy.amount == Decimal("33440.25")
+    size = FundSize(amount="123456789012345.6789", currency="USD")
+    assert size.amount == Decimal("123456789012345.6789")
+    assert json.loads(legacy.model_dump_json())["amount"] == 33440.25
+
+
+@pytest.mark.parametrize("amount", ["NaN", "Infinity", "-Infinity"])
+def test_fund_size_requires_finite_amount(amount):
+    with pytest.raises(ValidationError):
+        FundSize(amount=amount, currency="USD")

@@ -1664,17 +1664,25 @@ class AssistantService:
             self.release(conversation_id)
         return response
 
-    async def conversations(self) -> list[dict[str, Any]]:
-        records = await self.store.list_conversations(scope=CONVERSATION_SCOPE, limit=LIST_LIMIT)
-        titles = await self.store.titles([record.conversation_id for record in records])
-        return [
-            {
-                "id": record.conversation_id,
-                "title": titles.get(record.conversation_id),
-                "updatedAt": record.updated_at.astimezone(UTC).isoformat(),
-            }
-            for record in records
-        ]
+    async def conversations(
+        self, *, cursor: str | None = None, limit: int = LIST_LIMIT
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        before = None
+        if cursor is not None:
+            stamp, _, key = cursor.partition(",")
+            try:
+                moment = datetime.fromisoformat(stamp)
+                if moment.tzinfo is None or not CONVERSATION_ID.fullmatch(key):
+                    raise ValueError
+                before = (moment.astimezone(UTC), key)
+            except (ValueError, OverflowError):
+                raise HTTPException(422, detail={"code": "invalid_cursor"}) from None
+        rows = await self.store.conversation_page(CONVERSATION_SCOPE, before, limit + 1)
+        if len(rows) <= limit:
+            return rows, None
+        last = rows[limit - 1]
+        stamp = last["updatedAt"].isoformat().replace("+00:00", "Z")
+        return rows[:limit], f"{stamp},{last['id']}"
 
     async def messages(self, conversation_id: str) -> list[dict[str, Any]]:
         _check_conversation_id(conversation_id)

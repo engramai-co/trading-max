@@ -15,6 +15,7 @@ The research workspace serves lightweight directory shells, scoped issuer lenses
 - **Lens data boundaries & freshness:**
   - Reported-versus-estimate earnings history is sourced from the analyst artifact because the earnings calendar contains only the upcoming event.
   - Fundamentals describe price targets while the compact market observation supplies its own price unit.
+  - Fund and share-class sizes use finite decimals during parsing and analysis. Snapshot and API serialization retain the existing JSON number format.
   - Fund technical lookups require an exact ISIN-and-venue listing match—never substituting a bare symbol or another listing's row.
   - Financial statements are exempt from staleness aging (a period does not go stale merely because no new filing is due); quote/options age and failed refreshes stay independent.
   - Earnings brief eligibility is reserved before stripping full analyst data on lightweight Financials responses; overview periods require at least one usable reading before claiming readiness.

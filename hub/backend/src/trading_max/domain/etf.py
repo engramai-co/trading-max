@@ -1,8 +1,9 @@
 """Share-class evidence. A listing's quote unit is separate from NAV currency."""
 
+from decimal import Decimal
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_serializer
 
 from trading_max.domain.contracts import DomainModel
 from trading_max.reference.indices import issuer_benchmark_id
@@ -18,8 +19,12 @@ class FundEvidence(DomainModel):
 
 
 class FundSize(DomainModel):
-    amount: float
+    amount: Decimal = Field(allow_inf_nan=False)
     currency: str
+
+    @field_serializer("amount")
+    def serialize_amount(self, amount: Decimal) -> float:
+        return float(amount)
 
 
 class FundListing(SecurityListingRecord):

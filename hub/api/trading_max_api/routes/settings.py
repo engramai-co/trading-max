@@ -104,6 +104,10 @@ ALLOWED_DEEPSEEK_MODELS = frozenset(
 router = APIRouter(tags=["settings"])
 
 
+def _actor(request: Request) -> str:
+    return getattr(request.state, "device_session_id", "local")
+
+
 def _automation_settings(request: Request) -> AutomationSettings:
     preferences = app_service(request, "settings_repository").get_automation_preferences()
     nightly = app_service(request, "scheduler")
@@ -449,6 +453,7 @@ def update_profile(
     try:
         return app_service(request, "settings_repository").update_profile(
             request_body,
+            actor=_actor(request),
         )
     except ProfileRevisionConflict as exc:
         raise HTTPException(
@@ -480,7 +485,7 @@ def update_automation_settings(
 ) -> AutomationSettings:
     repository = app_service(request, "settings_repository")
     try:
-        saved = repository.update_automation_preferences(request_body)
+        saved = repository.update_automation_preferences(request_body, actor=_actor(request))
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     app_service(request, "scheduler").configure(enabled=saved.research_enabled)
@@ -586,6 +591,7 @@ def rotate_trading212(
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     return preferences.save_integration(
+        actor=_actor(request),
         provider="trading212",
         profile=normalized,
         enabled=request_body.enabled,
@@ -649,6 +655,7 @@ def delete_trading212(profile: str, request: Request) -> None:
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     preferences.remove_integration(
+        actor=_actor(request),
         provider="trading212",
         profile=normalized,
     )
@@ -693,6 +700,7 @@ def rotate_deepseek(
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     return preferences.save_integration(
+        actor=_actor(request),
         provider="deepseek",
         profile=None,
         enabled=request_body.enabled,
@@ -762,7 +770,7 @@ def delete_deepseek(request: Request) -> None:
         )
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
-    preferences.remove_integration(provider="deepseek", profile=None)
+    preferences.remove_integration(actor=_actor(request), provider="deepseek", profile=None)
 
 
 def _assistant_settings(
@@ -818,7 +826,7 @@ def save_assistant_settings(
 ) -> AssistantSettingsResponse:
     repository = app_service(request, "settings_repository")
     try:
-        preferences = repository.save_assistant_preferences(body)
+        preferences = repository.save_assistant_preferences(body, actor=_actor(request))
     except AssistantSettingsError as exc:
         raise HTTPException(
             status_code=409 if exc.code == "assistant_preferences_conflict" else 422,
@@ -939,6 +947,7 @@ async def register_assistant_model(
         preferences = await run_in_threadpool(
             repository.register_assistant_model,
             route,
+            actor=_actor(request),
             preferences_revision=connection.preferences_revision,
             provider_revision=connection.provider_revision,
         )
@@ -981,6 +990,7 @@ def save_assistant_provider(
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from None
     return repository.save_integration(
+        actor=_actor(request),
         provider=spec.provider,
         profile=None,
         enabled=body.enabled,
@@ -1010,7 +1020,7 @@ def delete_assistant_provider(provider: str, request: Request) -> None:
             app_service(request, "credential_store").delete(spec.credential_ref)
         except CredentialStoreError as exc:
             raise _safe_integration_error(exc) from None
-    repository.remove_integration(provider=spec.provider, profile=None)
+    repository.remove_integration(actor=_actor(request), provider=spec.provider, profile=None)
 
 
 @router.get(
@@ -1053,6 +1063,7 @@ def update_llm_route_policy(
     try:
         return app_service(request, "settings_repository").save_route_policy(
             request_body,
+            actor=_actor(request),
         )
     except ValueError as exc:
         code = (
@@ -1144,6 +1155,7 @@ def save_llm_provider(
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     return preferences.save_integration(
+        actor=_actor(request),
         provider=spec.provider,
         profile=None,
         enabled=request_body.enabled,
@@ -1165,14 +1177,14 @@ def delete_llm_provider(provider: str, request: Request) -> None:
     preferences = app_service(request, "settings_repository")
     try:
         if spec.auth_method == "oauth":
-            app_service(request, "oauth_login").disconnect()
+            app_service(request, "oauth_login").disconnect(actor=_actor(request))
             return
         app_service(request, "credential_store").delete(
             preferences.credential_reference(spec.provider),
         )
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
-    preferences.remove_integration(provider=spec.provider, profile=None)
+    preferences.remove_integration(actor=_actor(request), provider=spec.provider, profile=None)
 
 
 @router.post(
@@ -1185,7 +1197,9 @@ def start_openai_oauth(body: OAuthLoginRequest, request: Request, response: Resp
     if body.model not in provider_spec("openai-codex").models:
         raise HTTPException(status_code=422, detail={"code": "model_not_allowed"})
     try:
-        return app_service(request, "oauth_login").start(body.model, body.use_as_default)
+        return app_service(request, "oauth_login").start(
+            body.model, body.use_as_default, actor=_actor(request)
+        )
     except RuntimeError:
         raise HTTPException(status_code=409, detail={"code": "oauth_login_in_progress"}) from None
 
@@ -1265,6 +1279,7 @@ def save_alpaca(body: AlpacaIntegrationRequest, request: Request) -> Integration
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     return preferences.save_integration(
+        actor=_actor(request),
         provider="alpaca",
         profile=None,
         enabled=body.enabled,
@@ -1299,7 +1314,7 @@ def toggle_alpaca(body: AlpacaEnhancementUpdate, request: Request) -> Integratio
             ).test()
         except Exception as exc:
             raise _safe_integration_error(exc) from exc
-    return preferences.set_integration_enabled("alpaca", body.enabled)
+    return preferences.set_integration_enabled("alpaca", body.enabled, actor=_actor(request))
 
 
 @router.delete(
@@ -1313,7 +1328,7 @@ def delete_alpaca(request: Request) -> None:
         app_service(request, "credential_store").delete(preferences.credential_reference("alpaca"))
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
-    preferences.remove_integration(provider="alpaca", profile=None)
+    preferences.remove_integration(actor=_actor(request), provider="alpaca", profile=None)
 
 
 @router.post(
@@ -1359,6 +1374,7 @@ def save_eodhd(body: EodhdIntegrationRequest, request: Request) -> IntegrationSu
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
     return preferences.save_integration(
+        actor=_actor(request),
         provider="eodhd",
         profile=None,
         enabled=body.enabled,
@@ -1388,7 +1404,7 @@ def toggle_eodhd(body: EodhdIntegrationUpdate, request: Request) -> IntegrationS
             raise _safe_integration_error(exc) from exc
         if not raw:
             raise HTTPException(status_code=409, detail="configure and test EODHD first")
-    return preferences.set_integration_enabled("eodhd", body.enabled)
+    return preferences.set_integration_enabled("eodhd", body.enabled, actor=_actor(request))
 
 
 @router.delete(
@@ -1402,4 +1418,4 @@ def delete_eodhd(request: Request) -> None:
         app_service(request, "credential_store").delete(preferences.credential_reference("eodhd"))
     except CredentialStoreError as exc:
         raise _safe_integration_error(exc) from exc
-    preferences.remove_integration(provider="eodhd", profile=None)
+    preferences.remove_integration(actor=_actor(request), provider="eodhd", profile=None)

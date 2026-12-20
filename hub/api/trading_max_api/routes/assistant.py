@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import aclosing
 from dataclasses import replace
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import Field, ValidationError
@@ -13,8 +13,15 @@ from starlette.responses import StreamingResponse
 
 from ..agent.readings import ReadingEvent, ReadingService
 from ..agent.roles import role_registry
-from ..agent.service import AssistantService, ChatFormat, MaxAIBlockEvent, TurnOutcomeEvent
-from ..models import ApiModel
+from ..agent.service import (
+    LIST_LIMIT,
+    AssistantService,
+    ChatContext,
+    ChatFormat,
+    MaxAIBlockEvent,
+    TurnOutcomeEvent,
+)
+from ..models import ApiModel, AssistantReasoning, WriteModel
 from .dependencies import require_write_auth
 
 router = APIRouter(tags=["assistant"])
@@ -56,6 +63,23 @@ def _service(request: Request) -> AssistantService:
     return service
 
 
+class AssistantChatMessage(ApiModel):
+    id: str
+    role: Literal["system", "user", "assistant"]
+    parts: list[dict[str, Any]]
+    metadata: Any = None
+
+
+class AssistantChatRequest(ApiModel, extra="allow"):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    trigger: Literal["submit-message", "regenerate-message"]
+    messages: list[AssistantChatMessage]
+    message_id: str | None = None
+    context: ChatContext | None = None
+    route_id: str | None = None
+    reasoning: AssistantReasoning | None = None
+
+
 class AssistantChatStream(StreamingResponse):
     media_type = "text/event-stream"
 
@@ -64,6 +88,16 @@ class AssistantChatStream(StreamingResponse):
     "/v1/assistant/chat",
     dependencies=[Depends(require_write_auth)],
     response_class=AssistantChatStream,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/AssistantChatRequest"}
+                }
+            },
+        }
+    },
     responses={
         200: {
             "model": MaxAIBlockEvent | TurnOutcomeEvent | dict[str, Any],
@@ -89,9 +123,22 @@ async def assistant_status(request: Request) -> AssistantStatus:
     return AssistantStatus.model_validate(await _service(request).status())
 
 
-@router.get("/v1/assistant/conversations", response_model=list[AssistantConversation])
-async def assistant_conversations(request: Request) -> list[AssistantConversation]:
-    rows = await _service(request).conversations()
+@router.get(
+    "/v1/assistant/conversations",
+    response_model=list[AssistantConversation],
+    responses={200: {"headers": {"X-Next-Cursor": {"schema": {"type": "string"}}}}},
+)
+async def assistant_conversations(
+    request: Request,
+    response: Response,
+    cursor: Annotated[
+        str | None, Query(max_length=100, description="X-Next-Cursor from the previous page")
+    ] = None,
+    limit: Annotated[int, Query(ge=1, le=LIST_LIMIT)] = LIST_LIMIT,
+) -> list[AssistantConversation]:
+    rows, next_cursor = await _service(request).conversations(cursor=cursor, limit=limit)
+    if next_cursor is not None:
+        response.headers["X-Next-Cursor"] = next_cursor
     return [AssistantConversation.model_validate(row) for row in rows]
 
 
@@ -134,7 +181,7 @@ class ReadingStream(StreamingResponse):
     media_type = "application/x-ndjson"
 
 
-class ReadingRequest(ApiModel):
+class ReadingRequest(WriteModel):
     context: dict[str, Any] = Field(default_factory=dict, max_length=20)
     snapshot_id: str | None = Field(default=None, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
     cached_only: bool = False

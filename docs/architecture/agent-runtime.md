@@ -31,6 +31,7 @@ Shipped in `v1.50.0`. Read-only conversational assistant and page-role readings 
   - `POST /v1/analysis/runs` accepts `lenses` and rejects `pages`, including requests that send both. Historical runs retain their saved page identities.
   - `POST /v1/assistant/chat?format=prose|references` (`context.page` and `context.timezone` come from JSON and are validated by `ChatContext` in `hub/api/trading_max_api/agent/service.py`; optional `routeId` and `reasoning`)
   - `GET /v1/assistant/status` (`quickModel` and `complexModel` identify the tiers, and `models` lists `default` followed by eligible routes on the consented `acceptedDestination`) · `GET`/`DELETE /v1/assistant/conversations` · `GET`/`DELETE /v1/assistant/conversations/{conversation_id}`
+  - Conversation lists keep their array shape and sort by update time then ID, both descending. Pass `limit` (1–100, default 100) and the previous `X-Next-Cursor` header as `cursor`. The last page omits the header. Invalid conversation records are skipped.
   - `POST /v1/assistant/roles/{role_id}/reading` (`context`, optional `snapshotId`, `cached_only`, `latest`)
   - `GET`/`PUT /v1/settings/assistant` · `PUT`/`DELETE /v1/settings/llm/providers/{provider}/assistant` · `POST /v1/settings/llm/providers/{provider}/assistant/test` · `POST /v1/settings/llm/providers/{provider}/assistant/models`
   - `GET /v1/research/{ticker}/citation` · `POST /v1/research/{ticker}/valuation-draft` ([drafting](valuation-model.md#drafting-in-research))

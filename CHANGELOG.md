@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.7] - 2026-12-20
+
+### Changed
+
+- Breaking API change approved by the owner (decision Q67, labelled api-break-approved): 27 write request bodies now reject unknown fields with HTTP 422 and the chat and CFD POST bodies are described as required; the web client sends only declared fields. Boolean settings accept only explicit true or false values and refuse to start otherwise. The remaining POST operations gain request schemas. Fund sizes are stored as finite decimals with unchanged stored bytes. Migrations split statements with SQLite's own statement check; checksums are unchanged. Settings audit rows record the device session ID when one is present. The conversation list pages with a cursor and skips damaged entries; MaxAI stays hidden.
+
 ## [1.100.6] - 2026-12-20
 
 ### Changed

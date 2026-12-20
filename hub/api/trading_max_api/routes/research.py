@@ -67,7 +67,7 @@ from ..research_prices import PRICE_HISTORY_UNAVAILABLE
 from ..research_public import public_lens
 from ..valuation_preview_v1 import OperatingValuationPreview
 from ..watchlist import SecuritySearchError
-from .dependencies import app_service, latest_or_503, require_write_auth
+from .dependencies import OPTIONAL_EMPTY_BODY, app_service, latest_or_503, require_write_auth
 from .valuation_maintenance import consensus_baseline
 from .valuation_preview import family_valuation_preview
 
@@ -317,6 +317,7 @@ def move_watchlist_item(
 
 @router.post(
     "/v1/watchlist/{ticker}/remove",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=WatchlistMutation,
     dependencies=[Depends(require_write_auth)],
 )
@@ -330,6 +331,7 @@ def remove_watchlist_item(ticker: str, request: Request) -> WatchlistMutation:
 
 @router.post(
     "/v1/watchlist/{ticker}/refresh",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=WatchlistMutation,
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(require_write_auth)],

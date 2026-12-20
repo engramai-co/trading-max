@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
+from collections.abc import Iterator
 from pathlib import Path
 
 
@@ -63,6 +65,17 @@ _ADDITIVE = re.compile(
 )
 
 
+def migration_statements(sql: str) -> Iterator[str]:
+    start = 0
+    for end, char in enumerate(sql, 1):
+        if char == ";" and sqlite3.complete_statement(sql[start:end]):
+            if statement := sql[start : end - 1].strip():
+                yield statement
+            start = end
+    if tail := sql[start:].strip():
+        yield tail
+
+
 def verified_scripts(directory: Path, *, require_complete: bool = False) -> dict[str, str]:
     paths = sorted(directory.glob("*.sql"))
     diagnostic = any(path.name in DIAGNOSTICS and path.name not in HUB for path in paths)
@@ -85,9 +98,9 @@ def verified_scripts(directory: Path, *, require_complete: bool = False) -> dict
             raise ValueError(f"Migration checksum mismatch: {path.name}")
         sql = data.decode("utf-8")
         if number > legacy:
-            for statement in sql.split(";"):
+            for statement in migration_statements(sql):
                 normalized = " ".join(statement.split())
-                if normalized and not _ADDITIVE.match(normalized):
+                if not _ADDITIVE.match(normalized):
                     raise ValueError(f"Migration requires a recovery plan: {path.name}")
         scripts[path.name] = sql
     return scripts

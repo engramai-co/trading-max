@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from pydantic_ai.conversation_store import (
     ConversationConflict,
     ConversationEntry,
@@ -263,10 +263,10 @@ class SqliteConversationStore(ConversationStore):
             return []
         return await asyncio.to_thread(self._db_read_history, head_id, limit)
 
-    async def titles(self, conversation_ids: Sequence[str]) -> dict[str, str | None]:
-        """Stored list titles; conversation records have no title of their own."""
-
-        return await asyncio.to_thread(self._db_titles, tuple(conversation_ids))
+    async def conversation_page(
+        self, scope: str, before: tuple[datetime, str] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._db_conversation_page, scope, before, limit)
 
     def _db_read_record(self, conversation_id: str) -> ConversationRecord | None:
         with self._database.read() as connection:
@@ -290,16 +290,32 @@ class SqliteConversationStore(ConversationStore):
             rows = connection.execute(query, parameters).fetchall()
         return [_RECORD.validate_json(row["record_json"]) for row in rows]
 
-    def _db_titles(self, conversation_ids: tuple[str, ...]) -> dict[str, str | None]:
-        if not conversation_ids:
-            return {}
+    def _db_conversation_page(
+        self, scope: str, before: tuple[datetime, str] | None, limit: int
+    ) -> list[dict[str, Any]]:
+        query = (
+            "SELECT conversation_id, title, updated_at, record_json "
+            "FROM assistant_conversations WHERE scope = ?"
+        )
+        parameters = [scope]
+        if before is not None:
+            query += " AND (updated_at, conversation_id) < (?, ?)"
+            parameters.extend((_timestamp(before[0]), before[1]))
+        query += " ORDER BY updated_at DESC, conversation_id DESC"
+        page = []
         with self._database.read() as connection:
-            rows = connection.execute(
-                "SELECT conversation_id, title FROM assistant_conversations "
-                "WHERE conversation_id IN (SELECT value FROM json_each(?))",
-                (json.dumps(list(conversation_ids)),),
-            ).fetchall()
-        return {row["conversation_id"]: row["title"] for row in rows}
+            for row in connection.execute(query, parameters):
+                try:
+                    _RECORD.validate_json(row["record_json"])
+                    updated = datetime.fromisoformat(row["updated_at"])
+                except (ValidationError, ValueError):
+                    continue
+                page.append(
+                    {"id": row["conversation_id"], "title": row["title"], "updatedAt": updated}
+                )
+                if len(page) == limit:
+                    break
+        return page
 
     def _db_write_record(
         self,

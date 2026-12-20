@@ -102,6 +102,7 @@ from .research_prices import SecurityPriceHistory
 from .routes.admin import has_browser_session_headers
 from .routes.admin import router as admin_router
 from .routes.analysis import router as analysis_router
+from .routes.assistant import AssistantChatRequest
 from .routes.assistant import router as assistant_router
 from .routes.connected_ai import router as connected_ai_router
 from .routes.device_sessions import require_product_session
@@ -800,6 +801,14 @@ def create_app(
 
     def openapi() -> dict[str, Any]:
         schema = base_openapi()
+        components = schema["components"]["schemas"]
+        if "AssistantChatRequest" not in components:
+            chat = AssistantChatRequest.model_json_schema(
+                ref_template="#/components/schemas/{model}"
+            )
+            for name, definition in chat.pop("$defs").items():
+                components.setdefault(name, definition)
+            components["AssistantChatRequest"] = chat
         stream_schema = (
             schema.get("paths", {})
             .get("/v1/assistant/chat", {})

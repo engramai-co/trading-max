@@ -21,7 +21,7 @@ from ..models import (
     RefreshRequest,
     RefreshState,
 )
-from .dependencies import app_service, require_write_auth
+from .dependencies import OPTIONAL_EMPTY_BODY, app_service, require_write_auth
 
 router = APIRouter(tags=["operations"])
 
@@ -35,6 +35,7 @@ def alert_monitor_status(request: Request) -> AlertMonitorState:
 
 @router.post(
     "/v1/alerts/refresh",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=AlertMonitorState,
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(require_write_auth)],
@@ -89,6 +90,7 @@ def get_history_job(
 
 @router.post(
     "/v1/jobs/{job_id}/cancel",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=JobRecord,
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(require_write_auth)],
