@@ -494,6 +494,35 @@ jobs:
           npm run build -- --analyze
           npm run check:initial-bundle
 
+  e2e:
+    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/2)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [desktop, mobile]
+        shard: [1, 2]
+    steps:
+      - *upgrade-checkout
+      - *upgrade-node
+      - *upgrade-uv
+      - *upgrade-python
+      - *upgrade-sync
+      - name: Install browser dependencies
+        run: |
+          uv pip install --no-deps time-machine==2.19.0
+          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+          apps/web/node_modules/.bin/playwright install --with-deps chromium webkit
+          sudo apt-get install -y fonts-noto-cjk poppler-utils
+      - name: Build and test with only loopback networking
+        run: |
+          sudo unshare --net bash -c 'ip link set lo up && exec "$@"' isolated \
+            runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            bash tools/run_ci_preview.sh "${{ matrix.project }}" "${{ matrix.shard }}"
+
   admin:
     name: Admin (isolated)
     runs-on: ubuntu-latest

@@ -58,6 +58,7 @@ test.describe("research section navigation", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
 
   test.beforeEach(async ({ page }) => {
+    if (process.env.CI_PREVIEW) await page.clock.setFixedTime(process.env.CI_PREVIEW);
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await openSectionIndex(page);
     await analystFixture(page);
@@ -844,7 +845,7 @@ test.describe("research section navigation", () => {
     const printed = await readA4PdfText(page, "nvda-financial-statements.pdf");
     const dividendChart = printed.split("Dividends per share")[1]?.split("Ex-dividend records")[0];
     expect(dividendChart).toMatch(/\b2016\b[\s\S]*\b2025\b/);
-    const lines = printed.split("\n").map(compact);
+    const lines = printed.replaceAll("Skip to content", "").split("\n").map(compact);
     for (const row of rows) {
       const expected = compact([row.label, ...row.values].join(" "));
       expect.soft(lines, row.label).toContain(expected);
@@ -926,7 +927,8 @@ test.describe("research section navigation", () => {
     await expect(filings.getByRole("link", { name: /8-K.*11 Jun/ })).toHaveAttribute("href", "https://example.com/filing-a");
     await expect(filings.getByRole("link", { name: /8-K.*3 Jun/ })).toHaveAttribute("href", "https://example.com/filing-b");
     await facts.getByRole("button", { name: /^Revenue/ }).press("Enter");
-    await expect(page).toHaveURL(/frequency=ttm.*period=ttm%3A2026-07-31.*fact=revenue/);
+    const periodEnd = process.env.CI_PREVIEW ? "2026-09-30" : "2026-07-31";
+    await expect(page).toHaveURL(new RegExp(`frequency=ttm.*period=ttm%3A${periodEnd}.*fact=revenue`));
     const detail = page.getByRole("dialog", { name: "Revenue" });
     await expect(detail).toContainText("TTM · Q2 FY2027");
     await detail.getByRole("button", { name: "Open complete statement" }).click();

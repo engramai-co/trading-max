@@ -59,6 +59,33 @@ caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
   --project=desktop --grep @perf --workers=1
 ```
 
+## Pull request observation
+
+Each pull request runs the full default suite in four independent Ubuntu jobs.
+The desktop and mobile projects each use two shards. They do not gate merges
+or publication. Keep the local pre-release run above until they join `CI required`.
+
+After installing dependencies (including Poppler and Noto CJK), the workflow
+builds and serves inside a loopback-only network namespace. Each job generates
+its own data, SQLite files and worker state. The synthetic provider uses a
+fixed business date, including broker events, FX, statements and fund holdings.
+It never consumes an online preview. See [ADR-0172](../adr/0172-ci-preview.md).
+
+To reproduce one shard on Linux, install the workspace dependencies, both
+Playwright engines and the CI clock, then run the script in a fresh network
+namespace from the repository root.
+
+```bash
+uv pip install --no-deps time-machine==2.19.0
+sudo unshare --net bash -c 'ip link set lo up && exec "$@"' isolated \
+  runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP=/tmp \
+  bash tools/run_ci_preview.sh desktop 1
+```
+
+For the seed alone use `uv run --frozen --with time-machine==2.19.0 python -m tools.ci_preview --state-root "$preview_state"` with a fresh external directory.
+Serving this state also requires the clock package. Use the default Playwright
+config for the online-built seed.
+
 ## Resume, markers and refresh scopes
 
 - **Resume:** pass `--resume` to retry an interrupted build (`--broker-fixture` is still required by the CLI parser, though tickers are read from `preview-build.json`). Retried stages invalidate their dependents even on failure. Checkpoints without a `stage_artifacts` index rerun all stages with the saved broker inputs. Start a fresh state root when changing fixtures.

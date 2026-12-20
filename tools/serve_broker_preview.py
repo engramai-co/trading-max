@@ -19,6 +19,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "hub" / "backend" / "src"), str(ROOT / "hub" / "api")]
 
+from tools.build_broker_preview import CI_MARKER, MARKER  # noqa: E402
+
 if TYPE_CHECKING:
     from trading_max_api.typed_jobs import TypedJobManager
 
@@ -81,10 +83,16 @@ def live_quote(symbol: str) -> dict:
     return max(quotes, key=lambda quote: quote["as_of"])
 
 
+def is_preview(state: Path) -> bool:
+    return ((state / MARKER).is_file() != (state / CI_MARKER).is_file()) and not (
+        state / "SYNTHETIC_DEMO_ONLY"
+    ).exists()
+
+
 def refresh_broker_inputs(state: Path, *, quote_loader=live_quote) -> dict:
     from trading_max.ingestion.brokers.trading212 import ManagedAccountStore, snapshot_from_payload
 
-    if not (state / "BROKER_MOCK_ONLY").is_file() or (state / "SYNTHETIC_DEMO_ONLY").exists():
+    if not is_preview(state):
         raise ValueError("a broker-only mock preview state is required")
     inputs = {}
     for profile in ("invest", "isa"):
@@ -135,9 +143,10 @@ def refresh_broker_inputs(state: Path, *, quote_loader=live_quote) -> dict:
         updated[profile] = payload
     for profile, payload in updated.items():
         ManagedAccountStore(profile, data_root=state / "trading212").write_snapshot(payload)
+    synthetic = (state / CI_MARKER).is_file()
     return {
-        "mock_boundary": "Trading 212 inputs only",
-        "market_provider": "yahoo-finance",
+        "mock_boundary": CI_MARKER if synthetic else "Trading 212 inputs only",
+        "market_provider": "synthetic" if synthetic else "yahoo-finance",
         "quote_count": len(quotes),
         "observed_at": stamp,
     }
@@ -172,6 +181,10 @@ def start_preview_workers(jobs: TypedJobManager, state: Path, *, poll_seconds: f
             stage.profiles_loader = preview_profiles
         stages.append(stage)
     jobs.registry = StageRegistry(stages)
+    if (state / CI_MARKER).is_file():
+        from tools.ci_preview import configure
+
+        configure(jobs.registry, state)
     jobs.start_worker_lanes(
         worker_id="broker-preview-worker", lease_seconds=90, poll_seconds=poll_seconds
     )
@@ -184,13 +197,19 @@ def main() -> None:
     parser.add_argument("--web-port", type=int, default=3415)
     args = parser.parse_args()
     state = args.state_root.expanduser().resolve()
-    if not (state / "BROKER_MOCK_ONLY").is_file() or (state / "SYNTHETIC_DEMO_ONLY").exists():
+    if not is_preview(state):
         raise ValueError("serve only a built broker-only mock preview")
     os.environ["TRADING_MAX_STATE_ROOT"] = str(state)
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
     os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] = "false"
     with offline_preview():
-        serve(state, args.port, args.web_port)
+        if (state / CI_MARKER).is_file():
+            from tools.ci_preview import providers
+
+            with providers(tick=True):
+                serve(state, args.port, args.web_port)
+        else:
+            serve(state, args.port, args.web_port)
 
 
 def serve(state: Path, port: int, web_port: int) -> None:

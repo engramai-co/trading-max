@@ -124,8 +124,9 @@ showed the same pattern.
 
 ## Web release pitfalls
 
-- CI does not run Playwright. Run the end-to-end suite before a release pull
-  request against the seeded synthetic broker preview
+- PRs run observational Linux Playwright shards with offline synthetic data.
+  Until they join `CI required`, keep running the full suite before each release
+  pull request against the seeded broker preview
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the
   summary's failed count; the tail of its output lists failures, not skips.

@@ -47,6 +47,7 @@ test.describe("option and rating charts read through the reading card", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a seeded local preview.");
 
   test.beforeEach(async ({ page, isMobile }) => {
+    if (process.env.CI_PREVIEW) await page.clock.setFixedTime(process.env.CI_PREVIEW);
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.emulateMedia({ reducedMotion: "reduce" });

@@ -497,7 +497,18 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     gate = jobs["required"]
     assert gate["name"] == "CI required"
     assert gate["if"] == "always() && github.event_name == 'pull_request'"
-    assert set(gate["needs"]) == jobs.keys() - {"required", "prepare-release", "publish-release"}
+    assert set(gate["needs"]) == jobs.keys() - {
+        "required",
+        "prepare-release",
+        "publish-release",
+        "e2e",
+    }
+    observation = jobs["e2e"]
+    assert observation["continue-on-error"] is True
+    assert observation["strategy"]["fail-fast"] is False
+    assert observation["strategy"]["matrix"] == {"project": ["desktop", "mobile"], "shard": [1, 2]}
+    assert "e2e" not in jobs["prepare-release"]["needs"]
+    assert "unshare --net" in observation["steps"][-1]["run"]
     assert jobs["release-contract"]["uses"] == "./.github/workflows/release-contract.yml"
     assert {"labeled", "unlabeled"} <= set(ci[True]["pull_request"]["types"])
     action = gate["steps"][0]
