@@ -164,3 +164,15 @@ def test_restore_and_interrupted_retry_clear_sessions(tmp_path):
     with hub(root) as client:
         for device in first, second:
             assert client.get(PROFILE, headers=device).status_code == 401
+
+
+def test_settings_audit_records_only_the_authenticated_session_id_or_local(tmp_path):
+    with hub(tmp_path) as client:
+        session, headers = enroll(client)
+        assert client.patch(PROFILE, json={"locale": "en"}, headers=headers).status_code == 200
+    with hub(tmp_path, enforce=False) as client:
+        local = {"Authorization": "Bearer synthetic-secret"}
+        assert client.patch(PROFILE, json={"locale": "zh"}, headers=local).status_code == 200
+    with closing(sqlite3.connect(tmp_path / "trading_max.db")) as db:
+        actors = db.execute("SELECT actor FROM settings_audit ORDER BY rowid").fetchall()
+        assert actors == [(session,), ("local",)]

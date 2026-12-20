@@ -18,6 +18,11 @@ and logout codes. Changing the default at login also records a route change.
 Tests of credentials, repeated identical writes and login status polls
 produce no changes.
 
+The local settings audit attributes changes to the authenticated device
+session ID, including the session that started an OAuth login. Requests
+without a device session retain `local`. Device labels and IP addresses
+stay out of the audit. This actor is never sent to diagnostics.
+
 Queue only a fixed code and UTC timestamp in memory. The next
 [diagnostics round](../../hub/api/trading_max_api/diagnostics.py) commits
 these as point events with a constant subject under the existing 90-day

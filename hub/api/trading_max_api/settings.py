@@ -832,7 +832,12 @@ class SettingsRepository:
         return self._assistant_preferences(row)
 
     def register_assistant_model(
-        self, route: LLMRoute, *, preferences_revision: int, provider_revision: int
+        self,
+        route: LLMRoute,
+        *,
+        preferences_revision: int,
+        provider_revision: int,
+        actor: str = "local",
     ) -> AssistantPreferences:
         """Record a successful tool test against the exact connection it used."""
         with self.database.transaction(immediate=True) as connection:
@@ -865,7 +870,7 @@ class SettingsRepository:
             self._assistant_integration_changed(connection, route.provider)
             self._audit(
                 connection,
-                actor="local",
+                actor=actor,
                 action="integration.assistant_model_registered",
                 integration_id=integration.integration_id,
                 revision=revision,
@@ -1151,7 +1156,9 @@ class SettingsRepository:
             self.record_change("model_route_changed")
         return result
 
-    def set_integration_enabled(self, provider: str, enabled: bool) -> IntegrationSummary:
+    def set_integration_enabled(
+        self, provider: str, enabled: bool, *, actor: str = "local"
+    ) -> IntegrationSummary:
         integration_id = _integration_id(provider)
         with self.database.transaction(immediate=True) as connection:
             connection.execute(
@@ -1167,7 +1174,7 @@ class SettingsRepository:
             self._assistant_integration_changed(connection, provider)
             self._audit(
                 connection,
-                actor="local",
+                actor=actor,
                 action="integration.enabled",
                 integration_id=integration_id,
                 revision=row["revision"],
