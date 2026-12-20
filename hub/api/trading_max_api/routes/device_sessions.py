@@ -23,12 +23,16 @@ bearer = HTTPBearer(scheme_name="DeviceSession", auto_error=False)
 SESSION_SECONDS = 90 * 86400
 
 
-class DeviceRegistration(ApiModel):
+class DeviceIdentity(ApiModel):
     client: Literal["ios", "web"]
     label: str = Field(min_length=1, max_length=80)
 
 
-class DeviceSession(DeviceRegistration):
+class DeviceRegistration(DeviceIdentity, extra="forbid"):
+    pass
+
+
+class DeviceSession(DeviceIdentity):
     id: str
     created_at: datetime
     expires_at: datetime

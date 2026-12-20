@@ -468,3 +468,19 @@ def test_openapi_registers_maxai_sse_frames() -> None:
             },
         }
     )
+
+
+def test_json_write_models_reject_unknown_fields():
+    contract = create_app().openapi()
+    schemas = contract["components"]["schemas"]
+    for path in contract["paths"].values():
+        for method, action in path.items():
+            if method not in {"post", "put", "patch"}:
+                continue
+            content = action.get("requestBody", {}).get("content", {})
+            schema = content.get("application/json", {}).get("schema", {})
+            if "$ref" in schema:
+                name = schema["$ref"].split("/")[-1]
+                assert schemas[name].get("additionalProperties") is False, name
+    for name in ("UserProfile", "DeviceSession", "IssuedSession"):
+        assert "additionalProperties" not in schemas[name]

@@ -14,7 +14,7 @@ from starlette.responses import StreamingResponse
 from ..agent.readings import ReadingEvent, ReadingService
 from ..agent.roles import role_registry
 from ..agent.service import AssistantService, ChatFormat, MaxAIBlockEvent, TurnOutcomeEvent
-from ..models import ApiModel
+from ..models import ApiModel, WriteModel
 from .dependencies import require_write_auth
 
 router = APIRouter(tags=["assistant"])
@@ -134,7 +134,7 @@ class ReadingStream(StreamingResponse):
     media_type = "application/x-ndjson"
 
 
-class ReadingRequest(ApiModel):
+class ReadingRequest(WriteModel):
     context: dict[str, Any] = Field(default_factory=dict, max_length=20)
     snapshot_id: str | None = Field(default=None, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
     cached_only: bool = False

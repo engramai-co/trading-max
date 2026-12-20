@@ -176,3 +176,15 @@ def test_settings_audit_records_only_the_authenticated_session_id_or_local(tmp_p
     with closing(sqlite3.connect(tmp_path / "trading_max.db")) as db:
         actors = db.execute("SELECT actor FROM settings_audit ORDER BY rowid").fetchall()
         assert actors == [(session,), ("local",)]
+
+
+def test_write_bodies_reject_unknown_fields(tmp_path):
+    with hub(tmp_path) as client:
+        invalid = {"client": "web", "label": "Test device", "admin": True}
+        assert client.post(SESSIONS, json=invalid).status_code == 422
+        _, headers = enroll(client)
+        assert client.patch(PROFILE, json={"loclae": "en"}, headers=headers).status_code == 422
+        assert (
+            client.put("/v1/settings/assistant", json={"visble": True}, headers=headers).status_code
+            == 422
+        )

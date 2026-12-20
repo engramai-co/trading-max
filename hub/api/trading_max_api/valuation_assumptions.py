@@ -20,7 +20,7 @@ from typing import Any
 
 from trading_max.research.valuation_basis import Family
 
-from .models import ApiModel, Field
+from .models import ApiModel, Field, WriteModel
 
 SEED_PATH = Path(__file__).with_name("valuation_assumptions_seed.json")
 
@@ -54,7 +54,7 @@ class ValuationAssumptionsState(ApiModel):
     history: list[ValuationAssumptionsHistoryEntry] = Field(default_factory=list)
 
 
-class ValuationAssumptionsUpsertRequest(ApiModel):
+class ValuationAssumptionsUpsertRequest(WriteModel):
     family: Family = "cash-flow"
     scenarios: dict[str, ValuationScenarioAssumptions]
     name: str | None = None
