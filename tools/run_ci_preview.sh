@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project=$1
-shard=$2
 work=$(mktemp -d "$RUNNER_TEMP/e2e-XXXXXX")
 export TZ=UTC CI=true NEXT_TELEMETRY_DISABLED=1
 export HOSTNAME=127.0.0.1 TRADING_MAX_BROKER_PREVIEW=1
@@ -11,10 +9,13 @@ export PLAYWRIGHT_BASE_URL=http://127.0.0.1:3791
 export DESKTOP_DEMO_QA_URL=http://127.0.0.1:4791
 export TRADING_MAX_STATE_ROOT="$work/state"
 
-test "$(ip -o link show | wc -l)" -eq 2
-for family in -4 -6; do
-  ip -j "$family" route show table main | jq -e 'all(.[]; .dev == "lo")'
-done
+if [[ $1 != nightly ]]; then
+  test "$(ip -o link show | wc -l)" -eq 2
+  for family in -4 -6; do
+    ip -j "$family" route show table main | jq -e 'all(.[]; .dev == "lo")'
+  done
+  export GIO_USE_NETWORK_MONITOR=base
+fi
 npm --prefix apps/web run build
 .venv/bin/python -m tools.ci_preview --state-root "$TRADING_MAX_STATE_ROOT"
 .venv/bin/python tools/serve_broker_preview.py --state-root "$TRADING_MAX_STATE_ROOT" --port 8791 --web-port 3791 >"$work/api.log" 2>&1 &
@@ -41,10 +42,24 @@ curl -fsS --compressed "$PLAYWRIGHT_BASE_URL/api/backend/research/NVDA/lens/fund
 CI_PREVIEW=$(cat "$TRADING_MAX_STATE_ROOT/CI_SYNTHETIC_V1")
 export CI_PREVIEW
 cd apps/web
-selection=(--grep @critical --workers=4 --retries=1)
-if [[ $3 == workflow_dispatch ]]; then
-  export CI_COMPARE=1
-  selection=(--test-list=e2e/compare.txt --workers=1 --retries=0)
+result=0
+run_browser_tests() {
+  node_modules/.bin/playwright test --config=e2e/ci.config.ts --retries=1 \
+    --fail-on-flaky-tests --reporter=line "$@" || result=1
+}
+
+if [[ $1 == nightly ]]; then
+  run_browser_tests --project=mobile --workers=1 --grep @solo
+  run_browser_tests --project=mobile --workers=2 --grep-invert @solo
+  run_browser_tests --project=desktop --workers=1 --grep @mac-desktop
+elif [[ $3 == pull_request ]]; then
+  run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
+else
+  count=2
+  if [[ $1 == mobile ]]; then count=3; fi
+  if [[ $2 == 2 ]]; then
+    run_browser_tests --project="$1" --workers=1 --grep @solo
+  fi
+  run_browser_tests --project="$1" --shard="$2/$count" --workers=4 --grep-invert "@solo|@mac-$1"
 fi
-GIO_USE_NETWORK_MONITOR=base node_modules/.bin/playwright test --config=e2e/ci.config.ts --project="$project" \
-  --shard="$shard/2" "${selection[@]}" --fail-on-flaky-tests --reporter=line
+exit "$result"

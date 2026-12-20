@@ -1,0 +1,5 @@
+(version 1)
+(allow default)
+(deny network-outbound network-inbound network-bind)
+(allow network-outbound (remote ip "localhost:*") (remote unix-socket))
+(allow network-inbound network-bind (local ip "localhost:*") (local unix-socket))

@@ -124,7 +124,8 @@ showed the same pattern.
 
 ## Web release pitfalls
 
-- PRs run observational Linux Playwright shards with offline synthetic data.
+- PRs run offline `@critical` Playwright checks. Main pushes and manual CI
+  run the Linux suite. Nightly macOS covers mobile and Mac-specific layouts.
   Until they join `CI required`, keep running the full suite before each release
   pull request against the seeded broker preview
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:

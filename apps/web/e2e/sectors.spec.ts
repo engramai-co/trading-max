@@ -343,7 +343,7 @@ test.describe("sector map", () => {
       buttons.every((button) => button.getBoundingClientRect().height >= 64))).toBe(true);
   });
 
-  test("a focused sector tile keeps focus when a resize toggles its tooltip", async ({ page }, testInfo) => {
+  test("a focused sector tile keeps focus when a resize toggles its tooltip", { tag: "@mac-desktop" }, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -354,7 +354,6 @@ test.describe("sector map", () => {
     await tile.focus();
     await expect(tile).toBeFocused();
     await tile.evaluate((el) => { (el as HTMLElement & { __stableTile?: boolean }).__stableTile = true; });
-    if (process.env.CI_COMPARE) await tile.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
     await expect(tile).toHaveAttribute("data-roomy", "");
     await expect(tile).toHaveAttribute("data-trigger-disabled", "");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -1518,7 +1517,7 @@ test.describe("market index layer", () => {
     }
   });
 
-  test("preserves global sector map height on tablets, exposes full precision names, and guards 20px root labels", async ({ page }, testInfo) => {
+  test("preserves global sector map height on tablets, exposes full precision names, and guards 20px root labels", { tag: "@mac-desktop" }, async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await page.addInitScript(() => {
       localStorage.setItem("trading_max-locale", "en");
@@ -1590,7 +1589,6 @@ test.describe("market index layer", () => {
     await page.goto("/sectors?market=us");
     const roundedFinancials = usMap.locator('.mx-sector-block[data-key="40"]');
     await expect(roundedFinancials).not.toHaveAttribute("data-roomy", "");
-    if (process.env.CI_COMPARE) await roundedFinancials.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
     await expect(roundedFinancials.locator(".mx-sector-move")).toHaveText(/^-0\.6%$/);
     await expect(roundedFinancials).toHaveAttribute("aria-label", /^Financials -0\.6% \(-0\.59%\)$/);
     await expect(roundedFinancials).toHaveAccessibleName(/^Financials -0\.6% \(-0\.59%\)$/);

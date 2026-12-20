@@ -256,7 +256,7 @@ test.describe("look-through 5,100 companies", () => {
   test.describe.configure({ mode: "default" });
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
-  test("Show all keeps every row available to Find, assistive technology and keyboard navigation", async ({ page, isMobile, browserName }) => {
+  test("Show all keeps every row available to Find, assistive technology and keyboard navigation", { tag: "@solo" }, async ({ page, isMobile, browserName }) => {
     test.setTimeout(120_000);
     await open(page, "en", undefined, largePositions);
 

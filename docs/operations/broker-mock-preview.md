@@ -59,11 +59,22 @@ caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
   --project=desktop --grep @perf --workers=1
 ```
 
-## Pull request observation
+## Browser checks in CI
 
-Each pull request runs the full default suite in four independent Ubuntu jobs.
-The desktop and mobile projects each use two shards. They do not gate merges
-or publication. Keep the local pre-release run above until they join `CI required`.
+These jobs are observational. Keep the local pre-release run above until
+they join `CI required`. Main builds can publish while the checks run.
+
+- PRs run `@critical` on two shards per project. Each checks readiness and
+  the research lens before exercising onboarding, portfolio views, recovery,
+  preferences, navigation and 404s.
+- Main pushes and manual CI run two desktop and three mobile shards on Linux.
+  Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
+  retry still fails the job.
+- [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC
+  or manually. It runs all mobile tests and `@mac-desktop` layouts with
+  loopback networking. Use `@mac-mobile` or `@mac-desktop` only for the
+  affected project after comparing both platforms. The default local config
+  includes both tags.
 
 After installing dependencies (including Poppler, Inter and Noto CJK), the workflow
 builds and serves inside a loopback-only network namespace. Each job generates
@@ -86,8 +97,10 @@ sudo unshare --net bash -ec '
   exec "$@"
 ' isolated \
   runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP=/tmp \
-  bash tools/run_ci_preview.sh desktop 1
+  bash tools/run_ci_preview.sh desktop 1 pull_request
 ```
+
+Use `workflow_dispatch` instead of `pull_request` to reproduce a full Linux shard.
 
 For the seed alone use `uv run --frozen --with time-machine==2.19.0 python -m tools.ci_preview --state-root "$preview_state"` with a fresh external directory.
 Serving this state also requires the clock package. Use the default Playwright

@@ -1233,7 +1233,7 @@ test("decisions sharing a day stay points of their own, read one at a time", asy
   expect(reviews).toEqual([]);
 });
 
-test("the closed records disclosure preserves phone heading and plot geometry in English", async ({ page, isMobile }) => {
+test("the closed records disclosure preserves phone heading and plot geometry in English", { tag: "@mac-mobile" }, async ({ page, isMobile }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL || !isMobile, "Requires the phone project and a local preview.");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
@@ -1259,7 +1259,6 @@ test("the closed records disclosure preserves phone heading and plot geometry in
     button.setAttribute("data-chart-records-heading", "true");
     return { withRecords, withoutRecords, targetGap };
   });
-  if (process.env.CI_COMPARE) await timeline.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
   expect(layout.withRecords).toEqual(layout.withoutRecords);
   expect(layout.targetGap).toBeGreaterThanOrEqual(0);
   await tapRecordsBottom(records);
@@ -1332,7 +1331,7 @@ test.describe("review audit follow-up", () => {
     });
   }
 
-  test("the Chinese title and scope selector share a phone header row", async ({ page }) => {
+  test("the Chinese title and scope selector share a phone header row", { tag: ["@mac-desktop", "@mac-mobile"] }, async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "zh"));
     await page.setViewportSize({ width: 390, height: 844 });
     await serve(page, () => ({ benchmark: 0.02, events: false, isa: true }));

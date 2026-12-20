@@ -381,7 +381,7 @@ test.describe("valuation refresh", () => {
   }
 
   for (const example of ["large", "floored"] as const) {
-    test(`the readout keeps its space and shows the signed gap for a ${example} base value`, async ({ page, isMobile }) => {
+    test(`the readout keeps its space and shows the signed gap for a ${example} base value`, { tag: example === "large" ? "@mac-mobile" : [] }, async ({ page, isMobile }) => {
       if (isMobile) await page.setViewportSize({ width: example === "large" ? 320 : 390, height: 844 });
       await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
       await synthetic(page, false);
@@ -1742,16 +1742,14 @@ test.describe("frozen draft review", () => {
     await expect(bear.locator(".mx-draft-reading")).toContainText("141.00");
   });
 
-  test("a pending base review keeps settled bear and bull readings visible", async ({page}, info) => {
+  test("a pending base review keeps settled bear and bull readings visible", { tag: ["@mac-desktop", "@mac-mobile"] }, async ({page}, info) => {
     const {comparison, readings, plot, accept, release} = await pendingBaseReview(page);
     const reading = comparison.getByRole("status");
     const lines = () => Promise.all([settledStroke(plot, "bear"), settledStroke(plot, "bull")]);
-    if (process.env.CI_COMPARE) await comparison.screenshot({ path: test.info().outputPath("before.png"), scale: "css" });
     const offered = await lines();
     await captureDraft(page, info.project.name, "en", "light", "base-offered", ".mx-scenario-comparison");
     try {
       await accept();
-      if (process.env.CI_COMPARE) await comparison.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
       await expect.poll(lines).toEqual(offered);
       await expect(readings).toHaveText([/141.00/,/Draft …/,/210.00/]);
       await expect(plot).toHaveAccessibleName(/Bear · Draft.*Base · Pending.*Bull · Draft/);

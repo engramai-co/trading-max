@@ -151,7 +151,7 @@ test.describe("dashboard readings", () => {
     await expect(cell).toBeInViewport();
   });
 
-  test("English phone Money keeps the chart units label and switch on one row", async ({ page, isMobile }) => {
+  test("English phone Money keeps the chart units label and switch on one row", { tag: "@mac-mobile" }, async ({ page, isMobile }) => {
     test.skip(!isMobile, "Phone toolbar geometry.");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/analytics?view=money");
