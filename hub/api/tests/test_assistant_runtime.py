@@ -558,13 +558,16 @@ def test_store_rejects_duplicate_late_and_superseded_v2_block_writes(tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("suffix", ["", "&format=prose", "&format=references"])
+@pytest.mark.parametrize("suffix", ["", "?format=prose", "?format=references"])
 def test_chat_always_uses_natural_prose_prompt_without_legacy_sidebar_constraints(tmp_path, suffix):
     stream, seen = answer_after_tool("lookup_total")
     app, _ = make_app(tmp_path, stream)
     response = TestClient(app).post(
-        f"/v1/assistant/chat?page=analytics&tz=Europe/London{suffix}",
-        json=user_turn("ordinary", "u1", "What is my total?"),
+        f"/v1/assistant/chat{suffix}",
+        json={
+            **user_turn("ordinary", "u1", "What is my total?"),
+            "context": {"page": "analytics", "timezone": "Europe/London"},
+        },
     )
     assert response.status_code == 200
     chunks = events(response.text)
@@ -602,8 +605,11 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     client = TestClient(app)
 
     first = client.post(
-        "/v1/assistant/chat?page=overview&tz=Asia/Shanghai&format=references",
-        json=user_turn("chat1", "u1", "What is my total?"),
+        "/v1/assistant/chat?format=references",
+        json={
+            **user_turn("chat1", "u1", "What is my total?"),
+            "context": {"page": "overview", "timezone": "Asia/Shanghai"},
+        },
     )
     assert first.status_code == 200
     chunks = events(first.text)
@@ -624,9 +630,14 @@ def test_chat_streams_a_tool_grounded_answer_and_keeps_history_on_the_server(tmp
     assert [row["id"] for row in listed] == ["chat1"]
     assert listed[0]["title"] == "What is my total?"
 
-    second = client.post("/v1/assistant/chat", json=user_turn("chat1", "u2", "And again?"))
+    second = client.post(
+        "/v1/assistant/chat?page=research&tz=Asia/Tokyo",
+        json=user_turn("chat1", "u2", "And again?"),
+    )
     assert second.status_code == 200
     history = seen[-2]
+    assert "Asia/Tokyo" not in _turn_context(history)
+    assert "the research page" not in _turn_context(history)
     assert any(
         isinstance(message, ModelRequest)
         and any(getattr(part, "content", None) == "What is my total?" for part in message.parts)
@@ -1329,7 +1340,6 @@ def test_the_wired_app_reports_why_the_assistant_cannot_start(tmp_path):
             "quickReady": False,
             "code": "assistant_disabled",
             "provider": None,
-            "model": None,
             "quickModel": None,
             "complexModel": None,
             "models": [],

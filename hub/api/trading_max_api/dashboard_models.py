@@ -1124,7 +1124,6 @@ class ResearchDirectoryInstrument(ApiModel):
     fund_isin: str | None = None
     us_fund_peers: list[USFundPeer] = Field(default_factory=list)
     watchlisted: bool = True
-    watchlist_ticker: str | None = None
     has_market: bool = False
     has_technical: bool = False
     has_options: bool = False

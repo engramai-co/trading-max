@@ -10,19 +10,13 @@ import {
 } from "@/lib/backend-proxy";
 
 export const ASSISTANT_MAX_REQUEST_BYTES = MAX_REQUEST_BYTES;
-const FORWARDED_QUERY = ["page", "tz", "format"] as const;
 const FORWARDED_RESPONSE_HEADERS = [
   "content-type", "x-vercel-ai-ui-message-stream", "x-assistant-snapshot-id",
 ] as const;
 
 export async function proxyAssistantChat(request: Request, path = "/v1/assistant/chat"): Promise<Response> {
-  const incoming = new URL(request.url);
-  const query = new URLSearchParams();
-  for (const key of FORWARDED_QUERY) {
-    const value = incoming.searchParams.get(key);
-    if (value) query.set(key, value);
-  }
-  const suffix = query.size ? `?${query}` : "";
+  const format = new URL(request.url).searchParams.get("format");
+  const suffix = format ? `?${new URLSearchParams({ format })}` : "";
   return proxyAssistantStream(request, path + suffix, "text/event-stream");
 }
 

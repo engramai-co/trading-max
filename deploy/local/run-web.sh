@@ -7,10 +7,14 @@ STATE_ROOT="${TRADING_MAX_STATE_ROOT:?TRADING_MAX_STATE_ROOT is required}"
 ENV_FILE="$STATE_ROOT/secrets/trading_max.env"
 
 cd "$APP_ROOT"
-set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
-set +a
+while IFS= read -r name; do
+  export -n "${name?}" 2>/dev/null || true
+done < <(compgen -e)
+export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
+export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:-${TRADING_MAX_API_TOKEN:-}}"
+export TRADING_MAX_ENV TRADING_MAX_STATE_ROOT TRADING_MAX_ALLOWED_HOSTS
 export HOSTNAME=127.0.0.1
 export PORT="${TRADING_MAX_WEB_PORT:-3413}"
 export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-local_workstation}"

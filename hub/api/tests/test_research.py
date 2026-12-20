@@ -132,6 +132,14 @@ def test_held_securities_use_the_current_broker_basis(tmp_path):
     assert ledger.held_position("HELD", manifest)["listing"] == "US:HELD"
     assert ledger.held_position("ONLYFUND", manifest) is None
 
+    payloads["account/lookthrough_metrics.json"]["fundPositions"] = [{"ticker": "FUND.L"}]
+    directory = ledger.directory_instruments(manifest.model_copy(update={"run_id": "with-fund"}))
+    [listed_fund] = [item for item in directory if item.ticker == "FUND.L"]
+    assert listed_fund.is_fund and listed_fund.watchlisted and listed_fund.held
+    assert listed_fund.exposure_gbp == fund.exposure_gbp
+    assert listed_fund.broker_price == fund.broker_price
+    assert listed_fund.broker_listing == fund.broker_listing
+
     payloads["account/intraday/broker_values.json"]["accounts"]["A"]["positions"].pop()
     payloads["account/intraday/broker_values.json"]["accounts"]["A"]["investments_value_gbp"] = (
         700.0

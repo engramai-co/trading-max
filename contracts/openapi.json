@@ -2015,6 +2015,7 @@
         "type": "object"
       },
       "AnalysisRunRequest": {
+        "additionalProperties": false,
         "properties": {
           "force": {
             "default": false,
@@ -2040,27 +2041,6 @@
               "type": "string"
             },
             "title": "Lenses",
-            "type": "array"
-          },
-          "pages": {
-            "items": {
-              "enum": [
-                "overview",
-                "holdings",
-                "analytics",
-                "research",
-                "technical",
-                "valuation",
-                "fundamentals",
-                "analyst",
-                "financials",
-                "options",
-                "ledger",
-                "review"
-              ],
-              "type": "string"
-            },
-            "title": "Pages",
             "type": "array"
           },
           "ticker": {
@@ -2791,17 +2771,6 @@
             ],
             "title": "Complexmodel"
           },
-          "model": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
-          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/AssistantModelOption"
@@ -3000,33 +2969,6 @@
             "title": "Evidencenoticesenabled",
             "type": "boolean"
           },
-          "intradayEnabled": {
-            "title": "Intradayenabled",
-            "type": "boolean"
-          },
-          "intradayIntervalSeconds": {
-            "title": "Intradayintervalseconds",
-            "type": "integer"
-          },
-          "intradayTimezone": {
-            "title": "Intradaytimezone",
-            "type": "string"
-          },
-          "intradayWeekdays": {
-            "items": {
-              "type": "integer"
-            },
-            "title": "Intradayweekdays",
-            "type": "array"
-          },
-          "intradayWindowEnd": {
-            "title": "Intradaywindowend",
-            "type": "string"
-          },
-          "intradayWindowStart": {
-            "title": "Intradaywindowstart",
-            "type": "string"
-          },
           "liveEnabled": {
             "title": "Liveenabled",
             "type": "boolean"
@@ -3052,25 +2994,6 @@
           },
           "liveWindowStart": {
             "title": "Livewindowstart",
-            "type": "string"
-          },
-          "nightlyEnabled": {
-            "title": "Nightlyenabled",
-            "type": "boolean"
-          },
-          "nightlyLocalTime": {
-            "title": "Nightlylocaltime",
-            "type": "string"
-          },
-          "nightlyLocalTimes": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Nightlylocaltimes",
-            "type": "array"
-          },
-          "nightlyTimezone": {
-            "title": "Nightlytimezone",
             "type": "string"
           },
           "performanceEnabled": {
@@ -3123,14 +3046,6 @@
           "researchEnabled",
           "researchTimezone",
           "dailyReconciliationLocalTime",
-          "nightlyEnabled",
-          "nightlyTimezone",
-          "nightlyLocalTime",
-          "intradayEnabled",
-          "intradayTimezone",
-          "intradayIntervalSeconds",
-          "intradayWindowStart",
-          "intradayWindowEnd",
           "revision",
           "updatedAt"
         ],
@@ -3138,6 +3053,7 @@
         "type": "object"
       },
       "AutomationSettingsUpdate": {
+        "additionalProperties": false,
         "properties": {
           "evidenceNoticesEnabled": {
             "anyOf": [
@@ -3162,17 +3078,6 @@
             ],
             "title": "Expectedrevision"
           },
-          "intradayEnabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Intradayenabled"
-          },
           "liveEnabled": {
             "anyOf": [
               {
@@ -3183,17 +3088,6 @@
               }
             ],
             "title": "Liveenabled"
-          },
-          "nightlyEnabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Nightlyenabled"
           },
           "performanceEnabled": {
             "anyOf": [
@@ -8326,6 +8220,18 @@
               }
             ],
             "title": "Resolvedat"
+          },
+          "stalePriceCount": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stalepricecount"
           },
           "status": {
             "enum": [
@@ -22333,17 +22239,6 @@
             "title": "Usfundpeers",
             "type": "array"
           },
-          "watchlistTicker": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Watchlistticker"
-          },
           "watchlisted": {
             "default": true,
             "title": "Watchlisted",
@@ -23063,20 +22958,13 @@
             ]
           },
           "family": {
-            "anyOf": [
-              {
-                "enum": [
-                  "cash-flow",
-                  "net-income",
-                  "residual-income"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "enum": [
+              "cash-flow",
+              "net-income",
+              "residual-income"
             ],
-            "title": "Family"
+            "title": "Family",
+            "type": "string"
           },
           "familySelection": {
             "anyOf": [
@@ -23094,7 +22982,6 @@
             "title": "Familyselection"
           },
           "formulaVersion": {
-            "default": "statement-equity-v2",
             "enum": [
               "equity-proxy-projection-v1",
               "statement-equity-v2"
@@ -23149,6 +23036,8 @@
           }
         },
         "required": [
+          "family",
+          "formulaVersion",
           "scenarios"
         ],
         "title": "ResearchModelSaveRequest",
@@ -32798,7 +32687,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.99.10"
+    "version": "1.100.0"
   },
   "openapi": "3.1.0",
   "paths": {

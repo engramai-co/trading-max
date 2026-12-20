@@ -27,7 +27,7 @@ from trading_max.ingestion.brokers.trading212 import (
     snapshot_from_payload,
 )
 
-from .account_selection import SELECTION_KEY
+from .account_selection import SELECTION_KEY, load_account_data
 from .errors import StageExecutionError, WorkerShutdown
 from .stages import StageContext, StageResult
 
@@ -106,7 +106,9 @@ class BrokerSyncStage:
         return start, today
 
     def run(self, context: StageContext) -> StageResult:
-        profiles = self.profiles_loader() if self.profiles_loader else self.profiles
+        profiles = (
+            load_account_data(self.profiles_loader) if self.profiles_loader else self.profiles
+        )
         if (
             not profiles
             or any(profile not in {"invest", "isa"} for profile in profiles)
@@ -118,7 +120,9 @@ class BrokerSyncStage:
         start, end = self._window()
         collect_fingerprints = self.account_fingerprints_loader is not None
         configured_fingerprints = (
-            dict(self.account_fingerprints_loader()) if collect_fingerprints else {}
+            dict(load_account_data(self.account_fingerprints_loader))
+            if collect_fingerprints
+            else {}
         )
         synced_fingerprints: dict[str, str] = {}
         fingerprints_complete = collect_fingerprints

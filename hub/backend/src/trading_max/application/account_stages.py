@@ -22,7 +22,12 @@ from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import ContentAddressedArtifactStore
 from trading_max.ingestion.brokers.trading212 import BrokerSnapshot, latest_export_path
 
-from .account_selection import SELECTION_KEY, accounts_for_profiles, selected_accounts
+from .account_selection import (
+    SELECTION_KEY,
+    accounts_for_profiles,
+    load_account_data,
+    selected_accounts,
+)
 from .broker_stages import broker_snapshot_key
 from .errors import StageExecutionError
 from .stages import StageContext, StageResult
@@ -151,7 +156,7 @@ class AccountSnapshotStage:
         selection = selected_accounts(self.artifacts, context, ())
         if not selection:
             selection = (
-                accounts_for_profiles(self.profiles_loader())
+                accounts_for_profiles(load_account_data(self.profiles_loader))
                 if self.profiles_loader
                 else self.profiles
             )

@@ -1230,16 +1230,6 @@ class ResearchLedger:
         ]
         for listing, accounts in held_funds.items():
             saved = next((i for i in listed if i.ticker == listing.ticker), None)
-            if saved is None and listing.mic == "XLON":
-                saved = next(
-                    (
-                        i
-                        for i in listed
-                        if i.ticker == listing.symbol
-                        and i.exchange.upper() in {"LSE", "LONDON", "LONDON STOCK EXCHANGE"}
-                    ),
-                    None,
-                )
             reading = self.fund_reading(listing, etfs)
             price = any(
                 row.get("ticker") == listing.ticker
@@ -1279,8 +1269,6 @@ class ResearchLedger:
                 "last_error": None,
             }
             if saved is not None:
-                if saved.ticker != listing.ticker:
-                    updates["watchlist_ticker"] = saved.ticker
                 listed[listed.index(saved)] = saved.model_copy(update=updates)
             else:
                 listed.append(

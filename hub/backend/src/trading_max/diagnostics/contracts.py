@@ -179,6 +179,7 @@ class DiagnosticIssue(DomainModel):
     status: DiagnosticIssueStatus
     first_seen_at: datetime
     last_confirmed_at: datetime
+    stale_price_count: int | None = Field(default=None, gt=0)
     resolved_at: datetime | None = None
     merged_into_event_id: Annotated[str, Field(pattern=DIAGNOSTIC_EVENT_ID_PATTERN)] | None = None
 
@@ -310,6 +311,7 @@ class ObservedIssue:
     subject: str
     impact: DiagnosticImpact
     observed_at: datetime | None = None
+    stale_price_count: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

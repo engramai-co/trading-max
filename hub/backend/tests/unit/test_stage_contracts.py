@@ -5,9 +5,15 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from trading_max.application import BrokerSyncStage, StageContext, StageRegistry
+from trading_max.application import (
+    AccountSnapshotStage,
+    BrokerSyncStage,
+    StageContext,
+    StageRegistry,
+)
 from trading_max.application.errors import StageExecutionError
 from trading_max.application.stages import idempotency_key
+from trading_max.credentials import CredentialReadTimeout, CredentialStoreLocked
 from trading_max.ingestion.brokers.trading212 import (
     Trading212ExportSchemaError,
     Trading212HTTPError,
@@ -105,3 +111,20 @@ def test_broker_export_window_uses_the_utc_calendar_date(
 
     assert start == date(2025, 8, 8)
     assert end == date(2026, 8, 8)
+
+
+@pytest.mark.parametrize("error", [CredentialReadTimeout, CredentialStoreLocked])
+@pytest.mark.parametrize("loader", ["broker", "fingerprints", "account"])
+def test_credential_failure_is_retryable(tmp_path, loader, error):
+    fail = Mock(side_effect=error("synthetic-secret"))
+    if loader == "account":
+        stage = AccountSnapshotStage(tmp_path, Mock(), profiles_loader=fail)
+    elif loader == "broker":
+        stage = BrokerSyncStage(tmp_path, Mock(), profiles_loader=fail)
+    else:
+        stage = BrokerSyncStage(tmp_path, Mock(), account_fingerprints_loader=fail)
+    with pytest.raises(StageExecutionError) as caught:
+        stage.run(StageContext(job_id="test", scope="accounts", trigger="on_demand"))
+    assert caught.value.retryable
+    assert caught.value.code == error.code
+    assert "synthetic-secret" not in str(caught.value)

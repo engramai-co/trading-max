@@ -27,7 +27,7 @@ from trading_max.domain import ArtifactRef, JobScope, SnapshotManifest
 
 from . import compressed_json
 from .artifacts import ContentAddressedArtifactStore, StoredArtifact, StoredBytes
-from .durable_files import commit_bytes, durable_directory
+from .durable_files import commit_bytes, durable_directory, sync_directory
 
 _PROCESS_LOCKS_GUARD = threading.Lock()
 _PROCESS_LOCKS: WeakValueDictionary[Path, threading.RLock] = WeakValueDictionary()
@@ -182,6 +182,7 @@ class SnapshotStore:
                         pending.parent.rmdir()
                 raise
             pending.replace(self.receipt_path)
+            sync_directory(self.root)
         return StoredSnapshot(manifest=manifest, path=final)
 
     def repair_latest(self) -> StoredSnapshot:

@@ -19,6 +19,8 @@ with the same state root and service user as usual.
 
 Maintains a source checkout in `local_workstation` mode, either in the foreground with [start.sh](start.sh) or as three per-user macOS login services (`com.engram.trading-max.local.{api,worker,web}`) via [install-macos-service.py](install-macos-service.py). For first-time setup, see [local installation](../../docs/installation/local-installation.md).
 
+[run-web.sh](run-web.sh) exports only the backend URL and proxy token, deployment and environment settings, state and data roots, allowed hosts, and loopback listener settings to the web server.
+
 ## Upgrade to a release tag
 
 ```bash

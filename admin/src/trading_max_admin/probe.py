@@ -94,7 +94,10 @@ def issue(raw, now):
         end or now + 60
     ) <= now + 60:
         raise ValueError
-    return key, code, subject, impact, start, confirmed, end
+    count = raw.get("stalePriceCount")
+    if count is not None and (type(count) is not int or count < 1):
+        raise ValueError
+    return key, code, subject, impact, start, confirmed, count, end
 
 
 def read_batch(fetch: Callable, cursor, now: int) -> Batch:

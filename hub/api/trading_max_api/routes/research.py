@@ -65,7 +65,7 @@ from ..research_journal import (
 )
 from ..research_prices import PRICE_HISTORY_UNAVAILABLE
 from ..research_public import public_lens
-from ..valuation_preview_v1 import OperatingScenarioInputs, OperatingValuationPreview
+from ..valuation_preview_v1 import OperatingValuationPreview
 from ..watchlist import SecuritySearchError
 from .dependencies import app_service, latest_or_503, require_write_auth
 from .valuation_maintenance import consensus_baseline
@@ -171,14 +171,10 @@ def research_model_save(
             except ValueError as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
     inputs = body.preview_request()
-    legacy = not ({"family", "formula_version"} & body.model_fields_set) and all(
-        params.model_fields_set <= OperatingScenarioInputs.model_fields.keys()
-        for params in body.scenarios.values()
-    )
     requested = inputs.family if body.family_selection == "override" else None
     manifest = latest_or_503(request)
     result = family_valuation_preview(
-        ticker, request, inputs, requested_family=requested, manifest=manifest, legacy=legacy
+        ticker, request, inputs, requested_family=requested, manifest=manifest
     )
     if not result.scenarios:
         raise HTTPException(status_code=422, detail="no-valuation-range-to-save")

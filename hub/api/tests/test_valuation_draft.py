@@ -242,6 +242,7 @@ def test_share_only_saved_numeric_assumptions(desk, sharing):
     assert client.post(
         PATH + "/models",
         json={
+            "family": view["basis"]["family"],
             "scenarios": body["scenarios"],
             "formulaVersion": view["formulaVersion"],
             "reason": "sensitive private note",
@@ -535,6 +536,7 @@ def test_saved_source_records_respect_the_privacy_switch(desk):
     journal = client.post(
         PATH + "/models",
         json={
+            "family": view["basis"]["family"],
             "scenarios": body["scenarios"],
             "formulaVersion": view["formulaVersion"],
             "reason": "private reason",

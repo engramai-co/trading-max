@@ -50,6 +50,7 @@ _REQUIRED_DIAGNOSTICS_MIGRATIONS: tuple[str, ...] = (
     "0001_initial.sql",
     "0002_single_active_admin_credential.sql",
     "0003_merged_issues_and_last_gap_seq.sql",
+    "0004_stale_price_count.sql",
 )
 
 
@@ -213,6 +214,7 @@ def _row_to_issue(row: Any) -> DiagnosticIssue:
         first_seen_at=first_seen,
         last_confirmed_at=last_confirmed,
         resolved_at=_parse_dt(row["resolved_at"]),
+        stale_price_count=row["stale_price_count"],
         merged_into_event_id=row["merged_into_event_id"],
     )
 
@@ -257,7 +259,7 @@ def read_state_on_connection(connection: sqlite3.Connection) -> AdminStateRespon
         if meta is None:
             raise DiagnosticsUnavailableError("diagnostics metadata is missing")
         rows = connection.execute(
-            "SELECT event_id, issue_code, subject, impact, status, "
+            "SELECT event_id, issue_code, subject, impact, status, stale_price_count, "
             "first_seen_at, last_confirmed_at, resolved_at, merged_into_event_id "
             "FROM diagnostic_issues WHERE status = 'active'"
         ).fetchall()
@@ -304,7 +306,7 @@ def read_issues_on_connection(
                 raise CursorExpiredError("cursor no longer matches retained history")
             after_seq, catchup_mode = cursor_seq, is_catchup
         rows = connection.execute(
-            "SELECT event_id, issue_code, subject, impact, status, "
+            "SELECT event_id, issue_code, subject, impact, status, stale_price_count, "
             "first_seen_at, last_confirmed_at, resolved_at, merged_into_event_id, update_seq "
             "FROM diagnostic_issues WHERE update_seq > ? ORDER BY update_seq ASC LIMIT ?",
             (after_seq, bounded_limit + 1),
@@ -651,7 +653,7 @@ class DiagnosticsStore:
     ) -> list[DiagnosticIssue]:
         with self._bounded_connection(deadline=deadline) as connection:
             rows = connection.execute(
-                "SELECT event_id, issue_code, subject, impact, status, "
+                "SELECT event_id, issue_code, subject, impact, status, stale_price_count, "
                 "first_seen_at, last_confirmed_at, resolved_at, merged_into_event_id "
                 "FROM diagnostic_issues WHERE rule_name = ? AND status = 'active'",
                 (rule_name,),
@@ -696,7 +698,7 @@ class DiagnosticsStore:
 
             def find_active(dedup_key: str) -> Any:
                 return connection.execute(
-                    "SELECT event_id, impact, first_seen_at, last_confirmed_at, update_seq "
+                    "SELECT event_id, impact, first_seen_at, last_confirmed_at, stale_price_count, update_seq "
                     "FROM diagnostic_issues WHERE dedup_key = ? AND status = 'active'",
                     (dedup_key,),
                 ).fetchone()
@@ -713,6 +715,7 @@ class DiagnosticsStore:
                 last_confirmed: datetime,
                 resolved_at: datetime | None = None,
                 seq: int | None = None,
+                stale_price_count: int | None = None,
             ) -> None:
                 params = (
                     event_id,
@@ -726,12 +729,13 @@ class DiagnosticsStore:
                     _iso(last_confirmed),
                     _iso(resolved_at) if resolved_at is not None else None,
                     allocate_seq() if seq is None else seq,
+                    stale_price_count,
                 )
                 connection.execute(
                     "INSERT INTO diagnostic_issues "
                     "(event_id, dedup_key, rule_name, issue_code, subject, impact, status, "
                     "first_seen_at, last_confirmed_at, resolved_at, merged_into_event_id, "
-                    "update_seq) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                    "update_seq, stale_price_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
                     params,
                 )
 
@@ -782,15 +786,31 @@ class DiagnosticsStore:
                 if gap_seq is not None:
                     latest_gap_seq = max(latest_gap_seq, gap_seq)
 
-            def confirm_active(existing: Any, *, impact: str, confirm_at: datetime) -> None:
+            def confirm_active(
+                existing: Any,
+                *,
+                impact: str,
+                confirm_at: datetime,
+                stale_price_count: int | None = None,
+            ) -> None:
                 confirmed = _iso(
                     max(_parse_dt(existing["last_confirmed_at"]) or confirm_at, confirm_at)
                 )
-                if existing["impact"] != impact or int(existing["update_seq"]) < latest_gap_seq:
+                if (
+                    existing["impact"] != impact
+                    or existing["stale_price_count"] != stale_price_count
+                    or int(existing["update_seq"]) < latest_gap_seq
+                ):
                     connection.execute(
                         "UPDATE diagnostic_issues "
-                        "SET impact = ?, last_confirmed_at = ?, update_seq = ? WHERE event_id = ?",
-                        (impact, confirmed, allocate_seq(), existing["event_id"]),
+                        "SET impact = ?, last_confirmed_at = ?, stale_price_count = ?, update_seq = ? WHERE event_id = ?",
+                        (
+                            impact,
+                            confirmed,
+                            stale_price_count,
+                            allocate_seq(),
+                            existing["event_id"],
+                        ),
                     )
                 else:
                     connection.execute(
@@ -814,11 +834,17 @@ class DiagnosticsStore:
                 subject: str,
                 impact: str,
                 observed_at: datetime | None,
+                stale_price_count: int | None = None,
             ) -> None:
                 clean_subject = validate_subject(subject)
                 dedup_key = issue_dedup_key(issue_code, clean_subject)
                 if (existing := find_active(dedup_key)) is not None:
-                    confirm_active(existing, impact=impact, confirm_at=now_utc)
+                    confirm_active(
+                        existing,
+                        impact=impact,
+                        confirm_at=now_utc,
+                        stale_price_count=stale_price_count,
+                    )
                     return
                 first_seen = (
                     min(_as_utc(observed_at), now_utc) if observed_at is not None else now_utc
@@ -837,6 +863,7 @@ class DiagnosticsStore:
                     now_utc,
                     None,
                     seq,
+                    stale_price_count,
                 )
 
             def resolve_unmatched_active(row: Any) -> None:
@@ -1103,7 +1130,7 @@ class DiagnosticsStore:
                         first_seen = min(_as_utc(seg.first_seen_at), now_utc)
                         existing = connection.execute(
                             "SELECT event_id, impact, status, first_seen_at, "
-                            "last_confirmed_at, update_seq "
+                            "last_confirmed_at, stale_price_count, update_seq "
                             "FROM diagnostic_issues WHERE event_id = ?",
                             (eid,),
                         ).fetchone()
@@ -1167,7 +1194,12 @@ class DiagnosticsStore:
                     for obs in result.active:
                         observed_keys.add(issue_dedup_key(obs.issue_code, obs.subject))
                         upsert_active(
-                            rule_name, obs.issue_code, obs.subject, obs.impact, obs.observed_at
+                            rule_name,
+                            obs.issue_code,
+                            obs.subject,
+                            obs.impact,
+                            obs.observed_at,
+                            obs.stale_price_count,
                         )
                     for row in connection.execute(
                         "SELECT event_id, dedup_key, first_seen_at, last_confirmed_at "

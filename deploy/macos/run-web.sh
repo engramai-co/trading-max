@@ -14,15 +14,7 @@ fi
 cd "$SERVICE_ROOT/app"
 typeset +x -m '*'
 
-if [[ -x "$SERVICE_ROOT/app/.node-runtime/node" ]]; then
-  NODE_BIN="$SERVICE_ROOT/app/.node-runtime/node"
-else
-  NODE_BIN="$(command -v node || true)"
-fi
-if [[ -z "$NODE_BIN" ]]; then
-  echo "Node.js executable not found" >&2
-  exit 1
-fi
+NODE_BIN="$SERVICE_ROOT/app/.node-runtime/node"
 
 unset TRADING_MAX_TAILNET_HOSTS TRADING_MAX_TAILNET_DISCOVERY_ERROR
 export PATH TRADING_MAX_TAILSCALE_BINARY
@@ -46,7 +38,7 @@ fi
 
 typeset +x PATH TRADING_MAX_TAILSCALE_BINARY
 export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
-export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:-${TRADING_MAX_API_TOKEN:-}}"
+export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:?run configure-host.py --preserve-credentials}"
 export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-personal_tailnet}"
 export TRADING_MAX_DATA_ROOT="$STATE_ROOT"
 

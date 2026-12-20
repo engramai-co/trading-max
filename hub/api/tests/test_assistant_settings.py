@@ -1364,7 +1364,6 @@ def test_tier_status_preferences_and_saved_tool_tests_share_consent(assistant_cl
         "quickReady": True,
         "code": None,
         "provider": "anthropic",
-        "model": quick,
         "quickModel": quick,
         "complexModel": complex_model,
         "models": [
@@ -1442,6 +1441,10 @@ def test_second_freeform_model_must_be_tested_on_the_same_connection(assistant_c
     assert second.json()["assistantModels"] == [complex_model, quick]
     saved = client.put(_PREFERENCES, headers=_AUTH, json=update)
     assert saved.json()["acceptedDestination"] == enabled.accepted_destination
+    assert saved.json()["route"] == f"{provider}/{quick}"
+    connection = next(item for item in saved.json()["integrations"] if item["provider"] == provider)
+    assert connection["model"] == complex_model
+    assert connection["assistantModels"] == [complex_model, quick]
     assert client.get(status).json()["complexModel"] == complex_model
     register(quick, "http://127.0.0.1:8456/v1").raise_for_status()
     assert not client.get(status).json()["ready"]
@@ -1506,7 +1509,7 @@ def test_reconnected_freeform_provider_keeps_the_unavailable_complex_override(as
     assert client.get(status).json()["complexModel"] == "local/reconnected"
 
 
-def test_app_1_68_settings_reconstruct_the_active_tested_quick_model(assistant_client):
+def test_saved_probe_uses_quick_route_independently_of_connection_model(assistant_client):
     client, attempts, _ = assistant_client
     repo = client.app.state.settings_repository
     _register(repo, "ollama", "local/quick", key=False)
@@ -1533,13 +1536,15 @@ def test_app_1_68_settings_reconstruct_the_active_tested_quick_model(assistant_c
             "enabled": True,
             "needsSecret": False,
             "lastTestStatus": "succeeded",
-            "model": "local/quick",
+            "model": "local/complex",
             "baseUrl": payload["acceptedDestination"],
         }
-        assert f"{integration['provider']}/{integration['model']}" == payload["route"]
+        assert payload["route"] == "ollama/local/quick"
         assert integration["assistantModels"] == ["local/complex", "local/quick"]
     probe = f"{_provider_path('ollama')}/test?saved=true"
-    client.post(probe, headers=_AUTH, json={"model": integration["model"]}).raise_for_status()
+    client.post(
+        probe, headers=_AUTH, json={"model": payload["route"].split("/", 1)[1]}
+    ).raise_for_status()
     assert [attempt.model for attempt in attempts] == ["local/quick"]
 
 
@@ -1671,7 +1676,6 @@ def test_chat_remains_ready_when_only_the_complex_model_is_available(assistant_c
         "quickReady": False,
         "code": None,
         "provider": provider,
-        "model": None,
         "quickModel": None,
         "complexModel": complex_model,
         "models": [

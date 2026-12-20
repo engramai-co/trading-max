@@ -16,7 +16,6 @@ import pytest
 from pydantic_ai.messages import ModelRequest, RetryPromptPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, DeltaThinkingPart, DeltaToolCall, FunctionModel
 from pydantic_ai.usage import RunUsage
-from starlette.requests import Request
 from trading_max.llm import REMOTE_BASE_URLS
 from trading_max_api.agent import runtime, service, tools
 
@@ -184,15 +183,6 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
     toolset = tools.build_assistant_toolset()
     all_tool_names = set(toolset.tools)
     supported_branches = sa._intent_parameter_defaults()
-    req = Request(
-        {
-            "type": "http",
-            "method": "POST",
-            "path": "/v1/assistant/chat",
-            "query_string": b"",
-            "headers": [],
-        }
-    )
     with TemporaryDirectory(prefix="tm-sa-static-") as td:
         workspaces: dict[str, fx.EvalWorkspace] = {}
         for q in ds.questions:
@@ -204,7 +194,7 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
             resolved = chat._resolve_placeholders(
                 {"timezone": "Europe/London", **q.page_context}, ws
             )
-            service._context({"context": resolved}, req)
+            service._context({"context": resolved})
             assert not sa._intent_comparison_gaps(q, supported_branches)
             assert set(q.allowed_tools) <= all_tool_names
             for group in q.required_tools:
@@ -225,7 +215,7 @@ def test_dev_dataset_seal_quotas_context_and_tool_schemas() -> None:
                 pre_ctx = chat._resolve_placeholders(
                     {"timezone": "Europe/London", **pre.get("page_context", {})}, ws
                 )
-                service._context({"context": pre_ctx}, req)
+                service._context({"context": pre_ctx})
 
     assert sa.main(["--check"]) == 0
 

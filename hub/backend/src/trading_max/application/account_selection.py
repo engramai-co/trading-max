@@ -1,5 +1,6 @@
 """Immutable account selection shared by every stage of one refresh."""
 
+from trading_max.credentials import CredentialReadTimeout, CredentialStoreLocked
 from trading_max.infrastructure import ContentAddressedArtifactStore
 
 from .errors import StageExecutionError
@@ -7,6 +8,15 @@ from .stages import StageContext
 
 ACCOUNT_PROFILES = (("A", "invest"), ("B", "isa"))
 SELECTION_KEY = "account/selection.json"
+
+
+def load_account_data(loader):
+    try:
+        return loader()
+    except (CredentialReadTimeout, CredentialStoreLocked) as exc:
+        raise StageExecutionError(
+            exc.code, "Credential store temporarily unavailable", retryable=True
+        ) from exc
 
 
 def accounts_for_profiles(profiles) -> tuple[tuple[str, str], ...]:

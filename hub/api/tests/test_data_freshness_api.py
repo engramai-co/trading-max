@@ -750,6 +750,15 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         replace(settings, deployment_mode="personal_tailnet"),
         credential_store=InMemoryCredentialStore(),
     )
+    app.state.settings_repository.save_integration(
+        provider="trading212",
+        profile="invest",
+        enabled=True,
+        model=None,
+        base_url=None,
+        credential_fingerprint="synthetic-fingerprint",
+        test_status="succeeded",
+    )
     with TestClient(app) as client:
         plain_payload = client.get("/health").json()
         assert "dataFreshness" not in plain_payload
@@ -5541,14 +5550,26 @@ def test_alert_quote_poll_grace(tmp_path: Path, held: bool, interval: int) -> No
     assert missing.counts.empty == 1
 
 
-def test_stale_nav_price_is_private_and_resolves_with_new_prices(tmp_path):
+@pytest.mark.parametrize(
+    ("profiles", "age", "other_issue"),
+    [
+        (("invest",), 0, None),
+        (("invest",), 3, "data_source_stale"),
+        (("invest", "isa"), 0, "data_source_partial"),
+    ],
+)
+def test_stale_nav_price_is_private_and_resolves_with_new_prices(
+    tmp_path, profiles, age, other_issue
+):
     from trading_max.diagnostics.rules import evaluate_freshness_rule
     from trading_max.domain.freshness import build_freshness_report
     from trading_max_api.freshness import _eval_performance
 
     now = datetime(2026, 1, 14, 20, tzinfo=UTC)
     store = ArtifactStore(tmp_path)
-    perf = _put_json(store, key="account/performance_a.json", payload={}, generated_at=now)
+    perf = _put_json(
+        store, key="account/performance_a.json", payload={}, generated_at=now - timedelta(days=age)
+    )
     for warnings in (["stale_price:AAA:2026-01-06"], []):
         nav = store.immutable_artifacts.put_bytes(
             key="account/nav/daily_nav_a.csv",
@@ -5561,18 +5582,22 @@ def test_stale_nav_price_is_private_and_resolves_with_new_prices(tmp_path):
             store=store,
             latest=latest,
             refs={ref.key: ref for ref in latest.artifacts},
-            profiles=("invest",),
+            profiles=profiles,
             enabled=True,
             interval_seconds=1800,
             timezone="UTC",
             now=now,
         )
-        public = build_freshness_report([source], now=now).redacted()
-        issues = evaluate_freshness_rule(public, now=now).active
-        if warnings:
+        report = build_freshness_report([source], now=now)
+        public = report.redacted()
+        issues = evaluate_freshness_rule(report, now=now).active
+        if other_issue:
+            assert [(i.issue_code, i.stale_price_count) for i in issues] == [(other_issue, None)]
+        elif warnings:
             price = next(line for line in source.lines if line.key == "stale_price:invest:AAA")
             assert price.stale and price.data_as_of.date() == date(2026, 1, 6)
             assert "AAA" not in public.model_dump_json()
+            assert issues[0].stale_price_count == 1
             assert [(i.issue_code, i.subject) for i in issues] == [
                 ("data_source_partial", "source:performance")
             ]

@@ -13,7 +13,9 @@ from pydantic import AnyHttpUrl, Field, field_validator
 from trading_max.domain import DomainModel
 from trading_max.infrastructure.singleflight import SingleFlightCache
 from trading_max.research.facts import fingerprint
+from trading_max.research.valuation_basis import Family
 from trading_max.research.valuation_preview import (
+    FormulaVersion,
     LockedInput,
     ValuationPreview,
     ValuationPreviewRequest,
@@ -88,6 +90,8 @@ class SavedResearchModel(DomainModel):
 
 
 class ResearchModelSaveRequest(ValuationPreviewRequest):
+    family: Family = Field()
+    formula_version: FormulaVersion = Field()
     family_selection: Literal["automatic", "override"] | None = None
     draft_review: DraftReview | None = None
     reason: str = Field(default="", max_length=4000)

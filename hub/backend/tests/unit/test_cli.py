@@ -752,10 +752,13 @@ def test_doctor_distinguishes_missing_and_stale_storage_census(tmp_path, monkeyp
     capacity.parent.mkdir(parents=True, exist_ok=True)
     measured = (datetime.now(UTC) - timedelta(days=8)).isoformat()
     capacity.write_text(
-        json.dumps({"measuredAt": measured, "usedBytes": 1, "budgetBytes": 100, "status": "ok"})
+        json.dumps(
+            {"measuredAt": measured, "usedBytes": 101, "budgetBytes": 100, "status": "over-budget"}
+        )
     )
     assert main(args) == 1
     report = capsys.readouterr().out
     assert "storage census: stale" in report
     assert measured in report
     assert "over-budget" not in report
+    assert "exceeds its storage budget" not in report

@@ -118,5 +118,5 @@ def test_managed_service_can_recreate_independent_diagnostics_store(tmp_path, mo
         tmp_path / "diagnostics.db", default_diagnostics_migrations_dir(), synchronous="FULL"
     )
     assert db.connection.execute("PRAGMA synchronous").fetchone()[0] == 2
-    assert db.connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 3
+    assert db.connection.execute("SELECT count(*) FROM schema_migrations").fetchone()[0] == 4
     db.close()

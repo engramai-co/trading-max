@@ -181,7 +181,7 @@ function SecurityResearchWorkspace() {
   const universeTrigger = useRef<HTMLElement>(null);
   const pinnedList = useRef<HTMLElement>(null);
   const [manage, setManage] = useState(false);
-  const [removeTarget, setRemoveTarget] = useState<{ ticker: string; watchlistTicker: string } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<string | null>(null);
   const client = useQueryClient();
   const runtime = useChartRuntime("research");
   const shell = useQuery({
@@ -225,7 +225,6 @@ function SecurityResearchWorkspace() {
     held: false,
     status: "partial" as const,
     lastRunId: null,
-    watchlistTicker: null,
     categoryId: "",
     directValueGbp: 0,
     exposureGbp: 0,
@@ -348,22 +347,18 @@ function SecurityResearchWorkspace() {
     }: {
       action: "refresh" | "remove" | "move" | "add";
       categoryId?: string;
-      target?: { ticker: string; watchlistTicker: string };
+      target?: string;
     }) =>
       action === "add" && security.data
       ? api("/watchlist", jsonRequest("POST", { security: security.data, refresh: true }))
       : action === "refresh" && isFund && (selected?.held || selected?.watchlisted === false)
       ? api("/refresh", jsonRequest("POST", { scope: "research", skipSync: true, tickers: [ticker] }))
       : api(
-        "/watchlist/" + encodeURIComponent(
-          action === "remove"
-            ? (target?.watchlistTicker ?? target?.ticker ?? selected?.watchlistTicker ?? ticker)
-            : (selected?.watchlistTicker ?? ticker),
-        ),
+        "/watchlist/" + encodeURIComponent(target ?? ticker),
         jsonRequest("POST", { action, categoryId }),
       ),
     onSuccess: async (_, variables) => {
-      const affected = variables.action === "remove" ? (variables.target?.ticker ?? ticker) : ticker;
+      const affected = variables.action === "remove" ? (variables.target ?? ticker) : ticker;
       if (variables.action === "remove") {
         const rest = instruments.filter((item) => item.ticker !== affected);
         setDefaultTicker(rest.find((item) => item.held)?.ticker ?? rest[0]?.ticker ?? "");
@@ -547,7 +542,7 @@ function SecurityResearchWorkspace() {
               addDisabled={readOnly && !security.data}
               onManage={() => setManage(true)}
               onRemove={() => {
-                if (ticker) setRemoveTarget({ ticker, watchlistTicker: selected?.watchlistTicker ?? ticker });
+                if (ticker) setRemoveTarget(ticker);
               }}
             />
           )}
@@ -879,7 +874,7 @@ function SecurityResearchWorkspace() {
         open={removeTarget !== null}
         onClose={() => setRemoveTarget(null)}
         preventDismiss={operation.isPending}
-        title={removeTarget ? t("从研究清单移除 ", "Remove ") + removeTarget.ticker + t("？", " from the research list?") : ""}
+        title={removeTarget ? t("从研究清单移除 ", "Remove ") + removeTarget + t("？", " from the research list?") : ""}
       >
         <div className="flex flex-wrap items-center justify-end gap-mx-md">
           <Button data-autofocus variant="secondary" disabled={operation.isPending} onClick={() => setRemoveTarget(null)}>

@@ -964,19 +964,10 @@ def _check_conversation_id(conversation_id: str) -> None:
         raise HTTPException(status_code=404, detail={"code": "conversation_not_found"})
 
 
-def _context(body: dict[str, Any], request: Request) -> ChatContext:
+def _context(body: dict[str, Any]) -> ChatContext:
     raw = body.get("context")
-    if raw is None:
-        raw = {
-            key: value
-            for key, value in (
-                ("page", request.query_params.get("page")),
-                ("timezone", request.query_params.get("tz")),
-            )
-            if value
-        }
     try:
-        context = ChatContext.model_validate(raw)
+        context = ChatContext.model_validate(raw if raw is not None else {})
         if context.page not in {"research", "sectors"} and context.range in {
             "5D",
             "3Y",
@@ -1343,7 +1334,7 @@ class AssistantService:
         """Whether a turn could start now, without calling the model."""
 
         if self.check_ready is None:
-            return {"ready": True, "code": None, "provider": None, "model": None, "models": []}
+            return {"ready": True, "code": None, "provider": None, "models": []}
         return await self.check_ready()
 
     async def _resolve_chat_route(self, conversation_id: str, body: dict[str, Any]) -> ChatRoute:
@@ -1375,7 +1366,7 @@ class AssistantService:
             not isinstance(raw_reasoning, str) or raw_reasoning not in _VALID_REASONING
         ):
             raise HTTPException(status_code=422, detail={"code": "assistant_reasoning_invalid"})
-        context = _context(body, request)
+        context = _context(body)
         self.claim(conversation_id)
         try:
             return await self._run(request, conversation_id, context, body)

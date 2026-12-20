@@ -74,7 +74,7 @@ test("disabled entry explains consent and links to Settings", async ({ page }, i
 test("an unavailable complex model keeps the sidebar closed to chat while quick readiness stays positive", async ({ page, isMobile }) => {
   await fixtures(page);
   await page.route("**/api/backend/assistant/status", (route) => route.fulfill({
-    json: { ready: false, code: "provider_not_configured", quickReady: true, model: "quick-model", quickModel: "quick-model", complexModel: null },
+    json: { ready: false, code: "provider_not_configured", quickReady: true, quickModel: "quick-model", complexModel: null },
   }));
   await page.goto("/");
   const entry = page.locator("[data-assistant-trigger]");
@@ -99,7 +99,7 @@ test("the Overview brief has a heading above its four subsection headings", asyn
 test("explicit follow-up keeps its scope, conversation and draft", async ({ page }, info) => {
   await fixtures(page);
   await page.route("**/api/backend/assistant/status", (route) => route.fulfill({
-    json: { ready: true, model: "quick-model", quickModel: "quick-model", complexModel: "complex-model" },
+    json: { ready: true, quickModel: "quick-model", complexModel: "complex-model" },
   }));
   await page.goto("/");
   const digest = page.locator(".mx-digest");

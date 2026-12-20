@@ -549,3 +549,33 @@ def test_missing_settings_changes_is_unknown(connection, tmp_path):
         connection, NOW, Mock(side_effect=[STATE, dict(PAGE, settingsChanges=[])])
     )[1]
     assert "暂无变更" in dashboard.render(tmp_path / "ops.db", now).decode()
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"stalePriceCount": 2},
+        {"stalePriceCount": None},
+        {},
+        {"issueCode": "data_source_stale", "impact": "outage", "stalePriceCount": 2},
+    ],
+)
+def test_performance_price_guidance(connection, tmp_path, extra):
+    issue = dict(ISSUE, issueCode="data_source_partial", subject="source:performance") | extra
+    fetch = Mock(side_effect=[dict(STATE, activeIssues=[issue]), dict(PAGE, issues=[issue])])
+    assert probe.observe(connection, NOW, fetch) == (1, True)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+    html = dashboard.render(
+        tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE)
+    ).decode()
+    report = weekly.summary(connection, NOW, NOW + 1)
+    for body in (html, *weekly.bodies("week", report, "https://example.org/")):
+        if issue["issueCode"] == "data_source_stale":
+            assert "收益数据更新滞后" in body and "持仓价格超过" not in body
+        elif extra.get("stalePriceCount"):
+            assert "持仓价格超过 7 天没更新（2 只）" in body
+            assert "等重算结束" not in body
+        else:
+            assert "收益数据未完全核实" in body
+            assert "持仓价格超过" not in body

@@ -63,24 +63,23 @@ def foreground_host(tmp_path: Path):
         "while not all((root / (component + '.pid')).exists()\n"
         "              for component in ('api', 'worker', 'web')):\n"
         "    time.sleep(0.01)\n"
-        "if os.environ.get('FAIL_COMPONENT') == name:\n"
+        "if (root / (name + '.exit')).exists():\n"
         "    child.terminate()\n"
         "    child.wait(timeout=5)\n"
-        "    raise SystemExit(int(os.environ.get('FAIL_CODE', '17')))\n"
+        "    raise SystemExit(int((root / (name + '.exit')).read_text()))\n"
         "while True: time.sleep(1)\n"
     )
     executable.chmod(0o700)
     shutil.copy2(executable, binaries / "node")
     process = None
 
-    def launch(**overrides: str) -> subprocess.Popen[str]:
+    def launch() -> subprocess.Popen[str]:
         nonlocal process
         environment = {
             **_isolated_git_env(),
             "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
             "TRADING_MAX_STATE_ROOT": str(state),
             "TRADING_MAX_NODE_BINARY": str(binaries / "node"),
-            **overrides,
         }
         command = ["/bin/bash", str(scripts / "start.sh")]
         if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
@@ -146,7 +145,8 @@ def assert_components_stopped(state: Path) -> None:
 @pytest.mark.parametrize("exit_code", [0, 17])
 def test_component_exit_stops_the_other_components(foreground_host, component, exit_code):
     launch, state = foreground_host
-    process = launch(FAIL_COMPONENT=component, FAIL_CODE=str(exit_code))
+    (state / f"{component}.exit").write_text(str(exit_code))
+    process = launch()
     _, stderr = process.communicate(timeout=10)
     assert process.returncode == (exit_code or 1)
     assert f"{component} exited; stopping the other processes" in stderr
@@ -393,3 +393,48 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
             if stream is not None:
                 with suppress(Exception):
                     stream.close()
+
+
+def test_local_web_launcher_limits_server_environment(tmp_path):
+    script = tmp_path / "deploy/local/run-web.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy2(ROOT / "deploy/local/run-web.sh", script)
+    secrets = tmp_path / "secrets"
+    secrets.mkdir()
+    (secrets / "trading_max.env").write_text(
+        "TRADING_MAX_API_TOKEN=synthetic-secret\n"
+        "export DEEPSEEK_API_KEY=synthetic-secret\n"
+        "T212_ISA_ENVIRONMENT=demo\n"
+        "TRADING_MAX_ALLOWED_HOSTS=alias.example\n"
+        "TRADING_MAX_ENV=production\n"
+    )
+    server = tmp_path / "apps/web/.next/standalone/server.js"
+    server.parent.mkdir(parents=True)
+    server.write_text(
+        "import os\n"
+        "assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
+        "assert os.environ['TRADING_MAX_ALLOWED_HOSTS'] == 'alias.example'\n"
+        "print(*sorted(set(os.environ) - {'_', 'SHLVL', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}))\n"
+    )
+    result = subprocess.run(
+        ["/bin/bash", str(script)],
+        env={
+            "TRADING_MAX_STATE_ROOT": str(tmp_path),
+            "TRADING_MAX_NODE_BINARY": sys.executable,
+            "OPENAI_API_KEY": "synthetic-secret",
+        },
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert set(result.stdout.split()) == {
+        "HOSTNAME",
+        "PORT",
+        "PORTFOLIO_BACKEND_TOKEN",
+        "PORTFOLIO_BACKEND_URL",
+        "TRADING_MAX_ALLOWED_HOSTS",
+        "TRADING_MAX_DATA_ROOT",
+        "TRADING_MAX_DEPLOYMENT_MODE",
+        "TRADING_MAX_ENV",
+        "TRADING_MAX_STATE_ROOT",
+    }

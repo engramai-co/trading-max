@@ -61,7 +61,6 @@ export function connectedAssistantModels(settings: AssistantSettings) {
     if (provider.freeformModels && connection.lastTestStatus !== "succeeded") return [];
 
     const models = new Set(provider.freeformModels ? connection.assistantModels : provider.models);
-    if (connection.model) models.add(connection.model);
     const prefix = provider.provider + "/";
     if (!provider.freeformModels && settings.route?.startsWith(prefix)) models.add(settings.route.slice(prefix.length));
     return [...models].map((model) => ({

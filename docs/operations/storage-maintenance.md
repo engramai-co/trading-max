@@ -40,7 +40,7 @@ Run the installation census manually with Python:
 uv run python tools/storage_budget.py --service-root "$SERVICE_ROOT" --state-root "$STATE_ROOT"
 ```
 
-Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` displays the last report and fails above `100%` or when the census is older than seven days (the growth window). A missing manual census is reported as unmeasured and does not fail the check. The budget never authorises deleting permanent financial records.
+Outputs: `maintenance/storage-budget/latest.json` (plus 90-day `history.json`, 7-day growth estimate) and `runtime/storage-budget.json`. Report thresholds: watch `≥70%`, warning `≥80%`, critical `≥90%`, over-budget `>100%`. `trading-max doctor` fails if the census is older than seven days (the growth window). Only fresh reports are displayed and checked against the budget, failing above `100%`. A missing manual census is reported as unmeasured and does not fail the check. The budget never authorises deleting permanent financial records.
 
 ## Damaged latest snapshot pointer
 

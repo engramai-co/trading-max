@@ -522,7 +522,7 @@ def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path)
     secrets = tmp_path / "secrets"
     secrets.mkdir()
     (secrets / "trading_max.env").write_text(
-        "TRADING_MAX_API_TOKEN=synthetic-secret\n"
+        "PORTFOLIO_BACKEND_TOKEN=synthetic-secret\n"
         "export DEEPSEEK_API_KEY=synthetic-secret\n"
         "T212_ISA_ENVIRONMENT=demo\n"
         "TRADING_MAX_ALLOWED_HOSTS=alias.example\n"

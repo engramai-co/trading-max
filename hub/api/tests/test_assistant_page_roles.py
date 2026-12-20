@@ -228,7 +228,6 @@ def test_money_range_pins_full_cadence_gbp_and_missing_endpoints(tmp_path):
 
 def test_sidebar_validates_page_scope_range_benchmark_and_snapshot(tmp_path):
     from fastapi import HTTPException
-    from starlette.requests import Request
     from trading_max_api.agent.service import _context
 
     _, deps, *_ = sample(tmp_path)
@@ -249,8 +248,7 @@ def test_sidebar_validates_page_scope_range_benchmark_and_snapshot(tmp_path):
         "snapshotId": deps.snapshot_id,
         "object": selected,
     }
-    request = Request({"type": "http", "query_string": b""})
-    assert _context({"context": origin}, request).object == selected
+    assert _context({"context": origin}).object == selected
     for mismatch in (
         {"scope": "invest"},
         {"range": "1M"},
@@ -259,7 +257,7 @@ def test_sidebar_validates_page_scope_range_benchmark_and_snapshot(tmp_path):
         {"snapshotId": None},
     ):
         with pytest.raises(HTTPException, match="assistant_context_invalid"):
-            _context({"context": {**origin, **mismatch}}, request)
+            _context({"context": {**origin, **mismatch}})
 
 
 def test_grouped_allocations_use_complete_members_and_dated_comparison(tmp_path):

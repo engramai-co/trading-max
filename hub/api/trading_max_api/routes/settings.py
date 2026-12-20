@@ -127,16 +127,6 @@ def _automation_settings(request: Request) -> AutomationSettings:
             if nightly.reconciliation_time is not None
             else nightly.local_times[-1]
         ),
-        nightly_enabled=preferences.nightly_enabled,
-        nightly_timezone=nightly.timezone_name,
-        nightly_local_time=nightly.local_time,
-        nightly_local_times=list(nightly.local_times),
-        intraday_enabled=preferences.intraday_enabled,
-        intraday_timezone=intraday.timezone_name,
-        intraday_interval_seconds=intraday.interval_seconds,
-        intraday_window_start=window_start,
-        intraday_window_end=window_end,
-        intraday_weekdays=list(intraday.weekdays),
         evidence_notices_enabled=preferences.evidence_notices_enabled,
         revision=preferences.revision,
         updated_at=preferences.updated_at,
@@ -783,10 +773,6 @@ def _assistant_settings(
         preferences = repository.get_assistant_preferences()
     specs = [spec for spec in PROVIDER_REGISTRY.values() if "assistant" in spec.allowed_workloads]
     integrations = {item.provider: item for item in repository.list_integrations()}
-    provider, _, quick_model = (preferences.route or "").partition("/")
-    integration = integrations.get(provider)
-    if integration is not None and quick_model in integration.assistant_models:
-        integrations[provider] = integration.model_copy(update={"model": quick_model})
     return AssistantSettingsResponse(
         **preferences.model_dump(by_alias=False),
         consent_revision=ASSISTANT_CONSENT_REVISION,

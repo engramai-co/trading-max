@@ -745,27 +745,17 @@ class AutomationSettings(ApiModel):
     research_timezone: str
     research_local_times: list[str] = Field(default_factory=list)
     daily_reconciliation_local_time: str
-    nightly_enabled: bool
-    nightly_timezone: str
-    nightly_local_time: str
-    nightly_local_times: list[str] = Field(default_factory=list)
-    intraday_enabled: bool
-    intraday_timezone: str
-    intraday_interval_seconds: int
-    intraday_window_start: str
-    intraday_window_end: str
-    intraday_weekdays: list[int] = Field(default_factory=list)
     evidence_notices_enabled: bool = False
     revision: int = Field(ge=1)
     updated_at: datetime
 
 
 class AutomationSettingsUpdate(ApiModel):
+    model_config = ConfigDict(extra="forbid")
+
     live_enabled: bool | None = None
     performance_enabled: bool | None = None
     research_enabled: bool | None = None
-    nightly_enabled: bool | None = None
-    intraday_enabled: bool | None = None
     evidence_notices_enabled: bool | None = None
     expected_revision: int | None = Field(default=None, ge=1)
 
@@ -1059,8 +1049,9 @@ class AnalysisArtifact(ApiModel):
 
 
 class AnalysisRunRequest(ApiModel):
+    model_config = ConfigDict(extra="forbid")
+
     lenses: list[AnalysisLens] = Field(default_factory=list)
-    pages: list[AnalysisPage] = Field(default_factory=list)
     ticker: str | None = None
     force: bool = False
 

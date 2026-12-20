@@ -91,10 +91,9 @@ def create_analysis_run(
     request_body: AnalysisRunRequest,
     request: Request,
 ) -> AnalysisRunRecord:
-    selected_lenses = request_body.lenses or [lens_for_page(page) for page in request_body.pages]
     try:
         return app_service(request, "analysis").submit(
-            lenses=selected_lenses or None,
+            lenses=request_body.lenses or None,
             ticker=request_body.ticker,
             trigger="on_demand",
             force=request_body.force,

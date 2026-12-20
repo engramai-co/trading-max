@@ -92,6 +92,14 @@ def test_fake_provider_smoke_runs_portfolio_and_ticker_analysis(
         assert legacy_overview.status_code == 200
         assert legacy_overview.json()["artifactId"] == overview["artifactId"]
 
+        for lenses in ({}, {"lenses": ["technical_regime"]}):
+            rejected = client.post(
+                "/v1/analysis/runs",
+                headers={"Authorization": "Bearer secret"},
+                json={"pages": ["technical"], **lenses},
+            )
+            assert rejected.status_code == 422
+
         submitted = client.post(
             "/v1/analysis/runs",
             headers={"Authorization": "Bearer secret"},

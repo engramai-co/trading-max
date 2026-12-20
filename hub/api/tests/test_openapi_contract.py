@@ -54,6 +54,34 @@ def test_openapi_snapshot_contains_public_contract_surface() -> None:
         assert schema_name in schemas
 
 
+def test_automation_and_analysis_only_accept_current_fields() -> None:
+    schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert not any(
+        key.startswith(("nightly", "intraday"))
+        for key in schemas["AutomationSettings"]["properties"]
+    )
+    assert set(schemas["AutomationSettingsUpdate"]["properties"]) == {
+        "liveEnabled",
+        "performanceEnabled",
+        "researchEnabled",
+        "evidenceNoticesEnabled",
+        "expectedRevision",
+    }
+    assert set(schemas["AnalysisRunRequest"]["properties"]) == {"lenses", "ticker", "force"}
+    for name in ("AutomationSettingsUpdate", "AnalysisRunRequest"):
+        assert schemas[name]["additionalProperties"] is False
+
+
+def test_research_writes_use_canonical_tickers_and_explicit_valuation_inputs() -> None:
+    schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    assert "watchlistTicker" not in schemas["ResearchDirectoryInstrument"]["properties"]
+    assert set(schemas["ResearchModelSaveRequest"]["required"]) == {
+        "family",
+        "formulaVersion",
+        "scenarios",
+    }
+
+
 def test_openapi_describes_both_assistant_tiers() -> None:
     contract = json.loads(CONTRACT.read_text(encoding="utf-8"))
     schemas = contract["components"]["schemas"]
@@ -62,9 +90,15 @@ def test_openapi_describes_both_assistant_tiers() -> None:
         assert "complexRoute" not in schemas[schema].get("required", [])
     assert "complexModels" in schemas["AssistantProviderDescriptor"]["properties"]
     assert "assistantModels" in schemas["IntegrationSummary"]["properties"]
-    assert {"model", "quickModel", "complexModel", "quickReady"} <= schemas["AssistantStatus"][
-        "properties"
-    ].keys()
+    assert set(schemas["AssistantStatus"]["properties"]) == {
+        "ready",
+        "quickReady",
+        "code",
+        "provider",
+        "quickModel",
+        "complexModel",
+        "models",
+    }
 
     endpoint = contract["paths"]["/v1/settings/llm/providers/{provider}/assistant/models"]["post"]
     assert endpoint["requestBody"]["content"]["application/json"]["schema"] == {
@@ -236,6 +270,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "lastConfirmedAt",
         "resolvedAt",
         "mergedIntoEventId",
+        "stalePriceCount",
     }
     assert set(issue["properties"]["issueCode"]["enum"]) == {
         "data_source_stale",

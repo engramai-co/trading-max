@@ -31,7 +31,7 @@ Provisioned macOS hosts run Trading Max under per-user `launchd` `KeepAlive` age
    - In `_defer_termination_signals`, combine `pthread_sigmask` on the current thread (kernel-level deferral for single-threaded runs) with wrapping the main thread's Python signal handlers so process-directed signals delivered via another thread (e.g., background pools) are also deferred across post-swap metadata updates.
    - In `_rotate_single_log_in_dir` (line 1772), create and verify an empty placeholder under a deterministic temporary name inside `dir_fd`, then inside `_defer_termination_signals()` atomically swap `active <-> tmp_name` via `_atomic_swap_in_dir` (`RENAME_SWAP`) before deleting or shifting any generation, and only after the swap succeeds call `_shift_generations_and_place_slot1` to unlink `.keep` (when no free slot exists in `1..keep`), shift `.i -> .(i+1)`, and rename `tmp_name -> .1`.
    - In `Deployment.build`, run `git clone --no-hardlinks --no-checkout` so the standalone candidate retains its own object database when the first in-place checkout moves to the previous-release directory.
-   - In `Deployment.stop`, unload `KeepAlive` launchd jobs before changing the `app` pointer so an old worker cannot restart mid-cutover; unload the legacy backup agent first because it wrote to `STATE_ROOT`.
+   - In `Deployment.stop`, unload `KeepAlive` launchd jobs before changing the `app` pointer so an old worker cannot restart mid-cutover.
    - In `Deployment.rollback`, when an initial rename failed and `self.previous` does not exist, leave `app` untouched if it still resolves to `self.active` rather than moving or deleting it.
 
 ## Consequences

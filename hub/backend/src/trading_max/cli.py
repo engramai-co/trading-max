@@ -401,20 +401,20 @@ def doctor(
                 raise ValueError("invalid capacity values")
             measured = datetime.fromisoformat(capacity["measuredAt"])
             stale = datetime.now(UTC) - measured > MAX_CENSUS_AGE
-            print(
-                f"installation storage: {used / 1e9:.2f} / {limit / 1e9:.2f} GB ({capacity['status']})"
-            )
             if stale:
                 print(f"storage census: stale ({capacity['measuredAt']})")
                 failures.append(
                     "storage census is older than 7 days; rerun tools/storage_budget.py"
                 )
             else:
-                print(f"storage census: {capacity['measuredAt']}")
-            if budget_status(used, limit) == "over-budget":
-                failures.append(
-                    "installation exceeds its storage budget; inspect the capacity report"
+                print(
+                    f"installation storage: {used / 1e9:.2f} / {limit / 1e9:.2f} GB ({capacity['status']})"
                 )
+                print(f"storage census: {capacity['measuredAt']}")
+                if budget_status(used, limit) == "over-budget":
+                    failures.append(
+                        "installation exceeds its storage budget; inspect the capacity report"
+                    )
         except (OSError, KeyError, TypeError, ValueError):
             print("installation storage: capacity report unavailable")
     if failures:

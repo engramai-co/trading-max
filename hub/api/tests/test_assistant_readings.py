@@ -245,7 +245,7 @@ def test_weekly_handoff_rejects_wrong_page_scope_and_period():
         "snapshotId": "synthetic",
         "object": {"benchmark": "VOO"},
     }
-    assert _context({"context": context}, None).page == "overview"
+    assert _context({"context": context}).page == "overview"
     for invalid in (
         {"page": "holdings"},
         {"range": "3M"},
@@ -253,7 +253,7 @@ def test_weekly_handoff_rejects_wrong_page_scope_and_period():
         {"snapshotId": None},
     ):
         with pytest.raises(HTTPException) as error:
-            _context({"context": {**context, **invalid}}, None)
+            _context({"context": {**context, **invalid}})
         assert error.value.status_code == 422
 
 
