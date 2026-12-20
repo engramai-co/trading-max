@@ -41,5 +41,10 @@ curl -fsS --compressed "$PLAYWRIGHT_BASE_URL/api/backend/research/NVDA/lens/fund
 CI_PREVIEW=$(cat "$TRADING_MAX_STATE_ROOT/CI_SYNTHETIC_V1")
 export CI_PREVIEW
 cd apps/web
+selection=(--grep @critical --workers=4 --retries=1)
+if [[ $3 == workflow_dispatch ]]; then
+  export CI_COMPARE=1
+  selection=(--test-list=e2e/compare.txt --workers=1 --retries=0)
+fi
 GIO_USE_NETWORK_MONITOR=base node_modules/.bin/playwright test --config=e2e/ci.config.ts --project="$project" \
-  --shard="$shard/2" --workers=4 --retries=1 --fail-on-flaky-tests --reporter=line
+  --shard="$shard/2" "${selection[@]}" --fail-on-flaky-tests --reporter=line

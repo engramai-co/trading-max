@@ -50,7 +50,7 @@ test.describe("research shell", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
   });
 
-  test("the ticker keeps its heading style through loading, error and retry", async ({ page, isMobile }) => {
+  test("the ticker keeps its heading style through loading, error and retry", { tag: "@critical" }, async ({ page, isMobile }) => {
     const initial = Promise.withResolvers<void>();
     let recover = false;
     await page.route("**/api/backend/research/shell*", async (route) => {
@@ -92,7 +92,7 @@ test.describe("research shell", () => {
     await expect(ticker).toHaveCount(0);
   });
 
-  test("the current list destination is marked and stepping is scoped to its buttons", async ({ page }) => {
+  test("the current list destination is marked and stepping is scoped to its buttons", { tag: "@critical" }, async ({ page }) => {
     await page.goto("/research?ticker=NVDA");
     const tab = page.getByRole("tab", { name: "Overview" });
     const next = page.getByRole("button", { name: "Next", exact: true });
@@ -154,7 +154,7 @@ test.describe("research shell", () => {
     expect((await pinned.boundingBox())?.width).toBe(228);
   });
 
-  test("a failed new lens has its own retry state and keeps focus on its tab", async ({ page }) => {
+  test("a failed new lens has its own retry state and keeps focus on its tab", { tag: "@critical" }, async ({ page }) => {
     let recover = false;
     await page.route("**/api/backend/research/NVDA/lens/analyst?**", (route) =>
       recover ? route.continue() : route.fulfill({ status: 503, json: { detail: "Synthetic interruption" } }),

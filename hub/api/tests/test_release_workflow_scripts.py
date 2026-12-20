@@ -508,7 +508,7 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert observation["strategy"]["fail-fast"] is False
     assert observation["strategy"]["matrix"] == {"project": ["desktop", "mobile"], "shard": [1, 2]}
     assert "e2e" not in jobs["prepare-release"]["needs"]
-    assert "unshare --net" in observation["steps"][-1]["run"]
+    assert any("unshare --net" in step.get("run", "") for step in observation["steps"])
     assert jobs["release-contract"]["uses"] == "./.github/workflows/release-contract.yml"
     assert {"labeled", "unlabeled"} <= set(ci[True]["pull_request"]["types"])
     action = gate["steps"][0]

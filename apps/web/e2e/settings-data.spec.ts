@@ -253,7 +253,7 @@ test.describe("reconstruction market data", () => {
     expect(unexpected).toEqual([]);
   });
 
-  test("a saved change whose settings cannot be reloaded keeps the page, says so once and retries", async ({ page }) => {
+  test("a saved change whose settings cannot be reloaded keeps the page, says so once and retries", { tag: "@critical" }, async ({ page }) => {
     const { panel, unexpected } = await open(page, () => overview([alpaca(false)]));
     const drop = page.locator(".mx-import-drop");
     await drop.locator("input[type=file]").setInputFiles({ name: "synthetic-activity.csv", mimeType: "text/csv", buffer: Buffer.from("Action,Time\n") });
@@ -683,7 +683,7 @@ test("the schedule opens independently and retries a write using the latest revi
   expect(integrationsReads).toBe(0);
 });
 
-test("the schedule announces a failed refresh and successful retry with cached settings", async ({ page, context }) => {
+test("the schedule announces a failed refresh and successful retry with cached settings", { tag: "@critical" }, async ({ page, context }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await page.clock.install();
@@ -723,7 +723,7 @@ test("the schedule announces a failed refresh and successful retry with cached s
   expect(await recovery.evaluate((element, original) => element === original, announcer)).toBe(true);
 });
 
-test("Preferences can save the language selected from the shell", async ({ page, isMobile }) => {
+test("Preferences can save the language selected from the shell", { tag: "@critical" }, async ({ page, isMobile }) => {
   const server = overview([]);
   const { unexpected } = await open(page, () => server);
   await page.route("**/api/backend/profile", (route) => {
