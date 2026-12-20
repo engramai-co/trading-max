@@ -11,6 +11,7 @@ dependencies = [
     "httpx>=0.28,<1",
     "keyring>=25,<26",
     "max-connector==0.2.0",
+    "opentelemetry-sdk>=1.45.2,<2",
     "pandas>=2.2",
     "pydantic>=2.11,<3",
     "pydantic-ai-slim==2.80.0",
