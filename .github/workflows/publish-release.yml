@@ -164,7 +164,7 @@ jobs:
         working-directory: apps/web
         run: |
           set -euo pipefail
-          npm ci
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run build
 
       - name: Generate release SBOM

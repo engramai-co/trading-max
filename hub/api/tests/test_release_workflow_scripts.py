@@ -4206,3 +4206,12 @@ def test_audit_distinguishes_the_unindexed_wheel_from_a_clean_scan(tmp_path, cap
         report.write_text(json.dumps({"dependencies": [package | unexpected]}))
         with pytest.raises(KeyError, match="vulns"):
             advisory_ids(tmp_path)
+
+
+@pytest.mark.parametrize("workflow", ["ci.yml", "release.yml", "publish-release.yml"])
+def test_web_install_disables_dependency_scripts(workflow):
+    source = (ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
+    installs = [line for line in source.splitlines() if "npm ci" in line]
+    assert installs and all(
+        "npm ci --ignore-scripts --no-audit --no-fund" in line for line in installs
+    )
