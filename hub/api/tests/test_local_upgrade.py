@@ -3268,10 +3268,7 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
         "v1.97.30",
         "1.97.30",
         "        with sqlite3.connect(state_root / 'trading_max.db') as _c:\n"
-        "            _tbl = _c.execute(\"SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'\").fetchone()\n"
-        "            _c.execute('UPDATE app_settings SET value = value || \"_mut\" WHERE key = (SELECT key FROM app_settings LIMIT 1)' if _c.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'\").fetchone() else \"SELECT 1\")\n"
-        "            if _c.execute(\"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='accounts'\").fetchone()[0]:\n"
-        "                _c.execute(\"UPDATE accounts SET name = name || '-v30'\")\n"
+        "            _c.execute(\"INSERT INTO automation_preferences (preference_id, nightly_enabled, intraday_enabled, revision, updated_at) VALUES ('local', 0, 0, 1, '2001-01-01T00:00:00+00:00') ON CONFLICT(preference_id) DO UPDATE SET revision = revision + 1, updated_at = '2001-01-01T00:00:00+00:00'\")\n"
         "            _c.commit()\n",
     )
     make_setup_mutator_tag(
