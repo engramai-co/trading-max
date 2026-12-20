@@ -21,7 +21,13 @@ from trading_max.analytics.ledger import (
     transaction_marker_rows,
 )
 from trading_max.analytics.nav import append_valuation
-from trading_max.domain.broker_balance import format_broker_decimal
+from trading_max.domain.broker_balance import (
+    broker_balance_tolerance,
+    format_broker_decimal,
+    parse_broker_decimal,
+    reconcile_broker_balance,
+    reconcile_broker_components,
+)
 
 from hub.backend.tests.unit.test_gbp_ledger import export, ledger_row
 
@@ -53,7 +59,7 @@ def test_recovered_capital_can_exceed_cost_but_unverified_cash_is_rejected():
     assert metrics.diluted_cost_gbp == Decimal("-10.00")
     assert metrics.diluted_cost_per_share_gbp == Decimal("-5.00")
     campaign.issues.append("missing FX")
-    with pytest.raises(ValueError, match="verified GBP"):
+    with pytest.raises(ValueError, match=r"^diluted cost requires verified GBP campaign amounts$"):
         calculate_diluted_cost(campaign, 2)
 
 
@@ -211,3 +217,76 @@ def test_invalid_ledger_evidence_stops_cash_replay(tmp_path, stamp, previous, si
             previous_nav=old.encode() if previous else None,
             cash_transactions_path=api if sidecar is not None else None,
         )
+
+
+@pytest.mark.parametrize("shares", [0, Decimal("0.000000001")])
+def test_negligible_shares_and_zero_cost_have_no_unit_basis_or_recovery_ratio(shares):
+    campaign = Campaign("AAA", "Alpha", pd.Timestamp(STAMP), distributions=0.01)
+    metrics = calculate_diluted_cost(campaign, shares)
+    assert metrics.diluted_cost_gbp == Decimal("-0.01")
+    assert metrics.diluted_cost_per_share_gbp is None
+    assert metrics.capital_recovery_ratio is None
+
+
+@pytest.mark.parametrize(
+    ("amount", "places", "expected"),
+    [
+        ("-0.00", 0, "0"),
+        ("0", 1, "0.0"),
+        ("13", 0, "13"),
+        ("-13", 1, "-13.0"),
+        ("13.000", 0, "13"),
+        ("0.04", 3, "0.040"),
+        ("-1.02000", 2, "-1.02"),
+        ("1.23456789100", 8, "1.234567891"),
+    ],
+)
+def test_broker_format_preserves_sign_and_significant_fraction(amount, places, expected):
+    assert format_broker_decimal(Decimal(amount), min_decimals=places) == expected
+
+
+def test_broker_numbers_preserve_grouped_pence_and_canonical_zero():
+    assert parse_broker_decimal(" 1,234.56 ") == Decimal("1234.56")
+    assert parse_broker_decimal("-0.00").as_tuple() == Decimal(0).as_tuple()
+    balanced = reconcile_broker_components("10.01", "20.02", "30.03")
+    assert str(balanced.delta_gbp) == str(balanced.residual_gbp) == "0"
+    assert balanced.components_gbp == balanced.total_gbp == Decimal("30.03")
+    assert balanced.tolerance_gbp == Decimal("0.02")
+    assert balanced.within_tolerance
+
+
+def test_explicit_tolerance_basis_is_independent_of_reported_total():
+    for components, delta, residual, accepted in [
+        ("9.95", "-0.05", "0.05", True),
+        ("10.06", "0.06", "-0.06", False),
+    ]:
+        result = reconcile_broker_balance(components, "10.00", tolerance_basis="-100")
+        assert result.tolerance_gbp == Decimal("0.05")
+        assert result.delta_gbp == Decimal(delta)
+        assert result.residual_gbp == Decimal(residual)
+        assert result.within_tolerance is accepted
+
+
+@pytest.mark.parametrize(
+    ("raw", "reason"),
+    [(None, "missing numeric"), ("n/a", "invalid numeric"), (float("inf"), "non-finite")],
+)
+def test_bad_numeric_input_reports_reason_and_default_field(raw, reason):
+    with pytest.raises(ValueError, match=f"^{reason} value"):
+        parse_broker_decimal(raw)
+
+
+@pytest.mark.parametrize(
+    ("read", "field"),
+    [
+        (lambda: reconcile_broker_components(None, 1, 1), "cash"),
+        (lambda: reconcile_broker_components(1, None, 1), "invested"),
+        (lambda: reconcile_broker_balance(None, 1), "components"),
+        (lambda: reconcile_broker_balance(1, None), "total"),
+        (lambda: reconcile_broker_balance(1, 1, tolerance_basis=""), "tolerance basis"),
+        (lambda: broker_balance_tolerance(None), "tolerance basis"),
+    ],
+)
+def test_reconciliation_identifies_the_missing_component(read, field):
+    with pytest.raises(ValueError, match=f"^missing numeric {field}$"):
+        read()
