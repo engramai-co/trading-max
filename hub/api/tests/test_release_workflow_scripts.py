@@ -31,6 +31,42 @@ def step_script(workflow: str, name: str) -> str:
 
 
 @pytest.mark.parametrize(
+    ("module", "killed", "total", "tool_exit", "expected_exit"),
+    [
+        ("analytics/diluted_cost", 79, 100, 0, 1),
+        ("domain/broker_balance", 79, 100, 0, 1),
+        ("domain/broker_balance", 80, 100, 0, 0),
+        ("analytics/historical_nav", 74, 96, 0, 0),
+        ("analytics/ledger", 0, 0, 0, 1),
+        ("analytics/ledger", 0, 10, 2, 2),
+    ],
+)
+def test_weekly_mutation_score_gate(tmp_path, module, killed, total, tool_exit, expected_exit):
+    stats = tmp_path / "money/mutants/mutmut-cicd-stats.json"
+    stats.parent.mkdir(parents=True)
+    stats.write_text(json.dumps({"killed": killed, "total": total}))
+    summary = tmp_path / "summary"
+    script = step_script("weekly-money-mutations.yml", "Mutate one money module")
+    result = subprocess.run(
+        ["/bin/bash", "-ec", f"mutmut() {{ return {tool_exit}; }}\n{script}"],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "RUNNER_TEMP": str(tmp_path),
+            "MODULE": module,
+            "GITHUB_STEP_SUMMARY": str(summary),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == expected_exit, result.stderr
+    if total and not tool_exit:
+        assert f"{module} killed {killed}/{total} ({killed / total:.2%})" in summary.read_text()
+        assert json.loads(stats.read_text())["score_percent"] == round(100 * killed / total, 2)
+
+
+@pytest.mark.parametrize(
     ("repo", "is_fork", "git_ref", "tag", "expected_ok"),
     [
         ("engramai-co/trading-max", "false", "refs/tags/v1.2.3", "v1.2.3", True),

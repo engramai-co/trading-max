@@ -1,0 +1,107 @@
+name: Weekly money mutation tests
+
+on:
+  schedule:
+    - cron: "17 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mutate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 185
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - analytics/accounts
+          - analytics/diluted_cost
+          - analytics/fx
+          - analytics/historical_nav
+          - analytics/ledger
+          - analytics/nav
+          - application/broker_stages
+          - application/broker_sync
+          - domain/broker_balance
+          - domain/transaction_identity
+          - ingestion/brokers/trading212
+        include:
+          - module: analytics/historical_nav
+            minutes: 180
+          - module: analytics/ledger
+            minutes: 90
+          - module: ingestion/brokers/trading212
+            minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - run: uv sync --all-packages --group mutation --frozen
+
+      - name: Mutate one money module
+        timeout-minutes: ${{ matrix.minutes || 30 }}
+        env:
+          MODULE: ${{ matrix.module }}
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/money"
+          mkdir -p "$work/hub/backend/tests/unit"
+          cp -R hub/backend/src "$work/src"
+          cp -R hub/backend/migrations "$work/hub/backend/"
+          cp hub/backend/tests/unit/test_{account_policy_stage,account_stages,fx,gbp_ledger,ledger}.py \
+             hub/backend/tests/unit/test_{historical_nav,intraday_reconstruction,live_cash_flows,nav,nav_stage}.py \
+             hub/backend/tests/unit/test_{trading212_adapter,transaction_identity,broker_recovery,money_boundaries}.py \
+             "$work/hub/backend/tests/unit/"
+          export PATH="$PWD/.venv/bin:$PATH"
+          cd "$work"
+          cat > setup.cfg <<EOF
+          [tool:pytest]
+          pythonpath = src .
+
+          [mutmut]
+          source_paths = src
+          only_mutate = src/trading_max/$MODULE.py
+          also_copy = hub
+          max_stack_depth = 5
+          pytest_add_cli_args_test_selection = hub/backend/tests/unit
+          EOF
+          export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
+          mutmut run --max-children 2
+          mutmut export-cicd-stats
+          mutmut results > survivors.txt
+          cat mutants/mutmut-cicd-stats.json survivors.txt
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          gated_modules = {"analytics/diluted_cost", "domain/broker_balance"}
+          module = os.environ["MODULE"]
+          path = Path("mutants/mutmut-cicd-stats.json")
+          stats = json.loads(path.read_text())
+          killed, total = stats["killed"], stats["total"]
+          if not total:
+              raise SystemExit("No mutations generated")
+          stats.update(module=module, score_percent=round(100 * killed / total, 2))
+          path.write_text(json.dumps(stats, indent=2) + "\n")
+          summary = f"{module} killed {killed}/{total} ({killed / total:.2%})"
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(summary + "\n")
+          if module in gated_modules and killed * 5 < total * 4:
+              raise SystemExit("Mutation score below 80%")
+          PY
+
+      - name: Upload mutation results
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: money-mutations-${{ strategy.job-index }}
+          path: |
+            ${{ runner.temp }}/money/survivors.txt
+            ${{ runner.temp }}/money/mutants/mutmut-cicd-stats.json
+            ${{ runner.temp }}/money/mutants/src/trading_max/${{ matrix.module }}.py*
+          if-no-files-found: error
