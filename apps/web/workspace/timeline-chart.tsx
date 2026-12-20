@@ -168,12 +168,15 @@ export function TimelineChart({
           const a=rows.get(start), b=rows.get(end);
           if (a!=null && b!=null) onBrush(dates[a], dates[b]);
         })}
-      overlay={moneyLayout && <>
+      overlay={moneyLayout ? <>
         <div className="mx-money-timeline-heading absolute inset-x-0 pointer-events-none" style={{ top: moneyLayout.valueHeading }}>
           <Legend items={layers[1].lines.map((line, index) => ({ label: line.name, dashed: line.dashed, dash: line.dash, colour: timelineLineColour(colours, 1, index, line) }))} />
         </div>
         <div className="mx-money-timeline-heading absolute inset-x-0 pointer-events-none" style={{ top: moneyLayout.drawdownHeading }}>{drawdownHeading}</div>
-      </>}
+      </> : layers.slice(1).map((layer, index) => (
+        <h3 data-chart-heading key={layer.label} className="pointer-events-none absolute left-0 text-xs font-medium"
+          style={{ top: option.grid[index + 1].top - 28 }}>{layer.label}</h3>
+      ))}
       readout={readout}
       height={plotHeight}
       option={buildOption}

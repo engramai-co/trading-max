@@ -103,7 +103,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0056](0056-chart-readout-and-value-axes.md) | Minimal Chart Reading Contract and Numeric Value Axes | Accepted |
 | [ADR-0057](0057-client-document-title.md) | Client-Owned Localized Document Titles | Accepted |
 | [ADR-0058](0058-command-search-boundaries.md) | Command Palette Search Scope and Width Folding | Accepted |
-| [ADR-0059](0059-desktop-url-presentation-boundary.md) | URL-Explicit Desktop Presentation with Zero Native IPC | Retired — Desktop presentation removed from `main`; `/desktop/*` redirects to web routes for one release and `/api/desktop` returns 404. |
+| [ADR-0059](0059-desktop-url-presentation-boundary.md) | URL-Explicit Desktop Presentation with Zero Native IPC | Retired — Desktop presentation removed from `main`; `/desktop/*` and `/api/desktop` return 404. |
 | [ADR-0060](0060-exposure-taxonomy-overrides.md) | Exposure Region and GICS Sector Taxonomy Overrides | Accepted |
 | [ADR-0061](0061-flip-selection-indicators.md) | Viewport-Space FLIP Selection Indicators | Accepted |
 | [ADR-0062](0062-global-map-cartogram-and-touch-targets.md) | Global Market Cartogram and SVG Map Touch Targets | Accepted |

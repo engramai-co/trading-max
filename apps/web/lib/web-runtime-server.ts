@@ -20,6 +20,7 @@ const WEB_RUNTIME_FILENAME = "web-runtime.json";
 const HEARTBEAT_INTERVAL_MS = 30_000;
 
 let telemetryStarted = false;
+let cleanupWarningIssued = false;
 
 function isSymlinkPath(targetPath: string): boolean {
   try {
@@ -29,10 +30,8 @@ function isSymlinkPath(targetPath: string): boolean {
   }
 }
 
-function resolveDataRoot(): string | null {
-  const configured =
-    process.env.TRADING_MAX_DATA_ROOT?.trim() ||
-    process.env.TRADING_MAX_STATE_ROOT?.trim();
+function resolveStateRoot(): string | null {
+  const configured = process.env.TRADING_MAX_STATE_ROOT?.trim();
   return configured ? path.resolve(configured) : null;
 }
 
@@ -72,10 +71,16 @@ function writeWebRuntimeFile(
       mode: 0o600,
     });
     renameSync(tempPath, filePath);
-  } finally {
+  } catch (publishError) {
     try {
       unlinkSync(tempPath);
-    } catch {}
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== "ENOENT" && !cleanupWarningIssued) {
+        cleanupWarningIssued = true;
+        console.warn("Web runtime cleanup failed. Check runtime/.pending-web-*.tmp");
+      }
+    }
+    throw publishError;
   }
 }
 
@@ -83,7 +88,7 @@ export function startWebRuntimeTelemetry(): void {
   if (telemetryStarted) return;
   if (process.env.NEXT_PHASE === PHASE_PRODUCTION_BUILD) return;
 
-  const dataRoot = resolveDataRoot();
+  const dataRoot = resolveStateRoot();
   const status = webComponentRuntimeStatus();
   if (!dataRoot || !status) return;
 

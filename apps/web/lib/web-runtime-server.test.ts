@@ -10,6 +10,8 @@ describe("web runtime telemetry publisher", () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    vi.doUnmock("node:fs");
     vi.resetModules();
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
@@ -28,7 +30,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-03T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
     const signalSpy = vi.spyOn(process, "once");
@@ -82,6 +84,32 @@ describe("web runtime telemetry publisher", () => {
     signalSpy2.mockRestore();
   });
 
+  it.each([["ENOENT", 0], ["EACCES", 1]] as const)("contains publish and cleanup failures (%s)", async (code, warnings) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-cleanup-"));
+    tempDirs.push(root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
+    vi.doMock("./health-server", () => ({ webComponentRuntimeStatus: () => ({}) }));
+    const unlink = vi.fn(() => { throw Object.assign(new Error(), { code }); });
+    vi.doMock("node:fs", async (original) => ({
+      ...await original<typeof import("node:fs")>(),
+      renameSync: () => { throw new Error("publish failed"); },
+      unlinkSync: unlink,
+    }));
+    const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+    try {
+      startWebRuntimeTelemetry();
+      vi.advanceTimersByTime(30_000);
+      expect(unlink).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(warnings);
+      if (warnings) expect(warn).toHaveBeenCalledWith(expect.stringContaining(".pending-web-"));
+    } finally {
+      vi.useRealTimers();
+      vi.doUnmock("./health-server");
+    }
+  });
+
   it("refuses symlink runtime targets", async () => {
     const root = mkdtempSync(path.join(os.tmpdir(), "tm-web-symlink-"));
     tempDirs.push(root);
@@ -99,7 +127,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-03T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
     startWebRuntimeTelemetry();
@@ -121,7 +149,7 @@ describe("web runtime telemetry publisher", () => {
       webBuildTime: "2026-12-15T07:00:00Z",
       webBuildHeader: "x-trading-max-web-build",
     }));
-    vi.stubEnv("TRADING_MAX_DATA_ROOT", root);
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
     vi.stubEnv("TRADING_MAX_DEPLOYMENT_MODE", "personal_tailnet");
     vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "tailscale BackendState is Starting");
 

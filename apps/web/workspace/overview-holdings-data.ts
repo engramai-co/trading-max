@@ -158,7 +158,7 @@ export function holdingsLedger({ holdings, technical, valuations, etfs, signals 
       fund,
       etf,
       isin: positions[0].fundIsin || etf?.isin || null,
-      score: finite(holdingTechnical(technical, ticker, positions)?.score),
+      score: finite(holdingTechnical(technical, positions)?.score),
       upside: finite(valuation?.ev5Upside),
       baselineId: valuation?.baselineModelId,
       colour: coloured ? colours++ : null,

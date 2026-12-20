@@ -17,4 +17,4 @@ Putting provenance prose inside tooltips duplicates screen-reader output. Catego
 
 ## Consequences
 
-- `timeline-option.ts` still paints the return-comparison lower drawdown heading via canvas `graphic` (`cmt1-e-excuses.md`).
+- Timeline pane headings are HTML overlays aligned to the chart grids so readers can navigate them outside the canvas.

@@ -1,3 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { LocaleProvider } from "@/components/locale-provider";
+import { TimelineChart } from "./timeline-chart";
 import { describe, expect, it } from "vitest";
 import type { ChartColours } from "@/ui/charts/palette";
 import { includeDailyMarkers, timelineOption, type TimelineLayer } from "./timeline-option";
@@ -29,6 +33,12 @@ const options = () =>
   );
 
 describe("shared performance timeline", () => {
+  it("renders the comparison drawdown heading above its grid outside the canvas", () => {
+    const chart = createElement(TimelineChart, { dates, layers: [layers[0], layers[2]], label: "Returns" });
+    const html = renderToStaticMarkup(createElement(LocaleProvider, null, chart));
+    expect(html).toMatch(/<h3[^>]*data-chart-heading[^>]*top:264px[^>]*>Drawdown<\/h3>/);
+  });
+
   it("keeps a short single chart's axis labels inside its canvas", () => {
     const dates = Array.from({ length: 6 }, (_, i) => new Date(Date.UTC(2026, 10, 13, 8, i * 10)).toISOString());
     const single = [{ label: "Net P&L", lines: [{ name: "P&L", values: [0, -3, -6, -9, -8, -8] }] }];
@@ -115,6 +125,7 @@ describe("shared performance timeline", () => {
   });
   it("keeps each unit on its own axis while aligning every layer to the same dates", () => {
     const option = options();
+    expect(option.graphic).toBeUndefined();
     const axes = option.xAxis as Array<{
       min: number;
       max: number;

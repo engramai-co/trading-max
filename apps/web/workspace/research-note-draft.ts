@@ -16,7 +16,7 @@ export type NoteDraft = {
 export type NoteDraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 const DRAFT_PREFIX = "tm-research-note-draft:";
-const memoryDrafts = new Map<string, string>();
+const memoryDrafts = new Map<string, string | null>();
 
 export function emptyNoteDraft(): NoteDraft {
   return {
@@ -99,10 +99,15 @@ function removeStored(key: string, storage?: NoteDraftStorage): void {
     storage.removeItem(key);
     return;
   }
-  memoryDrafts.delete(key);
+  memoryDrafts.set(key, null);
+  const target = browserStorage();
+  if (!target) return;
   try {
-    browserStorage()?.removeItem(key);
-  } catch {}
+    target.removeItem(key);
+    memoryDrafts.delete(key);
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+  }
 }
 
 function parseNoteDraft(raw: string | null, noteId?: string): NoteDraft | null {

@@ -23,6 +23,15 @@ describe("research time axis", () => {
     }
   });
 
+  it("labels trailing P/E across years and every day in a short NTM history", () => {
+    const trailing = researchTimeAxis(at("2024-01-02"), at("2025-07-03"), "en", now);
+    expect(["2024-08-01", "2025-01-01", "2025-06-01"].map(day => trailing.formatter(at(day))))
+      .toEqual(["Aug 2024", "2025", "Jun"]);
+    const ntm = researchTimeAxis(at("2026-08-01"), at("2026-08-05"), "en", now);
+    expect([1, 2, 3, 4, 5].map(day => ntm.formatter(Date.UTC(2026, 7, day))))
+      .toEqual(["1 Aug", "2 Aug", "3 Aug", "4 Aug", "5 Aug"]);
+  });
+
   it("labels years across a long history", () => {
     const axis = researchTimeAxis(at("2019-01-02"), at("2026-11-17"), "zh", now);
     expect(axis.minInterval).toBeGreaterThanOrEqual(365 * 86_400_000);

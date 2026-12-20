@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import secrets
 import shlex
 import sqlite3
@@ -100,7 +101,7 @@ def _bootstrap_defaults(
     return {
         "TRADING_MAX_ENV": "production",
         "TRADING_MAX_DEPLOYMENT_MODE": "local_workstation",
-        "TRADING_MAX_DATA_ROOT": str(state_root),
+        "TRADING_MAX_STATE_ROOT": str(state_root),
         "TRADING_MAX_API_HOST": "127.0.0.1",
         "TRADING_MAX_API_PORT": "8421",
         "TRADING_MAX_API_TOKEN": token,
@@ -136,9 +137,19 @@ def setup(state_root: Path) -> int:
         credential_service=credential_service,
     )
     values = {**defaults, **existing}
+    legacy_root = values.pop("TRADING_MAX_DATA_ROOT", None)
     values.setdefault("TRADING_MAX_API_TOKEN", token)
     values.setdefault("PORTFOLIO_BACKEND_TOKEN", token)
-    if values != existing:
+    if legacy_root == str(state_root) and values.keys() - existing.keys() == {
+        "TRADING_MAX_STATE_ROOT"
+    }:
+        migrated = re.sub(
+            rb"(?m)^([ \t]*)TRADING_MAX_DATA_ROOT(?=[ \t]*=)",
+            rb"\1TRADING_MAX_STATE_ROOT",
+            env_path.read_bytes(),
+        )
+        atomic_bytes(env_path, migrated)
+    elif values != existing:
         _write_env(env_path, values)
     else:
         env_path.chmod(0o600)
@@ -332,7 +343,7 @@ def doctor(
                 "custom state root uses the shared default credential namespace; "
                 "plan an explicit credential migration before isolating this installation"
             )
-        configured_root = bootstrap.get("TRADING_MAX_DATA_ROOT")
+        configured_root = bootstrap.get("TRADING_MAX_STATE_ROOT")
         if not configured_root or not configured_root.strip():
             failures.append("bootstrap data root is missing")
         else:

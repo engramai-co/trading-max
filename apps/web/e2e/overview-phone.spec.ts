@@ -35,7 +35,7 @@ const lens = (large: boolean) => ({
   view: "overview", generatedAt: brokerAsOf, researchAsOf: "",
   runId: "synthetic-phone", brokerAsOf,
   holdings: [{
-    ticker: "NVDA", name: "Synthetic Nvidia", account: "A",
+    ticker: "NVDA", researchTicker: "NVDA", name: "Synthetic Nvidia", account: "A",
     currentValueGbp: 10_000, allocationPct: 18, costGbp: 8_000, pnlGbp: 2_000, pnlPct: 0.25,
   }],
   technical: [{ ticker: "NVDA", score: 55, rsi: 50 }],

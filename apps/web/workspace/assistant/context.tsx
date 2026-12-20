@@ -227,10 +227,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const [externalRevision, setExternalRevision] = useState(0);
   const [confirmedRevision, setConfirmedRevision] = useState(0);
   const waitingForConsent = confirmedRevision !== externalRevision;
-  const legacyConsent = settings.data && settings.data.enabled && settings.data.acceptedConsentRevision === settings.data.consentRevision;
-  const optedIn = profile.data?.assistantEnabled ?? (externalRevision === 0 ? legacyConsent : undefined);
-  const checkStatus = visible && !waitingForConsent && (optedIn === true ||
-    (externalRevision === 0 && optedIn === undefined && effectiveOpen && !profile.isPending));
+  const optedIn = profile.data?.assistantEnabled;
+  const checkStatus = visible && !waitingForConsent && optedIn === true;
   const status = useQuery({ queryKey: [...assistantStatusKey, settings.data?.revision ?? null, externalRevision],
     queryFn: ({ signal }) => withTimeoutSignal(signal, 4000, (combined) =>
       api<AssistantStatus>("/assistant/status", { signal: combined, priority: "low" })),
@@ -348,7 +346,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   );
   const pending = profile.isPending ||
     (visible && ((waitingForConsent && !profile.isError) || (checkStatus && (status.isPending || status.isFetching))));
-  return <Context.Provider value={{ visible, open: effectiveOpen, ready, chatReady, suspended, consented: visible && !waitingForConsent && optedIn === true && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff: visible ? handoff : null }}>
+  return <Context.Provider value={{ visible, open: effectiveOpen, ready, chatReady, suspended, consented: checkStatus && !consentDenied, retryStatus, pending, model: chatReady ? status.data?.complexModel ?? null : null, code, toggle, close, closeForCitation, consumeCitationDismissal, pageCard, setPageCard, pageContext: resolvedPageContext, setPageContext, researchChartWindows, setResearchChartWindows, continueInSidebar, handoff: visible ? handoff : null }}>
     {children}
   </Context.Provider>;
 }

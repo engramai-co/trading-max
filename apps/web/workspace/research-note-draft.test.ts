@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { components } from "@/lib/api-schema";
 import {
   clearNoteDraft,
@@ -132,6 +132,31 @@ describe("research note drafts", () => {
     expect(openNoteDraft("SYNT").title).toBe("Fallback draft");
     clearNoteDraft("SYNT");
     expect(openNoteDraft("SYNT")).toEqual(blank);
+  });
+
+  it.each(["discard", "revert"])("keeps a failed %s deleted until a new draft is saved", (action) => {
+    const storage = memoryStore();
+    const blank = emptyNoteDraft();
+    vi.stubGlobal("sessionStorage", storage);
+    try {
+      saveNoteDraft(action, undefined, { ...blank, title: "Old" }, blank);
+      storage.removeItem = () => { throw new DOMException("Blocked", "SecurityError"); };
+      if (action === "discard") clearNoteDraft(action);
+      else saveNoteDraft(action, undefined, blank, blank);
+      expect(storage.data.has(noteDraftKey(action))).toBe(true);
+      expect(openNoteDraft(action)).toEqual(blank);
+
+      const write = storage.setItem;
+      storage.setItem = () => { throw new DOMException("Full", "QuotaExceededError"); };
+      saveNoteDraft(action, undefined, { ...blank, title: "Local" }, blank);
+      expect(openNoteDraft(action).title).toBe("Local");
+      clearNoteDraft(action);
+      storage.setItem = write;
+      saveNoteDraft(action, undefined, { ...blank, title: "New" }, blank);
+      expect(openNoteDraft(action).title).toBe("New");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("builds API inputs preserving trimmed fields, evidence URLs, and expectedRevision", () => {

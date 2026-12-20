@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import io
 import json
@@ -671,10 +672,10 @@ def _rewrite_api_uvicorn_and_imports(api_pkg_dir: Path, *, legacy: bool) -> None
     main_py = api_pkg_dir / "__main__.py"
     if main_py.is_file():
         main_text = main_py.read_text(encoding="utf-8")
-        target = '"services.api.trading_max_api.app:app"' if legacy else '"trading_max_api.app:app"'
+        prefix = "services.api." if legacy else ""
         updated_main = re.sub(
-            r'"(?:services\.api\.)?trading_max_api\.app:app"',
-            target,
+            r'"(?:services\.api\.)?trading_max_api\.app:(app|create_app)"',
+            rf'"{prefix}trading_max_api.app:\1"',
             main_text,
         )
         if updated_main != main_text:
@@ -692,14 +693,10 @@ def _rewrite_package_json_api_scripts(checkout: Path, *, legacy: bool) -> None:
     if not pkg_path.is_file():
         return
     text = pkg_path.read_text(encoding="utf-8")
-    target = (
-        "uvicorn services.api.trading_max_api.app:app"
-        if legacy
-        else "uvicorn trading_max_api.app:app"
-    )
+    prefix = "services.api." if legacy else ""
     updated = re.sub(
-        r"uvicorn\s+(?:services\.api\.)?trading_max_api\.app:app",
-        target,
+        r"uvicorn\s+(?:services\.api\.)?trading_max_api\.app:(app|create_app)\b",
+        rf"uvicorn {prefix}trading_max_api.app:\1",
         text,
     )
     if updated != text:
@@ -1036,6 +1033,37 @@ def _collect_descendants(root_pid: int) -> tuple[list[int], list[int]]:
     return pids, sorted(pgids)
 
 
+def _wait_for_upgrade_locks(checkout: Path, state: Path) -> None:
+    deadline = time.monotonic() + 5
+    for path in (
+        checkout / ".git/trading-max-upgrade.lock",
+        state.with_name(f".{state.name}.trading-max-upgrade.lock"),
+        state / "runtime/upgrade.lock",
+    ):
+        with path.open("r+") as lock:
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        pytest.fail(f"upgrade lock still held after SIGKILL: {path}")
+                    time.sleep(0.05)
+
+
+def _wait_for_process_group_exit(pid: int, pgid: int) -> None:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        table = subprocess.check_output([PS, "-axo", "pid=,pgid="], text=True, timeout=5)
+        if all(
+            int(process) != pid and int(group) != pgid
+            for process, group in (line.split() for line in table.splitlines())
+        ):
+            return
+        time.sleep(0.05)
+    pytest.fail(f"process {pid} or group {pgid} still present after SIGKILL")
+
+
 def _pid_running(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -1300,6 +1328,16 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     assert web_before == "synthetic-1.97.16"
 
     env_file = state_root / "secrets/trading_max.env"
+    expected_env = env_file.read_bytes()
+    legacy_env = expected_env.replace(b"TRADING_MAX_STATE_ROOT=", b"TRADING_MAX_DATA_ROOT=")
+    env_file.write_bytes(legacy_env)
+    agents = list((home / "Library/LaunchAgents").glob("com.engram.trading-max.local.*.plist"))
+    assert len(agents) == 3
+    for agent in agents:
+        payload = plistlib.loads(agent.read_bytes())
+        variables = payload["EnvironmentVariables"]
+        variables["TRADING_MAX_DATA_ROOT"] = variables.pop("TRADING_MAX_STATE_ROOT")
+        agent.write_bytes(plistlib.dumps(payload))
     env_file.chmod(0o644)
     (state_root / "runtime/start.pid").write_text("999999\n", encoding="utf-8")
 
@@ -1372,6 +1410,11 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
         (state_root / "runtime/start.pid").unlink(missing_ok=True)
 
     assert up_res.returncode == 0, up_res.stdout + up_res.stderr
+    assert env_file.read_bytes() == expected_env
+    for agent in agents:
+        variables = plistlib.loads(agent.read_bytes())["EnvironmentVariables"]
+        assert variables["TRADING_MAX_STATE_ROOT"] == str(state_root)
+        assert "TRADING_MAX_DATA_ROOT" not in variables
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     ready_after, web_after = _wait_ready(api_port, web_port)
     assert ready_after["status"] == "ready"
@@ -1430,6 +1473,7 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
     assert web_rb1 == "synthetic-1.97.17"
     assert not global_uv_fail.exists() and not global_npm_fail.exists()
 
+    env_file.write_bytes(legacy_env)
     fail_ready_env = {
         **env,
         "TRADING_MAX_UPGRADE_WAIT_SECONDS": "4",
@@ -1445,6 +1489,7 @@ def test_upgrade_login_service_mode_live_wal_backup_rollback_and_uninstall(
         timeout=90,
     )
     assert fail_ready.returncode != 0
+    assert env_file.read_bytes() == expected_env
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     backups_v19 = sorted(backup_root.glob("upgrade-*-to-v1.97.19"))
     assert len(backups_v19) == 1
@@ -1639,7 +1684,6 @@ def test_schema_migration_failure_keeps_services_stopped_and_refuses_downgrade(
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -2564,8 +2608,7 @@ def test_concurrent_upgrade_lock_and_sigkill_recover(upgrade_env: dict) -> None:
             p1.kill()
             p1.wait(timeout=5)
 
-    time.sleep(0.5)
-
+    _wait_for_upgrade_locks(checkout, upgrade_env["state_root"])
     blocked = subprocess.run(
         ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
         cwd=checkout,
@@ -2698,10 +2741,10 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
             "        _s.signal(_s.SIGTERM, _s.SIG_IGN)\n"
             "        if os.fork() == 0:\n"
             "            _s.signal(_s.SIGTERM, _s.SIG_IGN)\n"
+            f"            __import__('pathlib').Path({str(paused_flag)!r}).write_text(str(os.getpid()))\n"
             "            _t.sleep(1.2)\n"
             f"            __import__('pathlib').Path({str(late_write)!r}).write_text('late-child', encoding='utf-8')\n"
             "            os._exit(0)\n"
-            f"        __import__('pathlib').Path({str(paused_flag)!r}).write_text('1', encoding='utf-8')\n"
             "        for _ in range(150):\n"
             "            _t.sleep(0.1)\n"
             f"        __import__('pathlib').Path({str(late_write)!r}).write_text('late-main', encoding='utf-8')\n"
@@ -2717,10 +2760,9 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    recorded_pgid = None
     try:
         deadline = time.monotonic() + 20.0
-        while not paused_flag.exists():
+        while not paused_flag.exists() or not paused_flag.stat().st_size:
             if p1.poll() is not None:
                 pytest.fail(
                     f"p1 exited early: {p1.stdout.read().decode('utf-8', errors='replace') if p1.stdout else ''}"
@@ -2733,6 +2775,7 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
             (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
         )
         assert cj["active_subprocesses"], "active_subprocesses must be recorded in journal"
+        child_pid = int(paused_flag.read_text())
         recorded_pgid = int(cj["active_subprocesses"][0]["pgid"])
 
         calls_before_kill = (
@@ -2743,20 +2786,14 @@ def test_sigkill_reaps_sigterm_ignoring_pgid_and_refuses_live_subprocesses(
         if p1.stdout:
             p1.stdout.close()
 
-        time.sleep(1.6)
+        _wait_for_process_group_exit(child_pid, recorded_pgid)
+        _wait_for_upgrade_locks(checkout, state_root)
         assert not late_write.exists(), (
             "SIGTERM-ignoring subprocess or child wrote after upgrade SIGKILL"
         )
         if calls_log.is_file():
             after_lines = calls_log.read_text(encoding="utf-8").splitlines()[calls_before_kill:]
             assert not any("oauth:install" in ln or "npm " in ln for ln in after_lines)
-        ps_pgid = subprocess.run(
-            [PS, "-axo", "pgid="],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert str(recorded_pgid) not in {line.strip() for line in ps_pgid.stdout.splitlines()}
     finally:
         pause_marker.unlink(missing_ok=True)
         paused_flag.unlink(missing_ok=True)
@@ -3205,6 +3242,9 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
             ),
             encoding="utf-8",
         )
+        if tag == "v1.97.33":
+            (checkout / "deploy/local/start.sh").write_text("exit 1\n")
+            _git("add", "deploy/local/start.sh", cwd=checkout)
         orig_cli = cli_py.read_text(encoding="utf-8")
         assert setup_marker_target in orig_cli
         cli_py.write_text(
@@ -3227,37 +3267,40 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
     make_setup_mutator_tag(
         "v1.97.30",
         "1.97.30",
-        "        import os, sqlite3\n"
-        "        _sr = Path(os.environ['TRADING_MAX_DATA_ROOT'])\n"
-        "        with sqlite3.connect(_sr / 'trading_max.db') as _c:\n"
-        "            _tbl = _c.execute(\"SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'\").fetchone()\n"
-        "            _c.execute('UPDATE app_settings SET value = value || \"_mut\" WHERE key = (SELECT key FROM app_settings LIMIT 1)' if _c.execute(\"SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'\").fetchone() else \"SELECT 1\")\n"
-        "            if _c.execute(\"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='accounts'\").fetchone()[0]:\n"
-        "                _c.execute(\"UPDATE accounts SET name = name || '-v30'\")\n"
+        "        with sqlite3.connect(state_root / 'trading_max.db') as _c:\n"
+        "            _c.execute(\"INSERT INTO automation_preferences (preference_id, nightly_enabled, intraday_enabled, revision, updated_at) VALUES ('local', 0, 0, 1, '2001-01-01T00:00:00+00:00') ON CONFLICT(preference_id) DO UPDATE SET revision = revision + 1, updated_at = '2001-01-01T00:00:00+00:00'\")\n"
         "            _c.commit()\n",
     )
     make_setup_mutator_tag(
         "v1.97.31",
         "1.97.31",
-        "        import os\n"
-        "        Path(os.environ['TRADING_MAX_DATA_ROOT'], 'index.sqlite3').unlink(missing_ok=True)\n",
+        "        (state_root / 'index.sqlite3').unlink(missing_ok=True)\n",
     )
     make_setup_mutator_tag(
         "v1.97.32",
         "1.97.32",
-        "        import os\n"
-        "        _sr = Path(os.environ['TRADING_MAX_DATA_ROOT'])\n"
         "        _found = False\n"
-        "        for _art in sorted((_sr / 'artifacts' / 'sha256').rglob('*')):\n"
+        "        for _art in sorted((state_root / 'artifacts' / 'sha256').rglob('*')):\n"
         "            if _art.is_file():\n"
         "                _art.write_bytes(b'corrupted-artifact-bytes')\n"
         "                _found = True\n"
         "                break\n"
         "        assert _found, 'no artifact found under artifacts/sha256 to corrupt'\n",
     )
+    make_setup_mutator_tag(
+        "v1.97.33",
+        "1.97.33",
+        "        with (state_root / 'secrets/trading_max.env').open('a') as f:\n"
+        "            f.write('LOCAL_SETTING=changed\\n')\n",
+    )
     _git("checkout", "--detach", "refs/tags/v1.97.16", cwd=checkout)
 
-    for tag in ("v1.97.30", "v1.97.31", "v1.97.32"):
+    for tag in ("v1.97.30", "v1.97.31", "v1.97.32", "v1.97.33"):
+        if tag == "v1.97.33":
+            path = state_root / "secrets/trading_max.env"
+            path.write_bytes(
+                path.read_bytes().replace(b"TRADING_MAX_STATE_ROOT=", b"TRADING_MAX_DATA_ROOT=")
+            )
         res = subprocess.run(
             ["/bin/bash", upgrade, "--trust-local-tag", tag],
             cwd=checkout,
@@ -3271,6 +3314,8 @@ def test_post_setup_compatibility_row_mutation_missing_db_and_corrupt_artifact(
         assert "keeping services STOPPED" in res.stderr, (
             f"{tag} failed to detect state change: {res.stderr}"
         )
+        if tag == "v1.97.33":
+            assert "secrets/trading_max.env changed during failed upgrade" in res.stderr
         sj = json.loads((state_root / "runtime/upgrade-journal.json").read_text(encoding="utf-8"))
         assert sj["phase"] == "stopped_incompatible"
         rest = subprocess.run(
@@ -3305,7 +3350,6 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
         cwd=checkout_other,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -3414,7 +3458,6 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -3898,8 +3941,11 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
             "            _t.sleep(1.2)\n"
             f"            __import__('pathlib').Path({str(late_write)!r}).write_text('late-descendant-write', encoding='utf-8')\n"
             "            os._exit(0)\n"
-            "        _t.sleep(0.08)\n"
-            "        raise SystemExit(0)",
+            f"        ready = __import__('pathlib').Path({str(desc_pid_file)!r})\n"
+            "        for _ in range(500):\n"
+            "            if ready.exists() and ready.stat().st_size: raise SystemExit(0)\n"
+            "            _t.sleep(0.01)\n"
+            "        raise TimeoutError('descendant did not signal readiness')",
         ),
         encoding="utf-8",
     )
@@ -3936,24 +3982,23 @@ def test_r3_p1_1_early_exit_build_command_retains_pgid_and_stops_descendant(
                 pytest.fail("next phase oauth:install never started")
             time.sleep(0.03)
 
+        d_pid, d_pgid = map(int, desc_pid_file.read_text().split())
         p1.kill()
         p1.wait(timeout=5)
         if p1.stdout:
             p1.stdout.close()
 
-        time.sleep(1.5)
+        _wait_for_process_group_exit(d_pid, d_pgid)
+        _wait_for_upgrade_locks(checkout, upgrade_env["state_root"])
         assert not late_write.exists(), (
             "descendant left behind by early-exiting build command wrote after main SIGKILL"
         )
-        assert desc_pid_file.is_file()
-        d_pid, d_pgid = (int(x) for x in desc_pid_file.read_text(encoding="utf-8").split())
-        assert not _pid_running(d_pid), f"descendant pid {d_pid} (pgid {d_pgid}) stayed alive"
     finally:
         for f in (spawn_marker, pause_oauth, oauth_paused, late_write):
             f.unlink(missing_ok=True)
         if desc_pid_file.is_file():
-            with suppress(Exception):
-                d_pid, d_pgid = (int(x) for x in desc_pid_file.read_text(encoding="utf-8").split())
+            with suppress(ProcessLookupError, ValueError):
+                _, d_pgid = map(int, desc_pid_file.read_text().split())
                 os.killpg(d_pgid, signal.SIGKILL)
         uv_path.write_text(orig_uv, encoding="utf-8")
         npm_path.write_text(orig_npm, encoding="utf-8")
@@ -4026,7 +4071,7 @@ def test_service_installer_stops_after_upgrade_sigkill(upgrade_env: dict) -> Non
     )
     try:
         deadline = time.monotonic() + 25.0
-        while not install_paused.exists():
+        while not install_paused.exists() or not install_paused.stat().st_size:
             if p2.poll() is not None:
                 pytest.fail(
                     f"p2 exited early: {p2.stdout.read().decode('utf-8', errors='replace') if p2.stdout else ''}"
@@ -4037,14 +4082,15 @@ def test_service_installer_stops_after_upgrade_sigkill(upgrade_env: dict) -> Non
         cj = json.loads(
             (checkout / ".git/trading-max-upgrade-journal.json").read_text(encoding="utf-8")
         )
-        assert any(
-            item.get("role") == "install-services" for item in cj.get("active_subprocesses") or []
-        ), f"expected install-services in active_subprocesses, got {cj.get('active_subprocesses')}"
+        installer_pid = int(install_paused.read_text())
+        installer = next(
+            item for item in cj["active_subprocesses"] if item["role"] == "install-services"
+        )
         p2.kill()
         p2.wait(timeout=5)
         if p2.stdout:
             p2.stdout.close()
-        time.sleep(1.5)
+        _wait_for_process_group_exit(installer_pid, int(installer["pgid"]))
         assert not install_late.exists(), "install-macos-service child kept writing after SIGKILL"
     finally:
         for f in (install_pause, install_paused, install_late):
@@ -6157,7 +6203,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         env={
             **env,
             "PYTHONPATH": f"{checkout_other / 'backend' / 'src'}:{checkout_other / 'services' / 'api'}",
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6193,7 +6238,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout_other,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6227,7 +6271,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6265,7 +6308,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6281,7 +6323,6 @@ def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: d
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6594,7 +6635,6 @@ def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
         cwd=checkout_b,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -6627,7 +6667,6 @@ def test_bridge_process_prefix_collision_and_non_python_editors_ignored(
         cwd=checkout_a,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7542,7 +7581,6 @@ def test_bridge_verify_stopped_recognizes_python_interpreter_flags(
         cwd=checkout,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7652,7 +7690,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         cwd=checkout_b,
         env={
             **env,
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7690,7 +7727,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         env={
             **env,
             "PYTHONPATH": f"{checkout_b / 'backend' / 'src'}{os.pathsep}{checkout_b}",
-            "TRADING_MAX_DATA_ROOT": str(state_root),
             "TRADING_MAX_STATE_ROOT": str(state_root),
         },
         stdout=subprocess.DEVNULL,
@@ -7735,7 +7771,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
     base_py = Path(sys.executable).resolve()
     cwd_only_env = {k: v for k, v in env.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}}
     cwd_only_env["PYTHONUSERBASE"] = str(userbase)
-    cwd_only_env["TRADING_MAX_DATA_ROOT"] = str(state_root)
     cwd_only_env["TRADING_MAX_STATE_ROOT"] = str(state_root)
     cwd_only_worker = subprocess.Popen(
         [str(base_py), "-m", "trading_max_api.worker_main"],
@@ -7781,7 +7816,6 @@ def test_bridge_nested_worktree_and_cwd_only_process_ownership_conflicts(
         )
         brew_env = {k: v for k, v in env.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}}
         brew_env["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
-        brew_env["TRADING_MAX_DATA_ROOT"] = str(state_root)
         brew_env["TRADING_MAX_STATE_ROOT"] = str(state_root)
         brew_worker = subprocess.Popen(
             [str(brew_venv / "bin/python"), "-m", "trading_max_api.worker_main"],
@@ -9914,7 +9948,6 @@ def test_bridge_worker_main_exits_cleanly_on_back_to_back_sigterm(upgrade_env: d
     worker_env = {
         **env,
         "TRADING_MAX_STATE_ROOT": str(state_root),
-        "TRADING_MAX_DATA_ROOT": str(state_root),
     }
     try:
         for interp in interpreters:

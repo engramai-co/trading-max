@@ -250,6 +250,16 @@ class MutableClock:
         return self.current
 
 
+def _record_live_alerts(triggered):
+    def alerts(ticker, manifest, *, live_quote_row, require_live_price, **kwargs):
+        assert require_live_price
+        if live_quote_row is not None:
+            triggered.append(ticker)
+        return []
+
+    return alerts
+
+
 class SequencedQuotes:
     def __init__(self, responses: list[dict[str, dict] | Exception]) -> None:
         self.responses = list(responses)
@@ -455,7 +465,10 @@ def test_alert_monitor_partial_success_and_mixed_exchange_calendars(tmp_path: Pa
                 ),
             ]
 
-        def alerts(self, ticker: str, _m):
+        def alerts(self, ticker: str, _m, *, live_quote_row, require_live_price, **kwargs):
+            assert require_live_price
+            if live_quote_row is None:
+                return []
             triggered.append(ticker)
             return [
                 ResearchAlert(
@@ -1004,7 +1017,7 @@ def test_alert_monitor_holiday_dst_and_audit_unresolved_empty_quote(tmp_path: Pa
                 ticker="US1", exchange="NYSE", bloomberg_ticker="US1 US Equity", held=True
             )
         ],
-        alerts=lambda _t, _m: [],
+        alerts=lambda _t, _m, **kwargs: [],
     )
     clock = MutableClock(datetime(2026, 3, 6, 14, 0, tzinfo=UTC))
     quotes = SequencedQuotes(
@@ -1042,7 +1055,7 @@ def test_alert_monitor_holiday_dst_and_audit_unresolved_empty_quote(tmp_path: Pa
         store,  # type: ignore[arg-type]
         SimpleNamespace(
             instruments=lambda _m: [SimpleNamespace(ticker="SYNT", held=True)],
-            alerts=lambda _t, _m: [],
+            alerts=lambda _t, _m, **kwargs: [],
         ),  # type: ignore[arg-type]
         LiveAlertStore(tmp_path / "audit"),
         enabled=True,
@@ -1213,9 +1226,7 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
                 SimpleNamespace(ticker="SYN.SI", exchange="", bloomberg_ticker="", held=True),
             ]
 
-        def alerts(self, ticker: str, _m):
-            triggered.append(ticker)
-            return []
+        alerts = staticmethod(_record_live_alerts(triggered))
 
     clock = MutableClock(datetime(2026, 8, 3, 5, 15, tzinfo=UTC))
     quotes = SequencedQuotes(
@@ -1285,7 +1296,7 @@ def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> No
             instruments=lambda _m: [
                 SimpleNamespace(ticker="SYNUNK", exchange="", bloomberg_ticker="", held=True)
             ],
-            alerts=lambda t, _m: unk_triggered.append(t) or [],
+            alerts=_record_live_alerts(unk_triggered),
         ),  # type: ignore[arg-type]
         LiveAlertStore(tmp_path / "unk"),
         enabled=True,
@@ -1937,7 +1948,7 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
             SimpleNamespace(ticker="SYN", exchange="", bloomberg_ticker="", held=True)
         ],
         pin_listing=lambda _t, _m: FakePin(),
-        alerts=lambda t, _m: triggered.append(t) or [],
+        alerts=_record_live_alerts(triggered),
     )
     clock = MutableClock(datetime(2026, 8, 3, 4, 5, tzinfo=UTC))
     quotes = SequencedQuotes(
@@ -1989,7 +2000,7 @@ def test_alert_monitor_rejects_break_quote_on_reopen_and_rereads_clock_at_half_d
                     ticker="US1", exchange="NYSE", bloomberg_ticker="US1 US Equity", held=True
                 )
             ],
-            alerts=lambda t, _m: bf_triggered.append(t) or [],
+            alerts=_record_live_alerts(bf_triggered),
         ),  # type: ignore[arg-type]
         LiveAlertStore(tmp_path / "bf"),
         enabled=True,
@@ -2024,7 +2035,9 @@ def test_failed_watchlist_cooldown_survives_unrelated_snapshot_publish_and_group
             ticker="WATCH1", exchange="NYSE", bloomberg_ticker="WATCH1 US Equity", held=False
         ),
     ]
-    research = SimpleNamespace(instruments=lambda _m: list(tickers_list), alerts=lambda _t, _m: [])
+    research = SimpleNamespace(
+        instruments=lambda _m: list(tickers_list), alerts=lambda _t, _m, **kwargs: []
+    )
     clock = MutableClock(datetime(2026, 8, 3, 15, 0, tzinfo=UTC))
     requests: list[list[str]] = []
 
@@ -2086,7 +2099,7 @@ def test_failed_watchlist_cooldown_survives_unrelated_snapshot_publish_and_group
                 ),
                 SimpleNamespace(ticker="LONW.L", exchange="LSE", bloomberg_ticker="", held=False),
             ],
-            alerts=lambda _t, _m: [],
+            alerts=lambda _t, _m, **kwargs: [],
         ),  # type: ignore[arg-type]
         LiveAlertStore(tmp_path / "iso"),
         enabled=True,
@@ -2210,7 +2223,7 @@ def test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_an
                 ticker="US1", exchange="NYSE", bloomberg_ticker="US1 US Equity", held=True
             )
         ],
-        alerts=lambda _t, _m: [],
+        alerts=lambda _t, _m, **kwargs: [],
     )
 
     started = threading.Event()
@@ -3101,7 +3114,7 @@ def test_xses_after_year_boundary_is_unknown_in_monitor_and_freshness(tmp_path: 
         instruments=lambda _m: [
             SimpleNamespace(ticker="SYN.SI", exchange="SES", bloomberg_ticker="", held=True)
         ],
-        alerts=lambda _t, _m: [],
+        alerts=lambda _t, _m, **kwargs: [],
     )
     monitor = AlertMonitor(
         store,  # type: ignore[arg-type]
@@ -3679,6 +3692,7 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
     research_root: Path,
     tmp_path: Path,
     typed_fixture,
+    monkeypatch,
     seed_watchlist,
 ) -> None:
     data_root = tmp_path / "runtime"
@@ -3723,9 +3737,7 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
         alert_calls.append(ticker)
         return orig_alerts(ticker, manifest, **kwargs)
 
-    import functools
-
-    ledger.alerts = functools.wraps(orig_alerts)(_counting_alerts)  # type: ignore[method-assign]
+    monkeypatch.setattr(ledger, "alerts", _counting_alerts)
 
     clock = MutableClock(datetime(2026, 8, 3, 21, 0, tzinfo=UTC))
     quotes = SequencedQuotes(
@@ -5307,9 +5319,7 @@ def test_watchlist_quote_age_by_venue(tmp_path: Path, exchange: str, age: int, l
     }
     monitor = AlertMonitor(
         SimpleNamespace(latest_manifest=lambda: manifest),
-        SimpleNamespace(
-            instruments=lambda _: [item], alerts=lambda ticker, _: triggered.append(ticker) or []
-        ),
+        SimpleNamespace(instruments=lambda _: [item], alerts=_record_live_alerts(triggered)),
         LiveAlertStore(tmp_path),
         enabled=True,
         quote_provider=SequencedQuotes([{"SYN": quote}]),
@@ -5339,9 +5349,7 @@ def test_otc_watchlist_accepts_session_quotes_and_reports_stale_prices(tmp_path:
     ]
     monitor = AlertMonitor(
         store,
-        SimpleNamespace(
-            instruments=lambda _: items, alerts=lambda ticker, _: triggered.append(ticker) or []
-        ),
+        SimpleNamespace(instruments=lambda _: items, alerts=_record_live_alerts(triggered)),
         LiveAlertStore(tmp_path),
         enabled=True,
         quote_provider=SequencedQuotes(

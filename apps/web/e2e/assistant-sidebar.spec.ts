@@ -1838,8 +1838,10 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
     const pending: Uint8Array[] = [];
     let intercepted = false;
     let finished = false;
+    let cancelled = false;
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     (window as HeldChatPage).pushHeldChat = (chunks, finish) => {
+      if (cancelled) return;
       const data = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("")
         + (finish ? "data: [DONE]\n\n" : "");
       finished = finish;
@@ -1848,10 +1850,8 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
         pending.push(bytes);
         return;
       }
-      try {
-        controller.enqueue(bytes);
-        if (finish) controller.close();
-      } catch {}
+      controller.enqueue(bytes);
+      if (finish) controller.close();
     };
     window.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -1862,6 +1862,9 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
           controller = sink;
           pending.forEach(chunk => sink.enqueue(chunk));
           if (finished) sink.close();
+        },
+        cancel() {
+          cancelled = true;
         },
       });
       return Promise.resolve(new Response(stream, {

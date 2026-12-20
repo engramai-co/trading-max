@@ -70,7 +70,7 @@ def test_default_settings_preserve_1978_allowed_origins_and_custom_precedence(
     expected = ("http://127.0.0.1:3412", "http://localhost:3412")
     assert expected == DEFAULT_ALLOWED_ORIGINS
 
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
     monkeypatch.delenv("TRADING_MAX_ALLOWED_ORIGINS", raising=False)
     assert Settings(data_root=tmp_path).allowed_origins == expected
     assert Settings.from_env().allowed_origins == expected
@@ -97,7 +97,7 @@ def test_production_mode_keeps_default_3412_origins_working(
 ) -> None:
     state_root = tmp_path / "state"
     monkeypatch.setenv("TRADING_MAX_ENV", "production")
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(state_root))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(state_root))
     monkeypatch.setenv("TRADING_MAX_API_TOKEN", "synthetic-token")
     if configured_origins == "direct":
         monkeypatch.delenv("TRADING_MAX_ALLOWED_ORIGINS", raising=False)
@@ -148,7 +148,7 @@ def test_production_mode_explicit_custom_list_takes_precedence_over_3412(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("TRADING_MAX_ENV", "production")
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "state"))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path / "state"))
     monkeypatch.setenv("TRADING_MAX_API_TOKEN", "synthetic-token")
     monkeypatch.setenv(
         "TRADING_MAX_ALLOWED_ORIGINS",
@@ -202,7 +202,7 @@ def test_dev_server_mode_preserves_3412_cors_while_serving_proxy_requests(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("TRADING_MAX_ENV", "development")
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "state"))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path / "state"))
     monkeypatch.setenv("TRADING_MAX_API_TOKEN", "synthetic-token")
     monkeypatch.delenv("TRADING_MAX_ALLOWED_ORIGINS", raising=False)
 

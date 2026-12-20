@@ -4,7 +4,7 @@ Each Hub maintains its own diagnostics database (`<state-root>/diagnostics.db`) 
 
 ## Commands
 
-Specify the Hub state root with `--state-root "$STATE_ROOT"` or configure `TRADING_MAX_DATA_ROOT` / `TRADING_MAX_STATE_ROOT` consistently. The CLI shares the Hub's state-root resolver and fails if the variables disagree or if neither `--state-root` nor an environment variable is set.
+Specify the Hub state root with `--state-root "$STATE_ROOT"` or set `TRADING_MAX_STATE_ROOT`. The CLI requires one of these and gives the command-line option precedence.
 
 ### Issue or rotate a credential
 

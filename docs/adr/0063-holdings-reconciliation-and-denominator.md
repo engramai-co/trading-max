@@ -17,4 +17,4 @@ Re-scaling disclosed ETF constituents to 100% hides unmapped cash and partial di
 ## Consequences
 
 - Look-through shares reflect true coverage without inflating disclosed holdings.
-- `holdingTechnical`'s missing uniform-listing check and legacy `ticker` fallback are tracked in `cmt1-e-excuses.md`.
+- Only show a technical reading when every position resolves to the same research listing. Display symbols can identify different listings.

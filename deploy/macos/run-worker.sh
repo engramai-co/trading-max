@@ -17,6 +17,6 @@ ulimit -n 8192 2>/dev/null || true
 
 cd "$SERVICE_ROOT/app"
 export TRADING_MAX_VERIFY_MIGRATIONS=1
-export TRADING_MAX_DATA_ROOT="$STATE_ROOT"
+export TRADING_MAX_STATE_ROOT="$STATE_ROOT"
 export TRADING_MAX_WORKER_ID="${TRADING_MAX_WORKER_ID:-trading_max-mac-mini}"
 exec "$SERVICE_ROOT/app/.venv/bin/python" -m trading_max_api.worker_main

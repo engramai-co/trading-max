@@ -11,19 +11,6 @@ function byNewest(left: RefreshJob, right: RefreshJob) {
     right.createdAt.localeCompare(left.createdAt);
 }
 
-function byJobTimestamp(left: string, right: string) {
-  const fraction = (value: string) => Number(value.match(/\.\d+/)?.[0] ?? 0);
-  return Date.parse(right) - Date.parse(left) || fraction(right) - fraction(left);
-}
-
-function byLatestOutcome(left: RefreshJob, right: RefreshJob) {
-  const leftAt = left.finishedAt ?? left.startedAt ?? left.createdAt;
-  const rightAt = right.finishedAt ?? right.startedAt ?? right.createdAt;
-  const byTime = byJobTimestamp(leftAt, rightAt) || byJobTimestamp(left.createdAt, right.createdAt);
-  if (byTime || left.jobId === right.jobId) return byTime;
-  return left.jobId < right.jobId ? 1 : -1;
-}
-
 export function formatDuration(
   seconds: number | null | undefined,
   locale: HealthLocale = "en",
@@ -65,30 +52,7 @@ export function shortRunId(value: string | null | undefined): string {
 export function unresolvedScopeFailures(
   details: HealthDetails | null | undefined,
 ): RefreshJob[] {
-  if (!details) return [];
-  if (Array.isArray(details.latestTerminalJobs)) {
-    return details.latestTerminalJobs
-      .filter((job) => job.status === "failed" || job.status === "interrupted")
-      .sort(byNewest);
-  }
-  const { refresh } = details;
-  const jobs = Array.isArray(details.jobs) ? details.jobs : [];
-  const terminalJobs = [
-    refresh?.latestJob,
-    refresh?.latestFullJob,
-    refresh?.latestIntradayJob,
-    refresh?.nightly?.lastJob,
-    refresh?.live?.lastJob,
-    refresh?.intraday?.lastJob,
-    refresh?.performance?.lastJob,
-    refresh?.research?.lastJob,
-    ...jobs,
-  ].filter((job): job is RefreshJob =>
-    job?.status === "succeeded" || job?.status === "failed" || job?.status === "interrupted",
-  ).sort(byLatestOutcome);
-  const latest = new Map<RefreshJob["scope"], RefreshJob>();
-  for (const job of terminalJobs) {
-    if (!latest.has(job.scope)) latest.set(job.scope, job);
-  }
-  return [...latest.values()].filter((job) => job.status !== "succeeded").sort(byNewest);
+  return (details?.latestTerminalJobs ?? [])
+    .filter((job) => job.status === "failed" || job.status === "interrupted")
+    .sort(byNewest);
 }

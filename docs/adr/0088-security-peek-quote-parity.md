@@ -17,4 +17,4 @@ Accepted
 ## Consequences
 
 - When intraday exchange bars are incomplete or unavailable, the popover omits the sparkline rather than misrepresenting daily closes as today's session.
-- `Peek`'s `react-hooks/exhaustive-deps` suppression around `schedule` ([security-peek.tsx](../../apps/web/workspace/security-peek.tsx#L171-L172)) is tracked in the CMT-1E Excuse checklist (`cmt1-e-excuses.md`).
+- Keyboard focus and pointer hover share a stable timer callback. Unmounting cancels pending changes.

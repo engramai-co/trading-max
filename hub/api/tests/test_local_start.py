@@ -433,7 +433,6 @@ def test_local_web_launcher_limits_server_environment(tmp_path):
         "PORTFOLIO_BACKEND_TOKEN",
         "PORTFOLIO_BACKEND_URL",
         "TRADING_MAX_ALLOWED_HOSTS",
-        "TRADING_MAX_DATA_ROOT",
         "TRADING_MAX_DEPLOYMENT_MODE",
         "TRADING_MAX_ENV",
         "TRADING_MAX_STATE_ROOT",

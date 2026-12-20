@@ -16,5 +16,5 @@ Squarifying directly on live pixel widths and quote strings jitters tile layout 
 
 ## Consequences
 
-- Weight-only memoization in `WorldMap.tiles` and `SectorMap.tiles` suppresses `react-hooks/exhaustive-deps` (`cmt1-e-excuses.md`).
+- Both maps memoize geometry by tile keys, weights rounded to five decimal places and localized labels. Live moves update the displayed figures independently.
 - [tile-layout.test.ts](../../apps/web/workspace/tile-layout.test.ts#L218) passes `width: 185`, already below `"Consumer Discretionary"`'s base width; widening isolates shared-row clipping.

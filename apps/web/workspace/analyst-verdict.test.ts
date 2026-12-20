@@ -39,32 +39,16 @@ describe("analyst verdict", () => {
 
 describe("next earnings date", () => {
   const now = new Date("2026-11-04T12:00:00Z");
-  const stale = { fundamentals: { earningsCalendar: { earningsDates: ["2026-10-22"] } } };
-  it("never shows a past calendar date as the next report", () => {
-    expect(nextEarningsDate(stale, now)).toBeNull();
-    expect(
-      nextEarningsDate(
-        { ...stale, analyst: { earningsEvents: [{ date: "2027-02-04", status: "provider-estimate" }] } },
-        now,
-      ),
-    ).toBe("2027-02-04");
-  });
-  it("trusts the service's single date, including its absence", () => {
-    expect(nextEarningsDate({ ...stale, nextEarningsDate: "2027-02-04" }, now)).toBe("2027-02-04");
-    expect(nextEarningsDate({ nextEarningsDate: null, analyst: { earningsEvents: [{ date: "2027-02-04" }] } }, now))
-      .toBeNull();
+  it("trusts the published date and hides past or absent dates", () => {
+    expect(nextEarningsDate({ nextEarningsDate: "2026-10-22" }, now)).toBeNull();
+    expect(nextEarningsDate({ nextEarningsDate: "2027-02-04" }, now)).toBe("2027-02-04");
+    expect(nextEarningsDate({ nextEarningsDate: null }, now)).toBeNull();
   });
   it("drops a report once its day has ended in New York, not at UTC midnight", () => {
     const lens = { nextEarningsDate: "2026-11-04", context: { quote: { timezone: "America/New_York" } } };
     expect(nextEarningsDate(lens, new Date("2026-11-05T00:30:00Z"))).toBe("2026-11-04");
     expect(nextEarningsDate(lens, new Date("2026-11-05T04:59:00Z"))).toBe("2026-11-04");
     expect(nextEarningsDate(lens, new Date("2026-11-05T05:00:00Z"))).toBeNull();
-    const events = {
-      context: lens.context,
-      analyst: { earningsEvents: [{ date: "2026-11-04" }, { date: "2027-02-04" }] },
-    };
-    expect(nextEarningsDate(events, new Date("2026-11-05T04:59:00Z"))).toBe("2026-11-04");
-    expect(nextEarningsDate(events, new Date("2026-11-05T05:00:00Z"))).toBe("2027-02-04");
     expect(nextEarningsDate({ nextEarningsDate: "2026-11-04" }, new Date("2026-11-05T00:30:00Z")))
       .toBeNull();
   });

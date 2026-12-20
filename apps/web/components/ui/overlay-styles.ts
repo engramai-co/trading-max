@@ -37,8 +37,8 @@ export const floatingPositionClass = "tm-floating-position z-(--z-popover) has-[
 export const floatingSurfaceClass = [
   "tm-floating-surface overflow-auto overscroll-contain rounded-(--radius-popover) bg-popover text-popover-foreground shadow-(--shadow-popover)",
   "[border:var(--mx-overlay-edge)]",
-  "[&:where(:not(.tm-tooltip,.mx-help-popover,.mx-citation-preview,.mx-more-menu,.mx-appearance-menu))]:[max-inline-size:var(--available-width,calc(100vw-24px))]",
-  "[&:where(:not(.mx-assistant-holdings-popover,.mx-more-menu,.mx-appearance-menu))]:[max-block-size:var(--available-height,100dvh)]",
+  "[:where(&)]:[max-inline-size:var(--available-width,calc(100vw-24px))]",
+  "[:where(&)]:[max-block-size:var(--available-height,100dvh)]",
   "origin-(--transform-origin) motion-safe:[transition:opacity_var(--motion-base),transform_var(--motion-base)]",
   "motion-safe:data-ending-style:[transition:opacity_var(--motion-exit),transform_var(--motion-exit)]",
   "motion-reduce:[transition:opacity_var(--motion-exit)]",

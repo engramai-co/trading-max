@@ -794,7 +794,7 @@ def test_worker_main_entrypoint_configures_worker_jsonl_log(tmp_path: Path, monk
         ),
     )
     monkeypatch.setenv("TRADING_MAX_LOG_DIR", str(tmp_path / "logs"))
-    monkeypatch.setenv("TRADING_MAX_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path / "data"))
     monkeypatch.setenv("TRADING_MAX_ENV", "development")
 
     with managed_process_output(service_name=worker_main.WORKER_SERVICE_NAME):

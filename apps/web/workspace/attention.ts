@@ -17,7 +17,7 @@ function factsFor(
   etfs: ETFReading[] | undefined,
 ): AttentionFact[] {
   const facts: AttentionFact[] = [];
-  const signal = holdingTechnical(technical, ticker, positions);
+  const signal = holdingTechnical(technical, positions);
   const score = finite(signal?.score);
   if (score != null && score <= THRESHOLD.score) facts.push({ kind: "score", value: score, severity: 60 + (THRESHOLD.score - score) });
   const rsi = finite(signal?.rsi);

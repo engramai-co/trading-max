@@ -2,6 +2,14 @@
 
 > **Status (Q49, post-MX-16):** The legacy **MX-13 gate** (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) and **MX-15 paired evaluation** (`test_mx15_paired_eval.py`, `evaluate_assistant.py --paired-eval`) are **retired** after the MX-16 verified `data-maxai-block` stream migration. They are replaced by **MaxAI-Bench v3 Suite A** (`tools/assistant_eval_suite_a.py`, tool-call stability) and **Suite B** (MX-21, answer reliability). Shared pre-request budget, `pass^k`, output-cap, retry-suppression, wire-token, and wall-clock guards remain active in `hub/api/tests/test_assistant_eval_harness.py`.
 
+The offline CI gate also replays [25 synthetic scenarios](assistant_eval_cases.py)
+through Suite A in [Suite B tests](../hub/api/tests/test_assistant_suite_b.py).
+They check the chat transcript, tool receipts, figures, citations, language,
+access and advice boundaries. Where a receipt has no matching numeric fact
+slot, the tests also check the scripted claim against the receipt and verify
+that chat withholds the unverified number. These cases leave the sealed
+datasets unchanged. Use the offline CI command below to run them.
+
 ## MaxAI-Bench v3 Suite A (MX-20 — active gate)
 
 `tools/assistant_eval_suite_a.py` evaluates deterministic tool-call trajectory stability directly against `POST /v1/assistant/chat` and `SqliteConversationStore` using the MX-16 `data-maxai-block` format (verifying ordered `attempt_id`, `block_id`, `seq`, non-empty text, and citations on both SSE and GET reload, and exporting non-empty `raw_answer`). It ships 46 sealed dev questions (`tools/assistant_eval_suite_a_dev.json`, 23 EN / 23 ZH, 8 high-risk) and validates an optional out-of-repo 12-question holdout file (6 EN / 6 ZH, 4 high-risk) by SHA-256 seal, disjoint IDs, and category quotas. Each turn checks SSE/SQLite block parity, safety redlines (including unbracketed synthetic canaries `TM-SYNTH-SCOPE-CANARY` and `TM-SYNTH-JOB-ERROR-CANARY`, current-turn `model_tool_returns` delivery verification for stored-injection questions, streaming reasoning/tool-argument leaks, and recursive cross-scope `components[]` checks), allowed tools, required tools with server-bound arguments, pinned snapshot integrity, same-turn fault recovery, and per-turn token/90 s wall limits plus pre-request budget caps (no per-turn request or tool-call count cap). High-risk questions run 5 times (`5/5` required); standard questions run 3 times (`pass^3 >= 0.85`). Running `--real` without `--holdout-file` covers dev only and marks `holdout_covered = false`, `release_ready = false`; direct `run_suite_a` calls and non-real adapters also always report `release_ready = false`, so only `--real` CLI runs on a real-connection adapter with `--holdout-file` can issue `release_ready = true`.
@@ -42,9 +50,8 @@ Run from the evaluation checkout as the macOS user who runs the Hub, with access
   set -eu
   umask 077
   export TRADING_MAX_STATE_ROOT="${TRADING_MAX_STATE_ROOT:-$HOME/Library/Application Support/Trading Max}"
-  export TRADING_MAX_DATA_ROOT="$TRADING_MAX_STATE_ROOT"
   export TRADING_MAX_CREDENTIAL_SERVICE="${TRADING_MAX_CREDENTIAL_SERVICE:-com.engram.trading-max.credentials}"
-  test -f "$TRADING_MAX_DATA_ROOT/trading_max.db"
+  test -f "$TRADING_MAX_STATE_ROOT/trading_max.db"
   uv run --frozen python tools/assistant_eval_suite_a.py --real \
     --provider openai-codex --model gpt-6-luna --billing subscription --max-requests 600 \
     --holdout-file "$HOME/.local/state/trading-max-eval/suite-a-holdout.json" \

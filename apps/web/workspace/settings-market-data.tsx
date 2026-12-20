@@ -5,7 +5,7 @@ import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { Switch } from "@/components/ui/switch";
-import { useIsMutating, useMutation, useMutationState, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { mutationOptions, useIsMutating, useMutation, useMutationState, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { IntegrationOverview, IntegrationSummary } from "@/lib/types";
@@ -129,6 +129,27 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
   );
 }
 
+export function alpacaKeyMutations(
+  client: QueryClient, candidate: { apiKeyId: string; secretKey: string },
+  token: string | null, validated: (token: string) => void,
+) {
+  return {
+    test: mutationOptions({
+      gcTime: 0,
+      mutationFn: async () => {
+        const result = await api<{ validationToken: string }>(path + "/test", jsonRequest("POST", candidate));
+        validated(result.validationToken);
+      },
+    }),
+    save: mutationOptions({
+      mutationKey: writeKey,
+      gcTime: 0,
+      mutationFn: () => api<IntegrationSummary>(path, jsonRequest("PUT", { ...candidate, enabled: true, validationToken: token })),
+      onSuccess: (alpaca) => confirmAlpaca(client, alpaca),
+    }),
+  };
+}
+
 function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () => void }) {
   const t = useCopy();
   const client = useQueryClient();
@@ -137,16 +158,9 @@ function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () 
   const [token, setToken] = useState<string | null>(null);
   const [failed, setFailed] = useState<"test" | "save" | null>(null);
   const candidate = { apiKeyId: key.trim(), secretKey: secret.trim() };
-  const test = useMutation({
-    gcTime: 0,
-    mutationFn: () => api<{ validationToken: string }>(path + "/test", jsonRequest("POST", candidate)),
-  });
-  const save = useMutation({
-    mutationKey: writeKey,
-    gcTime: 0,
-    mutationFn: () => api<IntegrationSummary>(path, jsonRequest("PUT", { ...candidate, enabled: true, validationToken: token })),
-    onSuccess: (alpaca) => confirmAlpaca(client, alpaca),
-  });
+  const mutations = alpacaKeyMutations(client, candidate, token, setToken);
+  const test = useMutation(mutations.test);
+  const save = useMutation(mutations.save);
   const writing = useIsMutating({ mutationKey: writeKey }) > 0;
   const busy = test.isPending || writing;
   const required = useRequiredFields();
@@ -163,7 +177,6 @@ function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () 
     setToken(null);
     setFailed(null);
     test.mutate(undefined, {
-      onSuccess: (result) => setToken(result.validationToken),
       onError: () => setFailed("test"),
       onSettled: () => test.reset(),
     });

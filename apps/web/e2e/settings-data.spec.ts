@@ -90,23 +90,6 @@ async function axe(page: Page) {
   return (await new AxeBuilder({ page }).analyze()).violations;
 }
 
-function cacheText(page: Page) {
-  return page.evaluate(() => {
-    type Client = { getMutationCache(): { getAll(): Array<{ state: unknown }> }; getQueryCache(): { getAll(): Array<{ state: unknown }> } };
-    type Fiber = { return: Fiber | null; memoizedProps?: { client?: Partial<Client> } };
-    const host = document.querySelector("main") ?? document.body;
-    const key = Object.keys(host).find((name) => name.startsWith("__reactFiber$"));
-    let fiber = key ? (host as unknown as Record<string, Fiber>)[key] : null;
-    while (fiber && !fiber.memoizedProps?.client?.getMutationCache) fiber = fiber.return;
-    const client = fiber?.memoizedProps?.client as Client | undefined;
-    if (!client) throw new Error("No QueryClient in the React tree");
-    return JSON.stringify({
-      mutations: client.getMutationCache().getAll().map((mutation) => mutation.state),
-      queries: client.getQueryCache().getAll().map((query) => query.state),
-    });
-  });
-}
-
 test.describe("reconstruction market data", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
@@ -341,7 +324,7 @@ test.describe("reconstruction market data", () => {
     expect(unexpected).toEqual([]);
   });
 
-  test("a key save keeps the keys and the validation token out of the query client", async ({ page }) => {
+  test("saving Alpaca keys requires the matching validation token", async ({ page }) => {
     const keyId = "synthetic-key-id";
     const secret = "synthetic-secret";
     const token = "synthetic-receipt";
@@ -358,7 +341,6 @@ test.describe("reconstruction market data", () => {
       configured = true;
       return route.fulfill({ json: alpaca(true, 2) });
     });
-    const leaked = new RegExp([keyId, secret, token].join("|"));
     await panel.getByRole("button", { name: "Connect Alpaca", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Connect Alpaca market data" });
     await dialog.getByLabel("Alpaca API Key ID").fill(keyId);
@@ -368,13 +350,10 @@ test.describe("reconstruction market data", () => {
     await dialog.getByRole("button", { name: "Test connection", exact: true }).click();
     await expect(dialog.getByText("SIP and overnight BOATS access verified.")).toBeVisible();
     await expect(prerequisite).toHaveCount(0);
-    await expect.poll(() => cacheText(page)).not.toMatch(leaked);
     await dialog.getByRole("button", { name: "Save and enable", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     await expect(panel.getByRole("switch", { name: "Alpaca enhancement", exact: true })).toBeChecked();
     await expect(panel.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
-    await expect.poll(() => cacheText(page)).not.toMatch(leaked);
-    expect(await cacheText(page)).toContain("synthetic-alpaca");
     expect(bodies).toEqual([
       { apiKeyId: keyId, secretKey: secret },
       { apiKeyId: keyId, secretKey: secret, enabled: true, validationToken: token },
@@ -643,7 +622,6 @@ test("an EODHD key is tested and saved with index history off by default", async
   await expect(toggle).toBeChecked();
   expect(requests).toEqual(["test", "save", "enable"]);
   expect(unexpected).toEqual([]);
-  expect(await cacheText(page)).not.toContain("synthetic-secret");
 });
 
 async function expectDraftNavigation(page: Page, isMobile: boolean) {

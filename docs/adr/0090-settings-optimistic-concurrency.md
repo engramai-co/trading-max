@@ -18,4 +18,4 @@ Multiple Settings panels share revisioned backend endpoints (`/settings/automati
 ## Consequences
 
 - Conflicting `409` edits stay visible instead of silently resetting on background refetches.
-- `reconcileModelRoutingDraft`'s silent drop on unexpected revisions (tolerating older Hub services without strict 409 CAS on `PUT /settings/llm/routes`) is tracked in `cmt1-e-excuses.md`.
+- Model route saves return the committed revision or HTTP 409. Only a successful save reconciles edits made while the request was pending.

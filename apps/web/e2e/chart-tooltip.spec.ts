@@ -56,17 +56,17 @@ test.describe("performance reading popup", () => {
     await page.goto("/analytics");
     const chart = page.locator("[data-tm-chart-ready=true]").first();
     await expect(chart).toBeVisible();
+    const appliedAt = async () => Number(await chart.getAttribute("data-tm-chart-applied-at"));
     for (const range of ["5D", "1M", "3M", "6M"]) {
+      const previous = await appliedAt();
       await page.getByRole("group", { name: "Performance range" }).getByRole("button", { name: range, exact: true }).click();
       await page.mouse.move(1, 1);
       await expect(page.locator(".mx-data-body")).not.toHaveAttribute("aria-busy", "true");
-      await expect(chart).toBeVisible();
+      await expect.poll(appliedAt).toBeGreaterThan(previous);
       await chart.scrollIntoViewIfNeeded();
       const box = (await chart.boundingBox())!;
-      await expect(async () => {
-        await page.mouse.move(box.x + box.width * 0.5, box.y + 175);
-        await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", "selected");
-      }).toPass();
+      await page.mouse.move(box.x + box.width * 0.5, box.y + 175);
+      await expect(page.locator("[data-chart-reading]")).toHaveAttribute("data-chart-reading", "selected");
       const popup = chart.locator("xpath=..").locator(".mx-chart-popup");
       await expect(popup).toBeVisible();
       const card = (await popup.boundingBox())!;

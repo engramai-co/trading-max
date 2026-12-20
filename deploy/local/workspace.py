@@ -116,7 +116,8 @@ def services(root: Path) -> list[str]:
         service = config.get("TRADING_MAX_CREDENTIAL_SERVICE", "").strip()
         if (
             config.get("TRADING_MAX_DEPLOYMENT_MODE") != "local_workstation"
-            or config.get("TRADING_MAX_DATA_ROOT") != str(root)
+            or (config.get("TRADING_MAX_STATE_ROOT") or config.get("TRADING_MAX_DATA_ROOT"))
+            != str(root)
             or not service.startswith("com.engram.trading-max.")
             or (
                 service == DEFAULT_CREDENTIAL_SERVICE and root != cli.default_state_root().resolve()

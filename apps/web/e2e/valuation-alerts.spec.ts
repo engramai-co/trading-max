@@ -97,7 +97,8 @@ test("evidence that arrives after the comparison opened stays marked until a com
   });
   await refreshed;
   await expect(toggle.locator(".mx-evidence-dot")).toBeVisible();
-  await page.waitForTimeout(1_000);
+  await page.clock.runFor(1_000);
+  await page.evaluate(() => Promise.resolve());
   await expect(toggle.locator(".mx-evidence-dot")).toBeVisible();
   expect(state.reviews.length).toBe(comparisons);
   expect(state.seen).toEqual([]);

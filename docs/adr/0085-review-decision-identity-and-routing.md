@@ -18,4 +18,4 @@ Review links MaxAI citations to exact trade rows including dotted tickers (`SEMI
 
 ## Consequences
 
-- Legacy fallbacks in `decisionKeys` (name + occurrence when `reviewOrdinal` is omitted) and `latestDecisions` (row count when `observingCount` is omitted) are tracked in `cmt1-e-excuses.md`.
+- Colliding rows keep their published order through `reviewOrdinal`. The legacy row count fallback in `latestDecisions` remains tracked in `cmt1-e-excuses.md`.

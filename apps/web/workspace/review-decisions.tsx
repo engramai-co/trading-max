@@ -117,19 +117,10 @@ export function followDecision<T extends TradeDecision>(rows: readonly T[], pinn
       && account(row) === account(pinned));
 }
 
-export function decisionKeys(rows: Array<DecisionRef & { name: string; account?: string }>) {
-  const tuple = (row: DecisionRef & { account?: string }) => [row.account ?? "", row.date, row.side, row.ticker].join("\u0000");
-  const counts = new Map<string, number>();
-  for (const row of rows) counts.set(tuple(row), (counts.get(tuple(row)) ?? 0) + 1);
-  const seen = new Map<string, number>();
+export function decisionKeys(rows: Array<DecisionRef & { account?: string }>) {
   return rows.map((row) => {
-    const key = tuple(row);
-    if (row.reviewOrdinal != null) return key + "\u0000" + row.reviewOrdinal;
-    if (counts.get(key) === 1) return key;
-    const named = key + "\u0000" + row.name;
-    const repeat = seen.get(named) ?? 0;
-    seen.set(named, repeat + 1);
-    return repeat ? named + "\u0000" + repeat : named;
+    const key = [row.account ?? "", row.date, row.side, row.ticker].join("\u0000");
+    return row.reviewOrdinal == null ? key : key + "\u0000" + row.reviewOrdinal;
   });
 }
 

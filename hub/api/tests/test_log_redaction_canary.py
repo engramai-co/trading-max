@@ -1146,7 +1146,7 @@ worker_main.main()
             env={
                 **base_env,
                 "TRADING_MAX_LOG_DIR": str(run_log_dir),
-                "TRADING_MAX_DATA_ROOT": str(tmp_path / "worker-state"),
+                "TRADING_MAX_STATE_ROOT": str(tmp_path / "worker-state"),
             },
             stdout=out_fh,
             stderr=err_fh,
@@ -1191,7 +1191,7 @@ worker_main.main()
                 env={
                     **base_env,
                     "TRADING_MAX_LOG_DIR": str(fail_log_dir),
-                    "TRADING_MAX_DATA_ROOT": str(tmp_path / f"state-{env_key}"),
+                    "TRADING_MAX_STATE_ROOT": str(tmp_path / f"state-{env_key}"),
                     env_key: CANARIES["exception_text"],
                 },
                 stdout=out_fh,
@@ -1848,7 +1848,7 @@ worker_main.main()
                 env={
                     **base_env,
                     "TRADING_MAX_LOG_DIR": str(log_dir),
-                    "TRADING_MAX_DATA_ROOT": str(tmp_path / "state"),
+                    "TRADING_MAX_STATE_ROOT": str(tmp_path / "state"),
                     "TM_RUN_MARKER": marker,
                 },
                 stdout=out_fh,
@@ -1902,7 +1902,7 @@ worker_main.main()
             env={
                 **base_env,
                 "TRADING_MAX_LOG_DIR": str(tmp_path / "sysexit-logs"),
-                "TRADING_MAX_DATA_ROOT": str(tmp_path / "sysexit-state"),
+                "TRADING_MAX_STATE_ROOT": str(tmp_path / "sysexit-state"),
             },
             stdout=out_fh,
             stderr=err_fh,
@@ -1970,7 +1970,7 @@ worker_main.main()
                 env={
                     **base_env,
                     "TRADING_MAX_LOG_DIR": str(log_dir),
-                    "TRADING_MAX_DATA_ROOT": str(tmp_path / "worker-state"),
+                    "TRADING_MAX_STATE_ROOT": str(tmp_path / "worker-state"),
                     "TM_RUN_MARKER": marker,
                 },
                 stdout=out_fh,
@@ -2042,7 +2042,7 @@ api_main.main()
             env={
                 **base_env,
                 "TRADING_MAX_LOG_DIR": str(api_log_dir),
-                "TRADING_MAX_DATA_ROOT": str(tmp_path / "api-state"),
+                "TRADING_MAX_STATE_ROOT": str(tmp_path / "api-state"),
             },
             stdout=out_fh,
             stderr=err_fh,
@@ -2085,7 +2085,7 @@ worker_main.main()
             env={
                 **base_env,
                 "TRADING_MAX_LOG_DIR": str(tmp_path / "fail-exit-logs"),
-                "TRADING_MAX_DATA_ROOT": str(tmp_path / "fail-exit-state"),
+                "TRADING_MAX_STATE_ROOT": str(tmp_path / "fail-exit-state"),
             },
             stdout=out_fh,
             stderr=err_fh,

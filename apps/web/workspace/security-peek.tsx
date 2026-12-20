@@ -2,7 +2,7 @@
 
 import { HoverCard, HoverCardContent } from "@/components/ui/hover-card";
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useLocale, type Locale } from "@/components/locale-provider";
 import { inRange } from "@/lib/portfolio/nav";
 import type { ResearchPriceSeries } from "@/lib/types";
@@ -145,18 +145,18 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
   const [opened, setOpened] = useState(false);
   const target = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancel = () => {
+  const cancel = useCallback(() => {
     if (timer.current != null) clearTimeout(timer.current);
     timer.current = null;
-  };
-  const schedule = (open: boolean) => {
+  }, []);
+  const schedule = useCallback((open: boolean) => {
     cancel();
     timer.current = setTimeout(() => {
       timer.current = null;
       setOpened(open);
     }, open ? PEEK_OPEN_DELAY : PEEK_CLOSE_DELAY);
-  };
-  useEffect(() => cancel, []);
+  }, [cancel]);
+  useEffect(() => cancel, [cancel]);
   useEffect(() => {
     const host = target.current?.closest<HTMLElement>("a[href], button, [tabindex]");
     if (!host) return;
@@ -168,8 +168,7 @@ function Peek({ ticker, priceTicker, position, session, quote, range, portalCont
       host.removeEventListener("focus", focus);
       host.removeEventListener("blur", blur);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [schedule]);
   useEffect(() => {
     if (!opened) return;
     const host = target.current?.closest<HTMLElement>("a[href], button, [tabindex]");

@@ -1267,6 +1267,3 @@ def _install_request_guards(
         )
         response.headers["x-request-id"] = request.state.request_id
         return response
-
-
-app = create_app()

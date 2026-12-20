@@ -15,7 +15,7 @@ export function benchmarkComparison(
   const benchmarks = names.map((name) => ({
     name,
     prices: new Map((series?.[name] ?? []).map((point) => [
-      day(point), numeric(point.close ?? (point as BenchmarkPricePoint & { price?: number }).price),
+      day(point), numeric(point.close),
     ])),
   }));
   const priced = (prices: Map<string, number | null>, point: NavPoint) => (prices.get(day(point)) ?? 0) > 0;

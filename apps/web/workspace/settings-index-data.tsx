@@ -5,7 +5,7 @@ import { WorkspaceAlertDialog, WorkspaceDialog } from "./overlay";
 import { CredentialField, useRequiredFields } from "@/components/ui/form-field";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { Switch } from "@/components/ui/switch";
-import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import { mutationOptions, useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { IntegrationSummary } from "@/lib/types";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -26,14 +26,8 @@ const indexData = {
 } as const;
 const mutationKey = ["settings", indexData.provider, "write"];
 
-export function IndexMarketData({ integration }: { integration?: IntegrationSummary }) {
-  const t = useCopy(), client = useQueryClient();
-  const required = useRequiredFields();
-  const [mode, setMode] = useState<"keys" | "remove" | null>(null);
-  const [key, setKey] = useState("");
-  useBuildNavigationGuard(mode !== null);
-  const busy = useIsMutating({ mutationKey }) > 0;
-  const commit = useMutation({
+export function indexDataMutation(key: string, enabled: boolean) {
+  return mutationOptions({
     gcTime: 0,
     mutationKey,
     mutationFn: async (action: "save" | "remove" | "enable" | "disable") => {
@@ -42,9 +36,21 @@ export function IndexMarketData({ integration }: { integration?: IntegrationSumm
       const apiKey = key.trim();
       const test = await api<{ validationToken: string }>(indexData.path + "/test", jsonRequest("POST", { apiKey }));
       return api(indexData.path, jsonRequest("PUT", {
-        apiKey, validationToken: test.validationToken, enabled: integration?.enabled ?? false,
+        apiKey, validationToken: test.validationToken, enabled,
       }));
     },
+  });
+}
+
+export function IndexMarketData({ integration }: { integration?: IntegrationSummary }) {
+  const t = useCopy(), client = useQueryClient();
+  const required = useRequiredFields();
+  const [mode, setMode] = useState<"keys" | "remove" | null>(null);
+  const [key, setKey] = useState("");
+  useBuildNavigationGuard(mode !== null);
+  const busy = useIsMutating({ mutationKey }) > 0;
+  const commit = useMutation({
+    ...indexDataMutation(key, integration?.enabled ?? false),
     onSuccess: async () => {
       setMode(null);
       setKey("");

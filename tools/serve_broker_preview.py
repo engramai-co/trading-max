@@ -186,7 +186,7 @@ def main() -> None:
     state = args.state_root.expanduser().resolve()
     if not (state / "BROKER_MOCK_ONLY").is_file() or (state / "SYNTHETIC_DEMO_ONLY").exists():
         raise ValueError("serve only a built broker-only mock preview")
-    os.environ["TRADING_MAX_DATA_ROOT"] = str(state)
+    os.environ["TRADING_MAX_STATE_ROOT"] = str(state)
     os.environ["TRADING_MAX_LOG_DIR"] = str(state / "logs")
     os.environ["TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP"] = "false"
     with offline_preview():

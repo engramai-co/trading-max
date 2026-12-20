@@ -269,10 +269,7 @@ export function parityCases() {
     VOO: prices([[0, 50], [1, 50], [3, 60]]), QQQ: prices([[1, 100], [3, 90]]), VT: prices([[1, 30], [3, 31]]),
   }, ["VOO", "QQQ", "VT"]);
   comparison("usable individually but no two dates in common", { VOO: prices([[0, 50], [1, 60]]), QQQ: prices([[1, 100], [3, 90]]) }, ["VOO", "QQQ"]);
-  comparison("legacy close fallback and last duplicate wins", { VOO: [
-    { date: dates[0], price: 30 } as unknown as BenchmarkPricePoint, ...prices([[0, 40]]),
-    { date: dates[3], close: null, price: 65 } as unknown as BenchmarkPricePoint,
-  ] }, ["VOO"]);
+  comparison("last duplicate close wins", { VOO: prices([[0, 30], [0, 40], [3, 65]]) }, ["VOO"]);
   comparison("no requested benchmark or points", undefined, [], []);
   comparison("duplicate intraday dates count as shared", { VOO: prices([[0, 50]]) }, ["VOO"], [
     dailyTwr(dates[0] + "T10:00Z", 0), dailyTwr(dates[0] + "T12:00Z", 0.1),

@@ -508,16 +508,14 @@ describe("keys for a list of decisions", () => {
     expect(decisionKeys([row("sell", "NVDA", 3, 4), corrected])[1]).toBe(decisionKeys([mu])[0]);
   });
 
-  it("tells twins apart by security, and exact repeats by their order", () => {
+  it("keeps colliding rows distinct after filtering and name changes", () => {
     const delta = { ...row("sell", "SYND.AS", 10, 20), name: "Synthetic Delta" };
     const twin = { ...delta, name: "Synthetic Delta Holdings" };
-    const keys = decisionKeys([delta, twin, delta, row("buy", "MU", 1, 2)]);
-    expect(new Set(keys).size).toBe(4);
-    expect(decisionKeys([delta, twin])).toEqual(keys.slice(0, 2));
     const identified = [{ ...delta, reviewOrdinal: 0 }, { ...twin, reviewOrdinal: 1 }];
     const published = decisionKeys(identified);
-    expect(decisionKeys([{ ...identified[1], name: "Corrected" }])).toEqual([published[1]]);
-
+    expect(new Set(published).size).toBe(2);
+    const corrected = { ...identified[1], name: "Corrected" };
+    expect(decisionKeys([corrected])).toEqual([published[1]]);
   });
 
   it("keeps the same decision in two accounts apart", () => {

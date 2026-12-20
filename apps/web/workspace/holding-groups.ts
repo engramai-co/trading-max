@@ -25,10 +25,10 @@ export function isFundHolding(positions: HoldingGroup): boolean {
   return positions.some((holding) => holding.isFund);
 }
 
-export function holdingTechnical(technical: DashboardLens["technical"], ticker: string, positions: HoldingGroup) {
-  const researchTicker = positions[0].researchTicker;
-  return technical?.find((row) => row.ticker === researchTicker)
-    ?? technical?.find((row) => row.ticker === ticker);
+export function holdingTechnical(technical: DashboardLens["technical"], positions: HoldingGroup) {
+  const listing = positions[0].researchTicker;
+  if (listing && positions.every((position) => position.researchTicker === listing))
+    return technical?.find((row) => row.ticker === listing);
 }
 
 export function holdingValuation(valuations: DashboardLens["valuations"], positions: HoldingGroup) {

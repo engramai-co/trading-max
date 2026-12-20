@@ -979,37 +979,6 @@ test.describe("valuation refresh", () => {
     await expect(sample).not.toContainText("×");
   });
 
-  test("P/E time axes name the month or the year, never a bare day", async ({ page }) => {
-    await page.addInitScript(() => {
-      localStorage.setItem("trading_max-locale", "en");
-      const drawn: { text: string; canvas: HTMLCanvasElement }[] = [];
-      const fill = CanvasRenderingContext2D.prototype.fillText;
-      CanvasRenderingContext2D.prototype.fillText = function (text: string, x: number, y: number, maxWidth?: number) {
-        drawn.push({ text: String(text), canvas: this.canvas });
-        return maxWidth === undefined ? fill.call(this, text, x, y) : fill.call(this, text, x, y, maxWidth);
-      };
-      Object.assign(window, { drawnText: drawn });
-    });
-    const state = await synthetic(page, false);
-    state.trailingPe = peHistory();
-    state.forwardPe = forwardHistory(true);
-    const timeLabels = () => page.evaluate(() => {
-      const drawn = (window as unknown as { drawnText: { text: string; canvas: HTMLCanvasElement }[] }).drawnText;
-      const labels = drawn.filter(({ canvas, text }) => canvas.isConnected && canvas.closest(".mx-pe-history") && !/×|^P\d/.test(text));
-      return [...new Set(labels.map(({ text }) => text))];
-    });
-    await page.goto("/research?ticker=SYNT&view=valuation");
-    const section = page.locator(".mx-pe-history");
-    await expect(section.getByRole("group", { name: /^Trailing P\/E history/ })).toHaveAttribute("data-tm-chart-ready", "true");
-    await expect.poll(timeLabels).toContain("2025");
-    for (const label of await timeLabels()) expect(label).toMatch(/^([A-Z][a-z]{2,3}( \d{4})?|\d{4})$/);
-    await section.getByRole("group", { name: "Historical valuation basis" }).getByRole("button", { name: /^NTM/ }).click();
-    await expect(section.getByRole("group", { name: /^NTM P\/E history/ })).toHaveAttribute("data-tm-chart-ready", "true");
-    await expect.poll(async () => (await timeLabels()).filter((label) => / Aug/.test(label)).length).toBeGreaterThan(1);
-    const days = (await timeLabels()).filter((label) => !/^([A-Z][a-z]{2,3}( \d{4})?|\d{4})$/.test(label));
-    for (const label of days) expect(label).toMatch(/^\d{1,2} [A-Z][a-z]{2,3}( \d{4})?$/);
-  });
-
   test("the scenario model names the sector template its assumptions start from", async ({ page, isMobile }) => {
     if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
     await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));

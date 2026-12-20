@@ -204,10 +204,10 @@ test.describe("option and rating charts read through the reading card", () => {
     await fee.fill("122");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("123");
-    await fee.evaluate(async (input: HTMLInputElement) => {
-      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      input.setSelectionRange(0, 1);
-    });
+    await fee.blur();
+    await fee.focus();
+    await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 1));
+    expect(await fee.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 1]);
     await fee.press("ControlOrMeta+X");
     await expect(fee).toHaveValue("23");
     await fee.press("ControlOrMeta+Z");
@@ -299,7 +299,7 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(fee).toHaveValue("1234567890123455");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1234567890123456");
-    await fee.evaluate(() => new Promise<void>(resolve => setTimeout(resolve, 0)));
+    await fee.blur();
     await fee.fill("0");
     await fee.press("ArrowUp");
     await expect(fee).toHaveValue("1");

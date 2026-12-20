@@ -52,7 +52,7 @@ export function CompactRangeControl<T extends string>({ value, onChange, label, 
         if (next) onChange(next);
       }} options={options} shortcuts={shortcuts} compact={compact} />
       <DropdownMenu modal={false}>
-        <DropdownMenuTrigger render={<button className="mx-range-more hidden phone-viewport:inline-flex phone-viewport:min-h-[44px] items-center justify-center gap-1 px-3 border border-input rounded-(--radius-control) bg-field text-foreground text-sm/[inherit] data-[selected=true]:bg-(--segment-indicator) focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" data-selected={Boolean(selected)} type="button"
+        <DropdownMenuTrigger disabled={!compact} render={<button className="mx-range-more hidden phone-viewport:inline-flex phone-viewport:min-h-[44px] items-center justify-center gap-1 px-3 border border-input rounded-(--radius-control) bg-field text-foreground text-sm/[inherit] data-[selected=true]:bg-(--segment-indicator) focus-visible:[outline:2px_solid_var(--ring)] focus-visible:outline-offset-2 forced-colors:focus-visible:outline-[Highlight]" data-selected={Boolean(selected)} type="button"
             aria-label={moreLabel + (selected ? " · " + selected.label : "")}>
             {selected?.label ?? t("更多", "More")} <ChevronDown size={16} className="-mx-[2px] shrink-0" aria-hidden="true" />
           </button>} />

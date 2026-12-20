@@ -131,7 +131,7 @@ If Max Connect is linked, choose **Settings → Connected AI → Disconnect** an
 
 ## Upgrades, rollback and uninstall
 
-When moving from Pi login to native Python login, use the [target tag script](../../deploy/local/README.md) for that upgrade. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
+Use the [target tag script](../../deploy/local/README.md) when moving from Pi login to native Python login or migrating an older bootstrap file or LaunchAgent from `TRADING_MAX_DATA_ROOT` to `TRADING_MAX_STATE_ROOT`. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
 
 ## Removing a former Tauri desktop App
 

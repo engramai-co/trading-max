@@ -19,4 +19,4 @@ Late signals jump row order, sub-penny noise tints displayed zeros, neutral rows
 ## Consequences
 
 - Hovering a neutral row intentionally highlights sibling neutral rows sharing `REST`.
-- Lazy `onPointerEnter` binding in `AllocationComposition.bind` is tracked in `cmt1-e-excuses.md`.
+- The chart hook attaches hover and exit listeners when the allocation chart is ready.

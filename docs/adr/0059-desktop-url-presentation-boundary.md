@@ -2,7 +2,7 @@
 
 ## Status
 
-Retired — The Tauri desktop App and desktop presentation surface (`desktop-routing.ts`, `/desktop/*` views, `GET /api/desktop`) were removed from `main`; retired `/desktop/*` routes redirect to the corresponding web routes for one release (`apps/web/lib/desktop-redirect.ts`) and `/api/desktop` returns HTTP 404.
+Retired — The Tauri desktop App and desktop presentation surface (`desktop-routing.ts`, `/desktop/*` views, `GET /api/desktop`) were removed from `main`; the one-release redirect window has expired. Retired `/desktop/*` routes and `/api/desktop` return HTTP 404.
 
 ## Context
 
