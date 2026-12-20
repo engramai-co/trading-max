@@ -16,6 +16,9 @@ Trading Max is a single-user, local-first, read-only investment workspace. All s
 Hub environment switches accept `1/0`, `true/false`, `yes/no` and `on/off`
 regardless of case. Unset switches use defaults. Other values stop startup.
 Typed JSON writes reject unknown top-level fields with HTTP 422.
+Chat accepts the AI SDK envelope and extension fields. CFD imports take
+raw CSV bytes. Refresh, cancellation and removal actions without inputs
+accept an omitted body or `{}`.
 
 Fresh local installations start scheduled collection disabled. Three Settings schedule categories:
 

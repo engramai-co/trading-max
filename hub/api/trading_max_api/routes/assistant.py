@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import aclosing
 from dataclasses import replace
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from pydantic import Field, ValidationError
@@ -13,8 +13,14 @@ from starlette.responses import StreamingResponse
 
 from ..agent.readings import ReadingEvent, ReadingService
 from ..agent.roles import role_registry
-from ..agent.service import AssistantService, ChatFormat, MaxAIBlockEvent, TurnOutcomeEvent
-from ..models import ApiModel, WriteModel
+from ..agent.service import (
+    AssistantService,
+    ChatContext,
+    ChatFormat,
+    MaxAIBlockEvent,
+    TurnOutcomeEvent,
+)
+from ..models import ApiModel, AssistantReasoning, WriteModel
 from .dependencies import require_write_auth
 
 router = APIRouter(tags=["assistant"])
@@ -56,6 +62,23 @@ def _service(request: Request) -> AssistantService:
     return service
 
 
+class AssistantChatMessage(ApiModel):
+    id: str
+    role: Literal["system", "user", "assistant"]
+    parts: list[dict[str, Any]]
+    metadata: Any = None
+
+
+class AssistantChatRequest(ApiModel, extra="allow"):
+    id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    trigger: Literal["submit-message", "regenerate-message"]
+    messages: list[AssistantChatMessage]
+    message_id: str | None = None
+    context: ChatContext | None = None
+    route_id: str | None = None
+    reasoning: AssistantReasoning | None = None
+
+
 class AssistantChatStream(StreamingResponse):
     media_type = "text/event-stream"
 
@@ -64,6 +87,16 @@ class AssistantChatStream(StreamingResponse):
     "/v1/assistant/chat",
     dependencies=[Depends(require_write_auth)],
     response_class=AssistantChatStream,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/AssistantChatRequest"}
+                }
+            },
+        }
+    },
     responses={
         200: {
             "model": MaxAIBlockEvent | TurnOutcomeEvent | dict[str, Any],

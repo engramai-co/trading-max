@@ -2208,6 +2208,128 @@
         "title": "ArtifactInfo",
         "type": "object"
       },
+      "AssistantChatMessage": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metadata": {
+            "default": null,
+            "title": "Metadata"
+          },
+          "parts": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "system",
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "parts"
+        ],
+        "title": "AssistantChatMessage",
+        "type": "object"
+      },
+      "AssistantChatRequest": {
+        "additionalProperties": true,
+        "properties": {
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatContext"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "messageId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Messageid"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/AssistantChatMessage"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "enum": [
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reasoning"
+          },
+          "routeId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Routeid"
+          },
+          "trigger": {
+            "enum": [
+              "submit-message",
+              "regenerate-message"
+            ],
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger",
+          "messages"
+        ],
+        "title": "AssistantChatRequest",
+        "type": "object"
+      },
       "AssistantConversation": {
         "properties": {
           "id": {
@@ -5421,6 +5543,443 @@
           "occurredAt"
         ],
         "title": "CfdUnmatchedOrder",
+        "type": "object"
+      },
+      "ChartRange": {
+        "enum": [
+          "5D",
+          "3Y",
+          "5Y",
+          "MAX"
+        ],
+        "type": "string"
+      },
+      "ChatContext": {
+        "additionalProperties": false,
+        "description": "What the page shows, sent by the web app beside the Vercel AI SDK fields.",
+        "properties": {
+          "benchmark": {
+            "anyOf": [
+              {
+                "enum": [
+                  "VOO",
+                  "QQQ",
+                  "VT",
+                  "ALL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Benchmark"
+          },
+          "end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDay"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "habit": {
+            "anyOf": [
+              {
+                "enum": [
+                  "before_earnings",
+                  "basket_buy",
+                  "untraded_fall"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Habit"
+          },
+          "horizon": {
+            "anyOf": [
+              {
+                "enum": [
+                  "20_sessions",
+                  "to_date"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Horizon"
+          },
+          "indexId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-z0-9-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Indexid"
+          },
+          "lens": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lens"
+              },
+              {
+                "$ref": "#/components/schemas/ResearchWorkspaceLens"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lens"
+          },
+          "listing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Listing"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "market": {
+            "anyOf": [
+              {
+                "enum": [
+                  "global",
+                  "us",
+                  "eu",
+                  "uk",
+                  "jp",
+                  "hk",
+                  "kr",
+                  "cn",
+                  "tw",
+                  "in",
+                  "ca",
+                  "au",
+                  "ch"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Market"
+          },
+          "object": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "maxProperties": 20,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Object"
+          },
+          "observation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatObservation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "page": {
+            "anyOf": [
+              {
+                "enum": [
+                  "overview",
+                  "holdings",
+                  "analytics",
+                  "sectors",
+                  "research",
+                  "review",
+                  "health",
+                  "settings"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page"
+          },
+          "publishedSeriesId": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{20}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Publishedseriesid"
+          },
+          "range": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageRange"
+              },
+              {
+                "$ref": "#/components/schemas/ChartRange"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Range"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Role"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "invest",
+                  "isa",
+                  "broker_total",
+                  "household",
+                  "cfd"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope"
+          },
+          "snapshotId": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "pattern": "^[A-Za-z0-9_-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Snapshotid"
+          },
+          "start": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDay"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Ticker"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          }
+        },
+        "title": "ChatContext",
+        "type": "object"
+      },
+      "ChatObservation": {
+        "additionalProperties": false,
+        "description": "Identifiers and dates of the observation already visible in the workspace.",
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDay"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarDay"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "evidenceId": {
+            "anyOf": [
+              {
+                "pattern": "^ev_[a-zA-Z0-9_-]{1,80}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Evidenceid"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "pattern": "^/(?:status|data(?:/[A-Za-z0-9_.~=-]+)+)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field"
+          },
+          "instant": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Instant"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{20}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Key"
+          },
+          "kind": {
+            "enum": [
+              "earnings",
+              "ex_dividend",
+              "dividend_pay",
+              "dividend",
+              "rating_change",
+              "filing",
+              "macro",
+              "price_key_moments",
+              "research_position",
+              "research_earnings",
+              "research_headline",
+              "news_and_events",
+              "upcoming_events",
+              "decision"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ordinal": {
+            "anyOf": [
+              {
+                "exclusiveMaximum": 2000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ordinal"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "enum": [
+                  "buy",
+                  "sell"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Side"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ChatObservation",
         "type": "object"
       },
       "CitedAccountBalance": {
@@ -16948,6 +17507,18 @@
         "title": "LLMRoutePolicyUpdate",
         "type": "object"
       },
+      "Lens": {
+        "enum": [
+          "overview",
+          "fundamentals",
+          "technical",
+          "analyst",
+          "valuation",
+          "options",
+          "ledger"
+        ],
+        "type": "string"
+      },
       "LinkedObservation": {
         "properties": {
           "en": {
@@ -16969,6 +17540,10 @@
         ],
         "title": "LinkedObservation",
         "type": "object"
+      },
+      "Listing": {
+        "pattern": "^[A-Za-z0-9]{1,12}:[A-Za-z0-9^=._-]{1,32}$",
+        "type": "string"
       },
       "LocalWorkspaceStatus": {
         "properties": {
@@ -23838,6 +24413,14 @@
         ],
         "title": "ResearchTradeMarker",
         "type": "object"
+      },
+      "ResearchWorkspaceLens": {
+        "enum": [
+          "constituents",
+          "tracking",
+          "peers"
+        ],
+        "type": "string"
       },
       "Restatement": {
         "additionalProperties": false,
@@ -32990,6 +33573,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "title": "EmptyAction",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "202": {
             "content": {
@@ -33445,6 +34041,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -34294,6 +34900,32 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/csv": {
+              "schema": {
+                "format": "binary",
+                "title": "CfdCsvUpload",
+                "type": "string"
+              }
+            },
+            "application/vnd.ms-excel": {
+              "schema": {
+                "format": "binary",
+                "title": "CfdCsvUpload",
+                "type": "string"
+              }
+            },
+            "text/csv": {
+              "schema": {
+                "format": "binary",
+                "title": "CfdCsvUpload",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -34901,6 +35533,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "title": "EmptyAction",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "202": {
             "content": {
@@ -35072,6 +35717,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "title": "EmptyAction",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "202": {
             "content": {
@@ -40396,6 +41054,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "title": "EmptyAction",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "202": {
             "content": {
@@ -40454,6 +41125,19 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {},
+                "title": "EmptyAction",
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {

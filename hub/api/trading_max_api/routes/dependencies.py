@@ -7,7 +7,19 @@ from typing import Annotated, Any
 
 from fastapi import Header, HTTPException, Request, status
 
-from ..models import SnapshotManifest
+from ..models import SnapshotManifest, WriteModel
+
+
+class EmptyAction(WriteModel):
+    pass
+
+
+OPTIONAL_EMPTY_BODY = {
+    "requestBody": {
+        "required": False,
+        "content": {"application/json": {"schema": EmptyAction.model_json_schema()}},
+    }
+}
 
 
 def app_service(request: Request, name: str) -> Any:

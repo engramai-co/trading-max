@@ -16,7 +16,7 @@ from ..broker_runtime import connected_broker_accounts
 from ..credentials import CredentialStoreError
 from ..job_errors import JobConflict
 from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse, WriteModel
-from .dependencies import app_service, require_write_auth
+from .dependencies import OPTIONAL_EMPTY_BODY, app_service, require_write_auth
 from .system import readiness
 
 router = APIRouter(tags=["local-workspace"])
@@ -274,6 +274,7 @@ def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWor
 
 @router.post(
     "/v1/local-workspace/refresh",
+    openapi_extra=OPTIONAL_EMPTY_BODY,
     response_model=JobRecord,
     dependencies=[Depends(require_write_auth)],
     status_code=202,

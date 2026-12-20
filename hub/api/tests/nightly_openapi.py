@@ -86,6 +86,7 @@ def _requests(app, run_id):
             "expectedRevision": app.state.settings_repository.get_assistant_preferences().revision,
         },
         "DeviceRegistration": {"client": "web", "label": "Synthetic"},
+        "AssistantChatRequest": user_turn("scan", "u1", "Hello"),
         "ReadingRequest": {"cachedOnly": True},
         "AnalysisRunRequest": {"lenses": ["decision_review"]},
         "RefreshRequest": {"scope": "research", "tickers": ["BE"], "skipSync": True},
@@ -229,13 +230,11 @@ def _send(client, admin, method, path, operation, values, bodies):
     if path.endswith("/connected-ai"):
         headers["X-Trading-Max-Caller"] = "web"
     kwargs = {}
-    if path == "/v1/assistant/chat":
-        kwargs["json"] = user_turn("scan", "u1", "Hello")
-    if "requestBody" in operation:
-        kwargs["json"] = bodies[_body_name(operation)]
     if path.endswith("/imports/trading212/cfd") and method == "post":
         kwargs["content"] = _valid_csv()
         headers.update({"Content-Type": "text/csv", "X-Trading-Max-Filename": "synthetic.csv"})
+    elif operation.get("requestBody", {}).get("required"):
+        kwargs["json"] = bodies[_body_name(operation)]
     return client.request(method, path.format(**fields), params=query, headers=headers, **kwargs)
 
 

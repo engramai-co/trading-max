@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import RootModel
 from trading_max.ingestion.cfd_imports import CfdImportError
 
 from ..models import CfdImportResult, CfdImportStatus
@@ -36,9 +37,22 @@ def cfd_import_status(request: Request) -> CfdImportStatus:
         ) from exc
 
 
+class CfdCsvUpload(RootModel[bytes]):
+    pass
+
+
 @router.post(
     "",
     response_model=CfdImportResult,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                media: {"schema": CfdCsvUpload.model_json_schema()}
+                for media in sorted(_CSV_MEDIA_TYPES)
+            },
+        }
+    },
     dependencies=[Depends(require_write_auth)],
 )
 async def import_cfd_csv(

@@ -473,14 +473,56 @@ def test_openapi_registers_maxai_sse_frames() -> None:
 def test_json_write_models_reject_unknown_fields():
     contract = create_app().openapi()
     schemas = contract["components"]["schemas"]
-    for path in contract["paths"].values():
-        for method, action in path.items():
+    for path, methods in contract["paths"].items():
+        for method, action in methods.items():
             if method not in {"post", "put", "patch"}:
                 continue
             content = action.get("requestBody", {}).get("content", {})
             schema = content.get("application/json", {}).get("schema", {})
-            if "$ref" in schema:
+            if "$ref" in schema and path != "/v1/assistant/chat":
                 name = schema["$ref"].split("/")[-1]
                 assert schemas[name].get("additionalProperties") is False, name
     for name in ("UserProfile", "DeviceSession", "IssuedSession"):
         assert "additionalProperties" not in schemas[name]
+
+
+def test_post_bodies_describe_actions_chat_and_raw_csv():
+    contract = create_app().openapi()
+    bodies = {
+        path: methods["post"]["requestBody"]
+        for path, methods in contract["paths"].items()
+        if "post" in methods
+    }
+    schemas = contract["components"]["schemas"]
+    for path in (
+        "/v1/alerts/refresh",
+        "/v1/jobs/{job_id}/cancel",
+        "/v1/local-workspace/refresh",
+        "/v1/watchlist/{ticker}/refresh",
+        "/v1/watchlist/{ticker}/remove",
+    ):
+        body = bodies[path]
+        assert not body.get("required")
+        assert body["content"]["application/json"]["schema"]["properties"] == {}
+    chat = bodies["/v1/assistant/chat"]
+    assert chat["required"]
+    assert (
+        chat["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/AssistantChatRequest"
+    )
+    assert set(schemas["AssistantChatRequest"]["properties"]) == {
+        "id",
+        "messages",
+        "trigger",
+        "messageId",
+        "context",
+        "routeId",
+        "reasoning",
+    }
+    assert set(schemas["AssistantChatRequest"]["required"]) == {"id", "trigger", "messages"}
+    assert set(schemas["AssistantChatMessage"]["properties"]) == {"id", "role", "parts", "metadata"}
+    csv = bodies["/v1/imports/trading212/cfd"]
+    assert csv["required"]
+    assert set(csv["content"]) == {"text/csv", "application/csv", "application/vnd.ms-excel"}
+    for media in csv["content"].values():
+        assert media["schema"]["format"] == "binary"

@@ -2703,6 +2703,56 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /** AssistantChatMessage */
+        AssistantChatMessage: {
+            /** Id */
+            id: string;
+            /**
+             * Metadata
+             * @default null
+             */
+            metadata: unknown;
+            /** Parts */
+            parts: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "system" | "user" | "assistant";
+        };
+        /** AssistantChatRequest */
+        AssistantChatRequest: {
+            /** @default null */
+            context: components["schemas"]["ChatContext"] | null;
+            /** Id */
+            id: string;
+            /**
+             * Messageid
+             * @default null
+             */
+            messageId: string | null;
+            /** Messages */
+            messages: components["schemas"]["AssistantChatMessage"][];
+            /**
+             * Reasoning
+             * @default null
+             */
+            reasoning: ("minimal" | "low" | "medium" | "high" | "xhigh") | null;
+            /**
+             * Routeid
+             * @default null
+             */
+            routeId: string | null;
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "submit-message" | "regenerate-message";
+        } & {
+            [key: string]: unknown;
+        };
         /** AssistantConversation */
         AssistantConversation: {
             /** Id */
@@ -3640,6 +3690,141 @@ export interface components {
             positionId?: string | null;
             /** Symbol */
             symbol?: string | null;
+        };
+        /** @enum {string} */
+        ChartRange: "5D" | "3Y" | "5Y" | "MAX";
+        /**
+         * ChatContext
+         * @description What the page shows, sent by the web app beside the Vercel AI SDK fields.
+         */
+        ChatContext: {
+            /**
+             * Benchmark
+             * @default null
+             */
+            benchmark: ("VOO" | "QQQ" | "VT" | "ALL") | null;
+            /** @default null */
+            end: components["schemas"]["CalendarDay"] | null;
+            /**
+             * Habit
+             * @default null
+             */
+            habit: ("before_earnings" | "basket_buy" | "untraded_fall") | null;
+            /**
+             * Horizon
+             * @default null
+             */
+            horizon: ("20_sessions" | "to_date") | null;
+            /**
+             * Indexid
+             * @default null
+             */
+            indexId: string | null;
+            /**
+             * Lens
+             * @default null
+             */
+            lens: components["schemas"]["Lens"] | components["schemas"]["ResearchWorkspaceLens"] | null;
+            /** @default null */
+            listing: components["schemas"]["Listing"] | null;
+            /**
+             * Market
+             * @default null
+             */
+            market: ("global" | "us" | "eu" | "uk" | "jp" | "hk" | "kr" | "cn" | "tw" | "in" | "ca" | "au" | "ch") | null;
+            /**
+             * Object
+             * @default null
+             */
+            object: {
+                [key: string]: unknown;
+            } | null;
+            /** @default null */
+            observation: components["schemas"]["ChatObservation"] | null;
+            /**
+             * Page
+             * @default null
+             */
+            page: ("overview" | "holdings" | "analytics" | "sectors" | "research" | "review" | "health" | "settings") | null;
+            /**
+             * Publishedseriesid
+             * @default null
+             */
+            publishedSeriesId: string | null;
+            /**
+             * Range
+             * @default null
+             */
+            range: components["schemas"]["PageRange"] | components["schemas"]["ChartRange"] | null;
+            /**
+             * Role
+             * @default null
+             */
+            role: string | null;
+            /**
+             * Scope
+             * @default null
+             */
+            scope: ("invest" | "isa" | "broker_total" | "household" | "cfd") | null;
+            /**
+             * Snapshotid
+             * @default null
+             */
+            snapshotId: string | null;
+            /** @default null */
+            start: components["schemas"]["CalendarDay"] | null;
+            /** @default null */
+            ticker: components["schemas"]["Ticker"] | null;
+            /**
+             * Timezone
+             * @default null
+             */
+            timezone: string | null;
+        };
+        /**
+         * ChatObservation
+         * @description Identifiers and dates of the observation already visible in the workspace.
+         */
+        ChatObservation: {
+            /** @default null */
+            date: components["schemas"]["CalendarDay"] | null;
+            /** @default null */
+            end: components["schemas"]["CalendarDay"] | null;
+            /**
+             * Evidenceid
+             * @default null
+             */
+            evidenceId: string | null;
+            /**
+             * Field
+             * @default null
+             */
+            field: string | null;
+            /**
+             * Instant
+             * @default null
+             */
+            instant: string | null;
+            /**
+             * Key
+             * @default null
+             */
+            key: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "earnings" | "ex_dividend" | "dividend_pay" | "dividend" | "rating_change" | "filing" | "macro" | "price_key_moments" | "research_position" | "research_earnings" | "research_headline" | "news_and_events" | "upcoming_events" | "decision";
+            /**
+             * Ordinal
+             * @default null
+             */
+            ordinal: number | null;
+            /**
+             * Side
+             * @default null
+             */
+            side: ("buy" | "sell") | null;
         };
         /** CitedAccountBalance */
         CitedAccountBalance: {
@@ -7262,6 +7447,8 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @enum {string} */
+        Lens: "overview" | "fundamentals" | "technical" | "analyst" | "valuation" | "options" | "ledger";
         /** LinkedObservation */
         LinkedObservation: {
             /** En */
@@ -7270,6 +7457,7 @@ export interface components {
             /** Zh */
             zh: string;
         };
+        Listing: string;
         /** LocalWorkspaceStatus */
         LocalWorkspaceStatus: {
             /** Activejobid */
@@ -9518,6 +9706,8 @@ export interface components {
             /** Ticker */
             ticker: string;
         };
+        /** @enum {string} */
+        ResearchWorkspaceLens: "constituents" | "tracking" | "peers";
         /**
          * Restatement
          * @description A figure of the saved period that the current statements report differently.
@@ -12712,7 +12902,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -12979,7 +13173,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssistantChatRequest"];
+            };
+        };
         responses: {
             /** @description Vercel AI SDK UI message stream (SSE) including `data-maxai-block` and `data-turn-outcome` chunks. */
             200: {
@@ -13510,7 +13708,13 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/csv": string;
+                "application/vnd.ms-excel": string;
+                "text/csv": string;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -13898,7 +14102,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -14015,7 +14223,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -16821,7 +17033,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {
@@ -16854,7 +17070,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
