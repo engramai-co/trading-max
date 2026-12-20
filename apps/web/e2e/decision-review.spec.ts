@@ -1358,11 +1358,11 @@ test.describe("review audit follow-up", () => {
     await expect(contributor).toBeHidden();
 
     if (browserName === "chromium") {
-      await page.evaluate(() => {
+      await page.getByRole("main").evaluate((main) => {
         const link = document.createElement("a");
         link.href = "#:~:text=Synthetic%20phase%20contributor";
         link.textContent = "Find phase contributor";
-        document.body.prepend(link);
+        main.prepend(link);
       });
       await page.getByRole("link", { name: "Find phase contributor" }).click();
       await expect(disclosure).toHaveJSProperty("open", true);

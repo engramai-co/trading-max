@@ -65,7 +65,7 @@ Each pull request runs the full default suite in four independent Ubuntu jobs.
 The desktop and mobile projects each use two shards. They do not gate merges
 or publication. Keep the local pre-release run above until they join `CI required`.
 
-After installing dependencies (including Poppler and Noto CJK), the workflow
+After installing dependencies (including Poppler, Inter and Noto CJK), the workflow
 builds and serves inside a loopback-only network namespace. Each job generates
 its own data, SQLite files and worker state. The synthetic provider uses a
 fixed business date, including broker events, FX, statements and fund holdings.
