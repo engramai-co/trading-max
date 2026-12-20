@@ -38,6 +38,7 @@ async function reservedPanel(page: Page, isMobile: boolean, tab: string, locale:
   if (tab === "accounts") {
     await expect(panel.getByRole("button", { name: /Choose CFD activity CSV file|选择 CFD 活动 CSV 文件/ })).toBeVisible();
   }
+  if (process.env.CI_COMPARE) await panel.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
   const after = (await panel.boundingBox())!.height;
   const panels = await panel.locator(":scope > section").evaluateAll((sections) => sections.map((el) => el.getBoundingClientRect().height));
   return { before, after, panels };

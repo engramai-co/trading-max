@@ -1259,6 +1259,7 @@ test("the closed records disclosure preserves phone heading and plot geometry in
     button.setAttribute("data-chart-records-heading", "true");
     return { withRecords, withoutRecords, targetGap };
   });
+  if (process.env.CI_COMPARE) await timeline.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
   expect(layout.withRecords).toEqual(layout.withoutRecords);
   expect(layout.targetGap).toBeGreaterThanOrEqual(0);
   await tapRecordsBottom(records);

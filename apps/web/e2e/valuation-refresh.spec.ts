@@ -704,6 +704,7 @@ test.describe("valuation refresh", () => {
 
       await page.goto("/research?ticker=SYNT&view=ledger&notebook=models");
       const comparison = page.getByRole("region", { name: "Saved model comparison" });
+      await expect(comparison).toBeVisible();
       await expect.soft(comparison.getByRole("row", { name: /^Base value/ })).toContainText(value, { timeout: 1000 });
       await expect.soft(comparison.getByRole("row", { name: /^Price at save/ })).toContainText(symbol + "31.00", { timeout: 1000 });
       await comparison.getByRole("button", { name: "Open worksheet" }).click();
@@ -1745,10 +1746,12 @@ test.describe("frozen draft review", () => {
     const {comparison, readings, plot, accept, release} = await pendingBaseReview(page);
     const reading = comparison.getByRole("status");
     const lines = () => Promise.all([settledStroke(plot, "bear"), settledStroke(plot, "bull")]);
+    if (process.env.CI_COMPARE) await comparison.screenshot({ path: test.info().outputPath("before.png"), scale: "css" });
     const offered = await lines();
     await captureDraft(page, info.project.name, "en", "light", "base-offered", ".mx-scenario-comparison");
     try {
       await accept();
+      if (process.env.CI_COMPARE) await comparison.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
       await expect.poll(lines).toEqual(offered);
       await expect(readings).toHaveText([/141.00/,/Draft …/,/210.00/]);
       await expect(plot).toHaveAccessibleName(/Bear · Draft.*Base · Pending.*Bull · Draft/);

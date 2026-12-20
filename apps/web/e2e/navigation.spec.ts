@@ -943,7 +943,9 @@ test.describe("workspace navigation refinements", () => {
       await page.goto("/");
       await expect(pending).toBeVisible();
       await expect(page.getByRole("combobox", { name: /Portfolio account|组合账户/ })).toBeEnabled();
-      await page.evaluate(() => window.scrollTo(0, 200));
+      await page.evaluate(() => window.scrollTo({ top: 100, behavior: "instant" }));
+      await expect(page.locator("html")).toHaveAttribute("data-scrolled", "");
+      await page.evaluate(() => window.scrollTo({ top: 200, behavior: "instant" }));
       await expect(search).not.toBeInViewport();
       await page.keyboard.press("Meta+k");
       const input = page.getByRole("combobox", { name: searchName });

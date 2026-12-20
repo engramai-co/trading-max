@@ -485,6 +485,7 @@ test.describe("overview on phones", () => {
       await resize(page, width);
       const staples = page.locator('.mx-overview-sector-grid a[href*="sector=30"] .mx-overview-sector-name');
       const comms = page.locator('.mx-overview-sector-grid a[href*="sector=50"] .mx-overview-sector-name');
+      if (process.env.CI_COMPARE) await page.locator(".mx-overview-sector-grid").screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
       await expect(staples).toHaveText("Consumer Staples");
       await expect(comms).toHaveText("Comms");
 

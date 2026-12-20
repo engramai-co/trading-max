@@ -354,6 +354,7 @@ test.describe("sector map", () => {
     await tile.focus();
     await expect(tile).toBeFocused();
     await tile.evaluate((el) => { (el as HTMLElement & { __stableTile?: boolean }).__stableTile = true; });
+    if (process.env.CI_COMPARE) await tile.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
     await expect(tile).toHaveAttribute("data-roomy", "");
     await expect(tile).toHaveAttribute("data-trigger-disabled", "");
     await expect(page.getByRole("tooltip")).toHaveCount(0);
@@ -1589,6 +1590,7 @@ test.describe("market index layer", () => {
     await page.goto("/sectors?market=us");
     const roundedFinancials = usMap.locator('.mx-sector-block[data-key="40"]');
     await expect(roundedFinancials).not.toHaveAttribute("data-roomy", "");
+    if (process.env.CI_COMPARE) await roundedFinancials.screenshot({ path: test.info().outputPath("during.png"), scale: "css" });
     await expect(roundedFinancials.locator(".mx-sector-move")).toHaveText(/^-0\.6%$/);
     await expect(roundedFinancials).toHaveAttribute("aria-label", /^Financials -0\.6% \(-0\.59%\)$/);
     await expect(roundedFinancials).toHaveAccessibleName(/^Financials -0\.6% \(-0\.59%\)$/);
