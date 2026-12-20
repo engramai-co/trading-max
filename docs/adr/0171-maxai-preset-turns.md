@@ -31,10 +31,12 @@ verified answer can enter a page cache. No preset enters chat history.
 
 The reading stream publishes verified lines. The draft stream reports progress
 until all scenarios pass, then returns the set together. Other page readings
-keep their existing selection path.
+keep their existing selection path. Background generation writes no
+[MaxAI chat traces](0169-maxai-tracing.md).
 
 Only completed scheduled readings consume the London-day brief quota.
 Exhaustion skips publication scans. Model limits stop the current sweep
-without logging every target. The next sweep can retry eligible publications.
+without counting a failure. Other errors stop retries for that target after
+three failures in the same process and London day. Only the third is logged.
 [Provider accounting](0145-model-spending-limits.md) still charges actual
 requests independently of the brief quota.

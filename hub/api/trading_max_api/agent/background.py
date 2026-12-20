@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -19,6 +20,7 @@ from .roles import BriefTarget, PageRole, RoleTools, role_registry
 
 LOGGER = logging.getLogger("trading_max.assistant.briefs")
 LONDON = ZoneInfo("Europe/London")
+_MAX_FAILURES = 3
 _LIMITS = frozenset(
     {
         "model_rate_limit",
@@ -56,11 +58,18 @@ class BriefWriter:
     recent_jobs: Callable[[], list[JobRecord]]
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 
+    _failures: Counter[tuple[str, str, str]] = field(default_factory=Counter, init=False)
+    _failure_day: str | None = field(default=None, init=False)
+
     async def tick(self) -> None:
         if not self.permitted():
             return
         now = self.clock()
-        if self.readings.full(now.astimezone(LONDON).date().isoformat()):
+        day = now.astimezone(LONDON).date().isoformat()
+        if self._failure_day != day:
+            self._failures.clear()
+            self._failure_day = day
+        if self.readings.full(day):
             return
         recent = await asyncio.to_thread(self.recent_jobs)
         if not recent:
@@ -118,7 +127,10 @@ class BriefWriter:
             return False
         if not self.permitted():
             return False
-        if self.readings.attempted(role, target.context, target.slot):
+        key = role.id, role.object_key(target.context), target.slot
+        if self._failures[key] >= _MAX_FAILURES or self.readings.attempted(
+            role, target.context, target.slot
+        ):
             return False
         deps = self.readings.assistant.deps_for_run(role.page, LONDON.key)
         try:
@@ -143,10 +155,12 @@ class BriefWriter:
             if event.code in _LIMITS:
                 stop = True
             elif event.type == "error":
-                LOGGER.info(
-                    "Background brief deferred",
-                    extra={"role_id": role.id, "error_code": event.code},
-                )
+                self._failures[key] += 1
+                if self._failures[key] == _MAX_FAILURES:
+                    LOGGER.info(
+                        "Background brief retry limit reached",
+                        extra={"role_id": role.id, "error_code": event.code},
+                    )
 
         return stop or self.readings.full(self.clock().astimezone(LONDON).date().isoformat())
 

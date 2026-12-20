@@ -201,7 +201,7 @@ def test_daily_releases_failed_reservations_and_retries(tmp_path, failure, caplo
     with caplog.at_level("INFO", logger="trading_max.assistant.briefs"):
         asyncio.run(writer.tick())
     if failure == "limit":
-        assert "Background brief deferred" not in caplog.text
+        assert not any(r.name == "trading_max.assistant.briefs" for r in caplog.records)
     assert len(attempts) == 1 and not service.attempted(role, OverviewContext(), slot)
     with service.database.read() as db:
         assert not db.execute("SELECT 1 FROM assistant_brief_attempts").fetchone()
@@ -214,6 +214,46 @@ def test_daily_releases_failed_reservations_and_retries(tmp_path, failure, caplo
         "events",
         "next",
     ]
+
+
+@pytest.mark.parametrize(("limited", "expected"), [(False, 3), (True, 5)])
+def test_background_retry_limit_per_target(tmp_path, caplog, limited, expected):
+    from trading_max.llm.spend import SpendError
+
+    service, deps, _, _ = sample(tmp_path)
+    now = datetime(2026, 6, 11, 10, tzinfo=UTC)
+    record = job(now, deps.snapshot_id)
+    attempts = 0
+
+    async def step(messages, info):
+        nonlocal attempts
+        if len(messages) == 1:
+            attempts += 1
+            if limited:
+                raise SpendError("model_daily_limit")
+            yield {0: DeltaToolCall("read_observations", "{}")}
+        else:
+            yield DAILY.replace("f4", "f999")
+
+    async def bind():
+        return BoundModel(FunctionModel(stream_function=step), {})
+
+    service.assistant.bind_background_model = bind
+    writer = BriefWriter(service, lambda: True, lambda: [record], lambda: now)
+    with caplog.at_level("INFO", logger="trading_max.assistant.briefs"):
+        for _ in range(5):
+            asyncio.run(writer.tick())
+            now += timedelta(seconds=30)
+    assert attempts == expected
+    logs = [r for r in caplog.records if r.name == "trading_max.assistant.briefs"]
+    assert len(logs) == (0 if limited else 1)
+    assert not service.attempted(
+        role_registry()["daily"], OverviewContext(), overview_schedule(False, record)[0].slot
+    )
+    now += timedelta(days=1)
+    record = job(now, deps.snapshot_id)
+    asyncio.run(writer.tick())
+    assert attempts == expected + 1
 
 
 def test_daily_limit_skips_publication_scan_and_model(tmp_path, caplog):
