@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.8] - 2026-12-24
+
+### Changed
+
+- A withdrawal now counts from the moment Trading 212 deducts the cash instead of when its ledger row appears days later, so it no longer shows as a loss on one day and an equal gain on another. Daily returns, the ten-minute history and period profit use the same time, taken from stored broker snapshots that match to the penny. Without that evidence the ledger time is kept. Existing histories rebuild once after the upgrade (nav-v9, ADR-0007). Balances and totals are unchanged.
+
 ## [1.100.7] - 2026-12-20
 
 ### Changed
