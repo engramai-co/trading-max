@@ -16,12 +16,13 @@ import json
 import math
 import sqlite3
 import time
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from itertools import accumulate
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -57,6 +58,7 @@ CASH_INCOME_ACTIONS = frozenset({"dividend (dividend)", "interest on cash", "len
 CASH_ADJUSTMENT_ACTIONS = frozenset({"adr fee", "currency conversion", "dividend adjustment"})
 CASH_RECONCILIATION_TOLERANCE_GBP = float(BROKER_BALANCE_TOLERANCE_GBP)
 CASH_RECONCILIATION_RELATIVE_TOLERANCE = float(BROKER_BALANCE_RELATIVE_TOLERANCE)
+PENDING_WITHDRAWAL_DAYS = 10
 
 YAHOO_SYMBOL_ALIASES: Mapping[str, str] = {
     "2AMD": "AMD2.L",
@@ -692,6 +694,7 @@ class LedgerEvent:
     fill_side: Literal["buy", "sell"] | None = None
     fill_ticker: str | None = None
     settlement: SettlementFX | None = None
+    withdrawal: bool = False
 
 
 def ledger_events(
@@ -729,6 +732,7 @@ def ledger_events(
                 fill_side="buy" if is_buy(action) else "sell" if is_sell(action) else None,
                 fill_ticker=_identifier(row.Ticker) or None,
                 settlement=getattr(row, "SettlementFX", None),
+                withdrawal=action == "withdrawal" and cash < 0,
             )
         )
     events.extend(
@@ -743,6 +747,58 @@ def ledger_events(
         for event in supplemental
     )
     return sorted(events, key=lambda event: event.timestamp)
+
+
+def date_withdrawals_by_broker_cash(
+    events: Sequence[LedgerEvent], broker_observations: BrokerObservations | None
+) -> list[LedgerEvent]:
+    """Date each withdrawal by when the broker's cash dropped.
+
+    Trading 212 deducts a withdrawal when it is requested and writes the ledger
+    row when it is paid out, which can be days later. The ledger time alone books
+    a loss on the first date and an equal gain on the second. A withdrawal moves
+    only when a broker snapshot before its ledger row holds exactly the replayed
+    cash less that amount. Otherwise, or in a wallet with other currencies, it
+    keeps the ledger time.
+    """
+
+    lookup = getattr(broker_observations, "local_observations", None)
+    if lookup is None or any(event.currency != "GBP" for event in events):
+        return list(events)
+    dated = list(events)
+    for position, event in enumerate(events):
+        if not event.withdrawal:
+            continue
+        others = sorted(
+            (item for index, item in enumerate(dated) if index != position),
+            key=lambda item: item.timestamp,
+        )
+        times = [item.timestamp for item in others]
+        balances = list(accumulate((item.cash for item in others), initial=0.0))
+        deducted: pd.Timestamp | None = None
+        held: pd.Timestamp | None = None
+        for age in range(PENDING_WITHDRAWAL_DAYS + 1):
+            day = (event.timestamp - pd.Timedelta(days=age)).date()
+            for mark in sorted(lookup(day, None), key=lambda item: item.fetched_at, reverse=True):
+                if mark.fetched_at >= event.timestamp:
+                    continue
+                balance = balances[bisect_right(times, mark.fetched_at)]
+                gap = float(mark.total - mark.investments) - balance
+                if abs(gap) <= CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9:
+                    held = mark.fetched_at
+                    break
+                if abs(gap - event.cash) <= CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9:
+                    deducted = mark.fetched_at
+            if held is not None:
+                break
+        if deducted is None:
+            continue
+        moment = deducted
+        if held is not None:
+            latest_entry = times[bisect_right(times, deducted) - 1]
+            moment = min(deducted, max(held + pd.Timedelta(seconds=1), latest_entry))
+        dated[position] = replace(event, timestamp=moment)
+    return sorted(dated, key=lambda event: event.timestamp)
 
 
 def _business_date(value: pd.Timestamp) -> pd.Timestamp:
@@ -1440,6 +1496,7 @@ def reconstruct_historical_nav(
     events = ledger_events(transactions, supplemental_events)
     if any(event.timestamp > fetched_at for event in events):
         raise HistoricalNavError("broker ledger includes events after the account observation")
+    events = date_withdrawals_by_broker_cash(events, broker_observations)
     event_indices = [bisect_left(valuation_times, event.timestamp) for event in events]
     if any(index == len(days) for index in event_indices):
         raise HistoricalNavError("ledger event falls outside the reconstructed observations")
