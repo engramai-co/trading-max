@@ -410,7 +410,7 @@ class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v8"
+    version = "nav-v9"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
@@ -1018,6 +1018,13 @@ class AccountIntradayNavStage:
                 else CachedIntradayPriceLoader(self.state_root / "cache" / "nav-prices")
             )
             modeled = {}
+            observation_lookup = _HistoricalObservationLookup(
+                artifacts=self.artifacts,
+                snapshots=self.snapshots,
+                state_root=self.state_root,
+                accounts=(),
+                previous_refs={},
+            )
             for code, profile in selected_accounts(self.artifacts, context):
                 try:
                     export = latest_export_path(profile, data_root=self.state_root / "trading212")
@@ -1032,6 +1039,7 @@ class AccountIntradayNavStage:
                             data_root=self.state_root / "trading212",
                         ),
                         retention_days=self.retention_days,
+                        broker_observations=observation_lookup.for_profile(profile),
                     )
                 except Exception as exc:
                     warnings.append(f"{profile} intraday reconstruction unavailable: {exc}")

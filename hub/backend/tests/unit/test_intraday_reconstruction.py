@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pandas as pd
 import pytest
+from trading_max.analytics.historical_nav import BrokerSnapshotEvidence
 from trading_max.analytics.intraday import IntradayAnchor, merge_valuation_history
 from trading_max.analytics.intraday_reconstruction import (
     IntradayPrices,
@@ -646,3 +648,39 @@ def test_extended_backfill_replaces_regular_only_model_but_never_broker():
     result = merge_valuation_history(result, [broker, extended], generated_at=broker.observed_at)
     assert result.points[0].invest_value_gbp == 111
     assert result.points[0].invest_model_value_gbp == 110
+
+
+def test_pending_withdrawal_leaves_cash_when_the_broker_deducts_it(tmp_path):
+    marks = {
+        pd.Timestamp("2026-09-04T10:00:01Z"): Decimal("100"),
+        pd.Timestamp("2026-09-04T10:10:01Z"): Decimal("60"),
+        pd.Timestamp("2026-09-04T15:50:01Z"): Decimal("60"),
+    }
+
+    class Observations:
+        def local_observations(self, _day, _observed_at):
+            return [
+                BrokerSnapshotEvidence(
+                    fetched_at=stamp,
+                    total=cash + 100,
+                    available=cash,
+                    reserved=Decimal("0"),
+                    in_pies=Decimal("0"),
+                    investments=Decimal("100"),
+                    kind="raw",
+                )
+                for stamp, cash in marks.items()
+            ]
+
+    events = [
+        ("Deposit", "08:00", None, 200, None),
+        ("Market buy", "09:00", 10, 100, 10),
+        ("Withdrawal", "16:00", None, -40, None),
+    ]
+    rows = reconstruct(tmp_path, events, 10, broker_observations=Observations())
+    assert rows.loc["2026-09-04T10:00Z", "cash"] == 100
+    assert rows.loc["2026-09-04T10:10Z", "cash"] == 60
+    assert rows.loc["2026-09-04T15:50Z", "value"] == 160
+    unchanged = reconstruct(tmp_path, events, 10)
+    assert unchanged.loc["2026-09-04T15:50Z", "cash"] == 100
+    assert unchanged.loc["2026-09-04T16:00Z", "cash"] == 60

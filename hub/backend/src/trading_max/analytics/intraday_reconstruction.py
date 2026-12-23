@@ -18,11 +18,13 @@ import pandas as pd
 import yfinance as yf
 
 from .historical_nav import (
+    BrokerObservations,
     HistoricalNavError,
     _candidate_symbols_from_ledger,
     _current_position_map,
     _supplemental_cash_events,
     _trade_columns,
+    date_withdrawals_by_broker_cash,
     ledger_events,
 )
 from .intraday import DEFAULT_INTRADAY_RETENTION_DAYS
@@ -292,6 +294,7 @@ def reconstruct_intraday_account(
     cash_transactions_path: Path | None = None,
     retention_days: int = DEFAULT_INTRADAY_RETENTION_DAYS,
     fine_history_start: pd.Timestamp | None = None,
+    broker_observations: BrokerObservations | None = None,
 ) -> pd.DataFrame:
     """Replay the full ledger and value every ten-minute bucket.
 
@@ -310,6 +313,7 @@ def reconstruct_intraday_account(
     events = [e for e in ledger_events(transactions, supplemental) if e.timestamp <= end]
     if not events:
         raise HistoricalNavError("no timestamped ledger events")
+    events = date_withdrawals_by_broker_cash(events, broker_observations)
     start = max(start, events[0].timestamp)
     timeline = pd.date_range(start.ceil("10min"), end, freq="10min")
     if timeline.empty:
