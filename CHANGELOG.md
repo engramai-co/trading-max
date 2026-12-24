@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.9] - 2026-12-25
+
+### Changed
+
+- While a Trading 212 withdrawal waits for its ledger row, returns keep running. When stored broker snapshots show the whole shortfall leaving in one step within ten days, it is booked as an outflow at that moment, and the ledger row later replaces it at the same time. A late fee would be booked the same way until its row arrives. Snapshots whose cash and investments do not add up are no longer evidence, overlapping withdrawals are dated one at a time in either order, and a withdrawal the API reports before the export is dated the same way. Histories rebuild once (nav-v10, ADR-0007).
+
 ## [1.100.8] - 2026-12-24
 
 ### Changed
