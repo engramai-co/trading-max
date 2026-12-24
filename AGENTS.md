@@ -182,7 +182,8 @@ showed the same pattern.
 - The Settings connection test reads a snapshot without the strict balance
   check, so it can pass while the first sync fails.
 - A withdrawal leaves broker cash when it is requested, days before its ledger
-  row. Date it by the broker's cash
+  row. Date it by the broker's cash, and until the row arrives book the
+  shortfall where the cash fell
   ([ADR-0007](docs/adr/0007-historical-nav-and-cash-flow-replay.md)).
 - Rebuilding daily values replays the retained broker rows. Keep that check's
   tolerance equal to the snapshot check's; a stricter replay turns a few pence

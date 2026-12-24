@@ -313,7 +313,7 @@ def reconstruct_intraday_account(
     events = [e for e in ledger_events(transactions, supplemental) if e.timestamp <= end]
     if not events:
         raise HistoricalNavError("no timestamped ledger events")
-    events = date_withdrawals_by_broker_cash(events, broker_observations)
+    events = date_withdrawals_by_broker_cash(events, broker_observations, account)
     start = max(start, events[0].timestamp)
     timeline = pd.date_range(start.ceil("10min"), end, freq="10min")
     if timeline.empty:

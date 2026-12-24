@@ -410,7 +410,7 @@ class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v9"
+    version = "nav-v10"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
