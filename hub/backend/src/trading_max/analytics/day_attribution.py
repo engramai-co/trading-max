@@ -75,6 +75,7 @@ class DayBaseline(DomainModel):
 class PositionContribution(DomainModel):
     ticker: str
     name: str
+    isin: str | None = Field(default=None, exclude_if=lambda value: value is None)
     instrument: str | None = None
     contribution_gbp: Decimal
     local_price_effect_gbp: Decimal | None = None
@@ -86,7 +87,7 @@ class AccountDayAttribution(DomainModel):
     since: datetime
     as_of: datetime
     contributions: list[PositionContribution] = Field(default_factory=list)
-    cash_income_gbp: Decimal | None = None
+    cash_income_gbp: Decimal | None = Field(default=None, exclude_if=lambda value: value is None)
     unreconciled_instruments: list[str] = Field(default_factory=list)
 
 

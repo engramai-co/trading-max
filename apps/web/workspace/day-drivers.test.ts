@@ -76,6 +76,18 @@ describe("dayDrivers", () => {
     expect(residual).not.toContain('data-slot="badge"');
   });
 
+  it("keeps different securities that share a ticker apart", () => {
+    const held = (isin: string, contributionGbp: number) => ({
+      since: "2026-01-01T00:00:00Z", asOf: attribution.accounts.A.asOf,
+      contributions: [{ isin, ticker: "ABC", name: isin, contributionGbp }],
+    });
+    const drivers = dayDrivers({
+      attribution: { day, accounts: { A: held("US0000000001", 100), B: held("GB0000000001", -90) } }, scope: "total", day,
+      dates: ["2026-01-01", dates[2]], pnls: [0, 10],
+    })!;
+    expect(drivers.named.map((row) => [row.name, row.amount])).toEqual([["US0000000001", 100], ["GB0000000001", -90]]);
+  });
+ 
   it("names the scoped openings for the history request", () => {
     expect(driverOpenings(attribution, "total")).toEqual(["2026-11-02T07:10:00Z"]);
     expect(driverOpenings({ day, accounts: { A: { ...attribution.accounts.A, since: "2026-11-02T07:10:20Z" }, B: attribution.accounts.B } }, "total"))

@@ -913,7 +913,7 @@ class AccountNavStage:
                 refs.append(flows.ref)
             elif item["previous_flows"] is not None:
                 refs.append(item["previous_flows"].ref)
-            if reconstruction is not None and reconstruction.securities is not None:
+            if reconstruction is not None:
                 securities = self.artifacts.put_json(
                     key=security_pnl_key(item["code"]),
                     payload=reconstruction.securities.model_dump(mode="json", by_alias=False),

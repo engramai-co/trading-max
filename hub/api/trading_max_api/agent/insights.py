@@ -310,7 +310,9 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                 return read.missing("history_unavailable")
             attribution = ranged
             keys.extend(security_pnl_key(code) for code in sorted(codes))
-        accounts = _mapped(within_trading_days(attribution).get("accounts"))
+        else:
+            attribution = within_trading_days(attribution)
+        accounts = _mapped(attribution.get("accounts"))
         broker_accounts = {}
         if args.period == "1D":
             _, live, broker = _broker(read)

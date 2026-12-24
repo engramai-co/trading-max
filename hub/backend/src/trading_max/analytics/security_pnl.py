@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 class SecurityPnl(DomainModel):
     """One security from its first day; the last figure holds for later days."""
 
+    isin: str = ""
     ticker: str
     name: str
     instrument: str | None = None
@@ -32,6 +33,10 @@ class SecurityPnl(DomainModel):
     quantity: Decimal = Decimal(0)
     value_gbp: Decimal = Decimal(0)
 
+    @property
+    def key(self) -> str:
+        return self.isin or self.instrument or self.ticker
+
     def at(self, index: int) -> float:
         if index < self.first:
             return 0.0
@@ -39,10 +44,12 @@ class SecurityPnl(DomainModel):
 
 
 class AccountSecurityPnl(DomainModel):
+    """Without days, the replay could not price or source every holding."""
+
     schema_version: int = 1
     as_of: datetime
-    days: list[date]
-    cash_income_gbp: list[float]
+    days: list[date] = Field(default_factory=list)
+    cash_income_gbp: list[float] = Field(default_factory=list)
     securities: list[SecurityPnl] = Field(default_factory=list)
 
 
@@ -71,6 +78,8 @@ def security_pnl(
         known = isinstance(event.identity, str) and event.identity in values
         cash[event.identity if known else None][index] += event.cash / rate
     income = np.round(np.cumsum(cash[None]), 4)
+    if not np.isfinite(income).all():
+        return AccountSecurityPnl(as_of=as_of)
     securities = []
     for identity in values.columns:
         position = positions.get(identity, {})
@@ -79,8 +88,10 @@ def security_pnl(
         if broker_value is not None:
             value[-1] = float(broker_value)
         total = np.round(value + np.cumsum(cash[identity]), 4)
+        if not np.isfinite(total).all():
+            return AccountSecurityPnl(as_of=as_of)
         active = np.flatnonzero((value != 0) | (cash[identity] != 0))
-        if not active.size or not np.isfinite(total).all():
+        if not active.size:
             continue
         first = int(active[0])
         changed = np.flatnonzero(np.diff(total[first:]))
@@ -88,6 +99,7 @@ def security_pnl(
         ticker, name = labels[identity]
         securities.append(
             SecurityPnl(
+                isin=identity.removeprefix("isin:") if identity.startswith("isin:") else "",
                 ticker=str(position.get("ticker") or ticker),
                 name=str(position.get("name") or name),
                 instrument=position.get("broker_ticker") or None,
@@ -100,6 +112,6 @@ def security_pnl(
     return AccountSecurityPnl(
         as_of=as_of,
         days=[day.date() for day in days],
-        cash_income_gbp=income.tolist() if np.isfinite(income).all() else [0.0] * len(days),
+        cash_income_gbp=income.tolist(),
         securities=securities,
     )

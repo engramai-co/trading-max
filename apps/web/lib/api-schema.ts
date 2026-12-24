@@ -8440,6 +8440,8 @@ export interface components {
         PositionDayContribution: {
             /** Contributiongbp */
             contributionGbp: number;
+            /** Isin */
+            isin?: string | null;
             /** Name */
             name: string;
             /** Ticker */

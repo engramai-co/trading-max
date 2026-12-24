@@ -665,11 +665,11 @@ class ReconstructionResult:
     performance_eligible: bool
     valuation_timing_verified: bool
     cash_flows: AccountCashFlowHistory
+    securities: AccountSecurityPnl
     terminal_broker_residual_gbp: float = 0.0
     positions_verified: bool = True
     fx_warning: str | None = None
     stale_prices: tuple[str, ...] = ()
-    securities: AccountSecurityPnl | None = None
 
 
 @dataclass(frozen=True)
@@ -2046,7 +2046,7 @@ def reconstruct_historical_nav(
             as_of=pd.Timestamp(account["fetched_at"]).to_pydatetime(),
         )
         if positions_verified
-        else None,
+        else AccountSecurityPnl(as_of=pd.Timestamp(account["fetched_at"]).to_pydatetime()),
     )
 
 

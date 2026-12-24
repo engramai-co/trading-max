@@ -19,7 +19,7 @@ from ..history_projection import portfolio_day
 from .day_change import within_trading_days
 
 PROFILES = {"A": "invest", "B": "isa"}
-DAILY_OPENINGS = frozenset({"6M", "YTD", "1Y", "ALL"})
+INTRADAY_PERIODS = frozenset({"1M", "3M"})
 
 
 def chart_opening(
@@ -29,22 +29,22 @@ def chart_opening(
 
     first = history_window(period, end.isoformat()).get("startDay")
     start = date.fromisoformat(first) if first else date.min
-
-    def opening(points: list[NavPoint]) -> tuple[date, str] | None:
-        return next(
-            (
-                (portfolio_day(point.date), point.date)
-                for point in points
-                if getattr(point, scope) is not None and portfolio_day(point.date) >= start
-            ),
-            None,
-        )
-
-    observed = opening(intraday)
-    valued = opening(daily) if period in DAILY_OPENINGS else None
-    if observed is not None and (valued is None or observed[0] <= valued[0]):
-        return observed[1], observed[0], True
-    return (valued[1] + "T00:00:00Z", valued[0], False) if valued is not None else None
+    observed = (
+        (portfolio_day(point.date), point.date)
+        for point in intraday
+        if getattr(point, scope) is not None
+    )
+    earliest = next(observed, None)
+    if period not in INTRADAY_PERIODS:
+        for point in daily:
+            day = portfolio_day(point.date)
+            if earliest is not None and day >= earliest[0]:
+                break
+            if day >= start and getattr(point, scope) is not None:
+                return f"{day}T00:00:00Z", day, False
+    while earliest is not None and earliest[0] < start:
+        earliest = next(observed, None)
+    return (earliest[1], earliest[0], True) if earliest is not None else None
 
 
 def _number(value: object) -> Decimal | None:
@@ -58,24 +58,33 @@ def _number(value: object) -> Decimal | None:
 def account_attribution(
     ledger: AccountSecurityPnl, account: dict, since: str, day: date, within_day: bool
 ) -> AccountDayAttribution:
+    if not ledger.days or ledger.days[-1] < day:
+        raise FileNotFoundError(f"the ledger replay does not reach {day}")
     index = (bisect_left if within_day else bisect_right)(ledger.days, day) - 1
     held = {}
     for position in account.get("positions") or []:
-        key = str(position.get("broker_ticker") or position.get("ticker") or "")
-        held[key] = (_number(position.get("quantity")), _number(position.get("current_value_gbp")))
+        instrument = str(position.get("broker_ticker") or position.get("ticker") or "")
+        held[str(position.get("isin") or instrument)] = (
+            instrument,
+            _number(position.get("quantity")),
+            _number(position.get("current_value_gbp")),
+        )
     unreconciled = set()
     rows = []
     for security in ledger.securities:
         change = Decimal(str(security.pnl_gbp[-1])) - Decimal(str(security.at(index)))
-        quantity, value = held.pop(security.instrument or security.ticker, (Decimal(0), None))
+        instrument, quantity, value = held.pop(
+            security.key, (security.instrument or security.ticker, Decimal(0), None)
+        )
         if quantity != security.quantity:
-            unreconciled.add(security.instrument or security.ticker)
+            unreconciled.add(instrument)
         elif security.quantity and value is not None:
             change += value - security.value_gbp
         change = change.quantize(CENT)
         if change:
             rows.append(
                 PositionContribution(
+                    isin=security.isin or None,
                     ticker=security.ticker,
                     name=security.name,
                     instrument=security.instrument,
@@ -90,7 +99,7 @@ def account_attribution(
         as_of=account["fetched_at"],
         contributions=sorted(rows, key=lambda row: (-abs(row.contribution_gbp), row.ticker)),
         cash_income_gbp=income.quantize(CENT),
-        unreconciled_instruments=sorted(unreconciled | set(held)),
+        unreconciled_instruments=sorted(unreconciled | {row[0] for row in held.values()}),
     )
 
 

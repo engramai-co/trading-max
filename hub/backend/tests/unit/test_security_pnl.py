@@ -82,6 +82,7 @@ def replay(tmp_path):
 def test_security_profit_counts_overnight_moves_trades_and_dividends(replay):
     held, sold = replay.securities.securities
     assert (held.ticker, held.instrument, float(held.quantity)) == ("AAA", "AAAl_EQ", 20.0)
+    assert (held.key, sold.key) == ("GB00000000AAA", "GB00000000BBB")
     assert replay.securities.days[held.first] == date(2026, 1, 5)
     assert held.pnl_gbp == [0.0, 20.0, 13.0, 53.0]
     assert (sold.ticker, sold.instrument, float(sold.quantity)) == ("BBB", None, 0.0)

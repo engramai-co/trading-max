@@ -14,7 +14,7 @@ type DayAttribution =
   | NonNullable<DashboardLens["dayAttribution"]>
   | NonNullable<DashboardLens["windowAttribution"]>;
 type AccountAttribution = NonNullable<DayAttribution["accounts"]>[string];
-type Driver = { ticker: string; name: string; amount: number };
+type Driver = { key: string; ticker: string; name: string; amount: number };
 export type DriverSpan = "1D" | "5D" | "period";
 export type Drivers = NonNullable<ReturnType<typeof dayDrivers>>;
 
@@ -79,9 +79,10 @@ export function dayDrivers({
   const merged = new Map<string, Driver>();
   for (const account of accounts) {
     for (const row of account.contributions ?? []) {
-      const entry = merged.get(row.ticker) ?? { ticker: row.ticker, name: row.name, amount: 0 };
+      const key = row.isin ?? row.ticker;
+      const entry = merged.get(key) ?? { key, ticker: row.ticker, name: row.name, amount: 0 };
       entry.amount += row.contributionGbp;
-      merged.set(row.ticker, entry);
+      merged.set(key, entry);
     }
   }
   const positions = [...merged.values()];
@@ -134,7 +135,7 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
         </li>
       )}
       {drivers.named.map((row) => (
-        <li key={row.ticker}>
+        <li key={row.key}>
           <Link href={"/research?ticker=" + encodeURIComponent(row.ticker)} title={row.name} className={[
             "relative font-semibold text-(--mx-ink) no-underline [&:hover]:text-(--mx-brand)",
             "after:absolute after:[inset:-10px_-6px] phone-viewport:pointer-coarse:after:[inset:-12px_min(-6px,calc(50%-22px))]",

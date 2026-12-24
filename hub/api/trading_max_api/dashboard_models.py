@@ -1322,6 +1322,7 @@ class PolicySummary(ApiModel):
 class PositionDayContribution(ApiModel):
     ticker: str
     name: str
+    isin: str | None = None
     contribution_gbp: float
 
 

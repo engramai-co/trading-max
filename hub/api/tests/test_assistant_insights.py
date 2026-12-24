@@ -2221,10 +2221,11 @@ def _with_window(store, first_day, *, quantity=5, securities=True):
     )
 
 
-def test_long_periods_total_the_ledger_and_the_live_price(tmp_path):
+@pytest.mark.parametrize("first_day", ["2026-10-30", "2026-10-31"], ids=["friday", "saturday"])
+def test_long_periods_total_the_ledger_and_the_live_price(tmp_path, first_day):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     store = app.state.store
-    manifest = _with_window(store, "2026-10-30")
+    manifest = _with_window(store, first_day)
     client = TestClient(app)
     history = client.get("/v1/dashboard/history", params={"scope": "invest", "range": "ALL"}).json()
     account = history["rangeAttribution"]["accounts"]["A"]
@@ -2233,7 +2234,7 @@ def test_long_periods_total_the_ledger_and_the_live_price(tmp_path):
         ("SOLD", -8),
     ]
     assert account["cashIncomeGbp"] == 2
-    assert (account["since"][:10], account["asOf"]) == ("2026-10-30", "2026-11-10T16:00:00Z")
+    assert (account["since"][:10], account["asOf"]) == (first_day, "2026-11-10T16:00:00Z")
     assert "unavailableDays" not in history
     deps = AssistantDepsFactory(store).for_run()
     reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
@@ -2295,6 +2296,17 @@ def test_period_opens_where_its_chart_does():
     ):
         assert chart_opening("invest", period, day, daily, intraday) == (at, opened, True)
     assert chart_opening("isa", "YTD", day, daily, intraday) is None
+    assert chart_opening("invest", "2Y", day, [point("2024-12-24"), *daily], intraday) == (
+        "2024-12-24T00:00:00Z",
+        date(2024, 12, 24),
+        False,
+    )
+    resumed = [point("2026-06-22T09:00:00Z"), point("2026-06-26T09:00:00Z")]
+    assert chart_opening("invest", "6M", day, [point("2026-06-24")], resumed) == (
+        "2026-06-26T09:00:00Z",
+        date(2026, 6, 26),
+        True,
+    )
 
 
 @pytest.mark.parametrize(
@@ -2319,3 +2331,10 @@ def test_period_profit_starts_from_the_matching_close(day, within_day, expected,
     assert result.contributions[0].contribution_gbp == expected
     assert result.cash_income_gbp == Decimal(str(income))
     assert result.unreconciled_instruments == ["NEW_US"]
+
+
+@pytest.mark.parametrize("days", [[], ["2026-10-30"]], ids=["no-replay", "replay-too-old"])
+def test_period_needs_a_ledger_replay_that_reaches_its_opening(days):
+    ledger = AccountSecurityPnl(as_of="2026-10-30T16:00:00Z", days=days)
+    with pytest.raises(FileNotFoundError):
+        account_attribution(ledger, {}, "2026-11-03T00:00:00Z", date(2026, 11, 3), True)

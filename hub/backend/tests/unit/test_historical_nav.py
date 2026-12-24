@@ -2847,6 +2847,7 @@ def test_same_day_buy_cannot_source_an_earlier_sale(tmp_path: Path) -> None:
         row["PerformanceStatus"] == "unsourced_negative_position" and not row["TWRWealth"]
         for row in csv.DictReader(io.StringIO(result.content.decode()))
     )
+    assert result.securities.days == []
 
     purchase["Time (UTC)"] = "2026-01-05T13:00:00Z"
     pd.concat([rows, sale, purchase]).to_csv(path, index=False)
@@ -2907,6 +2908,7 @@ def test_fx_gap_on_open_position_never_carries_converted_price_or_erases_prior_r
     assert rows["2026-01-16"]["SyntheticNAVGBP"] == "110.00000000"
     assert rows["2026-01-16"]["TWRWealth"] == ""
     assert not result.performance_eligible
+    assert result.securities.days == []
 
 
 def test_foreign_flow_uses_proven_sterling_settlement_before_daily_fx(tmp_path):

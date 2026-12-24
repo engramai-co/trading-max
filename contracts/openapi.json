@@ -20667,6 +20667,17 @@
             "title": "Contributiongbp",
             "type": "number"
           },
+          "isin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isin"
+          },
           "name": {
             "title": "Name",
             "type": "string"

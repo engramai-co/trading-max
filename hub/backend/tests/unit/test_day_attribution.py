@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from trading_max.analytics.day_attribution import (
+    AccountDayAttribution,
+    PositionContribution,
     ShareMovement,
     baseline_from_accounts,
     trading_day,
@@ -585,3 +587,12 @@ def test_executed_purchase_quantities_reconcile_despite_native_quote_fall(tmp_pa
     _, window = update_window_attribution(None, opening, {"A": after}, share_movements=legs)
     for result in (daily, window):
         assert _contributions(result) == {"SYN": Decimal("-80")}
+
+
+def test_live_windows_keep_the_format_earlier_releases_read():
+    row = PositionContribution(ticker="TEST", name="Synthetic", contribution_gbp=Decimal("1"))
+    account = AccountDayAttribution(
+        since="2026-11-02T08:00:00Z", as_of="2026-11-02T16:00:00Z", contributions=[row]
+    ).model_dump(mode="json", by_alias=False)
+    assert set(account) == {"since", "as_of", "contributions", "unreconciled_instruments"}
+    assert "isin" not in account["contributions"][0]
