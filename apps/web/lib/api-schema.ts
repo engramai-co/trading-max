@@ -2086,6 +2086,8 @@ export interface components {
         AccountDayAttribution: {
             /** Asof */
             asOf: string;
+            /** Cashincomegbp */
+            cashIncomeGbp?: number | null;
             /** Contributions */
             contributions?: components["schemas"]["PositionDayContribution"][];
             /** Since */
@@ -2123,6 +2125,8 @@ export interface components {
         AccountEffects: {
             /** As Of */
             as_of: string | null;
+            /** Cash Income Gbp */
+            cash_income_gbp?: number | null;
             /** Contribution Gbp */
             contribution_gbp: number | null;
             /** Fx Effect Gbp */
@@ -8436,6 +8440,8 @@ export interface components {
         PositionDayContribution: {
             /** Contributiongbp */
             contributionGbp: number;
+            /** Isin */
+            isin?: string | null;
             /** Name */
             name: string;
             /** Ticker */

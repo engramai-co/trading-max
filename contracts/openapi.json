@@ -502,6 +502,17 @@
             "title": "Asof",
             "type": "string"
           },
+          "cashIncomeGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cashincomegbp"
+          },
           "contributions": {
             "items": {
               "$ref": "#/components/schemas/PositionDayContribution"
@@ -634,6 +645,17 @@
               }
             ],
             "title": "As Of"
+          },
+          "cash_income_gbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Income Gbp"
           },
           "contribution_gbp": {
             "anyOf": [
@@ -20645,6 +20667,17 @@
             "title": "Contributiongbp",
             "type": "number"
           },
+          "isin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isin"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -33296,7 +33329,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.100.9"
+    "version": "1.100.10"
   },
   "openapi": "3.1.0",
   "paths": {

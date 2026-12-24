@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { LocaleProvider } from "@/components/locale-provider";
 import { pnlsAt, prepareHistory } from "@/lib/portfolio/prepared";
 import type { NavPoint } from "@/lib/types";
-import { dayDrivers, driverOpenings, openingLabel, signedPounds } from "./day-drivers";
+import { DayDrivers, dayDrivers, driverOpenings, openingLabel, signedPounds } from "./day-drivers";
 import { CutoffTag, cutoffLabel } from "./history-coverage";
 
 const day = "2026-11-02";
@@ -62,15 +62,30 @@ describe("dayDrivers", () => {
     expect(dayDrivers({ attribution, scope: "total", day: "2026-10-30", dates, pnls: [0, 5, -40], openings: opened(5) })).toBeNull();
   });
 
-  it("keeps missing days in the period residual and exposes their dates", () => {
-    const unavailableDays = ["2026-10-30"];
-    const drivers = dayDrivers({
-      attribution, scope: "invest", day, unavailableDays,
-      dates: ["2026-10-30", dates[2]], pnls: [0, -64],
+  it("counts interest as explained and draws the residual like any other entry", () => {
+    const invest = { ...attribution.accounts.A, since: "2026-01-01T00:00:00Z", cashIncomeGbp: 80 };
+    const period = (closing: number) => dayDrivers({
+      attribution: { day, accounts: { A: invest } }, scope: "invest", day,
+      dates: ["2026-01-01", dates[2]], pnls: [0, closing],
     })!;
-    expect(drivers.unavailableDays).toEqual(unavailableDays);
-    expect(drivers.named.map(row => row.amount)).toEqual([-74, 9]);
-    expect([drivers.accountChange, drivers.material, drivers.unexplained]).toEqual([-64, true, 1]);
+    const income = period(15);
+    expect(income.named.map(row => row.amount)).toEqual([-74, 9]);
+    expect([income.other, income.unexplained, income.material]).toEqual([80, 0, false]);
+    const residual = renderToStaticMarkup(createElement(LocaleProvider, null, createElement(DayDrivers, { drivers: period(115), span: "period" })));
+    expect(residual).toContain("未归因</span><span class=\"mx-up\">+£100.00</span>");
+    expect(residual).not.toContain('data-slot="badge"');
+  });
+
+  it("keeps different securities that share a ticker apart", () => {
+    const held = (isin: string, contributionGbp: number) => ({
+      since: "2026-01-01T00:00:00Z", asOf: attribution.accounts.A.asOf,
+      contributions: [{ isin, ticker: "ABC", name: isin, contributionGbp }],
+    });
+    const drivers = dayDrivers({
+      attribution: { day, accounts: { A: held("US0000000001", 100), B: held("GB0000000001", -90) } }, scope: "total", day,
+      dates: ["2026-01-01", dates[2]], pnls: [0, 10],
+    })!;
+    expect(drivers.named.map((row) => [row.name, row.amount])).toEqual([["US0000000001", 100], ["GB0000000001", -90]]);
   });
 
   it("names the scoped openings for the history request", () => {

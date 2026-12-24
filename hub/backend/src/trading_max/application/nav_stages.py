@@ -54,6 +54,7 @@ from trading_max.analytics.intraday_reconstruction import (
 )
 from trading_max.analytics.ledger import UNSOURCED_POSITION, is_buy, is_sell, load_transactions
 from trading_max.analytics.nav import append_valuation
+from trading_max.analytics.security_pnl import security_pnl_key
 from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import (
     ArtifactIntegrityError,
@@ -410,7 +411,7 @@ class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v10"
+    version = "nav-v11"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
@@ -730,6 +731,7 @@ class AccountNavStage:
             pending_writes.append(
                 {
                     "key": key,
+                    "code": code,
                     "content": content,
                     "fetched_at": fetched_at,
                     "dependency_artifact_ids": dependency_artifact_ids,
@@ -911,6 +913,17 @@ class AccountNavStage:
                 refs.append(flows.ref)
             elif item["previous_flows"] is not None:
                 refs.append(item["previous_flows"].ref)
+            if reconstruction is not None:
+                securities = self.artifacts.put_json(
+                    key=security_pnl_key(item["code"]),
+                    payload=reconstruction.securities.model_dump(mode="json", by_alias=False),
+                    kind="account_security_pnl",
+                    as_of=fetched_at.isoformat(),
+                    producer_version=self.version,
+                    dependency_artifact_ids=[stored.ref.artifact_id],
+                    quality=ArtifactQuality(status="verified"),
+                )
+                refs.append(securities.ref)
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
 

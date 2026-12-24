@@ -371,11 +371,6 @@ class TurnSnapshotCache:
             count_physical=False,
         )
 
-    def attribution_days(self, start: date, stop: date) -> dict[date, dict | None]:
-        return self.derived(
-            ("attribution_days", start, stop), lambda: self._store.attribution_days(start, stop)
-        )
-
     def read_json(self, run_id: str, key: str) -> dict:
         def size_of(payload: dict) -> int:
             known = self._artifact_sizes.get((run_id, key))

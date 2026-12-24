@@ -1322,6 +1322,7 @@ class PolicySummary(ApiModel):
 class PositionDayContribution(ApiModel):
     ticker: str
     name: str
+    isin: str | None = None
     contribution_gbp: float
 
 
@@ -1331,6 +1332,7 @@ class AccountDayAttribution(ApiModel):
     since: str
     as_of: str
     contributions: list[PositionDayContribution] = Field(default_factory=list)
+    cash_income_gbp: float | None = None
 
 
 class DayAttribution(ApiModel):

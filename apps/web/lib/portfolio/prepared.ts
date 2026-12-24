@@ -5,7 +5,7 @@ import { selectPortfolioHistory, type CalendarTimeline, type PortfolioHistory } 
 import { portfolioMoney } from "@/lib/portfolio/money";
 
 export type HistorySelection = { runId: string; range: Range; scope: Scope };
-type Attribution = { rangeAttribution?: DashboardLens["windowAttribution"]; unavailableDays?: string[] };
+type Attribution = { rangeAttribution?: DashboardLens["windowAttribution"] };
 export type HistoryInput = Attribution & { runId: string; brokerAsOf: string; dataRevision: string; nav?: NavPoint[]; intradayNav?: NavPoint[] };
 export type Money = ReturnType<typeof portfolioMoney>;
 const arrays = ["pnls", "pnlPercents", "drawdown", "drawdownPercents", "periodFlows", "valueChanges", "valueChangePercents"] as const;
@@ -107,7 +107,7 @@ export function prepareHistory(input: HistoryInput, selection: Pick<HistorySelec
     runId: input.runId, brokerAsOf:input.brokerAsOf, dataRevision: input.dataRevision, sourceCount: dates.length,
     history: { ...history, points: indexes.map((index) => history.points[index]), timeline: encodeTimeline(history.timeline, mapping) },
     money: sliceMoney(money, indexes),
-    rangeAttribution: input.rangeAttribution, unavailableDays: input.unavailableDays,
+    rangeAttribution: input.rangeAttribution,
   };
   return { chart, history, money };
 }

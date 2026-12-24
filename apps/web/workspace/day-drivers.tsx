@@ -8,13 +8,13 @@ import { tradingDay } from "@/lib/portfolio/history";
 import { exactInstant, SYNC_MS } from "@/lib/portfolio/prepared";
 import { formatDate } from "@/ui/formatters";
 import { currency, tone } from "@/workspace/data";
-import { Tag, useCopy } from "./foundation";
+import { useCopy } from "./foundation";
 
 type DayAttribution =
   | NonNullable<DashboardLens["dayAttribution"]>
   | NonNullable<DashboardLens["windowAttribution"]>;
 type AccountAttribution = NonNullable<DayAttribution["accounts"]>[string];
-type Driver = { ticker: string; name: string; amount: number };
+type Driver = { key: string; ticker: string; name: string; amount: number };
 export type DriverSpan = "1D" | "5D" | "period";
 export type Drivers = NonNullable<ReturnType<typeof dayDrivers>>;
 
@@ -44,7 +44,6 @@ export function dayDrivers({
   dates,
   pnls,
   openings,
-  unavailableDays,
   cutOff = false,
   limit = 3,
 }: {
@@ -54,7 +53,6 @@ export function dayDrivers({
   dates: string[];
   pnls: Array<number | null>;
   openings?: Record<string, number | null>;
-  unavailableDays?: string[];
   cutOff?: boolean;
   limit?: number;
 }) {
@@ -73,7 +71,7 @@ export function dayDrivers({
   const since = accounts[times.indexOf(earliest)].since;
   const first = Date.parse(dates[0] ?? "");
   if (!(Math.max(...times) - earliest <= SYNC_MS) || !(earliest >= first - SYNC_MS)) return null;
-  const late = unavailableDays == null && earliest > first + SYNC_MS;
+  const late = earliest > first + SYNC_MS;
   const opening = late ? openings?.[since] ?? null : pnls[0];
   const closing = pnls.at(-1);
   if (opening == null || closing == null) return null;
@@ -81,13 +79,15 @@ export function dayDrivers({
   const merged = new Map<string, Driver>();
   for (const account of accounts) {
     for (const row of account.contributions ?? []) {
-      const entry = merged.get(row.ticker) ?? { ticker: row.ticker, name: row.name, amount: 0 };
+      const key = row.isin ?? row.ticker;
+      const entry = merged.get(key) ?? { key, ticker: row.ticker, name: row.name, amount: 0 };
       entry.amount += row.contributionGbp;
-      merged.set(row.ticker, entry);
+      merged.set(key, entry);
     }
   }
   const positions = [...merged.values()];
-  const explained = positions.reduce((total, row) => total + row.amount, 0);
+  const income = accounts.reduce((total, account) => total + (account.cashIncomeGbp ?? 0), 0);
+  const explained = positions.reduce((total, row) => total + row.amount, income);
   const named = positions
     .filter((row) => Math.abs(row.amount) >= 0.005)
     .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount) || a.ticker.localeCompare(b.ticker))
@@ -95,10 +95,9 @@ export function dayDrivers({
   const namedTotal = named.reduce((total, row) => total + row.amount, 0);
   const unexplained = accountChange - explained;
   if (!named.length && Math.abs(accountChange) < MIN_EXPLAINED_GBP) return null;
-  const material = Math.abs(unexplained) >= (unavailableDays?.length ? 0.005 : Math.max(5, Math.abs(accountChange) * 0.25));
+  const material = Math.abs(unexplained) >= Math.max(5, Math.abs(accountChange) * 0.25);
   return {
     since,
-    unavailableDays,
     lateOpening: late ? since : null,
     accountChange,
     named,
@@ -130,18 +129,13 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
       ].join(" ")}
       aria-label={span === "period" ? t("区间变动来源", "What moved over the period") : span === "5D" ? t("近 5 日变动来源", "What moved over five days") : t("今日变动来源", "What moved today")}
     >
-      {!!drivers.unavailableDays?.length && (
-        <li title={drivers.unavailableDays.join(", ")}>
-          <Tag tone="warn">{locale === "zh" ? `${drivers.unavailableDays.length} 天归因不可用` : `Attribution unavailable for ${drivers.unavailableDays.length} days`}</Tag>
-        </li>
-      )}
       {drivers.lateOpening && (
         <li>
           <span className="text-(--mx-muted)">{openingLabel(drivers.lateOpening, span, locale, timeZone)}</span>
         </li>
       )}
       {drivers.named.map((row) => (
-        <li key={row.ticker}>
+        <li key={row.key}>
           <Link href={"/research?ticker=" + encodeURIComponent(row.ticker)} title={row.name} className={[
             "relative font-semibold text-(--mx-ink) no-underline [&:hover]:text-(--mx-brand)",
             "after:absolute after:[inset:-10px_-6px] phone-viewport:pointer-coarse:after:[inset:-12px_min(-6px,calc(50%-22px))]",
@@ -160,12 +154,16 @@ export function DayDrivers({ drivers, span = "1D" }: { drivers: Drivers; span?: 
       )}
       {drivers.material && (
         <li
-          title={t(
+          title={span === "period" ? t(
+            "刚成交还没进流水的买卖，或估值时点差异。",
+            "Trades still waiting for their ledger rows, or valuation timing.",
+          ) : t(
             "持仓价格变动之外的部分：现金、现金汇率、日内买卖或估值时点差异。",
             "Change outside holding prices: cash, FX on cash, trades within a day or valuation timing.",
           )}
         >
-          <Tag tone="warn">{t("未归因 ", "Unattributed ") + signedPounds(drivers.unexplained)}</Tag>
+          <span className="text-(--mx-muted)">{t("未归因", "Unattributed")}</span>
+          <span className={"mx-" + tone(drivers.unexplained)}>{signedPounds(drivers.unexplained)}</span>
         </li>
       )}
     </ul>

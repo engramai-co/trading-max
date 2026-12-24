@@ -101,7 +101,7 @@ export function MoneyDrawdown({ money }: { money: Money }) {
           ...(clock && point.date.includes("T") ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } : {}),
         })}
       </time>
-      {point.estimated && <Tag tone="warn">{t("估算", "Estimate")}</Tag>}
+      {point.estimated && <Tag>{t("估算", "Estimate")}</Tag>}
     </span>
   );
   return (

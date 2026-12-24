@@ -57,13 +57,19 @@ from ..dashboard import benchmark_series
 from ..dashboard_models import NavPoint
 from ..history_projection import HistoryRange, portfolio_day, scope_points, window_start
 from ..history_reader import load_history
-from ..models import ArtifactInfo
+from ..models import ArtifactInfo, SnapshotManifest
 from ..projections.broker import overlay_live_broker_snapshot, positions_observed_at
 from ..projections.values import csv_rows
 from ..research import _freshness
 from ..valuation_evidence import freeze_valuation_evidence
 from .cache import turn_cache
-from .deps import AccountScope, AssistantDeps, ToolReadKey, bind_arguments
+from .deps import (
+    AccountScope,
+    AssistantDeps,
+    AssistantSnapshotReader,
+    ToolReadKey,
+    bind_arguments,
+)
 from .facts import FACT_EVIDENCE, mint_slots
 
 MAX_ARGUMENT_BYTES = 16 * 1024
@@ -1449,6 +1455,18 @@ def _intraday_window(
     return [point for point in intraday if portfolio_day(point.date) >= start or point in anchors]
 
 
+def _load_history(
+    store: AssistantSnapshotReader, manifest: SnapshotManifest, scope: Scope
+) -> tuple[list[NavPoint], list[NavPoint]]:
+    cache = turn_cache(store)
+    if cache is not None and cache.enabled:
+        return cache.derived(
+            ("load_history", manifest.run_id, scope),
+            lambda: load_history(store, manifest, scope=scope),
+        )
+    return load_history(store, manifest, scope=scope)
+
+
 def _history_input(
     read: _Read, scope: AccountScope, range_name: Range, *, include_total_accounts: bool = False
 ) -> tuple[HistoryInput, list[str]] | None:
@@ -1463,14 +1481,7 @@ def _history_input(
     as_of = _iso(broker.get("generated_at_utc")) or manifest.created_at.isoformat()
     try:
         math_scope = _math_scope(scope)
-        cache = turn_cache(read.deps.store)
-        if cache is not None and cache.enabled:
-            daily, intraday = cache.derived(
-                ("load_history", manifest.run_id, math_scope),
-                lambda: load_history(read.deps.store, manifest, scope=math_scope),
-            )
-        else:
-            daily, intraday = load_history(read.deps.store, manifest, scope=math_scope)
+        daily, intraday = _load_history(read.deps.store, manifest, math_scope)
         intraday = _intraday_window(intraday, daily, as_of, range_name, math_scope)
         if not (scope == "broker_total" and include_total_accounts):
             daily = scope_points(daily, math_scope)

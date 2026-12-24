@@ -60,7 +60,7 @@ export function EstimateTag({ points, children }: { points: Array<Pick<NavPoint,
     <Help
       label={label}
       tag={
-        <Tag tone="warn">
+        <Tag>
           <svg width="14" height="4" aria-hidden="true">
             <line x1="1" y1="2" x2="13" y2="2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeDasharray="4 3" />
           </svg>
@@ -123,8 +123,8 @@ export function HistoryHelp() {
         "Period net P&L is the change in account value less net deposits, starting from zero. It is an amount, not a return; \"vs opening\" divides it by the opening value.",
       )}</p>
       <p>{t(
-        "持仓变动按持续持有的股数计算。最近 5 个工作日按每日开盘持仓串联，更早的交易日只计已记录的日内变动。未覆盖的隔夜变动、缺失日期和现金等差额计入“未归因”或“其他”。月度区间按自然月，图中省略周末。",
-        "Holding moves count shares held throughout each interval. The last five weekdays link daily openings. Earlier days include only recorded intraday moves. Other or Unattributed includes uncovered overnight moves, missing days and cash. Monthly ranges follow calendar months, with weekends omitted.",
+        "1D 和 5D 的持仓变动只算一直持有的股数，日内买卖计入“其他”或“未归因”。更长的区间按完整交易流水计算每只证券的盈亏，已卖出的持仓和股息都算在内，利息和估值时点差异计入“其他”。月度区间按自然月，图中省略周末。",
+        "Over 1D and 5D, holding moves count only shares held throughout, and trades within a day fall under Other or Unattributed. Longer ranges total each security from the full trade ledger, including closed positions and dividends, with interest and valuation timing under Other. Monthly ranges follow calendar months, with weekends omitted.",
       )}</p>
       <HistoryBasis />
     </>

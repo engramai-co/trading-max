@@ -9,6 +9,7 @@ import socket
 import sqlite3
 import stat
 from datetime import UTC, date, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -72,7 +73,7 @@ from ..models import (
 )
 from ..projections.broker import positions_observed_at
 from ..projections.day_change import within_trading_days
-from ..projections.range_attribution import first_valuation, range_attribution
+from ..projections.range_attribution import range_attribution
 from ..projections.values import number_value
 from .dependencies import app_service, latest_or_503
 
@@ -691,17 +692,17 @@ def dashboard_history(
         store = request.app.state.store
         codes = {"invest": {"A"}, "isa": {"B"}, "total": {"A", "B"}}[scope]
         try:
-            window = store.read_json(manifest.run_id, "account/attribution/window.json")
-            nav_start = (
-                first_valuation(scope, history.nav, history.intraday_nav)
-                if range == "ALL"
-                else None
+            read_json = partial(store.read_json, manifest.run_id)
+            payload = range_attribution(
+                read_json("account/attribution/window.json"),
+                range,
+                scope,
+                codes,
+                read_json,
+                (history.nav, history.intraday_nav),
             )
-            payload, missing = range_attribution(
-                window, range, codes, store.attribution_days, nav_start
-            )
-            history.range_attribution = WindowAttribution.model_validate(payload)
-            history.unavailable_days = missing
+            if payload is not None:
+                history.range_attribution = WindowAttribution.model_validate(payload)
         except (
             FileNotFoundError,
             ArtifactIntegrityError,

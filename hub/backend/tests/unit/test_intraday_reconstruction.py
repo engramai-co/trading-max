@@ -686,7 +686,10 @@ def test_pending_withdrawal_leaves_cash_when_the_broker_deducts_it(tmp_path):
     assert unchanged.loc["2026-09-04T16:00Z", "cash"] == 60
 
 
-def test_withdrawal_missing_from_the_ledger_leaves_cash_when_the_broker_deducts_it(tmp_path):
+@pytest.mark.parametrize("pie_cash", [0, 50], ids=["cash", "pie-cash-in-investments"])
+def test_withdrawal_missing_from_the_ledger_leaves_cash_when_the_broker_deducts_it(
+    tmp_path, pie_cash
+):
     marks = [
         (pd.Timestamp("2026-09-04T10:00:01Z"), Decimal("100")),
         (pd.Timestamp("2026-09-04T10:10:01Z"), Decimal("60")),
@@ -698,10 +701,10 @@ def test_withdrawal_missing_from_the_ledger_leaves_cash_when_the_broker_deducts_
                 BrokerSnapshotEvidence(
                     fetched_at=stamp,
                     total=cash + 100,
-                    available=cash,
+                    available=cash - pie_cash,
                     reserved=Decimal("0"),
-                    in_pies=Decimal("0"),
-                    investments=Decimal("100"),
+                    in_pies=Decimal(pie_cash),
+                    investments=Decimal(100 + pie_cash),
                     kind="raw",
                 )
                 for stamp, cash in marks

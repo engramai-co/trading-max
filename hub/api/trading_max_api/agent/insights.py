@@ -15,6 +15,7 @@ from pydantic import Field, StringConstraints, model_validator
 from trading_max.analytics.decision_review import CALCULATION_VERSION
 from trading_max.analytics.exposure_history import DIMENSIONS, PREFIX, TOP_COMPANIES
 from trading_max.analytics.key_moments import key_moments
+from trading_max.analytics.security_pnl import security_pnl_key
 from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 from trading_max.portfolio_math import benchmark_comparison, in_range, nav_number, period_return
 from trading_max.research.held_funds import FUND_PRICES_KEY
@@ -23,14 +24,9 @@ from trading_max.research.venues import VenueConflict
 
 from ..dashboard import benchmark_series
 from ..dashboard_models import ResearchPriceSeries
-from ..history_reader import load_history
 from ..projections.day_change import measures_broker_observation, within_trading_days
 from ..projections.nav import nav_series
-from ..projections.range_attribution import (
-    IncompleteWindowError,
-    first_valuation,
-    range_attribution,
-)
+from ..projections.range_attribution import range_attribution
 from ..projections.values import csv_rows
 from ..research import published_price_series_id
 from ..research_listing import PinnedListing
@@ -63,6 +59,7 @@ from .tools import (
     _exposure_reading,
     _filter_exposure,
     _iso,
+    _load_history,
     _mapped,
     _math_scope,
     _number,
@@ -264,7 +261,6 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
         return read.result("not_applicable", reason="broker_positions_only")
     rows, issues, coverage = [], [], {}
     incomplete_scopes = set()
-    missing = []
     if args.period == "open_position":
         positions, keys, issues = _position_rows(read, args.scope, observed_accounts=coverage)
         for row in positions:
@@ -289,24 +285,18 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
         )
         keys = [key]
         attribution = read.read(key) or {}
-        if args.period not in ("1D", "5D") and attribution:
+        if deps.manifest and args.period not in ("1D", "5D") and attribution:
+            scope = _math_scope(args.scope)
             try:
-                nav_start = None
-                if args.period == "ALL":
-                    scope = _math_scope(args.scope)
-                    nav_start = first_valuation(
-                        scope, *load_history(deps.store, deps.manifest, scope=scope)
-                    )
-                    if nav_start is None:
-                        return read.missing("history_unavailable")
-                live_start = attribution.get("start_day")
-                attribution, missing = range_attribution(
-                    attribution, args.period, codes, deps.store.attribution_days, nav_start
+                ranged = range_attribution(
+                    attribution,
+                    args.period,
+                    scope,
+                    codes,
+                    partial(deps.store.read_json, deps.manifest.run_id),
+                    _load_history(deps.store, deps.manifest, scope),
                 )
-                if attribution["start_day"] < live_start:
-                    issues.append("overnight_moves_unavailable")
-                    incomplete_scopes.update(CODE_SCOPE[code] for code in codes)
-            except (FileNotFoundError, IncompleteWindowError):
+            except FileNotFoundError:
                 return read.missing("position_attribution_unavailable", keys=keys)
             except (
                 ArtifactIntegrityError,
@@ -316,9 +306,13 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                 ValueError,
             ):
                 return read.integrity(keys=keys)
-            if missing:
-                issues.append("attribution_days_unavailable")
-        accounts = _mapped(within_trading_days(attribution).get("accounts"))
+            if ranged is None:
+                return read.missing("history_unavailable")
+            attribution = ranged
+            keys.extend(security_pnl_key(code) for code in sorted(codes))
+        else:
+            attribution = within_trading_days(attribution)
+        accounts = _mapped(attribution.get("accounts"))
         broker_accounts = {}
         if args.period == "1D":
             _, live, broker = _broker(read)
@@ -342,15 +336,15 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
                 "since": _iso(account.get("since")),
                 "as_of": _iso(account.get("as_of")),
             }
+            if (income := _number(account.get("cash_income_gbp"))) is not None:
+                coverage[scope]["cash_income_gbp"] = income
             rows.extend(
                 {
                     "scope": scope,
                     "ticker": _text(row.get("ticker"), 64),
                     "instrument": _text(row.get("instrument"), 64),
                     **{
-                        k: None
-                        if k != "contribution_gbp" and "overnight_moves_unavailable" in issues
-                        else _number(row.get(k))
+                        k: _number(row.get(k))
                         for k in ("contribution_gbp", "fx_effect_gbp", "local_price_effect_gbp")
                     },
                 }
@@ -378,7 +372,6 @@ def fx_data(deps: AssistantDeps, args: FXArgs) -> Json:
             "currency": "GBP",
             "period": args.period,
             "accounts": coverage,
-            **({"unavailable_days": missing} if missing else {}),
         },
         keys=keys,
         issues=issues,
