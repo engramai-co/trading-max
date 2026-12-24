@@ -751,20 +751,20 @@ def ledger_events(
     return sorted(events, key=lambda event: event.timestamp)
 
 
-def _snapshot_cash(mark: BrokerSnapshotEvidence) -> float | None:
+def _snapshot_cash(mark: BrokerSnapshotEvidence) -> tuple[float, float] | None:
     core = mark.available + mark.reserved
     if not any(
         reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance
         for cash in (core, core + mark.in_pies)
     ):
         return None
-    return float(mark.total - mark.investments)
+    return float(mark.total - mark.investments), float(broker_balance_tolerance(mark.total))
 
 
 def _cash_marks(lookup: Callable[[date, str | None], Iterable[BrokerSnapshotEvidence]]):
-    cache: dict[date, list[tuple[pd.Timestamp, float]]] = {}
+    cache: dict[date, list[tuple[pd.Timestamp, tuple[float, float]]]] = {}
 
-    def marks(day: date) -> list[tuple[pd.Timestamp, float]]:
+    def marks(day: date) -> list[tuple[pd.Timestamp, tuple[float, float]]]:
         if day not in cache:
             readable = ((mark.fetched_at, _snapshot_cash(mark)) for mark in lookup(day, None))
             cache[day] = sorted(
@@ -777,7 +777,7 @@ def _cash_marks(lookup: Callable[[date, str | None], Iterable[BrokerSnapshotEvid
 
 def _deduction_time(
     others: Sequence[LedgerEvent],
-    marks: Callable[[date], list[tuple[pd.Timestamp, float]]],
+    marks: Callable[[date], list[tuple[pd.Timestamp, tuple[float, float]]]],
     amount: float,
     before: pd.Timestamp,
     *,
@@ -798,9 +798,9 @@ def _deduction_time(
     tolerance = CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9
     deducted: pd.Timestamp | None = None
     held: pd.Timestamp | None = None
-    after_held: pd.Timestamp | None = None
+    first_drop_matches = True
     for age in range(PENDING_WITHDRAWAL_DAYS + 1):
-        for stamp, cash in marks((before - pd.Timedelta(days=age)).date()):
+        for stamp, (cash, rounding) in marks((before - pd.Timedelta(days=age)).date()):
             if stamp >= before:
                 continue
             index = bisect_right(times, stamp)
@@ -810,18 +810,20 @@ def _deduction_time(
             if abs(gap) <= tolerance:
                 held = stamp
                 break
+            matches = abs(gap - amount) <= rounding + 1e-9
             if abs(gap - amount) <= tolerance:
                 deducted = stamp
-            elif needs_prior:
+            elif needs_prior and not matches:
                 return None
-            after_held = stamp
+            if abs(gap) > rounding + 1e-9:
+                first_drop_matches = matches
         if held is not None:
             break
     if deducted is None or (needs_prior and held is None):
         return None
     if held is None:
         return deducted
-    if after_held != deducted:
+    if not first_drop_matches:
         return None
     index = bisect_right(times, deducted)
     latest_entry = times[index - 1] if index else held

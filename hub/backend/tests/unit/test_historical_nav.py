@@ -3163,12 +3163,17 @@ def test_snapshot_rounding_within_its_total_keeps_the_broker_cash():
         _ledger_event("2026-01-02T08:00:00Z", 50.0, external=True),
         _ledger_event("2026-01-07T02:00:00Z", -30.0, external=True, withdrawal=True),
     ]
-    marks = _CashObservations(
-        [("2026-01-05T20:00:00Z", 50.0, 50.0, 100.0), ("2026-01-06T20:00:00Z", 20.03, 50.0, 70.0)]
-    )
-    assert [event.timestamp for event in date_withdrawals_by_broker_cash(events, marks)][-1] == (
-        pd.Timestamp("2026-01-05T20:00:01Z")
-    )
+    held = ("2026-01-05T20:00:00Z", 50.0, 50.0, 100.0)
+    for marks in (
+        [held, ("2026-01-06T20:00:00Z", 20.03, 50.0, 70.0)],
+        [
+            held,
+            ("2026-01-06T10:00:00Z", 20.0, 50.0, 70.03),
+            ("2026-01-06T10:10:00Z", 20.0, 50.0, 70.0),
+        ],
+    ):
+        dated = date_withdrawals_by_broker_cash(events, _CashObservations(marks))
+        assert dated[-1].timestamp == pd.Timestamp("2026-01-05T20:00:01Z")
 
 
 def _broker_account(stamp, cash, invested=21500.0):
