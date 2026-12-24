@@ -19,6 +19,7 @@ from trading_max.analytics.exposure_history import (
 from trading_max.analytics.fx import FxQuote
 from trading_max.analytics.key_moments import key_moments
 from trading_max.analytics.ledger import load_transactions, transaction_marker_rows
+from trading_max.analytics.security_pnl import AccountSecurityPnl
 from trading_max.portfolio_math import benchmark_comparison, in_range, period_return
 from trading_max.research.held_funds import FUND_PRICES_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
@@ -31,9 +32,10 @@ from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.config import Settings
 from trading_max_api.credentials import InMemoryCredentialStore
 from trading_max_api.dashboard import build_dashboard_data
-from trading_max_api.dashboard_models import ResearchPriceSeries, ResearchTradeMarker
+from trading_max_api.dashboard_models import NavPoint, ResearchPriceSeries, ResearchTradeMarker
 from trading_max_api.history_reader import HistoryReader
 from trading_max_api.models import SecuritySearchResult
+from trading_max_api.projections.range_attribution import account_attribution, chart_opening
 
 from tools.assistant_fixture import DATES, publication, republish
 
@@ -2170,10 +2172,36 @@ def _move(day, amount):
     }
 
 
-def _with_window(store, first_day):
+def _security_pnl(first_day):
+    return {
+        "as_of": "2026-11-10T15:50:00Z",
+        "days": [first_day, "2026-11-03", "2026-11-09", "2026-11-10"],
+        "cash_income_gbp": [0, 0.5, 1, 2],
+        "securities": [
+            {
+                "ticker": "TEST",
+                "name": "Synthetic",
+                "instrument": "TEST_US",
+                "first": 0,
+                "pnl_gbp": [5, 12, 30, 40],
+                "quantity": "5",
+                "value_gbp": "100",
+            },
+            {"ticker": "SOLD", "name": "Sold out", "first": 1, "pnl_gbp": [-3, -8]},
+        ],
+    }
+
+
+def _with_window(store, first_day, *, quantity=5, securities=True):
     window = _move("2026-11-10", 20)
     window["start_day"] = "2026-11-04"
     window["accounts"]["A"]["since"] = "2026-11-04T08:00:00Z"
+    position = {
+        "ticker": "TEST",
+        "broker_ticker": "TEST_US",
+        "quantity": quantity,
+        "current_value_gbp": 103,
+    }
     return publication(
         store,
         created_at=datetime(2026, 11, 10, 17, tzinfo=UTC),
@@ -2184,135 +2212,110 @@ def _with_window(store, first_day):
         extra_artifacts={
             "account/attribution/window.json": window,
             tools.HISTORY_KEYS[3]: {"points": []},
+            "account/intraday/invest.json": {
+                "fetched_at": "2026-11-10T16:00:00Z",
+                "positions": [position],
+            },
+            **({"account/nav/securities_a.json": _security_pnl(first_day)} if securities else {}),
         },
     )
 
 
-@pytest.mark.parametrize("legacy", [False, True], ids=["overnight", "missing_instrument"])
-def test_historical_contribution_is_observed_only(tmp_path, legacy):
-    store = ArtifactStore(tmp_path)
-    day = _move("2026-11-03", 10)
-    if legacy:
-        del day["accounts"]["A"]["contributions"][0]["instrument"]
-    ref = store.immutable_artifacts.put_json(
-        key="account/attribution/day.json", payload=day, as_of=day["day"]
-    )
-    store.immutable_snapshots.publish(
-        scope="accounts",
-        source="synthetic",
-        artifacts=[ref],
-        created_at=datetime(2026, 11, 3, 16, tzinfo=UTC),
-    )
-    _with_window(store, day["day"])
-    deps = AssistantDepsFactory(store).for_run()
-    reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
-    assert [r["contribution_gbp"] for r in reading["data"]["items"]] == [30]
-    assert reading["status"] == "partial"
-    assert "overnight_moves_unavailable" in reading["quality"]["issues"]
-    assert reading["data"]["accounts"]["invest"]["local_price_effect_gbp"] is None
-    mint_slots(deps, "holding_fx_split", reading)
-    assert [(slot.ticker, slot.value) for slot in deps.turn_state.facts.slots.values()] == [
-        ("TEST", 30)
-    ]
-
-
-def test_all_coverage_starts_at_scoped_nav_before_first_publication(tmp_path):
-    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
-    _with_window(app.state.store, "2026-10-30")
-    history = (
-        TestClient(app)
-        .get("/v1/dashboard/history", params={"scope": "invest", "range": "ALL"})
-        .json()
-    )
-    assert history["unavailableDays"] == ["2026-10-30", "2026-11-02", "2026-11-03"]
-    reading = ins.fx_data(
-        AssistantDepsFactory(app.state.store).for_run(), ins.FXArgs(scope="invest", period="ALL")
-    )
-    assert reading["data"]["unavailable_days"] == history["unavailableDays"]
-
-
-def test_ytd_shorter_than_live_chain_is_unavailable(tmp_path):
-    store = ArtifactStore(tmp_path)
-    window = _move("2027-01-05", 20)
-    window["start_day"] = "2026-12-30"
-    window["accounts"]["A"]["since"] = "2026-12-30T08:00:00Z"
-    publication(store, extra_artifacts={"account/attribution/window.json": window})
-    reading = ins.fx_data(
-        AssistantDepsFactory(store).for_run(), ins.FXArgs(scope="invest", period="YTD")
-    )
-    assert reading["status"] == "unavailable"
-    assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
-
-
-def test_long_holding_moves_use_last_published_day_and_pinned_live_window(tmp_path, monkeypatch):
+def test_long_periods_total_the_ledger_and_the_live_price(tmp_path):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
     store = app.state.store
-    snapshots = store.immutable_snapshots
-    key = "account/attribution/day.json"
-
-    def publish(day, hour, amount):
-        artifact = store.immutable_artifacts.put_json(
-            key=key, payload=_move(day, amount), as_of=day
-        )
-        return snapshots.publish(
-            scope="accounts",
-            source="synthetic",
-            artifacts=[artifact],
-            created_at=datetime.fromisoformat(day).replace(hour=hour, tzinfo=UTC),
-        ).manifest.run_id
-
-    publish("2026-10-30", 16, 500)
-    early = publish("2026-11-02", 12, 100)
-    last = publish("2026-11-02", 16, 10)
-    publish("2026-11-04", 16, 300)
     manifest = _with_window(store, "2026-10-30")
-    deps = AssistantDepsFactory(store).for_run()
-    with monkeypatch.context() as patch:
-        loaded = []
-        load = snapshots.load
-
-        def track(run, **kwargs):
-            loaded.append(run)
-            return load(run, **kwargs)
-
-        patch.setattr(snapshots, "load", track)
-        archived = store.attribution_days(date(2026, 10, 30), date(2026, 11, 4))
-        assert loaded == [last]
-        patch.setattr(store.immutable_artifacts, "get_json", lambda _: pytest.fail("day reread"))
-        assert store.attribution_days(date(2026, 10, 30), date(2026, 11, 4)) == archived
-        assert loaded == [last]
-    assert archived == {
-        date(2026, 10, 30): None,
-        date(2026, 11, 2): store.read_json(last, key),
-        date(2026, 11, 3): None,
-    }
-    assert store.prune_snapshots(keep_recent=1, keep_monthly=0) == [early]
-    assert store.attribution_days(date(2026, 10, 30), date(2026, 11, 4)) == archived
-    reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
-    assert reading["status"] == "partial"
-    assert reading["data"]["unavailable_days"] == ["2026-10-30", "2026-11-03"]
-    mint_slots(deps, "holding_fx_split", reading)
-    assert any(
-        slot.range == "ALL" and slot.ticker == "TEST" and slot.value == 30
-        for slot in deps.turn_state.facts.slots.values()
-    )
-    assert reading["data"]["items"][0]["contribution_gbp"] == 30
-    assert reading["data"]["accounts"]["invest"]["fx_effect_gbp"] is None
-    assert (
-        ins.fx_data(deps, ins.FXArgs(scope="invest", period="5D"))["data"]["items"][0][
-            "contribution_gbp"
-        ]
-        == 20
-    )
     client = TestClient(app)
-    history = client.get(
-        "/v1/dashboard/history",
-        params={"scope": "invest", "range": "ALL", "run_id": manifest.run_id},
-    ).json()
-    assert history["unavailableDays"] == ["2026-10-30", "2026-11-03"]
-    assert history["rangeAttribution"]["accounts"]["A"]["contributions"][0]["contributionGbp"] == 30
+    history = client.get("/v1/dashboard/history", params={"scope": "invest", "range": "ALL"}).json()
+    account = history["rangeAttribution"]["accounts"]["A"]
+    assert [(r["ticker"], r["contributionGbp"]) for r in account["contributions"]] == [
+        ("TEST", 38),
+        ("SOLD", -8),
+    ]
+    assert account["cashIncomeGbp"] == 2
+    assert (account["since"][:10], account["asOf"]) == ("2026-10-30", "2026-11-10T16:00:00Z")
+    assert "unavailableDays" not in history
+    deps = AssistantDepsFactory(store).for_run()
+    reading = ins.fx_data(deps, ins.FXArgs(scope="invest", period="ALL"))
+    assert [r["contribution_gbp"] for r in reading["data"]["items"]] == [38, -8]
+    totals = reading["data"]["accounts"]["invest"]
+    assert (totals["contribution_gbp"], totals["cash_income_gbp"]) == (30, 2)
+    assert totals["local_price_effect_gbp"] is None
+    mint_slots(deps, "holding_fx_split", reading)
+    assert ("TEST", 38) in [
+        (slot.ticker, slot.value) for slot in deps.turn_state.facts.slots.values()
+    ]
+    five = ins.fx_data(deps, ins.FXArgs(scope="invest", period="5D"))
+    assert five["data"]["items"][0]["contribution_gbp"] == 20
     result = client.get(
         f"/v1/snapshots/{manifest.run_id}/insights/holding-fx",
         params={"scope": "invest", "period": "ALL"},
     )
     assert result.json()["data"] == reading["data"]
+
+
+def test_a_holding_traded_since_the_ledger_keeps_its_ledger_profit(tmp_path):
+    store = ArtifactStore(tmp_path)
+    _with_window(store, "2026-10-30", quantity=6)
+    reading = ins.fx_data(
+        AssistantDepsFactory(store).for_run(), ins.FXArgs(scope="invest", period="ALL")
+    )
+    assert [r["contribution_gbp"] for r in reading["data"]["items"]] == [35, -8]
+    assert "share_units_unreconciled" in reading["quality"]["issues"]
+
+
+def test_long_period_without_the_ledger_replay_is_unavailable(tmp_path):
+    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
+    _with_window(app.state.store, "2026-10-30", securities=False)
+    history = TestClient(app).get(
+        "/v1/dashboard/history", params={"scope": "invest", "range": "ALL"}
+    )
+    assert "rangeAttribution" not in history.json()
+    reading = ins.fx_data(
+        AssistantDepsFactory(app.state.store).for_run(), ins.FXArgs(scope="invest", period="ALL")
+    )
+    assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
+
+
+def test_period_opens_where_its_chart_does():
+    def point(at, value=100):
+        return NavPoint.model_construct(date=at, invest=value, isa=None, total=value)
+
+    daily = [point(day) for day in ("2026-01-01", "2026-09-23", "2026-09-24")]
+    intraday = [point("2026-06-23T23:00:00Z"), point("2026-09-23T23:00:00Z")]
+    day = date(2026, 12, 24)
+    assert chart_opening("invest", "YTD", day, daily, intraday) == (
+        "2026-01-01T00:00:00Z",
+        date(2026, 1, 1),
+        False,
+    )
+    for period, at, opened in (
+        ("6M", "2026-06-23T23:00:00Z", date(2026, 6, 24)),
+        ("3M", "2026-09-23T23:00:00Z", date(2026, 9, 24)),
+    ):
+        assert chart_opening("invest", period, day, daily, intraday) == (at, opened, True)
+    assert chart_opening("isa", "YTD", day, daily, intraday) is None
+
+
+@pytest.mark.parametrize(
+    ("day", "within_day", "expected", "income"),
+    [
+        (date(2026, 11, 3), False, 28, 1.5),
+        (date(2026, 11, 3), True, 35, 2),
+        (date(2026, 10, 1), False, 40, 2),
+    ],
+    ids=["from-that-close", "from-the-close-before", "before-the-account"],
+)
+def test_period_profit_starts_from_the_matching_close(day, within_day, expected, income):
+    ledger = AccountSecurityPnl.model_validate(_security_pnl("2026-10-30"))
+    account = {
+        "fetched_at": "2026-11-10T16:00:00Z",
+        "positions": [
+            {"broker_ticker": "TEST_US", "quantity": "5", "current_value_gbp": "100"},
+            {"broker_ticker": "NEW_US", "quantity": "1", "current_value_gbp": "9"},
+        ],
+    }
+    result = account_attribution(ledger, account, "2026-10-01T00:00:00Z", day, within_day)
+    assert result.contributions[0].contribution_gbp == expected
+    assert result.cash_income_gbp == Decimal(str(income))
+    assert result.unreconciled_instruments == ["NEW_US"]

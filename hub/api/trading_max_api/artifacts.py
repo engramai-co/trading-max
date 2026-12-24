@@ -12,13 +12,11 @@ import json
 import os
 import shutil
 import threading
-from bisect import bisect_left
 from collections import OrderedDict
-from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
-from trading_max.analytics.day_attribution import LONDON, trading_day
+from trading_max.analytics.day_attribution import trading_day
 from trading_max.infrastructure import (
     ContentAddressedArtifactStore,
     SnapshotIntegrityError,
@@ -29,8 +27,6 @@ from trading_max.infrastructure import (
 from trading_max.stage_timing import staged
 
 from .models import ArtifactInfo, JobScope, SnapshotManifest
-
-DAY_KEY = "account/attribution/day.json"
 
 
 def _safe_key(key: str) -> str:
@@ -66,8 +62,6 @@ class ArtifactStore:
         self.jobs_root = self.data_root / "jobs"
         self.logs_root = self.data_root / "logs"
         self._manifest_lock = threading.RLock()
-        self._attribution_cache: OrderedDict[str, dict | None] = OrderedDict()
-        self._snapshot_names: tuple[int, list[str]] = (0, [])
         self._latest_signature: tuple[int, int, int] | None = None
         self._latest_cache: SnapshotManifest | None = None
         self._manifest_cache: OrderedDict[str, SnapshotManifest] = OrderedDict()
@@ -222,51 +216,6 @@ class ArtifactStore:
             raise FileNotFoundError("no typed snapshot has been published")
         self.load_manifest(latest.run_id)
         return latest
-
-    def attribution_days(self, start: date, stop: date) -> dict[date, dict | None]:
-        root = self.immutable_snapshots.snapshots_root
-        with self._manifest_lock:
-            stamp = root.stat().st_mtime_ns
-            if self._snapshot_names[0] != stamp:
-                self._snapshot_names = (
-                    stamp,
-                    sorted(path.name for path in root.iterdir() if path.name[:8].isdigit()),
-                )
-            names = self._snapshot_names[1]
-
-        def index(day: date) -> int:
-            midnight = datetime.combine(day, time.min, LONDON).astimezone(UTC)
-            return bisect_left(names, midnight.strftime("%Y%m%dT%H%M%S"))
-
-        day = start
-        days = {}
-        while day < stop:
-            if day.weekday() < 5:
-                days[day] = None
-                if day >= date(2026, 11, 2):
-                    after = day + timedelta(days=3 if day.weekday() == 4 else 1)
-                    for run in reversed(names[index(day) : index(after)]):
-                        with self._manifest_lock:
-                            if run in self._attribution_cache:
-                                days[day] = self._attribution_cache[run]
-                                self._attribution_cache.move_to_end(run)
-                                break
-                        try:
-                            snapshot = self.immutable_snapshots.load(run, verify_artifacts=False)
-                        except FileNotFoundError:
-                            continue
-                        ref = next(
-                            (r for r in snapshot.manifest.artifacts if r.key == DAY_KEY), None
-                        )
-                        if ref and (not ref.as_of or ref.as_of[:10] == day.isoformat()):
-                            days[day] = self.immutable_artifacts.get_json(ref.artifact_id).payload
-                        with self._manifest_lock:
-                            self._attribution_cache[run] = days[day]
-                            if len(self._attribution_cache) > 1_024:
-                                self._attribution_cache.popitem(last=False)
-                        break
-            day += timedelta(days=1)
-        return days
 
     def prune_snapshots(
         self,

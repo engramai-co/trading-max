@@ -502,6 +502,17 @@
             "title": "Asof",
             "type": "string"
           },
+          "cashIncomeGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cashincomegbp"
+          },
           "contributions": {
             "items": {
               "$ref": "#/components/schemas/PositionDayContribution"
@@ -634,6 +645,17 @@
               }
             ],
             "title": "As Of"
+          },
+          "cash_income_gbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cash Income Gbp"
           },
           "contribution_gbp": {
             "anyOf": [

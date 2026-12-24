@@ -1,0 +1,105 @@
+"""Cumulative GBP profit of every security in the daily ledger replay.
+
+Profit to a day is the holding's value on that day plus all cash its trades and
+dividends moved until then. The change over any period is the difference between
+two days, so overnight moves, trades within a day and closed positions all count.
+"""
+
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+import pandas as pd
+from pydantic import Field
+
+from trading_max.domain import DomainModel
+
+if TYPE_CHECKING:
+    from trading_max.analytics.historical_nav import LedgerEvent
+
+
+class SecurityPnl(DomainModel):
+    """One security from its first day; the last figure holds for later days."""
+
+    ticker: str
+    name: str
+    instrument: str | None = None
+    first: int
+    pnl_gbp: list[float]
+    quantity: Decimal = Decimal(0)
+    value_gbp: Decimal = Decimal(0)
+
+    def at(self, index: int) -> float:
+        if index < self.first:
+            return 0.0
+        return self.pnl_gbp[min(index - self.first, len(self.pnl_gbp) - 1)]
+
+
+class AccountSecurityPnl(DomainModel):
+    schema_version: int = 1
+    as_of: datetime
+    days: list[date]
+    cash_income_gbp: list[float]
+    securities: list[SecurityPnl] = Field(default_factory=list)
+
+
+def security_pnl_key(code: str) -> str:
+    return f"account/nav/securities_{code.lower()}.json"
+
+
+def security_pnl(
+    *,
+    values: pd.DataFrame,
+    events: Sequence["LedgerEvent"],
+    event_indices: Sequence[int],
+    cash_fx: pd.DataFrame,
+    positions: Mapping[str, Mapping[str, Any]],
+    labels: Mapping[str, tuple[str, str]],
+    as_of: datetime,
+) -> AccountSecurityPnl:
+    """Accumulate each security's value and cash on the replay's valuation days."""
+
+    days = values.index
+    cash: defaultdict[str | None, np.ndarray] = defaultdict(lambda: np.zeros(len(days)))
+    for event, index in zip(events, event_indices, strict=True):
+        if event.external or not event.cash:
+            continue
+        rate = event.settlement[0] if event.settlement else cash_fx.at[days[index], event.currency]
+        known = isinstance(event.identity, str) and event.identity in values
+        cash[event.identity if known else None][index] += event.cash / rate
+    income = np.round(np.cumsum(cash[None]), 4)
+    securities = []
+    for identity in values.columns:
+        position = positions.get(identity, {})
+        value = values[identity].to_numpy(dtype=float, copy=True)
+        broker_value = position.get("current_value_gbp")
+        if broker_value is not None:
+            value[-1] = float(broker_value)
+        total = np.round(value + np.cumsum(cash[identity]), 4)
+        active = np.flatnonzero((value != 0) | (cash[identity] != 0))
+        if not active.size or not np.isfinite(total).all():
+            continue
+        first = int(active[0])
+        changed = np.flatnonzero(np.diff(total[first:]))
+        last = first + (int(changed[-1]) + 1 if changed.size else 0)
+        ticker, name = labels[identity]
+        securities.append(
+            SecurityPnl(
+                ticker=str(position.get("ticker") or ticker),
+                name=str(position.get("name") or name),
+                instrument=position.get("broker_ticker") or None,
+                first=first,
+                pnl_gbp=total[first : last + 1].tolist(),
+                quantity=Decimal(str(position.get("quantity") or 0)),
+                value_gbp=Decimal(str(round(float(value[-1]), 4))),
+            )
+        )
+    return AccountSecurityPnl(
+        as_of=as_of,
+        days=[day.date() for day in days],
+        cash_income_gbp=income.tolist() if np.isfinite(income).all() else [0.0] * len(days),
+        securities=securities,
+    )

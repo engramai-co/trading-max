@@ -40,6 +40,7 @@ from trading_max.analytics.ledger import (
     unsourced_positions,
 )
 from trading_max.analytics.market_history import daily_history
+from trading_max.analytics.security_pnl import AccountSecurityPnl, security_pnl
 from trading_max.domain.broker_balance import (
     BROKER_BALANCE_RELATIVE_TOLERANCE,
     BROKER_BALANCE_TOLERANCE_GBP,
@@ -245,6 +246,12 @@ def _row_matches_snapshot_decimals(
     )
 
 
+def _embedded_pie_cash(evidence: BrokerSnapshotEvidence) -> Decimal:
+    gap = evidence.available + evidence.reserved + evidence.investments - evidence.total
+    counted_separately = abs(gap + evidence.in_pies) < abs(gap)
+    return Decimal("0") if evidence.in_pies <= 0 or counted_separately else evidence.in_pies
+
+
 def _match_raw_evidence(
     evidence: BrokerSnapshotEvidence,
     *,
@@ -255,14 +262,10 @@ def _match_raw_evidence(
     check: BrokerBalanceReconciliation,
 ) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
     core_cash = evidence.available + evidence.reserved
-    gap_without_pies = abs(core_cash + evidence.investments - evidence.total)
-    gap_with_pies = abs(core_cash + evidence.in_pies + evidence.investments - evidence.total)
-    broker_counted_pies = evidence.in_pies > 0 and gap_with_pies < gap_without_pies
+    pie_in_investments = _embedded_pie_cash(evidence)
+    broker_counted_pies = evidence.in_pies > 0 and not pie_in_investments
     std_cash = core_cash + evidence.in_pies if broker_counted_pies else core_cash
     std_invested = evidence.investments
-    pie_in_investments = (
-        evidence.in_pies if (evidence.in_pies > 0 and not broker_counted_pies) else Decimal("0")
-    )
     reclass_cash = std_cash + pie_in_investments
     reclass_invested = evidence.investments - pie_in_investments
 
@@ -666,6 +669,7 @@ class ReconstructionResult:
     positions_verified: bool = True
     fx_warning: str | None = None
     stale_prices: tuple[str, ...] = ()
+    securities: AccountSecurityPnl | None = None
 
 
 @dataclass(frozen=True)
@@ -752,13 +756,14 @@ def ledger_events(
 
 
 def _snapshot_cash(mark: BrokerSnapshotEvidence) -> tuple[float, float] | None:
-    core = mark.available + mark.reserved
-    if not any(
-        reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance
-        for cash in (core, core + mark.in_pies)
-    ):
+    embedded = _embedded_pie_cash(mark)
+    cash = mark.available + mark.reserved + max(mark.in_pies, Decimal("0")) - embedded
+    if not reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance:
         return None
-    return float(mark.total - mark.investments), float(broker_balance_tolerance(mark.total))
+    return (
+        float(mark.total - mark.investments + embedded),
+        float(broker_balance_tolerance(mark.total)),
+    )
 
 
 def _cash_marks(lookup: Callable[[date, str | None], Iterable[BrokerSnapshotEvidence]]):
@@ -1237,6 +1242,18 @@ def _current_position_map(positions: list[dict[str, Any]]) -> dict[str, dict[str
         identity = _position_identity(position)
         if identity:
             result[identity] = position
+    return result
+
+
+def _security_labels(transactions: pd.DataFrame) -> dict[str, tuple[str, str]]:
+    result: dict[str, tuple[str, str]] = {}
+    for identity, rows in transactions.dropna(subset=["SecurityIdentity"]).groupby(
+        "SecurityIdentity"
+    ):
+        tickers = [ticker for value in rows["Ticker"] if (ticker := _identifier(value))]
+        names = rows["Name"].dropna() if "Name" in rows else []
+        ticker = tickers[-1] if tickers else str(identity).partition(":")[2]
+        result[str(identity)] = (ticker, str(list(names)[-1]) if len(names) else ticker)
     return result
 
 
@@ -1786,7 +1803,8 @@ def reconstruct_historical_nav(
         .where(native_cash != 0, 0.0)
         .sum(axis=1, skipna=False)
     )
-    market_value = (quantities * price_gbp).where(quantities != 0, 0.0).sum(axis=1, skipna=False)
+    security_values = (quantities * price_gbp).where(quantities != 0, 0.0)
+    market_value = security_values.sum(axis=1, skipna=False)
     for code, rates in quotes.items():
         used = fx_usage[code] & ~days.isin(observed_days)
         if single_valuation:
@@ -2018,6 +2036,17 @@ def reconstruct_historical_nav(
         terminal_broker_residual_gbp=float(terminal_residual_dec),
         fx_warning=fx_gaps.get(first_gap),
         stale_prices=tuple(stale_prices),
+        securities=security_pnl(
+            values=security_values,
+            events=events,
+            event_indices=event_indices,
+            cash_fx=cash_fx,
+            positions=current_positions,
+            labels=_security_labels(transactions),
+            as_of=pd.Timestamp(account["fetched_at"]).to_pydatetime(),
+        )
+        if positions_verified
+        else None,
     )
 
 

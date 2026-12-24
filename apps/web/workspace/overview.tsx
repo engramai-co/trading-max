@@ -466,7 +466,6 @@ function OverviewLead({ selection, data, failed, retained, dayAttribution, windo
     dates: points.map((point) => point.date),
     pnls: money.pnls,
     openings: data.openings,
-    unavailableDays: data.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
     limit: 2,
   }) : null;
@@ -551,7 +550,6 @@ function OverviewHistory({
     dates,
     pnls: money.pnls,
     openings: data?.openings,
-    unavailableDays: data?.rangeAttribution ? data.unavailableDays ?? [] : undefined,
     cutOff: history.pendingCashFlows,
   }) : null;
   return (

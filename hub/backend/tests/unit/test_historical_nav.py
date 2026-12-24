@@ -2709,6 +2709,7 @@ def test_cash_only_full_header_missing_total_currency_rejected_and_gbp_equivalen
     assert [item.key for item in published.artifacts] == [
         "account/nav/daily_nav_a.csv",
         "account/nav/cash_flows_a.json",
+        "account/nav/securities_a.json",
     ]
 
 
@@ -3000,16 +3001,16 @@ def test_stale_held_close_uses_calendar_days_before_fx_fill_and_keeps_nav(tmp_pa
 
 
 class _CashObservations:
-    def __init__(self, marks):
+    def __init__(self, marks, *, pie_cash=0.0):
         self.marks_raw = list(marks)
         self.marks = [
             BrokerSnapshotEvidence(
                 fetched_at=pd.Timestamp(mark[0]),
                 total=Decimal(str(mark[3] if len(mark) > 3 else mark[1] + mark[2])),
-                available=Decimal(str(mark[1])),
+                available=Decimal(str(mark[1] - pie_cash)),
                 reserved=Decimal("0"),
-                in_pies=Decimal("0"),
-                investments=Decimal(str(mark[2])),
+                in_pies=Decimal(str(pie_cash)),
+                investments=Decimal(str(mark[2] + pie_cash)),
                 kind="raw",
             )
             for mark in marks
@@ -3329,7 +3330,10 @@ def test_pending_withdrawal_books_no_loss_then_gain_across_days(tmp_path: Path) 
     assert result.cash_flows.events[-1].amount_gbp == -30.0
 
 
-def test_returns_continue_while_a_withdrawal_awaits_its_ledger_row(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pie_cash", [0.0, 15.0], ids=["cash", "pie-cash-in-investments"])
+def test_returns_continue_while_a_withdrawal_awaits_its_ledger_row(
+    tmp_path: Path, pie_cash: float
+) -> None:
     export = _export(tmp_path / "ledger.csv")
 
     def prices(symbol, _start, end):
@@ -3345,7 +3349,8 @@ def test_returns_continue_while_a_withdrawal_awaits_its_ledger_row(tmp_path: Pat
             ("2026-01-06T20:00:00Z", 50.0, 50.0),
             ("2026-01-07T20:00:00Z", 20.0, 50.0),
             ("2026-01-08T20:00:00Z", 20.0, 50.0),
-        ]
+        ],
+        pie_cash=pie_cash,
     )
 
     def run(day, cash, previous, **kwargs):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -208,7 +208,6 @@ class AssistantSnapshotReader(Protocol):
     """Only the immutable read surface is needed by the assistant."""
 
     def load_manifest(self, run_id: str, *, require_retained: bool = False) -> SnapshotManifest: ...
-    def attribution_days(self, start: date, stop: date) -> dict[date, dict | None]: ...
     def read_json(self, run_id: str, key: str) -> dict: ...
     def read_text(self, run_id: str, key: str) -> str: ...
 

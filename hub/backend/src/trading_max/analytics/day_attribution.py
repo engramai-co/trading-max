@@ -86,6 +86,7 @@ class AccountDayAttribution(DomainModel):
     since: datetime
     as_of: datetime
     contributions: list[PositionContribution] = Field(default_factory=list)
+    cash_income_gbp: Decimal | None = None
     unreconciled_instruments: list[str] = Field(default_factory=list)
 
 

@@ -82,6 +82,7 @@ class PositionEffects(Effects):
 class AccountEffects(Effects):
     since: str | None
     as_of: str | None
+    cash_income_gbp: float | None = None
 
 
 class FXSplit(Page[PositionEffects]):
