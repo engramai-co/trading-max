@@ -3001,6 +3001,7 @@ def test_stale_held_close_uses_calendar_days_before_fx_fill_and_keeps_nav(tmp_pa
 
 class _CashObservations:
     def __init__(self, marks):
+        self.marks_raw = list(marks)
         self.marks = [
             BrokerSnapshotEvidence(
                 fetched_at=pd.Timestamp(mark[0]),
@@ -3134,6 +3135,42 @@ def test_withdrawals_booked_in_reverse_order_are_both_redated():
     ]
 
 
+def test_a_withdrawal_matching_two_earlier_deductions_waits_for_them():
+    events = [
+        _ledger_event("2026-01-05T08:00:00Z", 1000.0, external=True),
+        _ledger_event("2026-01-09T01:00:00Z", -300.0, external=True, withdrawal=True),
+        _ledger_event("2026-01-09T02:00:00Z", -200.0, external=True, withdrawal=True),
+        _ledger_event("2026-01-09T03:00:00Z", -100.0, external=True, withdrawal=True),
+    ]
+    marks = _CashObservations(
+        [
+            ("2026-01-05T20:00:00Z", 1000.0, 0.0),
+            ("2026-01-06T20:00:00Z", 900.0, 0.0),
+            ("2026-01-07T20:00:00Z", 700.0, 0.0),
+            ("2026-01-08T20:00:00Z", 400.0, 0.0),
+        ]
+    )
+    dated = date_withdrawals_by_broker_cash(events, marks)
+    assert [(event.timestamp, event.cash) for event in dated[1:]] == [
+        (pd.Timestamp("2026-01-05T20:00:01Z"), -100.0),
+        (pd.Timestamp("2026-01-06T20:00:01Z"), -200.0),
+        (pd.Timestamp("2026-01-07T20:00:01Z"), -300.0),
+    ]
+
+
+def test_snapshot_rounding_within_its_total_keeps_the_broker_cash():
+    events = [
+        _ledger_event("2026-01-02T08:00:00Z", 50.0, external=True),
+        _ledger_event("2026-01-07T02:00:00Z", -30.0, external=True, withdrawal=True),
+    ]
+    marks = _CashObservations(
+        [("2026-01-05T20:00:00Z", 50.0, 50.0, 100.0), ("2026-01-06T20:00:00Z", 20.03, 50.0, 70.0)]
+    )
+    assert [event.timestamp for event in date_withdrawals_by_broker_cash(events, marks)][-1] == (
+        pd.Timestamp("2026-01-05T20:00:01Z")
+    )
+
+
 def _broker_account(stamp, cash, invested=21500.0):
     return {
         "fetched_at": stamp,
@@ -3185,6 +3222,40 @@ def test_ledger_row_replaces_the_booked_shortfall_at_the_same_moment():
     assert len(dated) == len(PENDING_WITHDRAWAL)
     assert [event.timestamp for event in dated if event.cash == -1500.0] == [
         pd.Timestamp("2026-01-05T09:45:00Z")
+    ]
+
+
+def test_shortfalls_from_separate_deductions_are_not_merged():
+    deposit = _ledger_event("2026-01-05T08:00:00Z", 1000.0, external=True)
+    first = _ledger_event("2026-01-08T02:00:00Z", -200.0, external=True, withdrawal=True)
+    second = _ledger_event("2026-01-09T02:00:00Z", -100.0, external=True, withdrawal=True)
+    marks = _CashObservations(
+        [
+            ("2026-01-05T20:00:00Z", 1000.0, 0.0),
+            ("2026-01-06T20:00:00Z", 900.0, 0.0),
+            ("2026-01-07T20:00:00Z", 700.0, 0.0),
+            ("2026-01-08T20:00:00Z", 700.0, 0.0),
+            ("2026-01-09T20:00:00Z", 700.0, 0.0),
+        ]
+    )
+
+    def dated(day, cash, *events):
+        available = _CashObservations(
+            [mark for mark in marks.marks_raw if mark[0] <= f"{day}T20:00:00Z"]
+        )
+        return [
+            (event.timestamp, event.cash)
+            for event in date_withdrawals_by_broker_cash(
+                [deposit, *events], available, _broker_account(f"{day}T20:00:00Z", cash, 0.0)
+            )[1:]
+        ]
+
+    assert dated("2026-01-06", 900.0) == [(pd.Timestamp("2026-01-05T20:00:01Z"), -100.0)]
+    assert dated("2026-01-07", 700.0) == []
+    assert dated("2026-01-08", 700.0, first) == [(first.timestamp, -200.0)]
+    assert dated("2026-01-09", 700.0, first, second) == [
+        (pd.Timestamp("2026-01-05T20:00:01Z"), -100.0),
+        (pd.Timestamp("2026-01-06T20:00:01Z"), -200.0),
     ]
 
 

@@ -753,12 +753,12 @@ def ledger_events(
 
 def _snapshot_cash(mark: BrokerSnapshotEvidence) -> float | None:
     core = mark.available + mark.reserved
-    cash = min(
-        (core, core + mark.in_pies), key=lambda value: abs(value + mark.investments - mark.total)
-    )
-    if not reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance:
+    if not any(
+        reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance
+        for cash in (core, core + mark.in_pies)
+    ):
         return None
-    return float(cash)
+    return float(mark.total - mark.investments)
 
 
 def _cash_marks(lookup: Callable[[date, str | None], Iterable[BrokerSnapshotEvidence]]):
@@ -798,6 +798,7 @@ def _deduction_time(
     tolerance = CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9
     deducted: pd.Timestamp | None = None
     held: pd.Timestamp | None = None
+    after_held: pd.Timestamp | None = None
     for age in range(PENDING_WITHDRAWAL_DAYS + 1):
         for stamp, cash in marks((before - pd.Timedelta(days=age)).date()):
             if stamp >= before:
@@ -811,12 +812,17 @@ def _deduction_time(
                 break
             if abs(gap - amount) <= tolerance:
                 deducted = stamp
+            elif needs_prior:
+                return None
+            after_held = stamp
         if held is not None:
             break
     if deducted is None or (needs_prior and held is None):
         return None
     if held is None:
         return deducted
+    if after_held != deducted:
+        return None
     index = bisect_right(times, deducted)
     latest_entry = times[index - 1] if index else held
     return min(deducted, max(held + pd.Timedelta(seconds=1), latest_entry))
