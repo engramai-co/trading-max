@@ -676,6 +676,7 @@ class SupplementalCashEvent:
     amount: float
     currency: str
     external_flow: bool
+    withdrawal: bool = False
 
 
 SettlementFX = tuple[float, pd.Timestamp | None, str]
@@ -743,14 +744,129 @@ def ledger_events(
             currency=event.currency,
             cash=event.amount,
             external=event.external_flow,
+            withdrawal=event.withdrawal,
         )
         for event in supplemental
     )
     return sorted(events, key=lambda event: event.timestamp)
 
 
+def _snapshot_cash(mark: BrokerSnapshotEvidence) -> float | None:
+    core = mark.available + mark.reserved
+    cash = min(
+        (core, core + mark.in_pies), key=lambda value: abs(value + mark.investments - mark.total)
+    )
+    if not reconcile_broker_components(cash, mark.investments, mark.total).within_tolerance:
+        return None
+    return float(cash)
+
+
+def _cash_marks(lookup: Callable[[date, str | None], Iterable[BrokerSnapshotEvidence]]):
+    cache: dict[date, list[tuple[pd.Timestamp, float]]] = {}
+
+    def marks(day: date) -> list[tuple[pd.Timestamp, float]]:
+        if day not in cache:
+            readable = ((mark.fetched_at, _snapshot_cash(mark)) for mark in lookup(day, None))
+            cache[day] = sorted(
+                ((stamp, cash) for stamp, cash in readable if cash is not None), reverse=True
+            )
+        return cache[day]
+
+    return marks
+
+
+def _deduction_time(
+    others: Sequence[LedgerEvent],
+    marks: Callable[[date], list[tuple[pd.Timestamp, float]]],
+    amount: float,
+    before: pd.Timestamp,
+    *,
+    needs_prior: bool = False,
+) -> pd.Timestamp | None:
+    times = [item.timestamp for item in others]
+    sterling = list(
+        accumulate((item.cash if item.currency == "GBP" else 0.0 for item in others), initial=0.0)
+    )
+    foreign = [
+        list(
+            accumulate(
+                (item.cash if item.currency == code else 0.0 for item in others), initial=0.0
+            )
+        )
+        for code in {item.currency for item in others} - {"GBP"}
+    ]
+    tolerance = CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9
+    deducted: pd.Timestamp | None = None
+    held: pd.Timestamp | None = None
+    for age in range(PENDING_WITHDRAWAL_DAYS + 1):
+        for stamp, cash in marks((before - pd.Timedelta(days=age)).date()):
+            if stamp >= before:
+                continue
+            index = bisect_right(times, stamp)
+            if any(abs(balances[index]) >= 0.005 for balances in foreign):
+                continue
+            gap = cash - sterling[index]
+            if abs(gap) <= tolerance:
+                held = stamp
+                break
+            if abs(gap - amount) <= tolerance:
+                deducted = stamp
+        if held is not None:
+            break
+    if deducted is None or (needs_prior and held is None):
+        return None
+    if held is None:
+        return deducted
+    index = bisect_right(times, deducted)
+    latest_entry = times[index - 1] if index else held
+    return min(deducted, max(held + pd.Timedelta(seconds=1), latest_entry))
+
+
+def _pending_outflow(
+    events: Sequence[LedgerEvent],
+    marks: Callable[[date], list[tuple[pd.Timestamp, float]]],
+    account: Mapping[str, Any],
+) -> LedgerEvent | None:
+    try:
+        broker_cash = parse_broker_decimal(account["cash_gbp"], field="cash_gbp")
+        total = parse_broker_decimal(account["total_value_gbp"], field="total_value_gbp")
+        observed = pd.Timestamp(str(account["fetched_at"])).tz_convert("UTC")
+    except (KeyError, TypeError, ValueError):
+        return None
+    replayed = sum(
+        (
+            parse_broker_decimal(event.cash, field="ledger cash")
+            for event in events
+            if event.currency == "GBP"
+        ),
+        Decimal("0"),
+    )
+    gap = (broker_cash - replayed).quantize(Decimal("0.01"))
+    if -gap <= broker_balance_tolerance(total):
+        return None
+    moment = _deduction_time(
+        sorted(events, key=lambda event: event.timestamp),
+        marks,
+        float(gap),
+        observed + pd.Timedelta(seconds=1),
+        needs_prior=True,
+    )
+    if moment is None:
+        return None
+    return LedgerEvent(
+        timestamp=moment,
+        identity=None,
+        quantity=0.0,
+        currency="GBP",
+        cash=float(gap),
+        external=True,
+    )
+
+
 def date_withdrawals_by_broker_cash(
-    events: Sequence[LedgerEvent], broker_observations: BrokerObservations | None
+    events: Sequence[LedgerEvent],
+    broker_observations: BrokerObservations | None,
+    account: Mapping[str, Any] | None = None,
 ) -> list[LedgerEvent]:
     """Date each withdrawal by when the broker's cash dropped.
 
@@ -758,46 +874,40 @@ def date_withdrawals_by_broker_cash(
     row when it is paid out, which can be days later. The ledger time alone books
     a loss on the first date and an equal gain on the second. A withdrawal moves
     only when a broker snapshot before its ledger row holds exactly the replayed
-    cash less that amount. Otherwise, or in a wallet with other currencies, it
-    keeps the ledger time.
+    sterling cash less that amount while no other currency holds cash. Otherwise
+    it keeps the ledger time.
+
+    Until the ledger row arrives, the account's cash sits below the replayed
+    cash. When snapshots show that whole shortfall leaving in one step within
+    the last ten days, it is booked as an outflow at that step, so returns are
+    not suspended. The ledger row later replaces it at the same moment.
     """
 
     lookup = getattr(broker_observations, "local_observations", None)
-    if lookup is None or any(event.currency != "GBP" for event in events):
+    if lookup is None:
         return list(events)
-    dated = list(events)
-    for position, event in enumerate(events):
-        if not event.withdrawal:
-            continue
-        others = sorted(
-            (item for index, item in enumerate(dated) if index != position),
-            key=lambda item: item.timestamp,
-        )
-        times = [item.timestamp for item in others]
-        balances = list(accumulate((item.cash for item in others), initial=0.0))
-        deducted: pd.Timestamp | None = None
-        held: pd.Timestamp | None = None
-        for age in range(PENDING_WITHDRAWAL_DAYS + 1):
-            day = (event.timestamp - pd.Timedelta(days=age)).date()
-            for mark in sorted(lookup(day, None), key=lambda item: item.fetched_at, reverse=True):
-                if mark.fetched_at >= event.timestamp:
-                    continue
-                balance = balances[bisect_right(times, mark.fetched_at)]
-                gap = float(mark.total - mark.investments) - balance
-                if abs(gap) <= CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9:
-                    held = mark.fetched_at
-                    break
-                if abs(gap - event.cash) <= CASH_RECONCILIATION_TOLERANCE_GBP + 1e-9:
-                    deducted = mark.fetched_at
-            if held is not None:
-                break
-        if deducted is None:
-            continue
-        moment = deducted
-        if held is not None:
-            latest_entry = times[bisect_right(times, deducted) - 1]
-            moment = min(deducted, max(held + pd.Timedelta(seconds=1), latest_entry))
-        dated[position] = replace(event, timestamp=moment)
+    marks = _cash_marks(lookup)
+    dated = sorted(events, key=lambda event: event.timestamp)
+    waiting = [
+        index for index, event in enumerate(dated) if event.withdrawal and event.currency == "GBP"
+    ]
+    moved = True
+    while moved:
+        moved = False
+        for index in list(waiting):
+            event = dated[index]
+            others = sorted(
+                (item for position, item in enumerate(dated) if position != index),
+                key=lambda item: item.timestamp,
+            )
+            moment = _deduction_time(others, marks, event.cash, event.timestamp)
+            if moment is not None:
+                dated[index] = replace(event, timestamp=moment)
+                waiting.remove(index)
+                moved = True
+    pending = _pending_outflow(dated, marks, account) if account is not None else None
+    if pending is not None:
+        dated.append(pending)
     return sorted(dated, key=lambda event: event.timestamp)
 
 
@@ -1107,6 +1217,7 @@ def _supplemental_cash_events(
                 amount=event["amount"],
                 currency=event["currency"],
                 external_flow=is_external,
+                withdrawal=is_external and event["type"] == "WITHDRAW" and event["amount"] < 0,
             )
         )
     return result
@@ -1496,7 +1607,7 @@ def reconstruct_historical_nav(
     events = ledger_events(transactions, supplemental_events)
     if any(event.timestamp > fetched_at for event in events):
         raise HistoricalNavError("broker ledger includes events after the account observation")
-    events = date_withdrawals_by_broker_cash(events, broker_observations)
+    events = date_withdrawals_by_broker_cash(events, broker_observations, account)
     event_indices = [bisect_left(valuation_times, event.timestamp) for event in events]
     if any(index == len(days) for index in event_indices):
         raise HistoricalNavError("ledger event falls outside the reconstructed observations")

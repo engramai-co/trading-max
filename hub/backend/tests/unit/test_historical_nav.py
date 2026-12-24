@@ -3003,15 +3003,15 @@ class _CashObservations:
     def __init__(self, marks):
         self.marks = [
             BrokerSnapshotEvidence(
-                fetched_at=pd.Timestamp(stamp),
-                total=Decimal(str(cash + invested)),
-                available=Decimal(str(cash)),
+                fetched_at=pd.Timestamp(mark[0]),
+                total=Decimal(str(mark[3] if len(mark) > 3 else mark[1] + mark[2])),
+                available=Decimal(str(mark[1])),
                 reserved=Decimal("0"),
                 in_pies=Decimal("0"),
-                investments=Decimal(str(invested)),
+                investments=Decimal(str(mark[2])),
                 kind="raw",
             )
-            for stamp, cash, invested in marks
+            for mark in marks
         ]
 
     def local_observations(self, day, _observed_at):
@@ -3086,14 +3086,106 @@ def test_withdrawal_dates_from_broker_cash_deduction(marks, expected):
     assert [event.timestamp for event in dated] == sorted(event.timestamp for event in dated)
 
 
-def test_only_sterling_wallet_withdrawals_are_redated():
+def test_withdrawals_keep_ledger_time_while_another_currency_holds_cash():
     marks = _CashObservations(
         [("2026-01-05T09:40:01Z", 500.0, 23000.0), ("2026-01-05T09:50:01Z", 490.0, 21500.0)]
     )
     card = [replace(event, withdrawal=False) for event in PENDING_WITHDRAWAL]
-    dollars = [_ledger_event("2026-01-01T08:00:00Z", 0.0, currency="USD"), *PENDING_WITHDRAWAL]
+    dollars = [_ledger_event("2026-01-01T08:00:00Z", 100.0, currency="USD"), *PENDING_WITHDRAWAL]
     for events in (card, dollars):
         assert date_withdrawals_by_broker_cash(events, marks) == events
+    converted = [
+        _ledger_event("2026-01-01T08:00:00Z", 100.0, currency="USD"),
+        _ledger_event("2026-01-03T08:00:00Z", -100.0, currency="USD"),
+        *PENDING_WITHDRAWAL,
+    ]
+    dated = date_withdrawals_by_broker_cash(converted, marks)
+    assert [event.timestamp for event in dated if event.cash == -1500.0] == [
+        pd.Timestamp("2026-01-05T09:45:00Z")
+    ]
+
+
+def test_snapshot_whose_components_do_not_add_up_is_not_evidence():
+    events = [
+        _ledger_event("2026-01-02T08:00:00Z", 1000.0, external=True),
+        _ledger_event("2026-01-07T02:00:00Z", -100.0, external=True, withdrawal=True),
+    ]
+    marks = _CashObservations([("2026-01-05T10:00:00Z", 1000.0, 1000.0, 1900.0)])
+    assert date_withdrawals_by_broker_cash(events, marks) == events
+
+
+def test_withdrawals_booked_in_reverse_order_are_both_redated():
+    events = [
+        _ledger_event("2026-01-02T08:00:00Z", 1000.0, external=True),
+        _ledger_event("2026-01-07T02:00:00Z", -200.0, external=True, withdrawal=True),
+        _ledger_event("2026-01-07T03:00:00Z", -100.0, external=True, withdrawal=True),
+    ]
+    marks = _CashObservations(
+        [
+            ("2026-01-05T10:00:00Z", 1000.0, 0.0),
+            ("2026-01-05T11:00:00Z", 900.0, 0.0),
+            ("2026-01-05T12:00:00Z", 700.0, 0.0),
+        ]
+    )
+    dated = date_withdrawals_by_broker_cash(events, marks)
+    assert [(event.timestamp, event.cash) for event in dated[1:]] == [
+        (pd.Timestamp("2026-01-05T10:00:01Z"), -100.0),
+        (pd.Timestamp("2026-01-05T11:00:01Z"), -200.0),
+    ]
+
+
+def _broker_account(stamp, cash, invested=21500.0):
+    return {
+        "fetched_at": stamp,
+        "cash_gbp": cash,
+        "investments_value_gbp": invested,
+        "total_value_gbp": cash + invested,
+    }
+
+
+@pytest.mark.parametrize(
+    ("marks", "cash", "expected"),
+    [
+        (
+            [("2026-01-05T09:40:01Z", 500.0, 23000.0), ("2026-01-05T09:50:01Z", 490.0, 21500.0)],
+            490.0,
+            [("2026-01-05T09:45:00Z", -1500.0)],
+        ),
+        ([("2026-01-05T09:50:01Z", 490.0, 21500.0)], 490.0, []),
+        (
+            [("2026-01-05T09:40:01Z", 500.0, 23000.0), ("2026-01-05T09:50:01Z", 1985.0, 21500.0)],
+            1985.0,
+            [],
+        ),
+        (
+            [("2026-01-05T09:40:01Z", 500.0, 23000.0), ("2026-01-05T09:50:01Z", 2490.0, 21500.0)],
+            2490.0,
+            [],
+        ),
+    ],
+    ids=["deducted", "no-mark-before-deduction", "within-tolerance", "cash-added"],
+)
+def test_shortfall_awaiting_its_ledger_row_is_booked_where_cash_dropped(marks, cash, expected):
+    events = PENDING_WITHDRAWAL[:2]
+    dated = date_withdrawals_by_broker_cash(
+        events, _CashObservations(marks), _broker_account("2026-01-06T23:50:00Z", cash)
+    )
+    added = [(event.timestamp, event.cash) for event in dated if event not in events]
+    assert added == [(pd.Timestamp(stamp), amount) for stamp, amount in expected]
+    assert all(event.external for event in dated if event not in events)
+
+
+def test_ledger_row_replaces_the_booked_shortfall_at_the_same_moment():
+    marks = _CashObservations(
+        [("2026-01-05T09:40:01Z", 500.0, 23000.0), ("2026-01-05T09:50:01Z", 490.0, 21500.0)]
+    )
+    dated = date_withdrawals_by_broker_cash(
+        PENDING_WITHDRAWAL, marks, _broker_account("2026-01-07T03:00:00Z", 490.2)
+    )
+    assert len(dated) == len(PENDING_WITHDRAWAL)
+    assert [event.timestamp for event in dated if event.cash == -1500.0] == [
+        pd.Timestamp("2026-01-05T09:45:00Z")
+    ]
 
 
 def test_pending_withdrawal_books_no_loss_then_gain_across_days(tmp_path: Path) -> None:
@@ -3159,3 +3251,75 @@ def test_pending_withdrawal_books_no_loss_then_gain_across_days(tmp_path: Path) 
     assert [float(rows[f"2026-01-0{day}"]["DailyReturn"]) for day in (7, 8, 9)] == [0.0, 0.0, 0.0]
     assert result.cash_flows.events[-1].accounting_date.isoformat() == "2026-01-07"
     assert result.cash_flows.events[-1].amount_gbp == -30.0
+
+
+def test_returns_continue_while_a_withdrawal_awaits_its_ledger_row(tmp_path: Path) -> None:
+    export = _export(tmp_path / "ledger.csv")
+
+    def prices(symbol, _start, end):
+        if symbol not in {"GBPUSD=X", "AAA"}:
+            return pd.DataFrame()
+        return pd.DataFrame(
+            {"Close": 2.0 if symbol == "GBPUSD=X" else 10.0, "Stock Splits": 0.0},
+            index=pd.bdate_range("2026-01-02", end),
+        )
+
+    marks = _CashObservations(
+        [
+            ("2026-01-06T20:00:00Z", 50.0, 50.0),
+            ("2026-01-07T20:00:00Z", 20.0, 50.0),
+            ("2026-01-08T20:00:00Z", 20.0, 50.0),
+        ]
+    )
+
+    def run(day, cash, previous, **kwargs):
+        return reconstruct_historical_nav(
+            export_path=export,
+            account={
+                **_account(),
+                "fetched_at": f"{day}T20:00:00Z",
+                "cash_gbp": cash,
+                "investments_value_gbp": 50.0,
+                "total_value_gbp": 50.0 + cash,
+            },
+            history_loader=prices,
+            previous_nav=previous,
+            broker_observations=marks,
+            **kwargs,
+        )
+
+    nav = run("2026-01-06", 50.0, None).content
+    for day in ("2026-01-07", "2026-01-08"):
+        result = run(day, 20.0, nav)
+        nav = result.content
+        assert result.performance_eligible
+        assert [
+            (flow.accounting_date.isoformat(), flow.amount_gbp) for flow in result.cash_flows.events
+        ][-1] == ("2026-01-07", -30.0)
+    rows = {row["Date"]: row for row in csv.DictReader(io.StringIO(nav.decode()))}
+    assert [float(rows[f"2026-01-0{day}"]["ExternalFlowGBP"]) for day in (7, 8)] == [-30.0, 0.0]
+    assert [float(rows[f"2026-01-0{day}"]["DailyReturn"]) for day in (7, 8)] == [0.0, 0.0]
+
+    sidecar = tmp_path / "cash_transactions.json"
+    sidecar.write_text(
+        json.dumps(
+            {
+                "items": [
+                    {
+                        "type": "WITHDRAW",
+                        "amount": -30.0,
+                        "currency": "GBP",
+                        "reference": "withdrawal-1",
+                        "dateTime": "2026-01-09T02:00:00Z",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    paid = run("2026-01-09", 20.0, nav, cash_transactions_path=sidecar)
+    assert paid.performance_eligible
+    assert [(flow.occurred_at.isoformat(), flow.amount_gbp) for flow in paid.cash_flows.events][
+        -1
+    ] == (result.cash_flows.events[-1].occurred_at.isoformat(), -30.0)
+    assert sum(flow.amount_gbp == -30.0 for flow in paid.cash_flows.events) == 1
