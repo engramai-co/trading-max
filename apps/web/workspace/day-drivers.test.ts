@@ -87,7 +87,7 @@ describe("dayDrivers", () => {
     })!;
     expect(drivers.named.map((row) => [row.name, row.amount])).toEqual([["US0000000001", 100], ["GB0000000001", -90]]);
   });
- 
+
   it("names the scoped openings for the history request", () => {
     expect(driverOpenings(attribution, "total")).toEqual(["2026-11-02T07:10:00Z"]);
     expect(driverOpenings({ day, accounts: { A: { ...attribution.accounts.A, since: "2026-11-02T07:10:20Z" }, B: attribution.accounts.B } }, "total"))
