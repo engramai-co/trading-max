@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.10] - 2026-12-25
+
+### Changed
+
+- Ranges longer than 5D now total each security's profit from the full trade ledger. Overnight moves, trades within a day, closed positions and dividends all count, and interest sits under Other, so the named holdings are the ones that moved the account and almost nothing is left unattributed. Estimate and Unattributed labels no longer use the warning colour. Pie cash that the broker counts inside investments is recognised when a withdrawal is dated (FIX-43). Histories rebuild once after the upgrade (nav-v11, ADR-0141); until then long ranges show no breakdown.
+
 ## [1.100.9] - 2026-12-25
 
 ### Changed
