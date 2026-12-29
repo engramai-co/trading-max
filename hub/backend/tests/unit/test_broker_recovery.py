@@ -8,7 +8,7 @@ import httpx
 import pytest
 from trading_max.analytics.accounts import latest_snapshot_path, metrics_from_snapshot_file
 from trading_max.application.broker_stages import BrokerSyncStage
-from trading_max.application.broker_sync import BrokerSyncRequest
+from trading_max.application.broker_sync import BrokerSyncRequest, Trading212BrokerSync
 from trading_max.application.errors import StageExecutionError, WorkerShutdown
 from trading_max.application.stages import StageContext
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
@@ -16,6 +16,7 @@ from trading_max.ingestion.brokers import trading212 as broker
 
 from hub.backend.tests.unit.test_trading212_adapter import (
     FakeClock,
+    _credentials,
     _FakeClient,
     _live_cash_service,
     _SequenceSnapshotClient,
@@ -238,7 +239,15 @@ def test_partial_sync_retains_only_previously_verified_failed_account(
     monkeypatch.setenv("TRADING_MAX_BROKER_EXPORT_START", DAY.isoformat())
     monkeypatch.setenv("TRADING_MAX_BROKER_EXPORT_FLOOR", DAY.isoformat())
     store = ContentAddressedArtifactStore(tmp_path / "artifacts")
-    service = _live_cash_service(tmp_path, _FakeClient(_snapshot_payload()))
+    isa = _snapshot_payload()
+    isa["account_summary"]["id"] = 124
+    service = Trading212BrokerSync(
+        credentials_factory=lambda profile: _credentials().model_copy(update={"profile": profile}),
+        client_factory=lambda creds, env: _FakeClient(
+            isa if creds.profile == "isa" else _snapshot_payload()
+        ),
+        store_factory=lambda profile: broker.ManagedAccountStore(profile, data_root=tmp_path),
+    )
     context = StageContext(job_id="synthetic", scope="accounts")
 
     def sync(request):

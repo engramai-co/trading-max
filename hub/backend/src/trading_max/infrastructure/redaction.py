@@ -1322,6 +1322,12 @@ def _summarize_diagnostic_segment(
     status_code: int | None = None,
     failed_checks: Sequence[str] | None = None,
 ) -> str:
+    if code == "broker.duplicate_account":
+        return "Connect a different Trading 212 account for each profile in Settings"
+    if code == "broker.account_changed":
+        return "Reconnect the original Trading 212 account or use a separate history"
+    if code == "broker.account_unverified":
+        return "Check the Trading 212 connection and account history before syncing"
     lowered = segment.lower()
     if failed_checks is not None or "reconciliation failed" in lowered:
         items = _extract_failed_reconciliation_items(segment, failed_checks)

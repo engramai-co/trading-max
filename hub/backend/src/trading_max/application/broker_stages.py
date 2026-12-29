@@ -21,6 +21,7 @@ from trading_max.infrastructure import (
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
     Trading212HTTPError,
+    Trading212IdentityError,
     Trading212RateLimitError,
     Trading212ReconciliationError,
     broker_snapshot_reconciliation,
@@ -146,9 +147,14 @@ class BrokerSyncStage:
                     os.environ.get("TRADING_MAX_BROKER_EXPORT_FLOOR", "2016-01-01")
                 ),
                 include_credential_fingerprint=collect_fingerprints,
+                selected_profiles=tuple(profiles),
             )
             try:
                 result = self.sync.sync(request)
+            except Trading212IdentityError as exc:
+                raise StageExecutionError(
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
+                ) from exc
             except WorkerShutdown:
                 raise
             except HistoricalNavError as exc:
@@ -276,6 +282,7 @@ class BrokerSyncStage:
                     allow_unreconciled_positions=True,
                     reconciliation_attempts=2,
                     reconciliation_retry_seconds=5.0,
+                    selected_profiles=tuple(profiles),
                 )
                 snapshot = snapshot_from_payload(
                     profile,
@@ -283,6 +290,10 @@ class BrokerSyncStage:
                     raw_snapshot,
                     require_positions_match=False,
                 )
+            except Trading212IdentityError as exc:
+                raise StageExecutionError(
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
+                ) from exc
             except WorkerShutdown:
                 raise
             except Exception as exc:

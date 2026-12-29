@@ -9,6 +9,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import Field
+
 from trading_max.domain import DomainModel
 from trading_max.ingestion.brokers.trading212 import (
     BrokerPosition,
@@ -40,6 +42,7 @@ class AccountSnapshotMetrics(DomainModel):
     """Validated account-level metrics with explicit currency fields."""
 
     profile: str
+    broker_identity: tuple[str, str] | None = Field(default=None, exclude=True, repr=False)
     fetched_at: datetime
     source: str | None = None
     total_value_gbp: Decimal
@@ -137,7 +140,7 @@ def account_snapshot_metrics(
         if isinstance(snapshot, BrokerSnapshot)
         else snapshot_from_payload(
             profile,
-            "live",
+            snapshot.get("environment", "live"),
             snapshot,
             require_positions_match=require_positions_match,
         )
@@ -151,8 +154,10 @@ def account_snapshot_metrics(
         "cash_plus_investments_matches_total": (reconciliation.cash_plus_investments_matches_total),
     }
     pie_cash = reconciliation.pie_cash_in_investments_gbp
+    account_id = (normalized.account.account_id or "").strip()
     return AccountSnapshotMetrics(
         profile=profile,
+        broker_identity=(normalized.environment, account_id) if account_id else None,
         fetched_at=normalized.fetched_at,
         source=str(source) if source is not None else None,
         total_value_gbp=normalized.account.total_value,

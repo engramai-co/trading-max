@@ -60,6 +60,12 @@ A malformed or incomplete Trading 212 keyring record stops credential lookup. On
 - **Verified persistence order** — [`hub/backend/src/trading_max/application/broker_sync.py`](../../hub/backend/src/trading_max/application/broker_sync.py) (`Trading212BrokerSync.sync`) enforces `request.strict_reconcile` and raises `Trading212ReconciliationError` before calling `store.write_snapshot` and `store.write_cash_transactions`, so raw state advances only with a verified ledger boundary.
 - **Position FX impact decomposition** — When a broker snapshot omits `fx_impact_gbp` on a non-GBP position, [`hub/backend/src/trading_max/analytics/accounts.py`](../../hub/backend/src/trading_max/analytics/accounts.py) (`_position_metrics`) computes `local_effect = current_value_gbp * (1 - average_price_paid / current_price)` at today's FX rate and assigns the residual `(unrealized_profit_loss_gbp - local_effect)`, rounded to `0.01` GBP, as `fx_impact` (revaluation of the historical cost basis).
 
+### Account identity
+
+Full and intraday syncs bind each profile to the Trading 212 environment and non-empty account summary ID before reading cached history or writing observations. Existing exports identify their account via `latest_export.json`. A private `account_identity.json` covers new profiles during interrupted backfills and before the first export. Older snapshot-only histories use the latest private snapshot.
+
+Key rotation preserves the binding. A changed or unverifiable identity stops the refresh, including partial publication. Duplicate identities among selected profiles also stop aggregation on cached rebuilds. The account ID stays out of account metrics and error messages.
+
 ### Snapshot storage, reconciled fallback, and intraday fail-soft paths
 
 - **Same-second snapshot tie-breaking** — Snapshot filenames use 1-second UTC resolution (`%Y%m%dT%H%M%SZ`). [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`ManagedAccountStore.write_snapshot`) writes `snapshot_<ts>_live.json` for intraday fetches versus `snapshot_<ts>.json` for full syncs, preserving both observations and relying on ASCII ordering (`'_' > '.'`) so the live file sorts last on a tie.

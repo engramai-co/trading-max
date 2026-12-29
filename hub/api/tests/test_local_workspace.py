@@ -84,6 +84,7 @@ class _SyntheticBrokerClient:
         return {
             "fetched_at_utc": self.fetched_at_utc,
             "account_summary": {
+                "id": 101 if self.profile == "invest" else 102,
                 "currency": "GBP",
                 "totalValue": 100,
                 "cash": {"availableToTrade": 100},

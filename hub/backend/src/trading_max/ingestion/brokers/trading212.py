@@ -97,6 +97,24 @@ class Trading212CredentialsError(Trading212Error):
     retryable = False
 
 
+class Trading212IdentityError(Trading212Error):
+    retryable = False
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def _account_identity(environment: str, account_id: object) -> tuple[str, str]:
+    if (
+        environment not in API_BASE_URLS
+        or type(account_id) not in (int, str)
+        or not str(account_id).strip()
+    ):
+        raise Trading212IdentityError("broker.account_unverified")
+    return environment, str(account_id).strip()
+
+
 class Trading212HTTPError(Trading212Error):
     """Keep the broker status without exposing its response body to settings."""
 
@@ -921,6 +939,25 @@ def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
     commit_bytes(path, content.encode())
 
 
+def _history_identity(data_root: Path, profile: str) -> tuple[str, str] | None:
+    root = data_root / _profile_token(profile)
+    metadata = latest_export_metadata(profile, data_root=data_root)
+    if metadata is not None:
+        return _account_identity(metadata.get("environment"), metadata["account"].get("id"))
+    binding = root / "account_identity.json"
+    if binding.is_file():
+        saved = json.loads(binding.read_text(encoding="utf-8"))
+        return _account_identity(saved["environment"], saved["id"])
+    latest = max((root / "snapshots").glob("snapshot_*.json"), default=None)
+    if latest is not None:
+        payload = json.loads(latest.read_text(encoding="utf-8"))
+        return _account_identity(payload["environment"], payload["account_summary"].get("id"))
+    return None
+
+
+_BINDING_LOCK = Lock()
+
+
 class ManagedAccountStore:
     """Private state store for one broker profile."""
 
@@ -941,6 +978,44 @@ class ManagedAccountStore:
             durable_directory(path)
             with suppress(OSError):
                 path.chmod(0o700)
+
+    def bind_account(
+        self, environment: str, account_id: object, selected_profiles: tuple[str, ...]
+    ) -> None:
+        identity = _account_identity(environment, account_id)
+        with _BINDING_LOCK:
+            try:
+                prior = _history_identity(self.data_root, self.profile)
+                if prior is not None and prior != identity:
+                    raise Trading212IdentityError("broker.account_changed")
+                for other in selected_profiles:
+                    if (
+                        other != self.profile
+                        and _history_identity(self.data_root, other) == identity
+                    ):
+                        raise Trading212IdentityError("broker.duplicate_account")
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                Trading212ExportError,
+            ) as exc:
+                raise Trading212IdentityError("broker.account_unverified") from exc
+            if prior is None:
+                if (
+                    self.cash_transactions_path.exists()
+                    or self.live_cash_transactions_path.exists()
+                    or self.partial_history_path.exists()
+                    or any(self.root.glob("pending_*.json"))
+                    or any(self.exports_dir.glob("*.csv"))
+                ):
+                    raise Trading212IdentityError("broker.account_unverified")
+                _write_private_json(
+                    self.root / "account_identity.json",
+                    {"environment": environment, "id": identity[1]},
+                )
 
     def export_destination(self, *, report_id: int, start: date, end: date) -> Path:
         return self.exports_dir / (
@@ -1623,6 +1698,7 @@ __all__ = [
     "Trading212CredentialsError",
     "Trading212Error",
     "Trading212ExportError",
+    "Trading212IdentityError",
     "Trading212ReconciliationError",
     "broker_snapshot_reconciliation",
     "default_data_root",

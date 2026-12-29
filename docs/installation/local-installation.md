@@ -115,6 +115,8 @@ Operational monitoring and issue history live in the standalone Admin Dashboard 
 5. **Confirm real broker totals** against Trading 212 in the **Settings → Accounts & data** setup panel before treating setup as complete.
 6. **First-sync recovery:** cash-only CSV export windows may legitimately omit ticker, quantity and price columns. Deterministic CSV/auth errors stop without automatic retries; transient network errors use bounded retries. Preserve the last valid snapshot; never delete the state directory to force a refresh.
 
+Connect each Trading 212 account only once. You can rotate keys for the same account and environment. If a refresh reports a duplicate or a changed account, the previous publication stays in place. In **Settings → Accounts & data**, disconnect the duplicate or reconnect the original account. Use a separate state directory for a different account or environment.
+
 ## Export and removal
 
 Use the absolute path of your local state directory for `STATE_ROOT`. Export to a new private directory outside the checkout and workspace.

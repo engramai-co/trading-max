@@ -66,6 +66,7 @@ class BrokerSyncRequest(DomainModel):
     history_floor: date = date(2016, 1, 1)
     complete_history: bool = True
     include_credential_fingerprint: bool = False
+    selected_profiles: tuple[str, ...] = ()
 
 
 class BrokerSyncResult(DomainModel):
@@ -294,6 +295,11 @@ class Trading212BrokerSync:
                 raw_snapshot,
             )
 
+            store.bind_account(
+                request.environment,
+                raw_snapshot["account_summary"].get("id"),
+                request.selected_profiles,
+            )
             cash_reader = getattr(client, "cash_transactions", None)
             cash_transactions: list[dict] | None = None
             observed_cash_currencies: Mapping[str, Iterable[str]] | None = None
@@ -449,6 +455,7 @@ class Trading212BrokerSync:
         allow_unreconciled_positions: bool = False,
         reconciliation_attempts: int = 1,
         reconciliation_retry_seconds: float = 5.0,
+        selected_profiles: tuple[str, ...] = (),
     ) -> dict:
         """Fetch and persist the broker valuation without starting an export.
 
@@ -485,6 +492,9 @@ class Trading212BrokerSync:
                     continue
                 if not allow_unreconciled_positions:
                     validate_broker_snapshot(snapshot)
+            store.bind_account(
+                environment, raw_snapshot["account_summary"].get("id"), selected_profiles
+            )
             store.write_snapshot(raw_snapshot, intraday=True)
             self._record_live_cash_transactions(client, store, profile)
         return raw_snapshot

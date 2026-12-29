@@ -1469,6 +1469,7 @@ def _live_cash_service(tmp_path: Path, client: _FakeClient) -> Trading212BrokerS
 
 def test_broker_snapshot_only_keeps_the_newest_unledgered_cash_movements(tmp_path: Path) -> None:
     store = ManagedAccountStore("invest", data_root=tmp_path)
+    store.write_snapshot({"environment": "live", **_snapshot_payload()})
     store.write_cash_transactions([{"reference": "ledgered", "dateTime": "2026-08-01T10:00:00Z"}])
     deposit = {"reference": "new", "type": "DEPOSIT", "amount": 50, "currency": "GBP"}
     fake = _LiveCashClient(_snapshot_payload(), items=[deposit])
@@ -1489,6 +1490,7 @@ def test_broker_snapshot_only_keeps_no_live_movements_without_a_ledger_or_on_fai
     tmp_path: Path, ledgered: bool
 ) -> None:
     store = ManagedAccountStore("invest", data_root=tmp_path)
+    store.write_snapshot({"environment": "live", **_snapshot_payload()})
     if ledgered:
         store.write_cash_transactions([{"reference": "ledgered"}])
     store.write_live_cash_transactions(
@@ -1499,7 +1501,7 @@ def test_broker_snapshot_only_keeps_no_live_movements_without_a_ledger_or_on_fai
     payload = _live_cash_service(tmp_path, fake).snapshot_only("invest")
 
     assert "account_summary" in payload
-    assert list((tmp_path / "invest" / "snapshots").glob("snapshot_*.json"))
+    assert list(store.snapshots_dir.glob("snapshot_*_live.json"))
     assert not store.live_cash_transactions_path.exists()
     assert len(fake.stop_references) == (1 if ledgered else 0)
 

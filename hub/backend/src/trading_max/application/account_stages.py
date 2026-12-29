@@ -137,6 +137,8 @@ class AccountSnapshotStage:
                 continue
             if latest.fetched_at - candidate.fetched_at > RECONCILED_FALLBACK_WINDOW:
                 return None
+            if candidate.broker_identity != latest.broker_identity:
+                continue
             if candidate.checks.get("positions_match_investments") is True:
                 return candidate, (
                     f"{profile}: position detail at {latest.fetched_at:%H:%M} UTC differs from "
@@ -150,6 +152,7 @@ class AccountSnapshotStage:
     def run(self, context: StageContext) -> StageResult:
         intraday = context.scope == "intraday" or context.trigger == "intraday"
         accounts: dict[str, dict] = {}
+        identities: set[tuple[str, str]] = set()
         artifact_refs = []
         warnings: list[str] = []
         fallback_notes: list[str] = []
@@ -207,6 +210,12 @@ class AccountSnapshotStage:
                         ) from exc
                     metrics, fallback_warning = fallback
                     fallback_notes.append(fallback_warning)
+            if metrics.broker_identity is not None:
+                if metrics.broker_identity in identities:
+                    raise StageExecutionError(
+                        "broker.duplicate_account", f"{profile}: duplicate Trading 212 account"
+                    )
+                identities.add(metrics.broker_identity)
             account_warnings: list[str] = []
             if intraday:
                 observation = intraday_account_value(metrics)

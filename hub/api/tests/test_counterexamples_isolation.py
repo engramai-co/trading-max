@@ -214,6 +214,7 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             columns=FULL_INVEST_COLUMNS,
             rows=isa_good_rows,
             snapshot_payload=snapshot_payload(
+                account_id=102,
                 fetched_at_utc="2026-01-05T20:00:00Z",
                 cash_gbp="400.00",
                 investments_gbp="100.00",
@@ -330,6 +331,7 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             columns=FULL_INVEST_COLUMNS,
             rows=isa_bad_rows,
             snapshot_payload=snapshot_payload(
+                account_id=102,
                 fetched_at_utc="2026-01-06T20:00:00Z",
                 cash_gbp="340.00",
                 investments_gbp="200.00",
@@ -498,6 +500,7 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
             ],
         )
         clients["isa"]._snapshot = snapshot_payload(
+            account_id=102,
             fetched_at_utc="2026-01-07T20:00:00Z",
             cash_gbp="340.00",
             investments_gbp="210.00",
@@ -656,6 +659,7 @@ def test_one_account_first_sync_failure_still_publishes_healthy_account(
             columns=FULL_INVEST_COLUMNS,
             rows=isa_bad_rows,
             snapshot_payload=snapshot_payload(
+                account_id=102,
                 fetched_at_utc="2026-01-05T20:00:00Z",
                 cash_gbp="400.00",
                 investments_gbp="100.00",
@@ -825,6 +829,7 @@ def test_one_account_first_sync_nav_failure_verified_broker_baseline(
         price_currencies={"isin:US0000000001": "GBP"},
     )
     isa_snap_payload = snapshot_payload(
+        account_id=102,
         fetched_at_utc="2026-01-06T20:00:00Z",
         cash_gbp="400.00",
         investments_gbp="100.00",

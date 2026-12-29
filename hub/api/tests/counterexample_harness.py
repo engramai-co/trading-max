@@ -260,6 +260,7 @@ def snapshot_payload(
     investments_gbp: str,
     positions: Sequence[Mapping[str, str]] = (),
     realized_pnl: str = "0.00",
+    account_id: int = 101,
 ) -> dict[str, Any]:
     total_gbp = str(Decimal(cash_gbp) + Decimal(investments_gbp))
     total_cost = sum(
@@ -294,7 +295,7 @@ def snapshot_payload(
         "schema_version": 1,
         "fetched_at_utc": fetched_at_utc,
         "account_summary": {
-            "id": 101,
+            "id": account_id,
             "currency": "GBP",
             "totalValue": total_gbp,
             "cash": {
