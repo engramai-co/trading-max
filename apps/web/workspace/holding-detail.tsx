@@ -66,7 +66,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
   const t = useCopy();
   const { locale, timeZone } = useLocale();
   const quote = holdingQuote(holding);
-  const researchHref = "/research?ticker=" + encodeURIComponent(holding.researchTicker ?? holding.ticker);
+  const researchHref = holding.researchTicker && "/research?ticker=" + encodeURIComponent(holding.researchTicker);
   const rate = holding.snapshotFxRateNativePerGbp;
   const calculation: ComponentProps<typeof Facts>["rows"] = [
     [t("原始报价", "Raw quote"), quote.raw],
@@ -138,11 +138,11 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
         ]] satisfies ComponentProps<typeof Facts>["rows"]),
       ]} />
       {holding.isFund && runId ? <FundPosition holding={holding} runId={runId} />
-        : !holding.isFund && <NextStockEvent ticker={holding.ticker} runId={runId} today={today} now={now} />}
+        : !holding.isFund && holding.researchTicker && <NextStockEvent ticker={holding.researchTicker} runId={runId} today={today} now={now} />}
       <PositionDisclosure label={t("报价与计算", "Quote and calculation")}>
         <Facts rows={calculation} />
       </PositionDisclosure>
-      <div className="mx-position-actions flex flex-wrap gap-mx-sm [&>a]:grow phone-viewport:[&>a]:h-[44px]">
+      {researchHref && <div className="mx-position-actions flex flex-wrap gap-mx-sm [&>a]:grow phone-viewport:[&>a]:h-[44px]">
         <Link href={researchHref} data-slot="button" className={buttonVariants()}>
           {t("查看研究", "View research")}
           <ArrowRight size={16} aria-hidden="true" />
@@ -152,7 +152,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
             {t("查看基金持仓", "View fund holdings")}
           </Link>
         )}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -179,7 +179,7 @@ function FundPosition({ holding, runId }: { holding: Holding; runId: string }) {
   const t = useCopy();
   const when = useEvidenceTime();
   const portfolio = useQuery({ ...etfPortfolioQuery(runId), enabled: !holding.fundIsin });
-  const summary = portfolio.data?.runId === runId ? findETF(portfolio.data.funds, holding.ticker) : undefined;
+  const summary = portfolio.data?.runId === runId ? findETF(portfolio.data.funds, holding.researchTicker ?? "", holding.fundIsin) : undefined;
   const isin = holding.fundIsin || summary?.isin || "";
   const detail = useQuery({ ...etfDetailQuery(runId, isin), enabled: Boolean(isin) });
   const current = detail.data?.runId === runId ? detail.data : undefined;

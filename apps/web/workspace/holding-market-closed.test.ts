@@ -55,6 +55,17 @@ it("uses the same result in the overview hover preview", () => {
   expect(html).toContain("<dt>今日涨跌</dt><dd>" + closed + "</dd>");
 });
 
+it("links both layouts to each listing and keeps the hover quotes and donut labels distinct", () => {
+  const us = { ...holding, researchTicker: "SYN" };
+  const london = { ...us, listingMarket: "LSE" as const, researchTicker: "SYN.L", priceCurrency: "GBP", currentPrice: 20 };
+  const html = render(el(OverviewHoldings, { holdings: [us, london], account: "all" }));
+  expect(html.match(/href="\/research\?ticker=SYN"/g)).toHaveLength(2);
+  expect(html.match(/href="\/research\?ticker=SYN\.L"/g)).toHaveLength(2);
+  expect(html).toMatch(/<span>SYN<\/span><strong[^>]*>US\$25\.00/);
+  expect(html).toMatch(/<span>SYN\.L<\/span><strong[^>]*>£20\.00/);
+  expect(html).toContain("SYN 50.0%，SYN.L 50.0%");
+});
+
 it("keeps the holdings day column and phone line when every closed reading lacks a number", () => {
   positions.splice(0, positions.length, holding);
   const html = render(el(HoldingsWorkspace));

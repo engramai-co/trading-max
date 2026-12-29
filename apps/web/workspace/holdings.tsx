@@ -46,6 +46,7 @@ import {
 } from "./foundation";
 import { Lookthrough } from "./look-through";
 import { HoldingDetail } from "./holding-detail";
+import { holdingLabels, holdingListingKey } from "./holding-groups";
 import { holdingPeekQuote, holdingPositionAsOf, holdingQuantityUnit, holdingWeightBasis } from "./holding-detail-data";
 import { useRouteState } from "./route-state";
 import { SecurityPeek } from "./security-peek";
@@ -125,13 +126,17 @@ function Positions() {
   const direction = holdingSortDirection(sort, params.get("direction"));
   const ascending = direction === "asc";
   const matching = search.toLowerCase().trim();
-  const searchable = useMemo(() => scoped.map((holding) => ({
-    holding,
-    text: (holding.ticker + " " + holding.name).toLowerCase(),
-  })), [scoped]);
+  const searchable = useMemo(() => {
+    const label = holdingLabels(scoped);
+    return scoped.map((holding, index) => ({
+      holding,
+      key: holding.account + ":" + holdingListingKey(holding, index),
+      ticker: label(holding),
+      text: [holding.ticker, holding.name, holding.researchTicker].join(" ").toLowerCase(),
+    }));
+  }, [scoped]);
   const rows = searchable.filter(({ text }) => text.includes(matching))
-    .map(({ holding }) => holding)
-    .sort((a, b) => compareHoldings(a, b, sort, direction));
+    .sort((a, b) => compareHoldings(a.holding, b.holding, sort, direction));
   const visibleRows = rows.slice(0, limit);
   const noMatches = t("没有匹配的持仓", "No matching holdings");
   const weightBasis = holdingWeightBasis(locale);
@@ -362,8 +367,8 @@ function Positions() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {visibleRows.map((h) => (
-                      <TableRow key={h.account + ":" + h.ticker}>
+                    {visibleRows.map(({ holding: h, key, ticker }) => (
+                      <TableRow key={key}>
                         <TableHead scope="row">
                           <button
                             type="button"
@@ -373,13 +378,13 @@ function Positions() {
                           >
                             <span className="sr-only">{t("查看持仓 ", "View holding ")}</span>
                             <SecurityPeek
-                              ticker={h.ticker}
+                              ticker={ticker}
                               priceTicker={h.researchTicker ?? undefined}
                               range="1D"
                               position={{ valueGbp: h.currentValueGbp, weightPct: h.allocationPct }}
                               quote={holdingPeekQuote(h, positionData, accountName(profile, h.account), Boolean(cited))}
                             >
-                              <Instrument ticker={h.ticker} name={h.name} isin={h.fundIsin} />
+                              <Instrument ticker={ticker} name={h.name} isin={h.fundIsin} />
                             </SecurityPeek>
                           </button>
                         </TableHead>
@@ -468,16 +473,16 @@ function Positions() {
                     ))}
                   </TableBody>
                 </Table> : <div className={compactHoldingsClass + " mx-holdings-active [&.mx-holdings-active]:flex " + compactTableClass}>
-                  {visibleRows.map((h) => (
+                  {visibleRows.map(({ holding: h, key, ticker }) => (
                     <button
                       type="button"
-                      key={h.account + ":" + h.ticker}
+                      key={key}
                       className={mobileHoldingClass}
                       aria-haspopup="dialog"
                       onClick={(event) => selectHolding(h, event.currentTarget)}
                     >
                       <div>
-                        <Instrument ticker={h.ticker} name={h.name} isin={h.fundIsin} />
+                        <Instrument ticker={ticker} name={h.name} isin={h.fundIsin} />
                         <span className={holdingRowValueClass}>
                           {currency(h.currentValueGbp, "GBP", 2)}
                           <small>

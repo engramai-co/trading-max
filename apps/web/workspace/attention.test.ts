@@ -36,13 +36,17 @@ describe("overview holding signals", () => {
     expect(holdingSignals({ holdings: [fund], technical: [technical("IGLT", 12)] })).toEqual([]);
   });
 
-  it("withholds technical signals for ambiguous or mixed listings", () => {
+  it("matches technical signals by listing regardless of row order and skips unresolved listings", () => {
     const london = { ...holding("SYN", 100, 0), researchTicker: "SYN.L" };
     const us = holding("SYN", 100, 0, "B");
     const technicalRows = [technical("SYN.L", 10), technical("SYN", 20)];
-    for (const holdings of [[london, us], [us, london], [{ ...london, researchTicker: null }]]) {
-      expect(holdingSignals({ holdings, technical: technicalRows })).toEqual([]);
+    for (const holdings of [[london, us], [us, london]]) {
+      expect(holdingSignals({ holdings, technical: technicalRows })).toMatchObject([
+        { facts: [{ value: 10 }], href: "/research?ticker=SYN.L&view=technical&technicalView=data" },
+        { facts: [{ value: 20 }], href: "/research?ticker=SYN&view=technical&technicalView=data" },
+      ]);
     }
+    expect(holdingSignals({ holdings: [{ ...london, researchTicker: null }], technical: technicalRows })).toEqual([]);
   });
 
   it("measures the loss across accounts against combined cost", () => {

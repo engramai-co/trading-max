@@ -8,7 +8,7 @@ import type { Holding } from "../lib/types";
 const day = "2026-11-26";
 const brokerAsOf = day + "T17:30:00Z";
 const us: Holding = {
-  ticker: "SYNUS", name: "Synthetic US stock", account: "A", listingMarket: "US",
+  ticker: "SYNUS", researchTicker: "SYNUS", name: "Synthetic US stock", account: "A", listingMarket: "US",
   isFund: false, quantity: 2, currentPrice: 25, priceCurrency: "USD",
   currentValueGbp: 40, costGbp: 35, pnlGbp: 5, pnlPct: 1 / 7, allocationPct: 0.5,
   dilutedCostGbp: null, dilutedCostPerShareGbp: null, dilutedCostPerShareNative: null,
@@ -16,7 +16,7 @@ const us: Holding = {
   dayChangeClosedOn: day, dayChangeGbp: null, dayChangePct: null,
 };
 const uk: Holding = {
-  ...us, ticker: "SYNUK", name: "Synthetic London fund", isFund: true, listingMarket: "LSE",
+  ...us, ticker: "SYNUK", researchTicker: "SYNUK.L", name: "Synthetic London fund", isFund: true, listingMarket: "LSE",
   priceCurrency: "GBP", fxImpactGbp: 0, dayChangeClosedOn: undefined, dayChangeDate: day, dayChangeGbp: 0, dayChangePct: 0,
 };
 const lens = {

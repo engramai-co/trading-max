@@ -25,7 +25,7 @@ import { ledgerWidthClass, observeLedgerReservation } from "@/lib/overview-ledge
 import { SecurityPeek } from "./security-peek";
 import { cn } from "@/lib/utils";
 
-type Focus = { segment: string; label: string; weight: number };
+type Focus = { segment: string; label: string; weight: number | null };
 
 const OUTER = 100;
 const INNER = 63;
@@ -235,7 +235,7 @@ export function OverviewHoldings({
   const groupLabel = (kind: LedgerGroup["kind"]) => kind === "funds" ? t("基金", "Funds") : t("股票", "Stocks");
   const restLabel = locale === "zh" ? `其余 ${ledger.rest.count} 只` : `${ledger.rest.count} more`;
   const countLabel = locale === "zh" ? `${ledger.count} 只` : `${ledger.count} ${ledger.count === 1 ? "holding" : "holdings"}`;
-  const segmentOf = (row: LedgerRow) => (row.colour === null ? REST : row.ticker);
+  const segmentOf = (row: LedgerRow) => (row.colour === null ? REST : row.listingKey);
   const rowFocus = (row: LedgerRow): Focus => ({ segment: segmentOf(row), label: row.ticker, weight: row.weight });
   const lit = (row: LedgerRow) => (focus?.segment === segmentOf(row) ? "" : undefined);
   const dot = (row: LedgerRow) => (
@@ -285,7 +285,7 @@ export function OverviewHoldings({
                   const rowId = groupId + "-row-" + index;
                   const headers = (column: string) => rowId + " " + groupId + "-" + column;
                   return (
-                    <TableRow className={ledgerRow} key={row.ticker} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
+                    <TableRow className={ledgerRow} key={row.listingKey} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
                       <TableHead scope="row" id={rowId} headers={groupId}>
                         <Link className={ledgerLink} href={row.href} {...keys(rowFocus(row))}>
                           {dot(row)}
@@ -326,7 +326,7 @@ export function OverviewHoldings({
                   {rows.map((row) => {
                     const cells = figures(row, t, when);
                     return (
-                      <li className={ledgerItem} key={row.ticker}>
+                      <li className={ledgerItem} key={row.listingKey}>
                           <Link className={ledgerItemHead} href={row.href} {...keys(rowFocus(row))}>
                             {dot(row)}
                             <Instrument ticker={row.ticker} name={row.name} isin={row.isin} small />
@@ -444,8 +444,8 @@ function Donut({ ledger, palette, focus, setFocus, title, countLabel, restLabel 
 }) {
   const t = useCopy();
   const segments = [
-    ...ledger.rows.flatMap((row) => row.colour === null ? [] : [{ key: row.ticker, label: row.ticker, weight: row.weight, colour: palette[row.colour] }]),
-    ...(ledger.rest.weight > 0 ? [{ key: REST, label: restLabel, weight: ledger.rest.weight, colour: undefined }] : []),
+    ...ledger.rows.flatMap((row) => row.colour === null || row.weight === null ? [] : [{ key: row.listingKey, label: row.ticker, weight: row.weight, colour: palette[row.colour] }]),
+    ...(ledger.rest.weight != null && ledger.rest.weight > 0 ? [{ key: REST, label: restLabel, weight: ledger.rest.weight, colour: undefined }] : []),
   ].filter((segment) => segment.weight > 0);
   const total = segments.reduce((sum, segment) => sum + segment.weight, 0);
   let angle = 0;
