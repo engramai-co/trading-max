@@ -427,7 +427,9 @@ def render(path, now):
         pending = [r for r in active if r["confirmed"] < evaluated]
         active = [r for r in active if r["confirmed"] >= evaluated]
         if pending:
-            active.sort(key=lambda r: r["code"] != "diagnostics_rule_failed")
+            active.sort(
+                key=lambda r: (r["impact"] != "outage", r["code"] != "diagnostics_rule_failed")
+            )
     lost = [row for row in issues if row["lost"]]
     checks = [
         (title, "unknown" if blind or last[column] not in SAFETY_LABELS else last[column])

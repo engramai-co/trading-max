@@ -165,3 +165,23 @@ def test_partial_check_separates_last_confirmation_from_current_faults(db, tmp_p
     assert "本轮待确认" not in html and html.count(worker["eventId"]) == 1
     report = weekly.summary(db, START, START + 241)
     assert dict(dict(report.sections)["已恢复的问题"])["采集程序停止响应"].startswith("1 次")
+
+
+def test_partial_check_keeps_confirmed_outage_above_failed_rule(db, tmp_path):
+    worker = event(1, "worker_stalled", "worker:main", 0, 0, impact="outage")
+    failure = event(2, "diagnostics_rule_failed", "rule:worker", 120, 120)
+    disk = event(3, "disk_space_low", "storage:installation", 120, 120, impact="outage")
+    observe(db, 120, "3", [worker, failure, disk], partial=True)
+    html = render(tmp_path, 120)
+    assert '<div class="lead bad"><h1>磁盘可用空间不足</h1>' in html
+    assert html.index(disk["eventId"]) < html.index(failure["eventId"]) < html.index("本轮待确认")
+
+
+def test_single_events_show_most_recent_occurrence_after_backfill(db, tmp_path):
+    latest = event(1, "assistant_turn_failed", "assistant:chat", 120, 120, 120)
+    earlier = event(2, "assistant_turn_failed", "assistant:chat", 0, 0, 0)
+    observe(db, 120, "1", [latest])
+    observe(db, 240, "2", [earlier])
+    html = render(tmp_path, 240)
+    assert "2 次 · 最近 12/08 20:02" in html
+    assert html.index(latest["eventId"]) < html.index(earlier["eventId"])
