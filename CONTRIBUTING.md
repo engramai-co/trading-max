@@ -110,7 +110,14 @@ uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < V
 
 To keep unrelated releases fast, the macOS local upgrade suite is an exception to the full CI run on `main`. Both pushes and pull requests run it only when `deploy/local/**`, `hub/api/tests/test_local_upgrade.py` or `.github/workflows/ci.yml` changes. Default manual CI also runs all four macOS upgrade shards. Ubuntu runs the cross-platform cases. To reproduce the full suite locally, run `uv run pytest hub/api/tests/test_local_upgrade.py` on macOS.
 
-For a release, run `gh workflow run ci.yml --ref <branch> -f e2e_only=true` on the exact candidate. This runs all five Linux browser shards without repeating backend checks or macOS upgrades. The browser-only run fails on any failed or flaky shard and cannot publish. Alternatively run the Playwright E2E suite from the repository root against the seeded synthetic broker preview ([docs/operations/broker-mock-preview.md](docs/operations/broker-mock-preview.md)) with `caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 npm --prefix apps/web run test:e2e`. Keep the macOS screen unlocked (the WebKit `mobile` project cannot run while locked), and run the opt-in real-machine performance threshold group separately on a low-load unlocked machine with `TRADING_MAX_RUN_PERF_E2E=1` (`npm --prefix apps/web run test:e2e -- --project=desktop --grep @perf --workers=1`).
+For a release, verify both workflows on the same candidate commit. These runs cover the five Linux browser shards and both Mac-specific layout groups without repeating backend checks or macOS upgrades. Neither can publish. A failed or flaky test fails its shard.
+
+```bash
+gh workflow run ci.yml --ref <branch> -f e2e_only=true
+gh workflow run browser-nightly.yml --ref <branch> -f layouts_only=true
+```
+
+Alternatively run the Playwright E2E suite from the repository root against the seeded synthetic broker preview ([docs/operations/broker-mock-preview.md](docs/operations/broker-mock-preview.md)) with `caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 npm --prefix apps/web run test:e2e`. Keep the macOS screen unlocked (the WebKit `mobile` project cannot run while locked), and run the opt-in real-machine performance threshold group separately on a low-load unlocked machine with `TRADING_MAX_RUN_PERF_E2E=1` (`npm --prefix apps/web run test:e2e -- --project=desktop --grep @perf --workers=1`).
 
 Public release maintainers also run:
 

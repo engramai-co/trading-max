@@ -128,8 +128,9 @@ showed the same pattern.
   Main pushes and manual CI run the full Linux suite for observation.
   Nightly macOS runs mobile and Mac-specific desktop layouts in independent
   jobs with a 50-minute limit each. Run the full suite before release. Use
-  `gh workflow run ci.yml --ref <branch> -f e2e_only=true` for a browser-only
-  run on GitHub or run locally against the seeded broker preview
+  `gh workflow run ci.yml --ref <branch> -f e2e_only=true` and
+  `gh workflow run browser-nightly.yml --ref <branch> -f layouts_only=true`
+  on the same commit for Linux and Mac coverage, or run locally against the seeded broker preview
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the
   summary's failed count; the tail of its output lists failures, not skips.

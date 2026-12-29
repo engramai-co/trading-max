@@ -5,6 +5,10 @@ on:
     - cron: "41 2 * * *"
   workflow_dispatch:
     inputs:
+      layouts_only:
+        description: Run only the layouts reserved for macOS
+        type: boolean
+        default: false
       repeat_mobile:
         description: Repeat the market error and MaxAI focus checks ten times each
         type: boolean
@@ -21,12 +25,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        project: [mobile]
+        batch: ${{ fromJSON(inputs.layouts_only && !inputs.repeat_mobile && '["@mac-mobile"]' || '["@solo","1/3","2/3","3/3"]') }}
         include:
           - {project: desktop, batch: "@mac-desktop"}
-          - {project: mobile, batch: "@solo"}
-          - {project: mobile, batch: 1/3}
-          - {project: mobile, batch: 2/3}
-          - {project: mobile, batch: 3/3}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

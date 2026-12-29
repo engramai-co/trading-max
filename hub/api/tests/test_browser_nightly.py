@@ -10,14 +10,14 @@ def test_nightly_batches_have_independent_budgets_and_offline_builds():
     workflow = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
     job = workflow["jobs"]["nightly"]
     assert job["strategy"]["fail-fast"] is False
-    batches = job["strategy"]["matrix"]["include"]
-    assert sorted((row["project"], row["batch"]) for row in batches) == [
-        ("desktop", "@mac-desktop"),
-        ("mobile", "1/3"),
-        ("mobile", "2/3"),
-        ("mobile", "3/3"),
-        ("mobile", "@solo"),
-    ]
+    matrix = job["strategy"]["matrix"]
+    assert matrix["project"] == ["mobile"]
+    assert matrix["include"] == [{"project": "desktop", "batch": "@mac-desktop"}]
+    assert workflow[True]["workflow_dispatch"]["inputs"]["layouts_only"]["default"] is False
+    assert matrix["batch"] == (
+        "${{ fromJSON(inputs.layouts_only && !inputs.repeat_mobile && "
+        """'["@mac-mobile"]' || '["@solo","1/3","2/3","3/3"]') }}"""
+    )
     install, build, tests, repeat = job["steps"][-4:]
     assert "npm --prefix apps/web ci" in install["run"]
     for step in (build, tests, repeat):
@@ -55,6 +55,9 @@ def test_browser_selection_preserves_first_attempt_gate_and_single_worker_groups
 
     assert commands("nightly", "desktop", "@mac-desktop") == [
         "--project=desktop --workers=1 --grep @mac-desktop"
+    ]
+    assert commands("nightly", "mobile", "@mac-mobile") == [
+        "--project=mobile --workers=1 --grep @mac-mobile"
     ]
     assert commands("nightly", "mobile", "@solo") == ["--project=mobile --workers=1 --grep @solo"]
     assert commands("nightly", "mobile", "repeat") == [
