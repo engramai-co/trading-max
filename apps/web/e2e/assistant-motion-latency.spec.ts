@@ -1109,6 +1109,9 @@ for (const { rootFontSize, scale } of [
     }, shortErrorIdx);
     const lastFailedTurn = panel.locator(".mx-turn-assistant").last();
     await expect(lastFailedTurn).toHaveAttribute("data-turn-status", "failed");
+    await expect.poll(() =>
+      lastFailedTurn.locator("[data-turn-body]").evaluate(node => node.style.minHeight),
+    ).toBe("");
 
     if (await jumpButton.isEnabled()) {
       await jumpButton.click();
