@@ -177,13 +177,16 @@ class CachedIntradayPriceLoader:
                 old = pd.concat([old, frame[["Close", "Stock Splits"]]])
                 old = old[~old.index.duplicated(keep="last")].sort_index().loc[start:end]
                 self.root.mkdir(parents=True, exist_ok=True)
+                close = pd.to_numeric(old["Close"], errors="coerce")
+                old["Close"] = close.where(np.isfinite(close) & (close > 0))
                 bars = [
                     {
                         "timestamp": stamp.isoformat(),
-                        "Close": float(row.Close),
-                        "Stock Splits": float(row["Stock Splits"]),
+                        "Close": float(price) if pd.notna(price) else None,
+                        "Stock Splits": float(split),
                     }
-                    for stamp, row in old.dropna(subset=["Close"]).iterrows()
+                    for stamp, price, split in old[["Close", "Stock Splits"]].itertuples(name=None)
+                    if pd.notna(price) or split > 0
                 ]
                 payload = {
                     "symbol": symbol,

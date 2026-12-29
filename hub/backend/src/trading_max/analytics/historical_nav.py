@@ -969,7 +969,8 @@ def _nominal_close(frame: pd.DataFrame) -> pd.Series:
     future = factors.shift(-1, fill_value=1.0).iloc[::-1].cumprod().iloc[::-1]
     close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
     future.index = pd.to_datetime(future.index).tz_localize(None).normalize()
-    return close * future.reindex(close.index, fill_value=1.0)
+    nominal = close * future.reindex(close.index, fill_value=1.0)
+    return nominal[np.isfinite(nominal) & (nominal > 0)]
 
 
 def _trade_columns(transactions: pd.DataFrame) -> pd.DataFrame:
