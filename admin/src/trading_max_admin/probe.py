@@ -18,6 +18,7 @@ from .storage import CATEGORIES, INVENTORY_FRESH, Inventory, numbers
 from .store import CHANGE_LABELS, FRESH, latest, record, writer
 from .transport import CURSOR, ISSUES, STATE, Expired, Unavailable, heartbeat, read_hub
 
+EVENT_ID = "evt_[a-f0-9]{24}"
 SAFETY_STATES = ("ok", "degraded", "unknown")
 DEFAULT_SAFETY = ("unknown", "unknown", "unknown")
 
@@ -27,7 +28,7 @@ class Batch:
     cursor: str
     evaluated: int
     active: set[str]
-    updates: dict[str, tuple]
+    updates: dict[str, tuple | None]
     degraded: bool
     runtime_safety: tuple[str, str, str] = DEFAULT_SAFETY
     volume: tuple[int, int] | None = None
@@ -78,7 +79,7 @@ def issue(raw, now):
     key, code, subject = raw["eventId"], raw["issueCode"], raw["subject"]
     status, impact = raw["status"], raw["impact"]
     if not (
-        re.fullmatch("evt_[a-f0-9]{24}", key)
+        re.fullmatch(EVENT_ID, key)
         and re.fullmatch("[a-z_]{1,64}", code)
         and len(subject) <= 128
         and re.fullmatch(r"[a-z0-9]+:[a-z0-9_.-]+", subject)
@@ -88,8 +89,12 @@ def issue(raw, now):
         raise ValueError
     start, confirmed = stamp(raw["firstSeenAt"]), stamp(raw["lastConfirmedAt"])
     end = stamp(raw["resolvedAt"]) if raw.get("resolvedAt") else None
-    if status == "merged" and end is None:
-        end = confirmed
+    if status == "merged":
+        target = raw["mergedIntoEventId"]
+        if not re.fullmatch(EVENT_ID, target) or target == key:
+            raise ValueError
+        if end is None:
+            end = confirmed
     if (status == "active") != (end is None) or not start <= confirmed <= (
         end or now + 60
     ) <= now + 60:
@@ -139,7 +144,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
             row = issue(raw, now)
             if row[0] in updates or (row[-1] is None and active.get(row[0]) != row):
                 raise ValueError
-            updates[row[0]] = row
+            updates[row[0]] = None if raw["status"] == "merged" else row
         after = page["nextCursor"]
         if not page["hasMore"]:
             if (
@@ -168,8 +173,8 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
 
 def observe(db, now: int, fetch=read_hub):
     last = latest(db)
-    cursor = last and last["cursor"]
-    resync = False
+    resync = db.execute("PRAGMA user_version").fetchone()[0] == 0
+    cursor = None if resync or not last else last["cursor"]
     for _ in range(2):
         try:
             batch = read_batch(fetch, cursor, now)

@@ -9,7 +9,14 @@ failures and price alerts come before research data. Expand a row to see its
 diagnostic key and timestamps in Taipei time. The trend shows the last 24 hours
 or seven Taipei dates including today. Bars count incident starts. Expand for
 recoveries and probe gaps per interval. Stripes mark incomplete checks, not
-service downtime. The 30-day history separates service and monitoring recoveries.
+service downtime. During partial checks the dashboard separates older alerts
+from issues confirmed in this round and shows each pending alert's last confirmation.
+
+The dashboard and weekly email count budget refusals, failed turns and
+unrecovered tool failures as single events. Only a successful retry counts
+as a MaxAI recovery. Refusals are deduplicated per budget period. The probe
+removes superseded restart IDs and replays retained Hub history once on upgrade.
+An interrupted replay keeps the old cursor and retries from the beginning.
 
 The dashboard lists the eight most recent sensitive Settings changes in 30
 days. The weekly email counts each change type in the previous London week.
@@ -23,10 +30,14 @@ response start. Compare p95 for API responses, time in the Worker queue and
 Worker runtime separately. A higher bucket triggers an alert with at least
 20 API or 3 Worker samples per group in each week. Daily spending shows
 unsettled request counts separately when available. Settled costs flag
-increases of at least 25% and $1 per provider/model. Empty UTC days in a
-successful eight-day ledger read count as zero. Missing history stays unknown.
+increases of at least 25% and $1 per provider/model only when both weeks
+cover all seven UTC dates. Empty dates in a successful eight-day ledger
+read count as zero. Partial weeks show a subtotal and the number of covered
+dates. Missing history stays unknown.
 The digest uses London weeks for latency and corresponding
-Monday–Sunday UTC dates for spending. See [ADR-0151](../docs/adr/0151-performance.md).
+Monday–Sunday UTC dates for spending. It lists 5xx counts and observed request
+totals for each affected API group, even when latency is unchanged. Any 5xx
+rules out a quiet-week summary. See [ADR-0151](../docs/adr/0151-performance.md).
 
 The disk chart shows sampled free space on the Hub data volume for seven
 Taipei dates. Gaps over six minutes break the line. Expand to see observed
@@ -88,6 +99,10 @@ Activation enables a persistent Monday 09:00 Europe/London timer. Without
 the encrypted credential the service skips delivery. The report covers the
 previous London Monday through Sunday. The subject describes the week at
 close. HTML and plain text share the same daily counts and private link.
+Stale price counts use the last confirmation before the London cutoff.
+The dashboard shows the latest count. If the earlier count is unavailable,
+the email omits it. Coverage expires six minutes after the earlier of the
+probe read and Hub evaluation, even when the probe keeps reading the same round.
 Disk figures compare the first and last readings within that London week.
 They include the lowest observed free space and the largest directory increase.
 In both views, `*` marks counts from incomplete observations and `—` means

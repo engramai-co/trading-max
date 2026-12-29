@@ -97,7 +97,7 @@ ISSUES = {
     ),
     "backup_overdue": Guidance("备份逾期", "最近的改动可能无法恢复。", "先核对最近可用的恢复点。"),
     "model_spend_limit": Guidance(
-        "模型花费达到上限", "MaxAI 请求可能受限。", "先核对模型用量和预算重置时间。"
+        "模型预算不足，请求被拒", "MaxAI 请求可能受限。", "先核对模型用量和预算重置时间。"
     ),
     "assistant_turn_failed": Guidance(
         "MaxAI 对话失败", "此次提问没有得到完整回复。", "先检查模型连接，再重试。"
@@ -135,6 +135,11 @@ SPECIAL = {
         "披露文件缓存超过 64 MB",
         "缓存超过预算，未必是整机空间不足。",
         "先查看缓存清理任务和磁盘余量。",
+    ),
+    ("diagnostics_rule_failed", "rule:worker"): Guidance(
+        "采集程序检查未完成",
+        "本轮无法确认采集程序是否正常。",
+        "下一轮仍未完成时，检查采集程序的心跳和任务队列。",
     ),
     ("diagnostics_rule_failed", "rule:data_freshness"): Guidance(
         "数据新鲜度检查未完成",
