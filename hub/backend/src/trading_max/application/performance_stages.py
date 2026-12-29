@@ -12,13 +12,11 @@ from typing import Any
 import pandas as pd
 from exchange_calendars.errors import CalendarError
 
-from trading_max.analytics.ledger import UNSOURCED_POSITION
 from trading_max.analytics.performance import (
     PerformancePoint,
     calculate_performance,
 )
 from trading_max.domain import ArtifactQuality
-from trading_max.domain.transaction_actions import UNMAPPED_ACTION
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
 from trading_max.research.calendar import fx_rate_due, market_calendar
 
@@ -99,8 +97,7 @@ def _series(text: str) -> tuple[list[PerformancePoint], float | None]:
     rows = list(csv.DictReader(io.StringIO(text)))
     net_external_flows: float | None = sum(float(row.get("ExternalFlowGBP") or 0.0) for row in rows)
     if any(
-        row.get("PerformanceStatus") in {"unavailable_fx", UNSOURCED_POSITION, UNMAPPED_ACTION}
-        and not row.get("ExternalFlowGBP")
+        row.get("PerformanceStatus", "") not in {"", "eligible"} and not row.get("ExternalFlowGBP")
         for row in rows
     ):
         net_external_flows = None
