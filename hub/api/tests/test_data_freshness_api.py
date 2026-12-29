@@ -592,6 +592,15 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         },
         generated_at=now - timedelta(days=2),
     )
+    full_refs = [
+        _put_json(
+            store,
+            key=f"raw/trading212/{profile}.json",
+            payload={"fetched_at": (now - timedelta(days=2)).isoformat()},
+            generated_at=now - timedelta(days=2),
+        )
+        for profile in ("invest", "isa")
+    ]
     perf_ref = _put_json(
         store,
         key="account/synthetic_nav_metrics.json",
@@ -669,6 +678,7 @@ def test_cross_channel_publish_does_not_mask_stale_empty_partial_or_404_sources(
         artifacts=[
             live_ref,
             canonical_ref,
+            *full_refs,
             perf_ref,
             macro_status_ref,
             news_status_ref,
@@ -5521,6 +5531,14 @@ def test_publication_grace_is_limited_to_active_scheduled_jobs(tmp_path: Path) -
             ("account/intraday/broker_values.json", live),
         ]
     ]
+    refs.append(
+        _put_json(
+            store,
+            key="raw/trading212/invest.json",
+            payload={"fetched_at": canonical.isoformat()},
+            generated_at=canonical,
+        )
+    )
     refs.append(
         _put_json(
             store,

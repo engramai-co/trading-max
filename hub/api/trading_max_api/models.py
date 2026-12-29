@@ -110,6 +110,7 @@ class AnalysisStatus(StrEnum):
 
 
 class ArtifactInfo(ApiModel):
+    verified: bool = Field(default=False, exclude=True)
     key: str
     source_path: str
     size_bytes: int

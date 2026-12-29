@@ -145,6 +145,7 @@ class ArtifactStore:
                         f"artifact:{dependency}": dependency
                         for dependency in ref.dependency_artifact_ids
                     },
+                    verified=ref.quality.status == "verified",
                     warnings=ref.quality.warnings,
                 )
             )
