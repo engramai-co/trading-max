@@ -4,7 +4,11 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
-## [1.100.12] - 2026-12-29
+## [1.101.0] - 2026-12-29
+
+### Added
+
+- A new dashboard lens at `/v2/dashboard/lens/{view}` lets the web app show current holdings without portfolio percentages when the accounts report at different times. The original endpoints keep numeric percentages by using a verified, matching portfolio snapshot when available. If no matching snapshot exists they return a service-unavailable response.
 
 ### Fixed
 
