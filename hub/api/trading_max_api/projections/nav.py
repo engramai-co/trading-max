@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Literal
 
+from trading_max.domain.transaction_actions import UNMAPPED_ACTION
 from trading_max.portfolio_math import period_return
 
 from ..portfolio_cashflows import CashFlowTimeline
@@ -59,6 +60,7 @@ def nav_series(
     }
     previous_total_nav: float | None = None
     performance_valid = dict.fromkeys(states, True)
+    daily_blocked = dict.fromkeys(states, False)
     total_net_contributions = 0.0
     total_pnl_peak = 0.0
     total_wealth = 1.0
@@ -84,6 +86,7 @@ def nav_series(
                     unaligned_after = last
     for date in dates:
         daily_returns = {}
+        interval_valid = not any(daily_blocked.values())
         daily_external_flow = 0.0
         daily_weighted_flow = 0.0
         for account in ("invest", "isa"):
@@ -91,7 +94,11 @@ def nav_series(
             if row is None:
                 continue
             state = states[account]
-            performance_valid[account] &= _performance_eligible(row)
+            eligible = _performance_eligible(row)
+            interval_valid &= eligible
+            performance_valid[account] &= eligible
+            if not eligible and row.get("PerformanceStatus") != UNMAPPED_ACTION:
+                daily_blocked[account] = True
             state["started"] = True
             state["nav"] = nullable_number(row.get("SyntheticNAVGBP"))
             external_flow = nullable_number(row.get("ExternalFlowGBP")) or 0.0
@@ -106,7 +113,7 @@ def nav_series(
             twr_wealth = nullable_number(row.get("TWRWealth"))
             prior_twr = state["twr"]
             state["twr"] = twr_wealth - 1.0 if twr_wealth is not None else None
-            if include_daily_returns and performance_valid[account]:
+            if include_daily_returns and eligible and not daily_blocked[account]:
                 daily_returns[account + "DailyReturn"] = (
                     nullable_number(row["DailyReturn"])
                     if "DailyReturn" in row
@@ -176,10 +183,14 @@ def nav_series(
 
         combined_return: float | None = None
         total_performance_valid = not stale and all(performance_valid.values())
-        if total_performance_valid and previous_total_nav is not None and total is not None:
+        if interval_valid and previous_total_nav is not None and total is not None:
             denominator = previous_total_nav + daily_weighted_flow
             if previous_total_nav > 0 and denominator > 0:
                 combined_return = (total - previous_total_nav - daily_external_flow) / denominator
+        if include_daily_returns:
+            daily_returns["totalDailyReturn"] = combined_return
+        if not total_performance_valid:
+            combined_return = None
         if combined_return is not None:
             total_wealth *= 1.0 + combined_return
             total_peak = max(total_peak, total_wealth)
@@ -219,7 +230,7 @@ def nav_series(
             {
                 "date": date,
                 "intraday": False,
-                "flowStatus": "daily_official",
+                "flowStatus": "daily_official" if interval_valid and not stale else "unverified",
                 "invest": invest_state["nav"] if invest_state["started"] else None,
                 "isa": isa_state["nav"] if isa_state["started"] else None,
                 "cfd": cfd,
@@ -270,8 +281,7 @@ def nav_series(
         )
         point = result[-1]
         if include_daily_returns:
-            point.update(daily_returns, totalDailyReturn=combined_return)
-        point["flowStatus"] = "daily_official" if total_performance_valid else "unverified"
+            point.update(daily_returns)
         for account, valid in performance_valid.items():
             if not valid:
                 for suffix in ("NetContributionsGbp", "NetPnlGbp", "PnlDrawdownGbp"):
@@ -365,9 +375,14 @@ def intraday_nav_points(
 
 def latest_daily_return(text: str) -> float | None:
     rows = csv_rows(text)
-    if any(not _performance_eligible(row) for row in rows):
+    if any(
+        not _performance_eligible(row) and row.get("PerformanceStatus") != UNMAPPED_ACTION
+        for row in rows
+    ):
         return None
     for row in reversed(rows):
+        if not _performance_eligible(row):
+            return None
         value = nullable_number(row.get("DailyReturn"))
         if value is not None:
             return value

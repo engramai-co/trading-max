@@ -51,6 +51,7 @@ from trading_max.analytics.historical_nav import (
     _observed_trade_gbp,
     _settlement_fx,
 )
+from trading_max.domain.transaction_actions import trade_side
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.calendar import (
     completed_daily_bars,
@@ -60,7 +61,6 @@ from trading_max.research.calendar import (
 )
 from trading_max.research.venues import VenueClaim, VenueConflict, row_claims, yahoo_venue_metadata
 
-TRADE_ACTIONS = r"buy|sell"
 MAX_LOG_DISTANCE = math.log(1.35)
 GAP_SESSIONS = 3
 CACHE_FORMAT = 4
@@ -515,7 +515,7 @@ def resolve_decision_prices(
     now = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     fills = trades[
         trades["TradePrice"].notna()
-        & trades["Action"].astype(str).str.contains(TRADE_ACTIONS, case=False, regex=True)
+        & trades["Action"].map(trade_side).notna()
         & trades["SecurityIdentity"].notna()
     ]
     if fills.empty:

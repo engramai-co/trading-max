@@ -541,7 +541,7 @@ class AccountCapitalRecoveryStage(_AccountLedgerStage):
                 "schema_version": 2,
                 "method": {
                     "ending_valuation": "Trading 212 native GBP position value",
-                    "capital_recovered": ("net sell cash plus dividends during the open campaign"),
+                    "capital_recovered": "net sell cash, dividends and returned capital during the open campaign",
                 },
                 "checks_all_ok": checks_all_ok,
                 "checks": checks,

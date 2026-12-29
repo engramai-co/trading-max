@@ -92,7 +92,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0045](0045-openfigi-security-search-matching.md) | OpenFIGI Script and Width-Truncation Matching Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0046](0046-pydantic-ai-wire-compatibility.md) | Pydantic AI 2.77.0 Provider Wire Compatibility Choices | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0047](0047-runtime-freshness-alerts-and-live-overlays.md) | Runtime Freshness, Live Alerts, Overlay Verification, and Worker Readiness | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
-| [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed |
 | [ADR-0049](0049-valuation-model-contracts-and-decision-days.md) | Valuation Model Baseline Provenance, Data Versions, Decision Days, and Read-Only Evidence Checks | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0050](0050-assistant-citation-routing.md) | MaxAI Citation Identity, Origin Validation, and Routing | Accepted |
 | [ADR-0051](0051-assistant-consent-lifecycle.md) | MaxAI Consent Revision Pinning and Draft Suspension | Accepted |

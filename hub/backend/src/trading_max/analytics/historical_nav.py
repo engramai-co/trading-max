@@ -39,8 +39,6 @@ from trading_max.analytics.fx import MAX_FX_AGE, normalized_currency
 from trading_max.analytics.ledger import (
     UNSOURCED_POSITION,
     _broker_gbp_rate,
-    is_buy,
-    is_sell,
     load_transactions,
     unsourced_positions,
 )
@@ -55,13 +53,19 @@ from trading_max.domain.broker_balance import (
     parse_broker_decimal,
     reconcile_broker_components,
 )
+from trading_max.domain.transaction_actions import (
+    DIVIDENDS,
+    RETURN_OF_CAPITAL,
+    UNMAPPED_ACTION,
+    trade_side,
+)
 from trading_max.infrastructure.durable_files import atomic_bytes
 from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS, CASH_ONLY_ACTIONS
 from trading_max.reference.historical_listings import historical_listing_symbols
 
 EXTERNAL_FLOW_ACTIONS = frozenset({"deposit", "withdrawal", "card debit", "spending cashback"})
-CASH_INCOME_ACTIONS = frozenset({"dividend (dividend)", "interest on cash", "lending interest"})
-CASH_ADJUSTMENT_ACTIONS = frozenset({"adr fee", "currency conversion", "dividend adjustment"})
+CASH_ACTIONS = CASH_ONLY_ACTIONS | DIVIDENDS | {RETURN_OF_CAPITAL, "adr fee", "dividend adjustment"}
+SPLIT_ACTIONS = frozenset({"stock split open", "stock split close"})
 CASH_RECONCILIATION_TOLERANCE_GBP = float(BROKER_BALANCE_TOLERANCE_GBP)
 CASH_RECONCILIATION_RELATIVE_TOLERANCE = float(BROKER_BALANCE_RELATIVE_TOLERANCE)
 PENDING_WITHDRAWAL_DAYS = 10
@@ -673,6 +677,7 @@ class ReconstructionResult:
     securities: AccountSecurityPnl
     terminal_broker_residual_gbp: float = 0.0
     positions_verified: bool = True
+    has_unmapped_actions: bool = False
     fx_warning: str | None = None
     stale_prices: tuple[str, ...] = ()
 
@@ -705,6 +710,7 @@ class LedgerEvent:
     fill_ticker: str | None = None
     settlement: SettlementFX | None = None
     withdrawal: bool = False
+    unmapped: bool = False
 
 
 def ledger_events(
@@ -716,21 +722,15 @@ def ledger_events(
         amount = float(row.TotalN)
         if not math.isfinite(amount):
             raise HistoricalNavError("non-finite ledger cash amount")
+        side = trade_side(action)
+        split = action in SPLIT_ACTIONS
         quantity = 0.0
         if pd.notna(row.Shares):
-            if "buy" in action or action == "stock split open":
+            if side == "buy" or action == "stock split open":
                 quantity = float(row.Shares)
-            elif "sell" in action or action == "stock split close":
+            elif side == "sell" or action == "stock split close":
                 quantity = -float(row.Shares)
-            elif abs(amount) > 1e-9 and action not in (
-                EXTERNAL_FLOW_ACTIONS | CASH_INCOME_ACTIONS | CASH_ADJUSTMENT_ACTIONS
-            ):
-                raise HistoricalNavError(f"unsupported security action: {row.Action}")
-        cash = (
-            -amount
-            if "buy" in action
-            else (0.0 if action in {"stock split open", "stock split close"} else amount)
-        )
+        cash = -amount if side == "buy" else 0.0 if split else amount
         events.append(
             LedgerEvent(
                 timestamp=row.Time,
@@ -739,7 +739,8 @@ def ledger_events(
                 currency=str(row.TotalCurrency),
                 cash=cash,
                 external=action in EXTERNAL_FLOW_ACTIONS,
-                fill_side="buy" if is_buy(action) else "sell" if is_sell(action) else None,
+                fill_side=side,
+                unmapped=amount != 0 if split else side is None and action not in CASH_ACTIONS,
                 fill_ticker=_identifier(row.Ticker) or None,
                 settlement=getattr(row, "SettlementFX", None),
                 withdrawal=action == "withdrawal" and cash < 0,
@@ -977,6 +978,7 @@ def _trade_columns(transactions: pd.DataFrame) -> pd.DataFrame:
     result = transactions.copy()
     result["BusinessDate"] = result["Time"].map(_business_date)
     result["TradePrice"] = pd.to_numeric(result.get("Price / share"), errors="coerce")
+    result.loc[result["Action"].map(trade_side).isna(), "TradePrice"] = np.nan
     result["TradeFX"] = pd.to_numeric(result.get("Exchange rate"), errors="coerce")
     result["TradeCurrency"] = (
         result.get("Currency (Price / share)", pd.Series("", index=result.index))
@@ -1416,10 +1418,7 @@ def _resolve_price_series(
     required_close: pd.Timestamp | None = None,
     listing_cache: HistoricalListingCache | None = None,
 ) -> tuple[str, pd.Series, date | None]:
-    trades = rows[
-        rows["TradePrice"].notna()
-        & rows["Action"].astype(str).str.contains("buy|sell", case=False, regex=True)
-    ].copy()
+    trades = rows[rows["TradePrice"].notna() & rows["Action"].map(trade_side).notna()].copy()
     observed = _observed_trade_gbp(trades)
     failures: list[str] = []
     last_closes: dict[str, date] = {}
@@ -1552,7 +1551,14 @@ def reconstruct_historical_nav(
     current_positions = _current_position_map(positions)
     identities = sorted(item for item in transactions["SecurityIdentity"].dropna().unique())
     actions = transactions["Action"].fillna("").astype(str).str.strip().str.lower()
-    is_cash_only = not identities and not positions and bool(actions.isin(CASH_ONLY_ACTIONS).all())
+    is_trade = actions.map(trade_side).notna()
+    cash_rows = actions.isin(CASH_ONLY_ACTIONS) | (
+        ~actions.isin(CASH_ACTIONS | SPLIT_ACTIONS)
+        & ~is_trade
+        & transactions["Shares"].isna()
+        & transactions["PriceN"].isna()
+    )
+    is_cash_only = not identities and not positions and bool(cash_rows.all())
     if not identities and not is_cash_only:
         raise HistoricalNavError("broker export contains no security identities")
 
@@ -1624,12 +1630,13 @@ def reconstruct_historical_nav(
     valuation_currencies = set(wallet_currencies)
     quotes = {}
     if not is_cash_only:
+        fills = transactions[is_trade]
         valuation_currencies.update(
             value
-            for value in transactions["TradeCurrency"].dropna().astype(str)
+            for value in fills["TradeCurrency"].dropna().astype(str)
             if value and value != "GBX"
         )
-        if (transactions["TradeCurrency"].eq("") & transactions["TradePrice"].notna()).any():
+        if (fills["TradeCurrency"].eq("") & fills["TradePrice"].notna()).any():
             valuation_currencies.add("USD")
         quotes = _cash_fx_series(valuation_currencies, start_day, end_day, history_loader)
     cash_fx = pd.DataFrame({"GBP": 1.0}, index=days)
@@ -1674,11 +1681,11 @@ def reconstruct_historical_nav(
         position = current_positions.get(identity, {})
         held_days = quantities.index[quantities[identity].abs() > 1e-7]
         price_end_day = None
+        security_fills = rows.loc[is_trade]
         if identity not in current_positions:
-            trade_days = rows.loc[
-                rows["Action"].astype(str).str.contains("buy|sell", case=False, regex=True),
-                "BusinessDate",
-            ].dropna()
+            if held_days.empty and security_fills.empty:
+                continue
+            trade_days = security_fills["BusinessDate"].dropna()
             observed_end_days = [
                 value
                 for value in (
@@ -1690,7 +1697,7 @@ def reconstruct_historical_nav(
             if observed_end_days:
                 price_end_day = max(observed_end_days)
         ticker = str(position.get("ticker") or rows["Ticker"].dropna().iloc[-1]).strip().upper()
-        currency_values = rows["TradeCurrency"].replace("", pd.NA).dropna()
+        currency_values = security_fills["TradeCurrency"].replace("", pd.NA).dropna()
         currency = str(
             position.get("price_currency")
             or (currency_values.iloc[-1] if not currency_values.empty else "USD")
@@ -1745,6 +1752,7 @@ def reconstruct_historical_nav(
     flow_events: list[AccountCashFlow] = []
     evidence: dict[pd.Timestamp, list[str]] = {day: [] for day in days}
     fx_gaps: dict[pd.Timestamp, str] = {}
+    unmapped_indices: set[int] = set()
 
     def record(day: pd.Timestamp, code: str, fx: SettlementFX, when: date) -> None:
         rate, quote_day, source = fx
@@ -1760,6 +1768,9 @@ def reconstruct_historical_nav(
     for event, index in zip(events, event_indices, strict=True):
         valuation_day = days[index]
         cash_delta.loc[valuation_day, event.currency] += event.cash
+        if event.unmapped:
+            unmapped_indices.add(index)
+            external_flow.loc[valuation_day] = weighted_flow.loc[valuation_day] = np.nan
         rate = 1.0
         if event.currency != "GBP" and event.cash and (event.external or event.fill_side):
             fx = event.settlement or _event_rate(quotes[event.currency], event.timestamp)
@@ -1864,7 +1875,7 @@ def reconstruct_historical_nav(
     prior_eligible = (
         positions_verified and valuation_timing_verified and (cash_verified or pd.isna(cash_gap))
     )
-    performance_eligible = prior_eligible and cash_verified and not fx_gaps
+    performance_eligible = prior_eligible and cash_verified and not fx_gaps and not unmapped_indices
     cash.iloc[-1] = broker_cash
     market_value.iloc[-1] = broker_invested
     native_days = {days[-1]}
@@ -1931,15 +1942,20 @@ def reconstruct_historical_nav(
     peak = 1.0
     drawdown = pd.Series(0.0, index=days, dtype=float)
     first_gap = min(fx_gaps, default=None)
+    first_unmapped = min(unmapped_indices, default=len(days))
     for index in range(1, len(days)) if prior_eligible else ():
         if first_gap is not None and days[index] >= first_gap:
             break
+        if index in unmapped_indices:
+            continue
         prior = float(nav.iloc[index - 1])
         denominator = prior + float(weighted_flow.iloc[index])
         if prior <= 0 or denominator <= 0:
             continue
         value = (float(nav.iloc[index]) - prior - float(external_flow.iloc[index])) / denominator
         returns.iloc[index] = value
+        if index >= first_unmapped:
+            continue
         wealth_level *= 1.0 + value
         wealth.iloc[index] = wealth_level
         peak = max(peak, wealth_level)
@@ -1978,7 +1994,9 @@ def reconstruct_historical_nav(
                 ),
                 "TWRWealth": (f"{wealth.iloc[index]:.12f}" if pd.notna(wealth.iloc[index]) else ""),
                 "Drawdown": (
-                    f"{drawdown.iloc[index]:.12f}" if not fx_suspended and prior_eligible else ""
+                    f"{drawdown.iloc[index]:.12f}"
+                    if not fx_suspended and prior_eligible and index < first_unmapped
+                    else ""
                 ),
                 "ValuationSource": source,
                 "ObservedAt": (
@@ -1996,6 +2014,8 @@ def reconstruct_historical_nav(
                     if not prior_eligible and not cash_verified
                     else "unverified_broker_observation_time"
                     if not valuation_timing_verified
+                    else UNMAPPED_ACTION
+                    if index in unmapped_indices
                     else "eligible"
                 ),
             }
@@ -2024,6 +2044,7 @@ def reconstruct_historical_nav(
             events=flow_events,
         ),
         terminal_broker_residual_gbp=float(terminal_residual_dec),
+        has_unmapped_actions=bool(unmapped_indices),
         fx_warning=fx_gaps.get(first_gap),
         stale_prices=tuple(stale_prices),
         securities=security_pnl(

@@ -729,3 +729,16 @@ def test_withdrawal_missing_from_the_ledger_leaves_cash_when_the_broker_deducts_
     assert rows.loc["2026-09-04T10:00Z", "cash"] == 100
     assert rows.loc["2026-09-04T10:10Z", "cash"] == 60
     assert rows.loc["2026-09-04T16:50Z", "value"] == 160
+
+
+def test_dividend_rate_is_not_a_fill_price(tmp_path):
+    rows = reconstruct(
+        tmp_path,
+        [
+            ("Deposit", "08:00", None, 100, None),
+            ("Market buy", "09:00", 5, 50, 10),
+            ("Dividend (Ordinary)", "10:00", 5, 1, 0.2),
+        ],
+        5,
+    )
+    assert rows.loc["2026-09-04T10:10Z", "value"] == 101

@@ -56,6 +56,7 @@ from trading_max.analytics.ledger import UNSOURCED_POSITION, is_buy, is_sell, lo
 from trading_max.analytics.nav import append_valuation
 from trading_max.analytics.security_pnl import security_pnl_key
 from trading_max.domain import ArtifactQuality
+from trading_max.domain.transaction_actions import UNMAPPED_ACTION
 from trading_max.infrastructure import (
     ArtifactIntegrityError,
     ContentAddressedArtifactStore,
@@ -472,7 +473,7 @@ class AccountNavStage:
             return False
         if not rows:
             return True
-        if any(row.get("PerformanceStatus") == "unavailable_fx" for row in rows):
+        if any(row.get("PerformanceStatus") in {"unavailable_fx", UNMAPPED_ACTION} for row in rows):
             return True
         if any(str(row.get("PerformanceStatus") or "") == "eligible" for row in rows):
             return "ExternalFlowGBP" in rows[0] and "FxEvidence" not in rows[0]
@@ -709,6 +710,8 @@ class AccountNavStage:
                 else f"account {code} retains broker valuations without observation timestamps; "
                 "same-date cash-flow ordering is unknown, so performance ratios are suppressed"
                 if reconstruction is not None and not reconstruction.valuation_timing_verified
+                else f"account {code} has unmapped ledger actions. Returns spanning them are unavailable"
+                if reconstruction is not None and reconstruction.has_unmapped_actions
                 else f"account {code} reconstructed cash differs from the broker by GBP "
                 f"{abs(reconstruction.broker_anchor_cash_adjustment_gbp):.2f}; "
                 "the broker-native terminal value is retained, but performance ratios "

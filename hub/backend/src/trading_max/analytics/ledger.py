@@ -18,6 +18,7 @@ from typing import Any
 
 import pandas as pd
 
+from trading_max.domain.transaction_actions import DIVIDENDS, RETURN_OF_CAPITAL, trade_side
 from trading_max.domain.transaction_identity import CASH_ONLY_ACTIONS, reconcile_export_rows
 from trading_max.ingestion.brokers.trading212 import CASH_EXPORT_COLUMNS
 from trading_max.reference.quote_units import major_quote_unit
@@ -28,11 +29,11 @@ from .trade_prices import average_fill_price, record_price_fx
 
 
 def is_buy(action: object) -> bool:
-    return "buy" in str(action).lower()
+    return trade_side(action) == "buy"
 
 
 def is_sell(action: object) -> bool:
-    return "sell" in str(action).lower()
+    return trade_side(action) == "sell"
 
 
 def is_stock_split_close(action: object) -> bool:
@@ -44,7 +45,11 @@ def is_stock_split_open(action: object) -> bool:
 
 
 def is_dividend(action: object) -> bool:
-    return "dividend" in str(action).lower()
+    return str(action).strip().lower() in DIVIDENDS
+
+
+def is_capital_return(action: object) -> bool:
+    return str(action).strip().lower() == RETURN_OF_CAPITAL
 
 
 def _json_safe(value: object) -> object:
@@ -221,6 +226,7 @@ def transaction_gbp_issues(transactions: pd.DataFrame) -> list[str]:
             if is_buy(row.get("Action"))
             or is_sell(row.get("Action"))
             or is_dividend(row.get("Action"))
+            or is_capital_return(row.get("Action"))
             for issue in row["GbpIssues"]
             if issue.startswith("TotalGBP:")
         )
@@ -279,7 +285,7 @@ def transaction_marker_rows(
     for account, transactions in account_transactions.items():
         for _, row in transactions.iterrows():
             action = row.get("Action")
-            side = "buy" if is_buy(action) else "sell" if is_sell(action) else None
+            side = trade_side(action)
             if side is None:
                 continue
             isin = _normalized_security_value(row.get("ISIN"))
@@ -384,6 +390,7 @@ class Campaign:
     sell_settlement_cash: float = 0.0
     sell_fees: float = 0.0
     distributions: float = 0.0
+    capital_returns: float = 0.0
     corporate_actions: int = 0
     issues: list[str] = field(default_factory=list)
     fee_issues: list[str] = field(default_factory=list)
@@ -398,11 +405,19 @@ class Campaign:
 
     @property
     def recovered_cash(self) -> float | None:
-        return self.sell_settlement_cash + self.distributions if self.available else None
+        return (
+            self.sell_settlement_cash + self.capital_returns + self.distributions
+            if self.available
+            else None
+        )
 
     @property
     def realized_net(self) -> float | None:
-        return self.sell_settlement_cash - self.buy_settlement_cash if self.available else None
+        return (
+            self.sell_settlement_cash + self.capital_returns - self.buy_settlement_cash
+            if self.available
+            else None
+        )
 
     @property
     def fees_available(self) -> bool:
@@ -565,6 +580,9 @@ def _reconstruct_campaigns_by_identity(
                             "Fees": current.buy_fees + current.sell_fees
                             if current.fees_available
                             else None,
+                            "CapitalReturnedGBP": current.capital_returns
+                            if current.available
+                            else None,
                             "NetResult": current.realized_net if current.available else None,
                             "status": "available" if current.available else "unavailable",
                             "unavailable_reason": "; ".join(dict.fromkeys(current.issues)) or None,
@@ -577,11 +595,13 @@ def _reconstruct_campaigns_by_identity(
                     )
                     current = None
                 continue
-            if is_dividend(action) and current is not None:
+            if current is not None and (is_dividend(action) or is_capital_return(action)):
                 if row["TotalGBP"] is None:
                     current.issues.extend(
                         issue for issue in row["GbpIssues"] if issue.startswith("TotalGBP:")
                     )
+                elif is_capital_return(action):
+                    current.capital_returns += float(row["TotalGBP"])
                 else:
                     current.distributions += float(row["TotalGBP"])
         if current is not None and (position > 1e-7 or not unsourced):
@@ -865,6 +885,7 @@ def capital_recovery_rows(
                 "unavailable_reason": "; ".join(dict.fromkeys(campaign.issues)) or None,
                 "NetBuyCashOutGBP": campaign.buy_cash_out if campaign.available else None,
                 "NetSellCashInGBP": campaign.sell_settlement_cash if campaign.available else None,
+                "CapitalReturnedGBP": campaign.capital_returns if campaign.available else None,
                 "DistributionsGBP": campaign.distributions if campaign.available else None,
                 "RecoveredCashGBP": recovered,
                 "CapitalRecoveryRatio": (

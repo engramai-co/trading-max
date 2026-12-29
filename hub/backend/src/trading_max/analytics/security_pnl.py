@@ -72,7 +72,7 @@ def security_pnl(
     days = values.index
     cash: defaultdict[str | None, np.ndarray] = defaultdict(lambda: np.zeros(len(days)))
     for event, index in zip(events, event_indices, strict=True):
-        if event.external or not event.cash:
+        if event.external or event.unmapped or not event.cash:
             continue
         rate = event.settlement[0] if event.settlement else cash_fx.at[days[index], event.currency]
         known = isinstance(event.identity, str) and event.identity in values

@@ -40,6 +40,7 @@ from trading_max.domain.broker_balance import (
     reconcile_broker_components,
 )
 from trading_max.domain.contracts import DomainModel
+from trading_max.domain.transaction_actions import trade_side
 from trading_max.domain.transaction_identity import (
     CASH_ONLY_ACTIONS,
     TransactionConflict,
@@ -1464,9 +1465,10 @@ def _compare_positions(
         identity = f"isin:{isin}" if isin else f"ticker:{ticker}"
         if identity.endswith(":") or not quantity:
             continue
-        if "sell" in action or action == "stock split close":
+        side = trade_side(action)
+        if side == "sell" or action == "stock split close":
             delta = -quantity
-        elif "buy" in action or action == "stock split open":
+        elif side == "buy" or action == "stock split open":
             delta = quantity
         else:
             continue
