@@ -15,6 +15,7 @@ All notable public Trading Max releases are recorded here.
 - Trading 212 balances now stay bound to their verified accounts and environments. If a refresh fails for one account, updated accounts can advance while the combined balance stays at the latest complete observation. Holdings keep their listing identity, and setup only accepts balances verified during the current setup.
 - Daily returns now account for offsetting cash movements at different times, match each transfer once, and keep currency conversions separate from external flows. The first refresh rebuilds account history (nav-v12). Missing quotes around stock splits no longer inflate the value of a position. Missing exchange rates and late cash records can be retried.
 - Account, contribution and risk views use aligned dates and account scopes. Leaving a historical citation no longer leaves the cited figures on screen when current performance is unavailable.
+- Moving from an exposure detail to chat keeps keyboard focus in the composer. The holdings control now switches foreground colour with its background.
 - Ambiguous CFD amounts are rejected. For an affected older CSV, re-upload a copy with corrected number separators, the same rows and columns, and no other edits. The original is kept. Failed broker exports can be requested again.
 
 ## [1.100.11] - 2026-12-29
