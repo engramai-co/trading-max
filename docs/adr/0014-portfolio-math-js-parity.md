@@ -12,7 +12,7 @@ Accepted
 
 ### 1. Timeline Coverage and Leading vs Trailing Gaps
 
-In [`hub/backend/src/trading_max/portfolio_math/_calendar.py`](../../hub/backend/src/trading_max/portfolio_math/_calendar.py) (`timeline_coverage`), scan range and gap spans only from index `0` through `last` (the final observed bucket in `indexes`). Leading and interior `None` entries appear in `coverage['gaps']`, while trailing unobserved buckets are omitted from gap spans. Continue evaluating `Coverage.status` against `None in indexes` so trailing unobserved buckets still report `'partial'`.
+In [`hub/backend/src/trading_max/portfolio_math/_calendar.py`](../../hub/backend/src/trading_max/portfolio_math/_calendar.py) (`timeline_coverage`), scan range and gap spans only from index `0` through `last` (the final observed bucket in `indexes`). Leading and interior `None` entries appear in `coverage['gaps']`, while trailing unobserved buckets are omitted from gap spans. `Coverage.status` is `empty` for no visible points and `single` for one. With at least two visible points, any missing bucket, including a trailing one, gives `partial`. Otherwise coverage is `complete`.
 
 ### 2. ECMAScript Scalar, Timestamp, and ISO Parsing Rules
 
@@ -43,6 +43,6 @@ In [`hub/backend/src/trading_max/portfolio_math/math.py`](../../hub/backend/src/
 
 - Python and TypeScript/JavaScript portfolio calculations produce identical results across whitespace, timestamp, tie-break, provenance-anchor, and signed-zero corner cases without invoking a JavaScript runtime.
 - `epoch_ms` performs deterministic floor-millisecond truncation with no floating-point precision loss for modern Unix epoch timestamps.
-- Chart overlays shade leading and interior missing timeline spans without drawing gap shading beyond the latest observed mark, while `Coverage.status` accurately reports `'partial'` for trailing unobserved buckets.
+- Chart overlays shade leading and interior missing spans only. A timeline can have `partial` coverage and no shaded gaps.
 - Contributors must preserve these seemingly non-idiomatic Python checks (such as explicit key presence and `copysign` zero comparisons) unless [`apps/web/lib/portfolio/prepared.ts`](../../apps/web/lib/portfolio/prepared.ts) changes in tandem.
 - Verified by [`hub/backend/tests/portfolio_math/test_typescript_parity.py`](../../hub/backend/tests/portfolio_math/test_typescript_parity.py).

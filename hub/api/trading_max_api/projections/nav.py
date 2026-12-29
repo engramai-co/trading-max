@@ -177,8 +177,6 @@ def nav_series(
         combined_return: float | None = None
         total_performance_valid = not stale and all(performance_valid.values())
         if total_performance_valid and previous_total_nav is not None and total is not None:
-            if abs(daily_external_flow) <= 1e-9:
-                daily_weighted_flow = 0.0
             denominator = previous_total_nav + daily_weighted_flow
             if previous_total_nav > 0 and denominator > 0:
                 combined_return = (total - previous_total_nav - daily_external_flow) / denominator
