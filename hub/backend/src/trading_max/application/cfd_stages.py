@@ -14,6 +14,7 @@ from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
 from trading_max.ingestion.cfd_imports import CfdImportStore
 
+from .account_selection import ACCOUNT_PROFILES, SELECTION_KEY, accounts_for_profiles
 from .errors import StageExecutionError
 from .stages import StageContext, StageResult
 
@@ -264,33 +265,38 @@ class CfdAccountStage:
         self.artifacts = artifacts
         self.snapshots = SnapshotStore(state_root)
 
-    def _nav_artifact(self, context: StageContext, key: str):
-        for artifact_id in reversed(context.upstream_artifact_ids):
-            try:
-                candidate = self.artifacts.get_bytes(artifact_id)
-            except (FileNotFoundError, RuntimeError):
-                continue
-            if candidate.ref.key == key:
-                return candidate
+    def _nav_inputs(self, context: StageContext) -> dict[str, str]:
         if context.scope == "cfd":
-            previous = self.snapshots.latest()
-            if previous is not None:
-                ref = next((item for item in previous.manifest.artifacts if item.key == key), None)
-                if ref is not None:
-                    try:
-                        return self.artifacts.get_bytes(ref.artifact_id)
-                    except (FileNotFoundError, RuntimeError):
-                        pass
-        raise StageExecutionError(
-            "account.cfd_nav_dependency_missing",
-            f"missing upstream artifact {key}",
-        )
+            previous = self.snapshots.latest(verify_artifacts=False)
+            if previous is None:
+                return {}
+            return {ref.key: ref.artifact_id for ref in previous.manifest.artifacts}
+        inputs = {}
+        for artifact_id in context.upstream_artifact_ids:
+            try:
+                ref = self.artifacts.get_ref(artifact_id)
+            except FileNotFoundError:
+                continue
+            inputs[ref.key] = artifact_id
+        return inputs
 
     def _account_external_flows(self, context: StageContext) -> dict[str, dict[str, Decimal]]:
+        inputs = self._nav_inputs(context)
+        accounts = ACCOUNT_PROFILES
+        if selection := inputs.get(SELECTION_KEY):
+            accounts = accounts_for_profiles(
+                self.artifacts.get_json(selection).payload.get("profiles")
+            )
         result: dict[str, dict[str, Decimal]] = {}
-        for profile, code in (("invest", "a"), ("isa", "b")):
-            key = f"account/nav/daily_nav_{code}.csv"
-            stored = self._nav_artifact(context, key)
+        for code, profile in accounts:
+            key = f"account/nav/daily_nav_{code.lower()}.csv"
+            try:
+                stored = self.artifacts.get_bytes(inputs[key])
+            except (KeyError, FileNotFoundError, RuntimeError) as exc:
+                raise StageExecutionError(
+                    "account.cfd_nav_dependency_missing",
+                    f"missing upstream artifact {key}",
+                ) from exc
             rows = csv.DictReader(io.StringIO(stored.path.read_text(encoding="utf-8")))
             flows: dict[str, Decimal] = {}
             for row in rows:

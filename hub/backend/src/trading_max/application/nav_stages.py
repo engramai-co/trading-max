@@ -62,6 +62,7 @@ from trading_max.infrastructure import (
     ContentAddressedArtifactStore,
     SnapshotIntegrityError,
     SnapshotStore,
+    StoredArtifact,
 )
 from trading_max.infrastructure.job_queue import QueueConflict
 from trading_max.infrastructure.object_packs import PackIndexMissingError
@@ -977,9 +978,9 @@ class AccountIntradayNavStage:
             return StageResult(
                 artifacts=(), warnings=("Intraday anchor deferred until accounts align",)
             )
-        accounts: dict[str, dict] = {}
-        dependencies: list[str] = []
-        for _, profile in selected_accounts(self.artifacts, context):
+        selection = selected_accounts(self.artifacts, context)
+        snapshots_by_code: dict[str, StoredArtifact] = {}
+        for code, profile in selection:
             account = _upstream_json(
                 self.artifacts,
                 context,
@@ -994,10 +995,11 @@ class AccountIntradayNavStage:
                     "account.snapshot_dependency_missing",
                     f"missing current account artifact for {profile}",
                 )
-            code = "A" if profile == "invest" else "B"
-            accounts[code] = account.payload
-            dependencies.append(account.ref.artifact_id)
+            snapshots_by_code[code] = account
 
+        accounts = {code: account.payload for code, account in snapshots_by_code.items()}
+        source_ids = [account.ref.artifact_id for account in snapshots_by_code.values()]
+        dependencies = source_ids.copy()
         previous = _previous_json(
             self.artifacts,
             self.snapshots,
@@ -1015,7 +1017,7 @@ class AccountIntradayNavStage:
                 previous.payload if previous is not None else None,
                 accounts,
                 account_codes=tuple(accounts),
-                source_artifact_ids=dependencies[: len(accounts)],
+                source_artifact_ids=source_ids,
                 interval_seconds=self.interval_seconds,
                 retention_days=self.retention_days,
             )
@@ -1052,7 +1054,7 @@ class AccountIntradayNavStage:
                 accounts=(),
                 previous_refs={},
             )
-            for code, profile in selected_accounts(self.artifacts, context):
+            for code, profile in selection:
                 try:
                     export = latest_export_path(profile, data_root=self.state_root / "trading212")
                     if export is None:
@@ -1099,7 +1101,7 @@ class AccountIntradayNavStage:
                             price_cadence_seconds=int(
                                 max(row.price_cadence for row in rows.values())
                             ),
-                            source_artifact_ids=dependencies[: len(accounts)],
+                            source_artifact_ids=source_ids,
                         )
                     )
                 series = merge_valuation_history(
@@ -1148,8 +1150,7 @@ class AccountIntradayNavStage:
                 self.artifacts,
                 self.snapshots,
                 self.state_root,
-                accounts,
-                dependencies[:2],
+                snapshots_by_code,
                 self.version,
             )
             if context.scope == "intraday"

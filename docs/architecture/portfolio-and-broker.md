@@ -18,6 +18,10 @@ Modules: `hub/backend/src/trading_max/ingestion/brokers/trading212.py`, `applica
 - **Storage roots:** production workers write under `<TRADING_MAX_STATE_ROOT>/trading212` (mode `0700` dirs / `0600` files); `T212_DATA_DIR` (`~/.local/share/trading-max/trading212`) applies only to the standalone adapter default. Note: `AccountSnapshotStage._snapshots` and `typed_jobs.latest_raw_account_metrics` still probe private snapshot files across `state_root/trading212`, `state_root/raw/trading212` and `state_root`.
 - **Other env vars:** `T212_ENVIRONMENT` (`live`), `TRADING_MAX_BROKER_EXPORT_LOOKBACK_DAYS` (`1..365`, default `365`), `TRADING_MAX_BROKER_EXPORT_START`, `TRADING_MAX_BROKER_RECONCILIATION_COVERAGE` (`complete`), `TRADING_MAX_BROKER_RECONCILIATION_COVERAGE_NOTE`.
 
+## CFD transfer verification
+
+Account and full refreshes check transfers against daily NAV for the accounts in the current selection. A CFD-only refresh uses the selection and NAV from the same published snapshot. A missing selected ledger blocks the refresh. Transfers involving an unselected account remain unverified even when an older ledger is available.
+
 ## Unified intraday valuation history
 
 Stage `accounts.intraday_nav` (`valuation-history-v7`), schema v2 (`IntradayAnchorSeries`), artifact `account/nav/valuation_history.json` (legacy `account/nav/intraday_anchors.json` remains readable). Default retention: `210` days (`TRADING_MAX_INTRADAY_RETENTION_DAYS`).
@@ -29,7 +33,7 @@ Stage `accounts.intraday_nav` (`valuation-history-v7`), schema v2 (`IntradayAnch
   - `portfolioMoney` (mirrored in `hub/backend/src/trading_max/portfolio_math/`) computes the 4 headline metrics on **all** stored observations before display sampling (`null` if any P&L point is missing).
   - For chart rendering, `timelineOption()` passes non-drawdown, non-step lines through `sampleLine()` (LTTB with pixel budget `max(3, floor(width * 2))`, retaining per-bucket `low` and `high` local extrema). `prepareHistory()` preserves drawdown peak/trough points; `includeDailyMarkers()` injects intraday markers into daily timelines.
   - Dashed strokes mark reconstructed segments; dotted connectors cross gaps. The area fill layer sets `connectNulls: false` (breaks across gaps; rendered when `≥3` non-null values). Cumulative net deposits render as a **dashed grey** step line (`--muted-foreground`, `step: "end"`). Overview plots `Period net P&L` from zero.
-- **Live cash-flow extension (`application/live_cash_flows.py`):** advances `covered_until` when ledger `source_digest` and `account_state_digest` match, or adds unledgered movements from `live_cash_transactions.json` (`complete=True`, `fetched_at >= observed`) only when share quantities match the baseline and all unledgered rows are whole-penny GBP `DEPOSIT`/`TRANSFER`/`WITHDRAW` summing exactly to the cash delta. Pending cash flows cut off all three money charts and headline metrics at the last common verified observation.
+- **Live cash-flow extension (`application/live_cash_flows.py`):** each selected account links its prior cash flows to its own current snapshot. The stage advances `covered_until` when ledger `source_digest` and `account_state_digest` match, or adds unledgered movements from `live_cash_transactions.json` (`complete=True`, `fetched_at >= observed`) only when share quantities match the baseline and all unledgered rows are whole-penny GBP `DEPOSIT`/`TRANSFER`/`WITHDRAW` summing exactly to the cash delta. Pending cash flows cut off all three money charts and headline metrics at the last common verified observation.
 - **Simulated preview note:** `build_broker_preview.py` uses `regularMarketPrice` or the latest daily `Close`. [Serving the seed](../operations/broker-mock-preview.md) blocks live quotes and other external requests. `prepare_destination()` refuses nonempty unmarked directories or `SYNTHETIC_DEMO_ONLY`.
 
 ## Performance and risk metrics
