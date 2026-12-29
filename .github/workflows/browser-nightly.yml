@@ -47,6 +47,8 @@ jobs:
         id: build
         run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly build
       - name: Seed preview and test ${{ matrix.project }} ${{ matrix.batch }}
+        env:
+          MOBILE_SHARD_WORKERS: "1"
         run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly "${{ matrix.project }}" "${{ matrix.batch }}"
       - name: Repeat mobile market and focus checks
         if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.repeat_mobile && matrix.batch == '@solo' }}

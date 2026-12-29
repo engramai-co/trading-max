@@ -59,7 +59,7 @@ if [[ $1 == nightly ]]; then
   elif [[ $3 == @* ]]; then
     run_browser_tests --project="$2" --workers=1 --grep "$3"
   else
-    run_browser_tests --project="$2" --shard="$3" --workers=2 --grep-invert @solo
+    run_browser_tests --project="$2" --shard="$3" --workers="${MOBILE_SHARD_WORKERS:-2}" --grep-invert @solo
   fi
 elif [[ $3 == pull_request ]]; then
   run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
