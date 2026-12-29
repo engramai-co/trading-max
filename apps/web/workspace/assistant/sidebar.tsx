@@ -1033,6 +1033,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       const viewport = scroller.current;
       streamingFollowEligibleRef.current = false;
       retryPauseFollowRef.current = viewport !== null && readTranscriptScroll(viewport) - viewport.scrollTop > 4;
+      if (!retryPauseFollowRef.current) userScrolledUpRef.current = false;
       setSettleHold(false);
       setRetryHandoffHold(true);
       if (measuredHeight > 0) {
