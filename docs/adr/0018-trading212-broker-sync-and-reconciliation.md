@@ -64,6 +64,8 @@ A malformed or incomplete Trading 212 keyring record stops credential lookup. On
 
 Full and intraday syncs bind each profile to the Trading 212 environment and non-empty account summary ID before reading cached history or writing observations. Existing exports identify their account via `latest_export.json`. A private `account_identity.json` covers new profiles during interrupted backfills and before the first export. Older snapshot-only histories use the latest private snapshot.
 
+When both profiles are new, compare their first snapshots before binding either. Reuse those same reads for the refresh. A provider failure still allows the other profile to sync.
+
 Key rotation preserves the binding. A changed or unverifiable identity stops the refresh, including partial publication. Duplicate identities among selected profiles also stop aggregation on cached rebuilds. The account ID stays out of account metrics and error messages.
 
 ### Snapshot storage, reconciled fallback, and intraday fail-soft paths

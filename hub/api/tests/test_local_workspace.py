@@ -836,8 +836,8 @@ def test_personal_tailnet_real_broker_and_publish_stages_omit_fingerprints_and_e
     sync_results: list[BrokerSyncResult] = []
     original_sync = real_sync.sync
 
-    def recording_sync(request):
-        result = original_sync(request)
+    def recording_sync(request, **kwargs):
+        result = original_sync(request, **kwargs)
         sync_results.append(result)
         return result
 
@@ -990,8 +990,8 @@ def test_local_workstation_real_adapter_computes_fingerprints_and_confirms(tmp_p
     sync_results: list[BrokerSyncResult] = []
     original_sync = real_sync.sync
 
-    def recording_sync(request):
-        result = original_sync(request)
+    def recording_sync(request, **kwargs):
+        result = original_sync(request, **kwargs)
         sync_results.append(result)
         return result
 

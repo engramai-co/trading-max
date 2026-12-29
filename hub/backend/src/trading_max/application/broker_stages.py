@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -116,8 +117,20 @@ class BrokerSyncStage:
             or len(set(profiles)) != len(profiles)
         ):
             raise StageExecutionError("broker.no_accounts", "connect an account before syncing")
-        if context.trigger == "intraday":
-            return self._run_intraday(profiles)
+        with ExitStack() as stack:
+            if context.trigger == "intraday":
+                return self._run_intraday(profiles, stack)
+            return self._run_full(profiles, stack)
+
+    def _first_reads(self, profiles, stack):
+        if not isinstance(self.sync, Trading212BrokerSync):
+            return {}
+        try:
+            return self.sync.first_reads(tuple(profiles), stack)
+        except Trading212IdentityError as exc:
+            raise StageExecutionError(exc.code, format_task_diagnostic(exc.code)) from exc
+
+    def _run_full(self, profiles, stack) -> StageResult:
         start, end = self._window()
         collect_fingerprints = self.account_fingerprints_loader is not None
         configured_fingerprints = (
@@ -130,6 +143,7 @@ class BrokerSyncStage:
         refs = []
         warnings: list[str] = []
         failures: dict[str, StageExecutionError] = {}
+        reads = self._first_reads(profiles, stack)
         for profile in profiles:
             request = BrokerSyncRequest(
                 profile=profile,
@@ -150,7 +164,11 @@ class BrokerSyncStage:
                 selected_profiles=tuple(profiles),
             )
             try:
-                result = self.sync.sync(request)
+                result = (
+                    self.sync.sync(request, prepared=reads[profile])
+                    if reads
+                    else self.sync.sync(request)
+                )
             except Trading212IdentityError as exc:
                 raise StageExecutionError(
                     exc.code, _safe_broker_stage_message(profile, exc.code, exc)
@@ -263,7 +281,7 @@ class BrokerSyncStage:
             quality=ArtifactQuality(status="verified"),
         ).ref
 
-    def _run_intraday(self, profiles) -> StageResult:
+    def _run_intraday(self, profiles, stack) -> StageResult:
         """Publish current broker values without requesting history exports."""
 
         refs = []
@@ -272,6 +290,7 @@ class BrokerSyncStage:
             "intraday returns remain unverified"
         )
         warnings = [base_warning]
+        reads = self._first_reads(profiles, stack)
         environment = os.environ.get("T212_ENVIRONMENT", "live")
         for profile in profiles:
             try:
@@ -283,6 +302,7 @@ class BrokerSyncStage:
                     reconciliation_attempts=2,
                     reconciliation_retry_seconds=5.0,
                     selected_profiles=tuple(profiles),
+                    **({"prepared": reads[profile]} if reads else {}),
                 )
                 snapshot = snapshot_from_payload(
                     profile,

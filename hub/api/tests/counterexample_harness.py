@@ -686,7 +686,11 @@ def seed_baseline_invest_and_isa_for_cfd(
     )
     clients = {
         "invest": FakeSyncClient(columns=FULL_INVEST_COLUMNS, rows=rows, snapshot_payload=snap),
-        "isa": FakeSyncClient(columns=FULL_INVEST_COLUMNS, rows=rows, snapshot_payload=snap),
+        "isa": FakeSyncClient(
+            columns=FULL_INVEST_COLUMNS,
+            rows=rows,
+            snapshot_payload={**snap, "account_summary": {**snap["account_summary"], "id": 102}},
+        ),
     }
     history_loader = history_loader_from_maps(
         {

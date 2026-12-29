@@ -105,7 +105,7 @@ class Trading212IdentityError(Trading212Error):
         super().__init__(code)
 
 
-def _account_identity(environment: str, account_id: object) -> tuple[str, str]:
+def account_identity(environment: str, account_id: object) -> tuple[str, str]:
     if (
         environment not in API_BASE_URLS
         or type(account_id) not in (int, str)
@@ -943,15 +943,15 @@ def _history_identity(data_root: Path, profile: str) -> tuple[str, str] | None:
     root = data_root / _profile_token(profile)
     metadata = latest_export_metadata(profile, data_root=data_root)
     if metadata is not None:
-        return _account_identity(metadata.get("environment"), metadata["account"].get("id"))
+        return account_identity(metadata.get("environment"), metadata["account"].get("id"))
     binding = root / "account_identity.json"
     if binding.is_file():
         saved = json.loads(binding.read_text(encoding="utf-8"))
-        return _account_identity(saved["environment"], saved["id"])
+        return account_identity(saved["environment"], saved["id"])
     latest = max((root / "snapshots").glob("snapshot_*.json"), default=None)
     if latest is not None:
         payload = json.loads(latest.read_text(encoding="utf-8"))
-        return _account_identity(payload["environment"], payload["account_summary"].get("id"))
+        return account_identity(payload["environment"], payload["account_summary"].get("id"))
     return None
 
 
@@ -979,10 +979,17 @@ class ManagedAccountStore:
             with suppress(OSError):
                 path.chmod(0o700)
 
+    def has_account_history(self) -> bool:
+        return (
+            self.manifest_path.exists()
+            or (self.root / "account_identity.json").exists()
+            or any(self.snapshots_dir.glob("snapshot_*.json"))
+        )
+
     def bind_account(
         self, environment: str, account_id: object, selected_profiles: tuple[str, ...]
     ) -> None:
-        identity = _account_identity(environment, account_id)
+        identity = account_identity(environment, account_id)
         with _BINDING_LOCK:
             try:
                 prior = _history_identity(self.data_root, self.profile)
@@ -990,7 +997,7 @@ class ManagedAccountStore:
                     raise Trading212IdentityError("broker.account_changed")
                 for other in selected_profiles:
                     if (
-                        other != self.profile
+                        _profile_token(other) != self.profile
                         and _history_identity(self.data_root, other) == identity
                     ):
                         raise Trading212IdentityError("broker.duplicate_account")
@@ -1700,6 +1707,7 @@ __all__ = [
     "Trading212ExportError",
     "Trading212IdentityError",
     "Trading212ReconciliationError",
+    "account_identity",
     "broker_snapshot_reconciliation",
     "default_data_root",
     "export_window",

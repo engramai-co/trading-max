@@ -39,6 +39,11 @@ class CashAccount(_FakeClient):
         )
         self.deposit = {"reference": f"deposit-{amount}", "amount": amount, "currency": "GBP"}
         self.cash_reads = []
+        self.snapshot_reads = 0
+
+    def snapshot(self, *, include_pending_orders=False):
+        self.snapshot_reads += 1
+        return self.payload
 
     def cash_transactions(self, *, stop_references):
         self.cash_reads.append(stop_references)
@@ -72,7 +77,10 @@ def request_today(monkeypatch):
 
 
 @pytest.mark.parametrize("intraday", [False, True])
-def test_duplicate_profile_cannot_publish_or_claim_history(tmp_path, request_today, intraday):
+@pytest.mark.parametrize("corrected", ["invest", "isa"])
+def test_duplicate_profile_cannot_publish_or_claim_history(
+    tmp_path, request_today, intraday, corrected
+):
     clients = {"invest": CashAccount(1001), "isa": CashAccount(" 1001 ")}
     artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
     stage = BrokerSyncStage(tmp_path, artifacts, sync=_service(tmp_path, clients))
@@ -87,10 +95,14 @@ def test_duplicate_profile_cannot_publish_or_claim_history(tmp_path, request_tod
     assert not caught.value.retryable
     assert "1001" not in str(caught.value)
     assert "Settings" in str(caught.value)
-    assert not list((tmp_path / "trading212" / "isa").rglob("*.json"))
+    assert not list((tmp_path / "trading212").rglob("*.json"))
+    assert all(not client.requested_export for client in clients.values())
 
-    clients["isa"] = CashAccount(1002)
+    clients[corrected] = CashAccount(1002)
+    for client in clients.values():
+        client.snapshot_reads = 0
     result = stage.run(context)
+    assert all(client.snapshot_reads == 1 for client in clients.values())
     aggregate = AccountSnapshotStage(tmp_path, artifacts).run(
         StageContext(
             job_id="aggregate",
@@ -235,3 +247,47 @@ def test_snapshot_without_environment_cannot_claim_existing_history(tmp_path, re
     with pytest.raises(Trading212Error) as caught:
         service.sync(request_today)
     assert caught.value.code == "broker.account_unverified"
+
+
+def test_selected_profile_is_not_its_own_duplicate(tmp_path, request_today):
+    service = _service(tmp_path, {"invest": CashAccount(1001)})
+    request = request_today.model_copy(update={"selected_profiles": ("Invest",)})
+    service.sync(request)
+    service.sync(request)
+
+
+@pytest.mark.parametrize("unavailable", ["invest", "isa"])
+def test_first_snapshot_timeout_allows_other_account_to_sync(tmp_path, request_today, unavailable):
+    class Unavailable(CashAccount):
+        def snapshot(self, **kwargs):
+            raise TimeoutError
+
+    clients = {"invest": CashAccount(1001), "isa": CashAccount(1002)}
+    clients[unavailable] = Unavailable(1003)
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    stage = BrokerSyncStage(tmp_path, artifacts, sync=_service(tmp_path, clients))
+    result = stage.run(StageContext(job_id="sync", scope="accounts"))
+    selected = artifacts.get_json(result.artifacts[-1].artifact_id).payload
+    assert selected["profiles"] == [p for p in clients if p != unavailable]
+    assert selected["sync_errors"] == {unavailable: "broker.sync_failed"}
+
+
+@pytest.mark.parametrize("intraday", [False, True])
+def test_first_reads_respect_the_profile_environment(tmp_path, request_today, intraday):
+    clients = {"invest": CashAccount(1001), "isa": CashAccount(1001)}
+    service = _service(tmp_path, clients)
+    environments = {"invest": "live", "isa": "demo"}
+    connect = service._connection
+    service._connection = lambda profile, environment: connect(profile, environments[profile])
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    stage = BrokerSyncStage(tmp_path, artifacts, sync=service)
+    result = stage.run(
+        StageContext(
+            job_id="sync",
+            scope="intraday" if intraday else "accounts",
+            trigger="intraday" if intraday else "on_demand",
+        )
+    )
+    assert [
+        artifacts.get_json(ref.artifact_id).payload["environment"] for ref in result.artifacts[:-1]
+    ] == ["live", "demo"]
