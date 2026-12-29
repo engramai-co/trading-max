@@ -10,12 +10,12 @@ Scoring a same-day trade before a subsequent close fakes a £0 outcome, omitting
 
 ## Decision
 
-- Attach fills in `journalEntries` to the nearest same-ticker, same-side decision within ±2 days of UTC noon, suppressing shifts across simultaneous boundary fills ([review-board.tsx](../../apps/web/workspace/review-board.tsx)).
-- Distinguish trades lacking a subsequent close (`observedDays < 1`) from genuine £0 flat outcomes in `observing`, and query `ModelAtDecision` at end of broker UTC trade day ([review-decisions.tsx](../../apps/web/workspace/review-decisions.tsx#L68-L70), [review-decisions.test.ts](../../apps/web/workspace/review-decisions.test.ts#L158-L179)).
-- Express `verdictWord`, `decisionExtremes`, and `favourableCount` as dividend-inclusive GBP return relative to counterfactual non-trading, with whole-pound neutral `effectTone` ([review-decisions.tsx](../../apps/web/workspace/review-decisions.tsx#L64-L66), [review-decisions.tsx](../../apps/web/workspace/review-decisions.tsx#L170-L180), [review-evidence.tsx](../../apps/web/workspace/review-evidence.tsx)).
-- Share the five-step `pendingOutcome` state machine (including `row.unpriced`) across rows and timeline readings ([review-decisions.tsx](../../apps/web/workspace/review-decisions.tsx#L142-L150)).
+- [`journalEntries`](../../apps/web/workspace/review-board.tsx#L188-L214) matches each fill to the nearest decision day for the same account, ticker and side within 48 hours of UTC noon. [Simultaneous first or last fills](../../apps/web/workspace/review-board.test.ts#L146-L178) suppress allocation shifts.
+- [`ModelAtDecision`](../../apps/web/workspace/review-decisions.tsx#L859-L868) requests the latest eligible valuation model saved by the [end of that UTC day](../../hub/api/tests/test_valuation_notices.py#L266).
+- [Score the net trade](../../hub/backend/src/trading_max/analytics/decision_review.py#L401-L443) against doing nothing. Multiply its GBP amount by the [dividend-inclusive close-to-close return](../../hub/backend/src/trading_max/analytics/decision_review.py#L78-L103), reversing the sign for sales. Use the GBP effect for [verdicts and favourable counts](../../apps/web/workspace/review-decisions.test.ts#L488-L503) and [ranking](../../apps/web/workspace/review-decisions.tsx#L358-L364). [Effects that round to £0](../../apps/web/workspace/review-decisions.test.ts#L128-L134) use neutral colour.
+- [`observing`](../../apps/web/workspace/review-decisions.test.ts#L158-L173) distinguishes `observedDays < 1` from an observed £0 outcome. [Rows and timeline readings](../../apps/web/workspace/review-decisions.test.ts#L339-L383) share [`pendingOutcome`](../../apps/web/workspace/review-decisions.tsx#L133-L141). For a missing effect, show unavailable pricing, observing, progress towards the horizon, or awaiting data in that order.
 
 ## Consequences
 
-- Pre-`decisions-v3` fallbacks in `observing` (`returnToDate == null`) and `windowObserved` (`horizonComplete ?? effectHorizonGbp != null`) remain active for historical artifacts and are tracked in `cmt1-e-excuses.md`.
+- For [older artifacts](../../apps/web/workspace/review-decisions.test.ts#L174-L179), a missing `observedDays` makes `observing` check whether `returnToDate` is absent. A missing `horizonComplete` makes `windowObserved` check whether `effectHorizonGbp` is present.
 - Microsecond parsing for Safari 16.4 lives in [e-webkit-16-4-compatibility-floor.md](0098-webkit-16-4-compatibility-floor.md).
