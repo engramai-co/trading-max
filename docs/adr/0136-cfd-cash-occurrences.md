@@ -1,6 +1,6 @@
 # ADR-0136 · Reconcile cash occurrences across CFD exports
 
-Accepted.
+Superseded by [ADR-0144](0144-transaction-identity.md).
 
 A transaction with a broker ID retains its original identity. For transactions
 with no ID, compare parsed cash evidence including type, timestamp, currency,

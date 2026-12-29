@@ -4,6 +4,7 @@ import csv
 import io
 import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -150,8 +151,47 @@ def test_store_rejects_tampered_manifest_digest_without_path_resolution(
         store.build_ledger()
 
 
-@pytest.mark.parametrize("amount", ["NaN", "sNaN", "Infinity", "-Infinity"])
-def test_store_rejects_nonfinite_amounts_before_persistence(tmp_path: Path, amount: str) -> None:
+@pytest.mark.parametrize(
+    ("grouped", "expected"),
+    [("1,250.00", "1250"), ("+1,250", "1250"), ("(£1,234,567.89)", "-1234567.89")],
+)
+def test_decimal_comma_rejects_whole_upload_and_allows_corrected_retry(
+    tmp_path: Path, grouped: str, expected: str
+) -> None:
+    store = CfdImportStore(tmp_path)
+    first = ("transaction-1", "Adjustment", grouped, "2026-01-01T00:00:00Z")
+    second = ("transaction-2", "Deposit", "12,50", "2026-01-02T00:00:00Z")
+    store.import_bytes("first.csv", _transaction_csv([first]))
+    before = {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()}
+
+    with pytest.raises(CfdImportError, match=r"next\.csv row 3 .*Amount"):
+        store.import_bytes("next.csv", _transaction_csv([first, second]))
+
+    assert {p: p.read_bytes() for p in store.root.rglob("*") if p.is_file()} == before
+    corrected = ("transaction-2", "Deposit", "12.50", "2026-01-02T00:00:00Z")
+    result = store.import_bytes("next.csv", _transaction_csv([first, corrected]))
+    assert result["status"] == "imported"
+    ledger = store.build_ledger()
+    assert ledger is not None
+    assert [event.amount for event in ledger.events] == [Decimal(expected), Decimal("12.50")]
+
+
+@pytest.mark.parametrize(
+    "amount",
+    [
+        "NaN",
+        "sNaN",
+        "Infinity",
+        "-Infinity",
+        "1.250,00",
+        "1,25,000",
+        "1234,500",
+        "12.5,000",
+        "1,,234",
+        "0,125",
+    ],
+)
+def test_store_rejects_invalid_amounts_before_persistence(tmp_path: Path, amount: str) -> None:
     store = CfdImportStore(tmp_path / "state")
     content = _transaction_csv([("transaction-1", "Deposit", amount, "2026-01-01T00:00:00Z")])
 

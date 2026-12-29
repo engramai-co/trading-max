@@ -12,6 +12,7 @@ import csv
 import hashlib
 import io
 import json
+import re
 import statistics
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -518,9 +519,16 @@ def _decimal(value: str, *, field: str, context: str, required: bool = False) ->
         if required:
             raise CfdSchemaError(f"{context} is missing required numeric value {field!r}")
         return None
-    normalized = value.replace(",", "").replace("£", "").strip()
+    normalized = value.replace("£", "").strip()
     if normalized.startswith("(") and normalized.endswith(")"):
         normalized = f"-{normalized[1:-1]}"
+    if "," in normalized:
+        if not re.fullmatch(r"[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?", normalized):
+            raise CfdSchemaError(
+                f"{context} contains invalid decimal {field!r}: "
+                "use a decimal point and commas only for thousands"
+            )
+        normalized = normalized.replace(",", "")
     try:
         parsed = Decimal(normalized)
     except InvalidOperation as exc:
