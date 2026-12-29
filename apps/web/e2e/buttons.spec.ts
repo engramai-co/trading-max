@@ -152,10 +152,11 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
     }
 
     await page.goto("/");
-    const infoBtn = page.locator(".mx-info").first();
+    const infoBtn = page.getByRole("button", { name: "Unrealised P&L explained", exact: true });
     await expect(infoBtn).toBeVisible();
     await infoBtn.click();
-    const helpClose = page.getByRole("button", { name: "Close explanation", exact: true });
+    const help = page.getByRole("dialog", { name: "Unrealised P&L", exact: true });
+    const helpClose = help.getByRole("button", { name: "Close explanation", exact: true });
     await expect(helpClose).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCSS("opacity", "1");
     const helpCloseBox = (await helpClose.boundingBox())!;
