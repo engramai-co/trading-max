@@ -7520,6 +7520,386 @@
         "title": "DashboardLensSnapshot",
         "type": "object"
       },
+      "DashboardLensV2": {
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountSummary"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "benchmarkSeries": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/BenchmarkPricePoint"
+              },
+              "type": "array"
+            },
+            "title": "Benchmarkseries",
+            "type": "object"
+          },
+          "brokerAsOf": {
+            "title": "Brokerasof",
+            "type": "string"
+          },
+          "cfd": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CfdSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cfdReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CfdAccountReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "citedAccount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CitedAccountBalance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dayAttribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DayAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decisionReviews": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/AccountDecisions"
+            },
+            "propertyNames": {
+              "enum": [
+                "A",
+                "B"
+              ]
+            },
+            "title": "Decisionreviews",
+            "type": "object"
+          },
+          "generatedAt": {
+            "title": "Generatedat",
+            "type": "string"
+          },
+          "holdings": {
+            "items": {
+              "$ref": "#/components/schemas/ObservedHolding"
+            },
+            "title": "Holdings",
+            "type": "array"
+          },
+          "householdTotalValueGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdtotalvaluegbp"
+          },
+          "intradayNav": {
+            "items": {
+              "$ref": "#/components/schemas/NavPoint"
+            },
+            "title": "Intradaynav",
+            "type": "array"
+          },
+          "latestModelDayReturn": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latestmodeldayreturn"
+          },
+          "lookthrough": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LookthroughData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nav": {
+            "items": {
+              "$ref": "#/components/schemas/NavPoint"
+            },
+            "title": "Nav",
+            "type": "array"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicySummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "positionAsOf": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "propertyNames": {
+              "enum": [
+                "A",
+                "B"
+              ]
+            },
+            "title": "Positionasof",
+            "type": "object"
+          },
+          "researchAsOf": {
+            "title": "Researchasof",
+            "type": "string"
+          },
+          "reviewAsOf": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewasof"
+          },
+          "reviewEvidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InvestmentReviewEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reviewHabitsConsented": {
+            "default": false,
+            "title": "Reviewhabitsconsented",
+            "type": "boolean"
+          },
+          "reviewSummaries": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewReviewSummary"
+            },
+            "title": "Reviewsummaries",
+            "type": "array"
+          },
+          "risk": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RiskMetrics"
+            },
+            "propertyNames": {
+              "enum": [
+                "A",
+                "B"
+              ]
+            },
+            "title": "Risk",
+            "type": "object"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "selectedAccount": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectedAccountAnalysis": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountAnalysisMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectedAccountDecisions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountDecisions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectedAccountReport": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selectedaccountreport"
+          },
+          "selectedAccountReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AccountReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectedCfdReview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CfdAccountReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selectedRisk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "technical": {
+            "items": {
+              "$ref": "#/components/schemas/TechnicalRow"
+            },
+            "title": "Technical",
+            "type": "array"
+          },
+          "totalCashGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalcashgbp"
+          },
+          "totalInvestedGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalinvestedgbp"
+          },
+          "totalUnrealizedPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalunrealizedpnlgbp"
+          },
+          "totalValueGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalvaluegbp"
+          },
+          "valuations": {
+            "items": {
+              "$ref": "#/components/schemas/ValuationRow"
+            },
+            "title": "Valuations",
+            "type": "array"
+          },
+          "view": {
+            "enum": [
+              "overview",
+              "holdings-positions",
+              "holdings-lookthrough",
+              "analytics",
+              "review",
+              "account-analysis"
+            ],
+            "title": "View",
+            "type": "string"
+          },
+          "windowAttribution": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WindowAttribution"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "view",
+          "runId",
+          "generatedAt",
+          "brokerAsOf",
+          "researchAsOf"
+        ],
+        "title": "DashboardLensV2",
+        "type": "object"
+      },
       "DashboardResponse": {
         "properties": {
           "accountAnalysis": {
@@ -14286,15 +14666,8 @@
             "type": "string"
           },
           "allocationPct": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Allocationpct"
+            "title": "Allocationpct",
+            "type": "number"
           },
           "costGbp": {
             "title": "Costgbp",
@@ -14495,6 +14868,7 @@
           "costGbp",
           "pnlGbp",
           "pnlPct",
+          "allocationPct",
           "isFund"
         ],
         "title": "Holding",
@@ -19187,6 +19561,231 @@
           "expiresAt"
         ],
         "title": "OAuthLoginStatus",
+        "type": "object"
+      },
+      "ObservedHolding": {
+        "properties": {
+          "account": {
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Account",
+            "type": "string"
+          },
+          "allocationPct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocationpct"
+          },
+          "costGbp": {
+            "title": "Costgbp",
+            "type": "number"
+          },
+          "currentPrice": {
+            "title": "Currentprice",
+            "type": "number"
+          },
+          "currentValueGbp": {
+            "title": "Currentvaluegbp",
+            "type": "number"
+          },
+          "dayChangeClosedOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exchange-local date (YYYY-MM-DD) when no scheduled session covered this zero or missing day change.",
+            "title": "Daychangeclosedon"
+          },
+          "dayChangeDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangedate"
+          },
+          "dayChangeGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangegbp"
+          },
+          "dayChangePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangepct"
+          },
+          "dilutedCostCurrency": {
+            "title": "Dilutedcostcurrency",
+            "type": "string"
+          },
+          "dilutedCostGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostgbp"
+          },
+          "dilutedCostPerShareGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostpersharegbp"
+          },
+          "dilutedCostPerShareNative": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostpersharenative"
+          },
+          "fundIsin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundisin"
+          },
+          "fxImpactGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fximpactgbp"
+          },
+          "isFund": {
+            "title": "Isfund",
+            "type": "boolean"
+          },
+          "listingMarket": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "LSE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingmarket"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pnlGbp": {
+            "title": "Pnlgbp",
+            "type": "number"
+          },
+          "pnlPct": {
+            "title": "Pnlpct",
+            "type": "number"
+          },
+          "priceCurrency": {
+            "title": "Pricecurrency",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "researchTicker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Researchticker"
+          },
+          "snapshotFxRateNativePerGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshotfxratenativepergbp"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "ticker",
+          "name",
+          "quantity",
+          "currentPrice",
+          "dilutedCostGbp",
+          "dilutedCostPerShareGbp",
+          "dilutedCostPerShareNative",
+          "dilutedCostCurrency",
+          "snapshotFxRateNativePerGbp",
+          "fxImpactGbp",
+          "priceCurrency",
+          "currentValueGbp",
+          "costGbp",
+          "pnlGbp",
+          "pnlPct",
+          "isFund"
+        ],
+        "title": "ObservedHolding",
         "type": "object"
       },
       "OperatingBasis": {
@@ -41253,6 +41852,170 @@
         "tags": [
           "research"
         ]
+      }
+    },
+    "/v2/dashboard/lens/{view}": {
+      "get": {
+        "operationId": "dashboard_lens_v2_v2_dashboard_lens__view__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "enum": [
+                "overview",
+                "holdings-positions",
+                "holdings-lookthrough",
+                "analytics",
+                "review",
+                "account-analysis"
+              ],
+              "title": "View",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,100}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "account",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "A",
+                    "B",
+                    "C"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Account"
+            }
+          },
+          {
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "1D",
+                    "1W",
+                    "1M",
+                    "3M",
+                    "6M",
+                    "YTD",
+                    "1Y",
+                    "ALL"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "invest",
+                    "isa",
+                    "total",
+                    "household",
+                    "cfd"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "in": "query",
+            "name": "projection",
+            "required": false,
+            "schema": {
+              "default": "returns",
+              "enum": [
+                "returns",
+                "risk"
+              ],
+              "title": "Projection",
+              "type": "string"
+            }
+          },
+          {
+            "description": "summary returns the page projection without NAV and intraday history; interactive clients and agents should use it and read history from /v1/dashboard/history. full (the compatible default) also embeds the complete history, which grows with every snapshot and can reach many megabytes on a long-running installation.",
+            "in": "query",
+            "name": "detail",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "description": "summary returns the page projection without NAV and intraday history; interactive clients and agents should use it and read history from /v1/dashboard/history. full (the compatible default) also embeds the complete history, which grows with every snapshot and can reach many megabytes on a long-running installation.",
+              "enum": [
+                "full",
+                "summary"
+              ],
+              "title": "Detail",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardLensV2"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dashboard Lens V2"
       }
     },
     "/v2/research/{ticker}/valuation-maintenance": {

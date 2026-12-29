@@ -615,7 +615,7 @@ def test_dashboard_overlays_live_totals_and_only_reconciled_positions(
     app = create_app(Settings(data_root=store.data_root, embedded_worker=True))
     with TestClient(app) as client:
         for query in ({"detail": "summary", "run_id": run, "account": "B"}, {}):
-            lens = client.get("/v1/dashboard/lens/holdings-positions", params=query).json()
+            lens = client.get("/v2/dashboard/lens/holdings-positions", params=query).json()
             assert lens["positionAsOf"]["B"] == "2026-08-01T19:00:00Z"
             assert lens["brokerAsOf"] == "2026-08-01T20:10:00Z"
             isa = next(row for row in lens["holdings"] if row["account"] == "B")

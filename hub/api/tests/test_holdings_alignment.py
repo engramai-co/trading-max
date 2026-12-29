@@ -7,7 +7,8 @@ from trading_max_api.app import create_app
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.config import Settings
 
-PATH = "/v1/dashboard/lens/holdings-positions"
+PATH = "/v2/dashboard/lens/holdings-positions"
+LEGACY = "/v1/dashboard/lens/holdings-positions"
 BROKER = "account/broker_snapshot_metrics.json"
 STATUS = "account/nav/status.json"
 
@@ -16,7 +17,7 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
     tmp_path, research_root, typed_fixture
 ):
     store = ArtifactStore(tmp_path / "state")
-    typed_fixture(research_root, store)
+    base_run = typed_fixture(research_root, store).run_id
     stage = TypedPublishSnapshotStage(store.immutable_artifacts, store.immutable_snapshots)
     prior = {ref.key: ref for ref in stage.snapshots.latest().manifest.artifacts}
 
@@ -46,6 +47,9 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
     prior[BROKER] = broker(1, 100)
     app = create_app(Settings(data_root=store.data_root, embedded_worker=False))
     with TestClient(app) as client:
+        baseline = client.get(LEGACY).json()
+        aggregate = client.get("/v1/dashboard").json()
+        assert baseline["runId"] == base_run
         for day, value, retained in [(2, 125, True), (3, 100, True), (4, 110, False)]:
             status = {
                 "A": {"status": "current"},
@@ -59,6 +63,16 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
             pin = {"run_id": run, "detail": "summary"}
             live = client.get(PATH).json()
             cited = client.get(PATH, params=pin).json()
+            legacy = client.get(LEGACY).json()
+            if retained:
+                assert legacy == baseline
+                assert client.get("/v1/dashboard/lens/overview").json()["runId"] == base_run
+                assert client.get("/v1/dashboard").json() == aggregate
+                assert client.get(LEGACY, params=pin).status_code == 404
+                assert client.get(PATH, params=pin).json() == cited
+            else:
+                assert legacy == live
+                assert client.get(LEGACY, params=pin).json() == cited
             selected = client.get(PATH, params={**pin, "account": "A"}).json()
             overview = client.get("/v1/dashboard/lens/overview", params=pin).json()
             assert selected["totalUnrealizedPnlGbp"] == value - 100
@@ -161,3 +175,25 @@ def test_position_weights_require_a_complete_reconciled_observation(
             assert lens["holdings"] and all(
                 row.get("allocationPct") is None for row in lens["holdings"]
             )
+
+
+def test_legacy_weights_require_the_same_account_scope(tmp_path, research_root, typed_fixture):
+    store = ArtifactStore(tmp_path / "state")
+    base = typed_fixture(research_root, store)
+    broker = store.read_json(base.run_id, BROKER)
+    del broker["accounts"]["B"]
+    broker["accounts"]["A"]["positions_status"] = "unverified"
+    refs = {ref.key: ref for ref in store.immutable_snapshots.latest().manifest.artifacts}
+    refs[BROKER] = store.immutable_artifacts.put_json(key=BROKER, payload=broker).ref
+    store.immutable_snapshots.publish(
+        scope="accounts", source="test", artifacts=list(refs.values())
+    )
+    with TestClient(
+        create_app(Settings(data_root=store.data_root, embedded_worker=False))
+    ) as client:
+        assert client.get(LEGACY).status_code == 503
+        assert client.get("/v1/dashboard").status_code == 503
+        assert client.get(PATH).json()["holdings"][0].get("allocationPct") is None
+        schemas = client.app.openapi()["components"]["schemas"]
+        assert "allocationPct" in schemas["Holding"]["required"]
+        assert schemas["Holding"]["properties"]["allocationPct"]["type"] == "number"

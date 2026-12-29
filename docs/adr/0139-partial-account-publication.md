@@ -29,6 +29,12 @@ observations do not match their own account balances. Separate fetch times withi
 complete broker snapshot are expected. Selecting an absent account shows
 unavailable data. A verified empty account can show zero.
 
+The v2 dashboard lens omits unknown weights. The web client opts into v2
+and rejects cached v1 query data. For v1 responses that require numeric
+weights, replay one complete aligned publication with the same investment
+accounts, including its identifiers, balances and holdings. A pinned
+citation can only use its own publication.
+
 Isolate export download failures and live broker errors per account. A partial
 live collection advances only the successful observations. Keep the previous
 aligned totals, valuation history and attribution until the accounts align.

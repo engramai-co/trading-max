@@ -171,16 +171,8 @@ def published_lookthrough(store: ArtifactStore, run_id: str) -> JsonObject:
     return lookthrough
 
 
-def published_positions(
-    store: ArtifactStore,
-    run_id: str,
-    broker: JsonObject,
-    account_codes,
-    total_value: float,
-    lookthrough: JsonObject,
-    status: JsonObject,
-) -> list[JsonObject]:
-    aligned = (
+def positions_aligned(broker: JsonObject, status: JsonObject) -> bool:
+    return (
         not broker.get("aligned_totals")
         and not any(row.get("status") in {"retained", "unavailable"} for row in status.values())
         and all(
@@ -191,6 +183,18 @@ def published_positions(
             if code in ("A", "B")
         )
     )
+
+
+def published_positions(
+    store: ArtifactStore,
+    run_id: str,
+    broker: JsonObject,
+    account_codes,
+    total_value: float,
+    lookthrough: JsonObject,
+    status: JsonObject,
+) -> list[JsonObject]:
+    aligned = positions_aligned(broker, status)
     fund_identities = _fund_identities(lookthrough)
     catalog = CatalogSecurityMaster.default()
     with suppress(FileNotFoundError):

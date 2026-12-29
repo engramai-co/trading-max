@@ -13,6 +13,8 @@ import os
 import shutil
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -177,39 +179,19 @@ class ArtifactStore:
 
     def list_manifests(self, limit: int = 100) -> list[SnapshotManifest]:
         bounded = min(max(limit, 1), 500)
-        manifests: list[SnapshotManifest] = []
+        return list(islice(self.iter_manifests(), bounded))
+
+    def iter_manifests(self) -> Iterator[SnapshotManifest]:
         snapshots_root = self.immutable_snapshots.snapshots_root
         if not snapshots_root.is_dir():
-            return manifests
-        directories = sorted(
-            (
-                path
-                for path in snapshots_root.iterdir()
-                if path.is_dir() and not path.name.startswith(".")
-            ),
-            key=lambda path: path.name,
-            reverse=True,
-        )
-        for directory in directories:
-            if len(manifests) >= bounded:
-                break
-            run_id = directory.name
-            with self._manifest_lock:
-                cached = self._manifest_cache.get(run_id)
-                if cached is not None:
-                    self._manifest_cache.move_to_end(run_id)
-            if cached is not None:
-                manifests.append(cached)
+            return
+        for directory in sorted(snapshots_root.iterdir(), reverse=True):
+            if directory.name.startswith(".") or not directory.is_dir():
                 continue
             try:
-                snapshot = self.immutable_snapshots.load(run_id, verify_artifacts=False)
+                yield self.load_manifest(directory.name, require_retained=True)
             except (FileNotFoundError, SnapshotIntegrityError):
                 continue
-            manifest = self._api_manifest(snapshot.manifest)
-            with self._manifest_lock:
-                self._remember_manifest(manifest)
-            manifests.append(manifest)
-        return manifests
 
     def ensure_bootstrap(self) -> SnapshotManifest:
         latest = self.latest_manifest()

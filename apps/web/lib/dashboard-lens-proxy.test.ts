@@ -15,3 +15,12 @@ it("forwards a retained publication to the API", async () => {
   expect(upstream.pathname).toBe("/v1/dashboard/lens/analytics");
   expect(Object.fromEntries(upstream.searchParams)).toEqual({run_id:"original",scope:"isa",range:"ALL",detail:"summary"});
 });
+
+it.each([["2", "v2"], [undefined, "v1"]])("respects the requested holdings format %s", async (version, expected) => {
+  const request = new Request("http://localhost/api/backend/dashboard/lens/holdings-positions?runId=original&detail=summary", {
+    headers: version ? { "X-Trading-Max-Lens": version } : {},
+  });
+  backendFetch.mockResolvedValue(Response.json({ runId: "original" }));
+  await GET(request, { params: Promise.resolve({ view: "holdings-positions" }) });
+  expect(backendFetch.mock.calls[0][0]).toBe(`/${expected}/dashboard/lens/holdings-positions?detail=summary&run_id=original`);
+});

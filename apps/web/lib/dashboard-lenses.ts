@@ -24,7 +24,10 @@ export async function fetchDashboardLens(
   if (account) params.set("account", account);
   for (const [key, value] of Object.entries(selection ?? {})) if (value) params.set(key, value);
   const query = params.size ? `?${params}` : "";
-  const lens = await api<DashboardLens>(`/dashboard/lens/${view}${query}`, { signal });
+  const lens = await api<DashboardLens>(`/dashboard/lens/${view}${query}`, {
+    signal,
+    headers: { "X-Trading-Max-Lens": "2" },
+  });
   if (runId && lens?.runId !== runId) throw new Error("Cited publication unavailable");
   if (view === "overview" && !isOverviewSnapshot(lens)) throw new Error("Invalid Overview snapshot");
   return lens;
