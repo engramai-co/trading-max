@@ -18,6 +18,9 @@ as a MaxAI recovery. Refusals are deduplicated per budget period. The probe
 removes superseded restart IDs and replays retained Hub history once on upgrade.
 An interrupted replay keeps the old cursor and retries from the beginning.
 
+During upgrades the dashboard can still show incidents from an older database.
+It omits stale price counts until the probe creates their table.
+
 The dashboard lists the eight most recent sensitive Settings changes in 30
 days. The weekly email counts each change type in the previous London week.
 Older Hubs omit `settingsChanges` on `/admin/v1/issues`, shown as unknown.
