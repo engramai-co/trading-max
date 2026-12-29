@@ -182,15 +182,16 @@ def _benchmark_returns(
             close = float(item.get("close"))
         except (TypeError, ValueError):
             continue
-        if first <= observed <= last and isfinite(close) and close > 0:
+        if observed <= last and isfinite(close) and close > 0:
             closes[observed] = close
-    if len(closes) < 2 or first not in closes:
+    opening = max((day for day in closes if day <= first), default=None)
+    if opening is None or max(closes) == opening:
         return None
     missing = set(days).difference(closes)
     if missing:
         try:
-            span = pd.date_range(first, last)
-            sessions = market_calendar("XNYS", first.year, last.year).sessions
+            span = pd.date_range(opening, last)
+            sessions = market_calendar("XNYS", opening.year, last.year).sessions
             due = set(span[span.isin(sessions) | fx_rate_due(span)].date)
         except (CalendarError, ValueError):
             return None

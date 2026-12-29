@@ -43,3 +43,22 @@ def test_closed_days_keep_the_previous_close_in_the_same_nav_intervals():
     days = ["2025-12-31", "2026-01-01", "2026-01-02", "2026-01-04", "2026-01-05"]
     prices = {"2025-12-31": 100, "2026-01-02": 110, "2026-01-05": 99}
     assert returns(days, prices) == pytest.approx([0, 0.1, 0, -0.1])
+
+
+@pytest.mark.parametrize(
+    ("opening", "prior", "next_day"),
+    [("2026-01-03", "2026-01-02", "2026-01-05"), ("2026-01-01", "2025-12-31", "2026-01-02")],
+)
+def test_opening_on_a_closed_day_uses_the_latest_confirmed_close(opening, prior, next_day):
+    days = [opening, next_day, "2026-01-06"]
+    prices = {next_day: 110, prior: 100, "2025-12-30": 90, "2026-01-06": 99}
+    assert returns(days, prices) == pytest.approx([0.1, -0.1])
+
+
+def test_opening_cannot_use_a_future_quote_or_skip_a_missing_close():
+    days = ["2026-01-03", "2026-01-05", "2026-01-06"]
+    prices = {"2026-01-05": 110, "2026-01-06": 99}
+    assert returns(days, prices) is None
+    assert returns(days, {"2025-12-31": 100, **prices}) is None
+    earlier = {"2025-12-31": 99, "2026-01-02": 100}
+    assert returns(["2026-01-03", "2026-01-04"], earlier) is None
