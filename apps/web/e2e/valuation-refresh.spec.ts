@@ -1599,12 +1599,9 @@ test("cancel a valuation draft and discard a late proposal", async ({ page }) =>
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
   await synthetic(page, false);
   await page.route("**/api/backend/profile", route => route.fulfill({json:{assistantVisible:true,assistantEnabled:true}}));
-  let release!: () => void;
-  const delayed = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/SYNT/valuation-draft", async route => {
-    await delayed;
-    await route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify(draftResponse) + "\n" }).catch(() => {});
-  });
+  await page.route("**/SYNT/valuation-draft", route => route.fulfill({
+    contentType: "application/x-ndjson", body: JSON.stringify(draftResponse) + "\n",
+  }));
   await page.route("**/SYNT/valuation-preview*", route => route.fulfill({
     json:{...preview("SYNT",100,"2026-11-04T15:40:00Z",true,{}),defaultSource:"saved-model"},
   }));
@@ -1616,17 +1613,36 @@ test("cancel a valuation draft and discard a late proposal", async ({ page }) =>
   const status = editor.locator('.mx-draft-status[role="status"][aria-atomic="true"]');
   await expect(status).toHaveText("");
   await status.evaluate(el => el.setAttribute("data-original-region", "true"));
+  const lateDraft = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    let deliver: (body: string) => boolean;
+    window.fetch = (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith("/SYNT/valuation-draft")) return original(input, init);
+      window.fetch = original;
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+      return new Promise<Response>(resolve => {
+        deliver = body => {
+          resolve(new Response(body, { headers: { "Content-Type": "application/x-ndjson" } }));
+          return signal?.aborted === true;
+        };
+      });
+    };
+    return (body: string) => deliver(body);
+  });
   await entry.click();
   await expect(status).toContainText("Reading valuation basis");
   await editor.getByRole("button",{name:"Cancel draft",exact:true}).click();
   await expect(status).toContainText("Draft cancelled");
   await expect(status).toHaveAttribute("data-original-region","true");
-  release();
+  const cancelled = { ...draftResponse, result: { ...draftResponse.result, id: "cancelled", proposals: draftProposals.slice(0, 1) } };
+  expect(await lateDraft.evaluate((deliver, body) => deliver(body), JSON.stringify(cancelled) + "\n")).toBe(true);
+  await expect(status).toContainText("Draft cancelled");
   await expect(editor.getByRole("button",{name:"✦ Draft",exact:true})).toBeVisible();
   await expect(editor.locator(".mx-draft-row")).toHaveCount(0);
   await expect(editor.getByLabel("Revenue growth · years 1–5")).toHaveValue("10%");
   await entry.click();
-  await expect(status).toContainText("proposed");
+  await expect(status).toContainText("3 proposed");
   await expect(status).toHaveAttribute("data-original-region","true");
 });
 
