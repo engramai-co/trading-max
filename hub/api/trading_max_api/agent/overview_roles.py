@@ -296,7 +296,12 @@ def overview_bindings(
     window = {**account, "range": period}
     return {
         "period_performance": window,
-        "compare_benchmarks": {**window, "benchmark": selection.benchmark},
+        "compare_benchmarks": {
+            **window,
+            "benchmark": selection.benchmark,
+            "start": None,
+            "end": None,
+        },
         "list_holdings": account,
         "recent_decisions": {**window, "since": None},
         "read_research_lens": {},

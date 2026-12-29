@@ -72,5 +72,40 @@
       "f4a2eb22",
       "98c54d69"
     ]
+  },
+  {
+    "text": "Alpha.\u0085Beta.",
+    "sentences": [
+      "Alpha.",
+      "Beta."
+    ],
+    "ids": [
+      "900c14ff",
+      "0475dd6b"
+    ]
+  },
+  {
+    "text": "公司\u0085简介。\u3000CaféInc. Sells tea!\u0085It sells coffee.",
+    "sentences": [
+      "公司 简介。 CaféInc.",
+      "Sells tea!",
+      "It sells coffee."
+    ],
+    "ids": [
+      "dbdb8fad",
+      "f114e01b",
+      "0e66fbff"
+    ]
+  },
+  {
+    "text": "One.\u001cTwo.\ufeffThree.",
+    "sentences": [
+      "One.",
+      "Two.\ufeffThree."
+    ],
+    "ids": [
+      "ccbaa073",
+      "566192b2"
+    ]
   }
 ]

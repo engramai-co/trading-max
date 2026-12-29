@@ -856,6 +856,65 @@ def test_split_sentences_en_zh_decimals_and_streaming_boundaries() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("sentence", "valid"),
+    [
+        ("{invest} is your ISA total.", False),
+        ("{isa}是投资账户的总额。", False),
+        ("{total} is your ISA total.", False),
+        ("Invest holds {invest} vs ISA, where cash is {isa_cash}.", True),
+        ("Invest holds {invest} vs ISA, where cash is {invest_cash}.", False),
+        ("ISA holds {isa} compared with Invest, with cash of {invest_cash}.", True),
+        ("ISA holds {isa} compared with Invest, with cash of {isa_cash}.", False),
+        ("投资账户有 {invest} 高于 ISA，其中现金为 {isa_cash}。", True),
+        ("投资账户有 {invest} 高于 ISA，其中现金为 {invest_cash}。", False),
+        ("Invest holds {invest} vs ISA, which holds {isa}.", True),
+        ("Invest holds {invest} vs ISA, which holds {invest}.", False),
+        ("{invest} in Invest vs {isa} in ISA.", True),
+        ("{invest} in ISA vs {isa} in Invest.", False),
+        ("{invest} in Invest is higher than {isa} in ISA.", True),
+        ("Invest holds {invest}, more than ISA.", True),
+        ("{invest}是投资账户总额，高于 ISA。", True),
+        ("投资账户有 {invest}，而 ISA 暂无持仓。", True),
+        ("投资账户有 {invest} 高于 ISA，而 ISA 有 {isa}。", True),
+        ("Invest has {invest}, while ISA has no holdings.", True),
+        ("{invest} in Invest is more than ISA, which has {isa}.", True),
+        ("{invest} 是 ISA 总额，而投资账户暂无持仓。", False),
+        ("{invest} in ISA is more than Invest, which has {isa}.", False),
+        ("{invest}\nis my ISA total.", False),
+        ("{invest} is not the Invest total but the ISA total.", False),
+        ("{invest}并非投资账户总额，而是 ISA 总额。", False),
+        ("{invest} is the ISA total, less than Invest.", False),
+        ("{invest}, more than expected, is my ISA total.", False),
+        ("{invest}高于预期，是 ISA 总额。", False),
+        ("{invest}是投资账户总额，{isa}是 ISA 总额。", True),
+        ("{invest}是 ISA 总额，{isa}也是 ISA 总额。", False),
+        ("Invest holds {invest} and ISA holds {isa}.", True),
+        ("Invest holds {invest} and ISA, after fees, holds {isa}.", True),
+        ("Invest holds {invest} and ISA, after fees, holds {invest}.", False),
+        ("Invest holds {invest} and {isa} is in Invest.", False),
+        ("{total} across Invest and ISA.", True),
+        ("{total} in all investment accounts and {isa} in ISA.", True),
+        ("{total} across Invest and ISA, of which {isa} is in ISA.", True),
+        ("{total}为投资账户与 ISA 的合计。", True),
+        ("The balances are {invest} and {isa}.", True),
+    ],
+)
+def test_explicit_accounts_match_the_amount_in_each_clause(sentence: str, valid: bool) -> None:
+    table, by_key = _minted_multi_scope_table()
+    text = sentence.format(
+        invest=f"[[{by_key['invest', 'total_value_gbp']}]]",
+        invest_cash=f"[[{by_key['invest', 'cash_gbp']}]]",
+        isa_cash=f"[[{by_key['isa', 'cash_gbp']}]]",
+        isa=f"[[{by_key['isa', 'total_value_gbp']}]]",
+        total=f"[[{by_key['broker_total', 'total_value_gbp']}]]",
+    )
+    result = verify_sentence(text, table, turn_scope="invest", locale="en", timezone=LONDON)
+    assert result.ok is valid
+    if not valid:
+        assert result.reason == "scope_mismatch"
+
+
 def test_verify_sentence_renders_deduplicates_citations_and_allows_safe_prose() -> None:
     table, by_key = _minted_multi_scope_table()
     bt_total = by_key[("broker_total", "total_value_gbp")]

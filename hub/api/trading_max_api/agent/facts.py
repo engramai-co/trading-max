@@ -161,6 +161,7 @@ class _Rows:
     path: str
     details: Callable[[_Row], _Details | None]
     fields: tuple[_Field, ...]
+    source: Source | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -431,6 +432,32 @@ def _benchmark(row: _Row, *, comparison: bool = False) -> _Details | None:
     )
 
 
+def _selection(row: _Row, *, daily: bool = False, ticker: str | None = None) -> _Details | None:
+    start, end = ("window_start", "window_end") if daily else ("start", "end")
+    period = _dates(row.data.get(start), row.data.get(end))
+    if (
+        row.scope != row.args.get("scope")
+        or row.data.get("currency") != "GBP"
+        or not period
+        or period != (row.args.get("start"), row.args.get("end"))
+    ):
+        return None
+    route = {key: row.args.get(key) for key in ("range", "view", "benchmark", "start", "end")}
+    if ticker:
+        from .attribution_role import BENCHMARK_BASES
+
+        basis = row.data.get("benchmark_basis")
+        currency = row.data.get("benchmark_currency")
+        if (
+            route["benchmark"] not in (ticker, "ALL")
+            or basis not in BENCHMARK_BASES
+            or not currency
+        ):
+            return None
+        route.update(benchmark_basis=basis, benchmark_currency=currency)
+    return _Details(ticker=ticker, range=route["range"], period=period, route=route)
+
+
 def _fx(row: _Row, *, account: bool = False) -> _Details | None:
     scope = row.key if account else row.value.get("scope")
     ticker = row.value.get("ticker")
@@ -656,6 +683,47 @@ FACT_EVIDENCE = {
             ),
         ),
     ),
+    "selected_money": _Evidence(
+        "account",
+        (_Rows("", _selection, (_Field("pnl", "GBP"), *_fields("date", "start", "end"))),),
+    ),
+    "selected_daily": _Evidence(
+        "account",
+        (
+            _Rows(
+                "",
+                partial(_selection, daily=True),
+                (
+                    _Field("window_twr_fraction", "percent"),
+                    *_fields("date", "window_start", "window_end", "worst_day.date"),
+                    _Field("worst_day.return_fraction", "percent"),
+                    *_fields("count", "observed_intervals", "total_intervals", "total_items"),
+                ),
+            ),
+            *(
+                _Rows(
+                    "",
+                    partial(_selection, daily=True, ticker=ticker),
+                    (_Field(f"window_benchmarks.{ticker}", "percent"),),
+                    source="market",
+                )
+                for ticker in ("VOO", "QQQ", "VT")
+            ),
+        ),
+    ),
+    "selected_fx": _Evidence(
+        "holdings",
+        (
+            _Rows(
+                "",
+                _selection,
+                (
+                    *_fields("GBP", "fx_effect_gbp", "local_price_effect_gbp"),
+                    *_fields("date", "start", "end"),
+                ),
+            ),
+        ),
+    ),
     "holding_fx_split": _Evidence(
         "holdings",
         (
@@ -742,7 +810,7 @@ def mint_slots(
                     },
                 }
                 evidence = ReadingEvidence(
-                    source=spec.source,
+                    source=group.source or spec.source,
                     tool=evidence_kind,
                     evidence_id=evidence_id,
                     arguments=arguments,
@@ -856,12 +924,24 @@ _CHINESE_NUMERAL_UNIT_RE = re.compile(
     r"|百分之"
 )
 _DIGIT_RE = re.compile(r"\d")
+_SCOPE_COMPARISON_RE = re.compile(
+    r"\b(?:vs|versus|than|compared (?:with|to))\b|高于|低于", re.IGNORECASE
+)
+_SCOPE_CLAUSE_RE = re.compile(
+    rf"{_SCOPE_COMPARISON_RE.pattern}|[,，;；\n]|\b(?:but|while|whereas)\b|而", re.IGNORECASE
+)
+_SCOPE_TAIL_RE = re.compile(r"[;；]|,\s*but\b|\b(?:while|whereas)\b|而(?!是)", re.IGNORECASE)
+_SCOPE_BOUNDARY_RE = re.compile(rf"{_SCOPE_CLAUSE_RE.pattern}|\band\b|和|与", re.IGNORECASE)
 _SCOPE_MENTION_RE = re.compile(
     r"(?P<broker_total>全部投资账户|(?i:(?<![A-Za-z])(?:all\s+investment\s+accounts|broker[\s_]total)(?![A-Za-z])))"
     r"|(?P<household>家庭账户|(?i:(?<![A-Za-z])household(?![A-Za-z])))"
     r"|(?P<isa>(?i:(?<![A-Za-z])isa(?![A-Za-z])))"
     r"|(?P<cfd>(?i:(?<![A-Za-z])cfd(?![A-Za-z])))"
     r"|(?P<invest>投资账户|(?<![A-Za-z])Invest(?![A-Za-z])|(?i:(?<![A-Za-z])invest\s+account(?![A-Za-z])))"
+)
+_SCOPE_COMPARISON_TARGET_RE = re.compile(
+    rf"(?:{_SCOPE_COMPARISON_RE.pattern})\s*(?:(?:the|my|your)\s+)?(?:{_SCOPE_MENTION_RE.pattern})",
+    re.IGNORECASE,
 )
 
 
@@ -926,14 +1006,30 @@ def _has_bad_slot_boundary(segments: list[str]) -> bool:
     return False
 
 
+def _scope_contexts(segments: list[str], slots: list[FactSlot]) -> Iterator[tuple[FactSlot, str]]:
+    if not slots:
+        return
+    yield slots[0], segments[0]
+    for (left, right), gap in zip(pairwise(slots), segments[1:-1], strict=True):
+        boundary = _SCOPE_BOUNDARY_RE.search(gap)
+        if left.scope == "broker_total":
+            boundary = _SCOPE_CLAUSE_RE.search(gap) or boundary
+        if boundary:
+            yield left, gap[: boundary.start()]
+            gap = gap[boundary.end() :]
+        yield right, gap
+    tail = _SCOPE_TAIL_RE.split(segments[-1], maxsplit=1)[0]
+    yield slots[-1], _SCOPE_COMPARISON_TARGET_RE.sub(" ", tail)
+
+
 def _has_scope_contradiction(segments: list[str], slots: list[FactSlot]) -> bool:
     if any(slot.scope == "public_research" for slot in slots) and any(
         _SCOPE_MENTION_RE.search(segment) for segment in segments
     ):
         return True
-    for prefix, slot in zip(segments, slots, strict=False):
+    for slot, context in _scope_contexts(segments, slots):
         mentions = {
-            match.lastgroup for match in _SCOPE_MENTION_RE.finditer(prefix) if match.lastgroup
+            match.lastgroup for match in _SCOPE_MENTION_RE.finditer(context) if match.lastgroup
         }
         if not (mentions - {slot.scope}):
             continue

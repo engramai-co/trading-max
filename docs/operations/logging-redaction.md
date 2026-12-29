@@ -94,3 +94,22 @@ Filter the API log for `message=browser event`, `app_version` and `web_route`.
 The event code identifies script or promise failures, LCP, INP, or CLS.
 Durations are milliseconds, CLS is in thousandths. No URLs, exception details,
 stack traces or account values are collected. Delivery is best effort.
+
+## MaxAI run diagnostics
+
+On the Hub, use the existing external state root. The first command shows the
+ten latest failed, interrupted, partial or unable runs. The second shows the
+stages of one run in completion order. Use the hex suffix of the chat
+`att_` ID or the viewer's `trace_id`. Allow a few seconds for batch export.
+
+```bash
+uv run --frozen python -m trading_max_api.agent.diagnostics --state-root "$data_root"
+uv run --frozen python -m trading_max_api.agent.diagnostics --state-root "$data_root" --trace-id "$trace_id"
+```
+
+Only when authorized to spend, add `--probe` to the first command to test
+the configured chat model. This sends a synthetic overview request and
+tool result, with at most two streamed model requests and one tool call.
+The usual consent and spending checks apply. The command reports a trace ID
+and error code and exits nonzero on failure. Configuration readiness stays
+offline. See [ADR-0169](../adr/0169-maxai-tracing.md) for retention and fields.

@@ -50,7 +50,7 @@ from .agent.runtime import ChatRouteCapability, build_assistant_agent, run_setti
 from .agent.service import AssistantService, AssistantUnavailable, BoundModel
 from .agent.store import SqliteConversationStore
 from .agent.tools import build_assistant_toolset
-from .agent.tracing import chat_tracing
+from .agent.tracing import chat_tracing, model_run
 from .alert_monitor import AlertMonitor, LiveAlertStore
 from .artifacts import ArtifactStore
 from .assistant_settings import ASSISTANT_CONSENT_REVISION, connected_assistant_routes
@@ -171,6 +171,7 @@ def create_app(
         preferences,
         credentials,
         stop=shutdown_event,
+        trace_request=lambda model: model_run(assistant.instrumentation, "synthesis", model),
     )
 
     async def bind_assistant_model(
@@ -626,9 +627,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:
         with storage_lock(settings.data_root):
-            async with service_lifespan(lifespan_app), chat_tracing(settings.data_root) as tracing:
+            async with chat_tracing(settings.data_root) as tracing:
                 assistant.instrumentation = tracing
-                yield
+                async with service_lifespan(lifespan_app):
+                    yield
 
     @asynccontextmanager
     async def service_lifespan(lifespan_app: FastAPI) -> AsyncIterator[None]:

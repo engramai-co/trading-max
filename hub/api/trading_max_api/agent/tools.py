@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
@@ -19,6 +20,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    model_validator,
 )
 from pydantic_ai import ModelRetry, RunContext, ToolFailed
 from pydantic_ai._utils import abandon_threads_on_cancel
@@ -289,9 +291,17 @@ class PeriodArgs(Scoped, Paged):
 
 class BenchmarkArgs(Scoped):
     range: PageRange = Field(description="Daily Returns page range.")
+    start: CalendarDay | None = Field(default=None, exclude_if=lambda v: v is None)
+    end: CalendarDay | None = Field(default=None, exclude_if=lambda v: v is None)
     benchmark: Literal["VOO", "QQQ", "VT", "ALL"] = Field(
         description="Benchmark ticker or ALL to align the three benchmarks on common dates."
     )
+
+    @model_validator(mode="after")
+    def ordered_window(self):
+        if bool(self.start) != bool(self.end) or (self.start and self.end < self.start):
+            raise ValueError("A custom range requires ordered start and end dates.")
+        return self
 
 
 class ResearchArgs(Paged):
@@ -726,6 +736,7 @@ class RoleToolset(WrapperToolset):
 
     async def call_tool(self, name, tool_args, ctx, tool):
         from .intent import IntentTool
+        from .tracing import current_trace
 
         receipt = {}
         if isinstance(tool, IntentTool):
@@ -753,15 +764,23 @@ class RoleToolset(WrapperToolset):
             await ready.wait()
             if not isinstance(result, dict):
                 return result
-            return mint_slots(
-                ctx.deps,
-                name,
-                {**result, **receipt} if receipt else result,
-                max_bytes=MAX_RESULT_BYTES,
-                tool_args=_mapped(_effective_tool_args(tool_args)),
-            )
+            turn = current_trace()
+            with turn.phase("evidence") if turn else nullcontext():
+                return mint_slots(
+                    ctx.deps,
+                    name,
+                    {**result, **receipt} if receipt else result,
+                    max_bytes=MAX_RESULT_BYTES,
+                    tool_args=_mapped(_effective_tool_args(tool_args)),
+                )
 
     async def _call_read(self, name, tool_args, ctx, tool):
+        from .tracing import tool_timing
+
+        with tool_timing(ctx.tool_name or name) as timed_out:
+            return await self._dispatch(name, tool_args, ctx, tool, timed_out)
+
+    async def _dispatch(self, name, tool_args, ctx, tool, timed_out):
         toolset_timeout = getattr(getattr(tool, "toolset", None), "timeout", None)
         def_timeout = getattr(getattr(tool, "tool_def", None), "timeout", None)
         timeout = toolset_timeout if def_timeout is None else def_timeout
@@ -788,6 +807,8 @@ class RoleToolset(WrapperToolset):
                     )
                     result = await super().call_tool(name, tool_args, ctx, inner)
             if scope.cancelled_caught:
+                if timed_out:
+                    timed_out()
                 if ctx.retry >= ctx.max_retries:
                     return _fallback_error_envelope(
                         ctx.deps, name, tool_args, category="timeout", reason="tool_timed_out"
@@ -1659,7 +1680,8 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     scope = _math_scope(args.scope)
     if scope in {"household", "cfd"}:
         return read.result("not_applicable", reason="cfd_proxy_has_no_twr")
-    loaded = _history_input(read, args.scope, args.range)
+    window = "ALL" if args.start else args.range
+    loaded = _history_input(read, args.scope, window)
     if loaded is None:
         return read.missing("history_unavailable")
     source, keys = loaded
@@ -1667,10 +1689,12 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     if not raw:
         return read.missing("benchmark_series_unavailable", keys=keys)
     daily = source.get("nav", [])
-    if args.range == "1D":
+    if args.start and args.end:
+        daily = [point for point in daily if args.start <= point["date"] <= args.end]
+    elif window == "1D":
         daily = _published_day_pair(read, daily, keys)
     published = [point for point in daily if nav_number(point, scope) is not None]
-    daily = published if args.range == "1D" else in_range(published, args.range)
+    daily = published if window == "1D" else in_range(published, window)
     names = ["VOO", "QQQ", "VT"] if args.benchmark == "ALL" else [args.benchmark]
     comparison = benchmark_comparison(daily, scope, benchmark_series(raw), names)
     keys.append(TECHNICAL)
@@ -1687,7 +1711,7 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     return read.result(
         "partial" if issues else "ok",
         {
-            "range": args.range,
+            "range": window,
             "start": points[0]["date"],
             "end": points[-1]["date"],
             "shared_observation_count": len(points),

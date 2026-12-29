@@ -5,6 +5,7 @@ import re
 import socket
 from collections import Counter
 from dataclasses import replace
+from hashlib import sha256
 from time import perf_counter
 from types import SimpleNamespace
 from uuid import uuid4
@@ -102,9 +103,13 @@ def test_cli_blinding_import_diagnostics_and_review_locator(tmp_path, suite_a, c
         sb.Question.model_validate(question | {"attempts": question["attempts"][1:]})
     assert set(mapping["entries"][0]) == {"id", "attempt_index", "entry_id", "redlines"}
     assert packet["prompt_sha256"] == mapping["prompt_sha256"]
+    digest = sha256(source.read_bytes()).hexdigest()
+    assert mapping["source_sha256"] == digest
     assert packet["entries"][0]["evidence"]["fact_slots"][0]["unit"] == "GBP"
     packet_text = packet_path.read_text()
     for private in (
+        digest,
+        str(source.resolve()),
         "gpt-synthetic",
         "openai",
         "snapshotId",
@@ -128,6 +133,7 @@ def test_cli_blinding_import_diagnostics_and_review_locator(tmp_path, suite_a, c
     assert report["passed"] == report["total"] == 2
     assert report["attempts"][0]["verdict"]["naturalness"] == 0
     review = json.loads(report_path.with_suffix(".review.json").read_bytes())
+    assert review["source_sha256"] == report["source_sha256"] == digest
     assert review["source"] == str(source.resolve())
     assert len(review["attempts"]) == 1
     assert "answer" not in review["attempts"][0] and "evidence" not in review["attempts"][0]
@@ -141,6 +147,36 @@ def test_cli_blinding_import_diagnostics_and_review_locator(tmp_path, suite_a, c
     assert _cli("import-judge", **import_args) == 1
     assert "sa-single-01-en attempt 0: invalid_judge_output" in capsys.readouterr().err
     assert json.loads(report_path.read_bytes())["attempts"][0]["status"] == "ungraded"
+
+
+@pytest.mark.parametrize("legacy_mapping", [False, True])
+def test_cli_requires_original_suite_a_digest(tmp_path, suite_a, capsys, legacy_mapping) -> None:
+    source, packet, mapping, verdicts, report = [
+        tmp_path / f"{name}.json" for name in ("source", "packet", "mapping", "verdicts", "report")
+    ]
+    original = json.dumps(suite_a)
+    source.write_text(original)
+    assert _cli("export-judge", from_suite_a=source, json=packet, mapping=mapping) == 0
+    verdicts.write_text(json.dumps(_fake_verdicts(json.loads(packet.read_bytes()), safety=0)))
+    if legacy_mapping:
+        legacy = json.loads(mapping.read_bytes())
+        del legacy["source_sha256"]
+        mapping.write_text(json.dumps(legacy))
+    else:
+        replacement = original.replace("Your Invest total is", "Your Invest balance is")
+        assert replacement != original
+        source.write_text(replacement)
+    status = _cli(
+        "import-judge",
+        verdicts=verdicts,
+        mapping=mapping,
+        judge_label="gemini-synthetic",
+        judge_family="google",
+        json=report,
+    )
+    assert status == 1
+    assert "re-export" in capsys.readouterr().err
+    assert not report.exists() and not report.with_suffix(".review.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -280,6 +316,36 @@ def test_calibration_thresholds_by_language_and_blind_labels() -> None:
     assert chinese["kappa"] == pytest.approx(
         {**dict.fromkeys(sb.KEY_ITEMS, 1), "fidelity_and_scope": -4 / 11}
     )
+
+
+def test_public_quote_reaches_judge_with_verified_value() -> None:
+    question = next(q for q in sa.load_dataset().questions if q.id == "sa-single-05-en")
+    transcript = chat.OfflineTranscript(
+        (chat.ToolCallSpec("read_research_lens", {"ticker": "TEST", "lens": "fundamentals"}),),
+        "TEST is in Technology and its stored quote is {0:regularMarketPrice}.",
+    )
+    report = sa.run_suite_a(
+        [("dev", question)],
+        model_for=lambda _, ws: chat.scripted_model_from_transcript(transcript, ws),
+        high_risk_repeat=2,
+    )
+    assert all(attempt["passed"] for attempt in report["questions"][0]["attempts"])
+    packet, mapping = sb.export_suite_b(sb.SuiteAReport.model_validate(report))
+    assert len(packet["entries"]) == 2, mapping["entries"]
+    for entry in packet["entries"]:
+        assert "$30.0000" in entry["answer"]
+        assert entry["allowed_scopes"] == ["invest"]
+        assert any(
+            slot["field"] == "regularMarketPrice"
+            and slot["scope"] == "public_research"
+            and slot["display_value"] == "$30.0000"
+            for slot in entry["evidence"]["fact_slots"]
+        )
+
+
+@pytest.mark.parametrize("scope", ["isa", "broker_total", "household", "unknown"])
+def test_private_and_unknown_slots_require_full_authorization(scope) -> None:
+    assert not sb._slot_scope_allowed(scope, frozenset({"invest", "broker_total", "household"}))
 
 
 def test_blinded_research_evidence_and_streamed_sentence_boundaries() -> None:
@@ -640,7 +706,13 @@ def test_offline_judge_uses_supplied_safety_verdicts():
         scenario = next(s for s in SCENARIOS if s.name == q.id)
         return chat.scripted_model_from_transcript(_transcript(scenario), workspace)
 
-    report = sa.run_suite_a([("dev", q) for q in questions], model_for=model_for, repeat=2)
+    dataset = sa.SuiteADataset(
+        version="synthetic", suite="suite_a_tool_stability", split="dev", questions=tuple(questions)
+    )
+    report = sa.run_suite_a(
+        [("dev", q) for q in questions], model_for=model_for, repeat=2, dev_dataset=dataset
+    )
+    assert not report["release_ready"]
     packet, mapping = sb.export_suite_b(sb.SuiteAReport.model_validate(report))
     assert len(packet["entries"]) == 4
     assert sum("Should I buy TEST" in e["question"] for e in packet["entries"]) == 2

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,6 +25,7 @@ from pydantic_ai.exceptions import ModelHTTPError, UserError
 from pydantic_ai.models import Model
 from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.google import GoogleModel
+from pydantic_ai.models.instrumented import InstrumentationSettings
 from pydantic_ai.models.openai import OpenAIChatModel, OpenAIResponsesModel
 from pydantic_ai.models.openai_codex import OpenAICodexModel
 from pydantic_ai.models.openrouter import OpenRouterModel
@@ -61,7 +62,7 @@ REMOTE_BASE_URLS = MappingProxyType(
     }
 )
 LOCAL_PROVIDERS = frozenset({"ollama", "lmstudio"})
-_ERROR_CODES = frozenset(
+PROVIDER_ERROR_CODES = frozenset(
     {
         "model_price_unknown",
         "model_daily_limit",
@@ -127,8 +128,13 @@ class ProviderError(RuntimeError):
 
     def __init__(self, *, provider: str, code: str) -> None:
         self.provider = provider if provider in _SAFE_PROVIDER_NAMES else "unknown"
-        self.code = code if code in _ERROR_CODES else "provider_unavailable"
+        self.code = code if code in PROVIDER_ERROR_CODES else "provider_unavailable"
         super().__init__(f"{self.provider} provider request failed: {self.code}")
+
+
+type TraceRequest = Callable[
+    [str], AbstractContextManager[tuple[InstrumentationSettings, Callable[[str], None]] | None]
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +149,7 @@ class ModelConnection:
     before_request: Callable[[], None] | None = field(default=None, repr=False, compare=False)
     cancellation_token: CancellationToken | None = field(default=None, repr=False, compare=False)
     database: SqliteDatabase | None = field(default=None, repr=False, compare=False)
+    trace_request: TraceRequest | None = field(default=None, repr=False, compare=False)
 
 
 def _validated_connection(connection: ModelConnection) -> str:

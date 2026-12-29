@@ -98,7 +98,12 @@ def validate_assistant_integration(
         ) from None
     if preferences is not None and (
         preferences.accepted_consent_revision != ASSISTANT_CONSENT_REVISION
-        or destination != preferences.accepted_destination
+        or destination
+        != (
+            preferences.accepted_destination
+            if route.provider == (preferences.route or "").partition("/")[0]
+            else preferences.chat_destinations.get(route.provider)
+        )
     ):
         raise AssistantSettingsError(
             "assistant_consent_required", "review the selected assistant destination"

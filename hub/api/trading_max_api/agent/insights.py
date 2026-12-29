@@ -45,6 +45,7 @@ from .tools import (
     LIVE,
     MAX_RESULT_BYTES,
     TECHNICAL,
+    BenchmarkArgs,
     CalendarDay,
     CategoryExposureArgs,
     Context,
@@ -71,17 +72,11 @@ from .tools import (
 )
 
 
-class DailyArgs(Scoped, Paged):
+class DailyArgs(BenchmarkArgs, Paged):
     range: PageRange = "3M"
     start: CalendarDay | None = None
     end: CalendarDay | None = None
     benchmark: Literal["VOO", "QQQ", "VT", "ALL"] = "VOO"
-
-    @model_validator(mode="after")
-    def ordered_window(self):
-        if bool(self.start) != bool(self.end) or (self.start and self.end < self.start):
-            raise ValueError("A custom range requires ordered start and end dates.")
-        return self
 
 
 class FXArgs(Scoped, Paged):

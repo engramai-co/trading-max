@@ -146,11 +146,7 @@ def test_page_context_bindings_inject_defaults_and_allow_clean_overrides(tmp_pat
     )
     analytics_bindings, _ = _page_context_bindings(analytics_ctx)
     assert analytics_bindings["period_performance"] == {"scope": "isa", "range": "6M"}
-    assert analytics_bindings["compare_benchmarks"] == {
-        "scope": "isa",
-        "range": "6M",
-        "benchmark": "QQQ",
-    }
+    assert analytics_bindings["compare_benchmarks"] == analytics_bindings["daily_returns"]
     assert analytics_bindings["daily_returns"] == {
         "scope": "isa",
         "range": "6M",

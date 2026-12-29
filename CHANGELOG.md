@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.0] - 2026-12-29
+
+### Added
+
+- MaxAI tracks consent per provider connection. Removing a provider expires that connection’s consent and pending approvals, including after a rollback. The Hub can inspect failed turns and stage timings without recording conversation text.
+
+### Fixed
+
+- MaxAI keeps the selected benchmark period and account attribution when checking comparisons. Chat preflight validates provider tool schemas. Completed scheduled readings and their quota records commit together.
+- Stopping a reply preserves an unsent draft even if the reply finishes first. Company descriptions split consistently, chart labels use a mathematical minus sign and selected years keep their colours.
+
 ## [1.102.0] - 2026-12-29
 
 ### Added

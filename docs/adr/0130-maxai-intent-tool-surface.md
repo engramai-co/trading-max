@@ -18,6 +18,13 @@ operation allowlist and selected object. Apply verified defaults after choosing
 a view. Retain the per-operation timeouts, caching, and listing and artifact
 checks introduced in [ADR-0116](0116-maxai-tool-menus-bindings-caching-and-errors.md).
 
+Anthropic limits strict schemas across the entire request to 24 optional
+parameters and 16 union parameters. Reserve strict generation for
+`read_portfolio` and `read_performance`, which together use 14 of each.
+Every intent keeps its fields, Hub validation and account checks.
+The [connection check](../../hub/api/trading_max_api/agent/probe.py) prepares
+the full chat catalog locally before sending only the probe tool.
+
 ## Consequences
 
 The executed operation still becomes the receipt's `evidence_kind` for facts,
@@ -28,13 +35,18 @@ identities. Recorded preparation calls are translated only when constructing
 scripted model replies. Toolbench exercises the same validation and dispatch
 as chat, without a model.
 
-For follow-ups the model sees earlier slotted reads as operation, arguments,
-status and snapshot only. The conversation retains the original evidence.
+For follow-ups the model sees a summary of each earlier slotted read with the
+model-visible tool name, arguments, status and snapshot. The conversation
+retains the original evidence.
 New slots start above previously issued IDs, so repeating a prior reference
 cannot accidentally resolve to a value for another account or period.
-Follow-up daily returns and benchmark comparisons require an explicit benchmark
-so the page cannot override a previous choice. One-day TWR uses the last two
-published daily endpoints. With only one endpoint the return is unavailable.
+
+Daily returns and benchmark comparisons use the selected start and end dates
+as a pair. Benchmark comparisons first restrict the portfolio to that inclusive
+window, then align shared dates and cite the actual endpoints. Follow-ups
+require a benchmark and either a preset range or both dates. An explicit
+preset without dates clears the page dates even on the first turn when both
+ranges are `ALL`. One-day TWR uses the last two published daily endpoints. With only one endpoint the return is unavailable.
 
 In ordinary chat, follow-up timing and habit reads require a review horizon.
 A habit read also names the habit or explicitly requests all habits with

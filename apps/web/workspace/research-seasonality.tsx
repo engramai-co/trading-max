@@ -135,8 +135,9 @@ export function Seasonality({ data, revision, printing }: {
       timeZone: "UTC",
     }).format(new Date(Date.UTC(2000, i, 1))),
   );
-  const availablePaths = Object.keys(yearPaths).toSorted().toReversed(),
-    paths = chosen ?? availablePaths.slice(0, 3);
+  const availablePaths = Object.keys(yearPaths).toSorted((a, b) => Number(b) - Number(a));
+  const selectedPaths = chosen ?? availablePaths.slice(0, 3);
+  const paths = availablePaths.filter(year => selectedPaths.includes(year));
   const comparable = benchmark.data?.currency === data.context?.quote.currency;
   const benchmarkPaths: Record<string, Record<string, unknown>[]> = {};
   if (comparable) {
@@ -343,7 +344,7 @@ export function Seasonality({ data, revision, printing }: {
                 maxValues={5}
                 aria-label={t("对比年份", "Compare years")}
                 removeLabel={(option) => t("移除年份 ", "Remove year ") + option.label}
-                value={paths}
+                value={selectedPaths}
                 onChange={setChosen}
                 options={availablePaths}
               />

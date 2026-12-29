@@ -22,7 +22,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import anyio
 from fastapi import HTTPException
-from opentelemetry.trace import use_span
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, PrivateAttr, ValidationError
 from pydantic_ai import (
     Agent,
@@ -115,7 +114,7 @@ from .runtime import (
 )
 from .store import SqliteConversationStore
 from .tools import Lens, Listing, PageRange, Ticker
-from .tracing import TurnTrace
+from .tracing import TurnTrace, current_trace
 
 LOGGER = logging.getLogger("trading_max.assistant")
 SDK_VERSION = 7
@@ -427,13 +426,17 @@ class _TurnCommitter:
             or partial_failure
         ):
             self._tool_gaps.add(key)
+            self.trace.tool_event("partial_failure", part.tool_name)
         elif has_data:
+            previous = len(self._tool_gaps)
             self._tool_gaps = {
                 (name, gap)
                 for name, gap in self._tool_gaps
                 if name != part.tool_name
                 or (gap is not None and (completed is None or not gap.matches(completed)))
             }
+            if len(self._tool_gaps) < previous:
+                self.trace.tool_event("recovered", part.tool_name)
         self._has_tool_data |= has_data
 
     def _verify(self, sentence: str) -> SentenceVerification:
@@ -532,15 +535,16 @@ class _TurnCommitter:
         for ver in verifications:
             if ver.text is None:
                 continue
-            block = serialize_maxai_block(
-                MaxAIBlockData(
-                    attempt_id=self.attempt_id,
-                    block_id=f"blk_{uuid4().hex}",
-                    seq=self.seq + len(chunks) + 1,
-                    text=ver.text,
-                    citations=list(ver.citations),
+            with self.trace.phase("presentation"):
+                block = serialize_maxai_block(
+                    MaxAIBlockData(
+                        attempt_id=self.attempt_id,
+                        block_id=f"blk_{uuid4().hex}",
+                        seq=self.seq + len(chunks) + 1,
+                        text=ver.text,
+                        citations=list(ver.citations),
+                    )
                 )
-            )
             if self.on_verified_block is not None:
                 self.on_verified_block(block["data"]["block_id"], ver.source_text or ver.text)
             chunks.append(DataChunk(type=block["type"], data=block["data"]))
@@ -1141,9 +1145,7 @@ class _ClosingStream:
 
     async def __anext__(self) -> Any:
         try:
-            with use_span(
-                self._committer.trace.root, record_exception=False, set_status_on_exception=False
-            ):
+            with self._committer.trace.activate():
                 return await anext(self._iterator)
         except BaseException:
             await self.aclose()
@@ -1247,6 +1249,7 @@ def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str
     if context.start and context.end:
         if context.page == "analytics":
             bind("daily_returns", start=context.start, end=context.end)
+            bind("compare_benchmarks", start=context.start, end=context.end)
         elif context.page == "research":
             bind("price_key_moments", start=context.start, end=context.end)
             if context.published_series_id:
@@ -1386,6 +1389,7 @@ class AssistantService:
         state = TurnState()
         sources = {}
         turn = _TurnCommitter(
+            trace=current_trace() or TurnTrace(),
             store=InMemoryConversationStore(),
             table=state.facts,
             turn_scope=scope,
@@ -1401,12 +1405,14 @@ class AssistantService:
                 deps=replace(deps, turn_state=state),
                 model=bound.model,
                 model_settings=bound.settings,
-                capabilities=bound.capabilities,
+                capabilities=(*turn.trace.capabilities, *bound.capabilities),
                 cancellation_token=bound.cancellation_token,
                 usage_limits=limits,
                 timeout=remaining_seconds,
             ) as events:
-                async for event in _with_first_event_timeout(events, FIRST_EVENT_TIMEOUT_SECONDS):
+                async for event in _with_first_event_timeout(
+                    events, FIRST_EVENT_TIMEOUT_SECONDS, turn.trace
+                ):
                     if isinstance(event, PartStartEvent) and isinstance(event.part, TextPart):
                         chunks = await turn.feed_text(event.part.content)
                     elif isinstance(event, PartDeltaEvent) and isinstance(
@@ -1494,11 +1500,7 @@ class AssistantService:
                     raise HTTPException(
                         status_code=exc.status_code, detail={"code": exc.code}
                     ) from None
-                trace.root.set_attribute("model", bound.model.model_name)
-                effort = bound.settings.get("thinking")
-                trace.root.set_attribute(
-                    "reasoning", "none" if effort is False else effort or "default"
-                )
+                trace.bind(bound)
                 zone = _timezone(context.timezone)
                 deps = self.deps_for_run(context.page, zone.key)
                 if hasattr(deps, "store") and not isinstance(deps.store, TurnSnapshotCache):
@@ -1606,7 +1608,7 @@ class AssistantService:
                 if context.role:
                     context_summary += f"\nThe user opened the {context.role} reading card."
                 capabilities = (
-                    *((self.instrumentation,) if self.instrumentation else ()),
+                    *trace.capabilities,
                     *bound.capabilities,
                     *manual_capabilities(),
                     _IntentTurn(committer, "Verified turn context\n" + context_summary),

@@ -2230,6 +2230,41 @@
         "title": "ArtifactInfo",
         "type": "object"
       },
+      "AssistantChatConsent": {
+        "additionalProperties": false,
+        "properties": {
+          "acceptedConsentRevision": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptedconsentrevision"
+          },
+          "expectedDestination": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Expecteddestination",
+            "type": "string"
+          },
+          "route": {
+            "maxLength": 148,
+            "title": "Route",
+            "type": "string"
+          }
+        },
+        "required": [
+          "route",
+          "expectedDestination",
+          "acceptedConsentRevision"
+        ],
+        "title": "AssistantChatConsent",
+        "type": "object"
+      },
       "AssistantChatMessage": {
         "properties": {
           "id": {
@@ -2574,6 +2609,16 @@
             ],
             "title": "Backgroundbriefsenabled"
           },
+          "chatConsent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssistantChatConsent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "complexRoute": {
             "anyOf": [
               {
@@ -2797,6 +2842,13 @@
           "backgroundBriefsEnabled": {
             "title": "Backgroundbriefsenabled",
             "type": "boolean"
+          },
+          "chatDestinations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Chatdestinations",
+            "type": "object"
           },
           "complexRoute": {
             "anyOf": [
@@ -33934,7 +33986,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.102.0"
+    "version": "1.103.0"
   },
   "openapi": "3.1.0",
   "paths": {

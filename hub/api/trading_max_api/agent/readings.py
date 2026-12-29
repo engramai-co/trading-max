@@ -7,8 +7,8 @@ import json
 import re
 import time
 from collections.abc import AsyncIterator, Callable
-from contextlib import aclosing
-from dataclasses import dataclass
+from contextlib import AsyncExitStack, aclosing
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import anyio
@@ -30,6 +30,7 @@ from .service import (
     BoundModel,
     _with_first_event_timeout,
 )
+from .tracing import TurnTrace
 
 DAILY_BRIEF_LIMIT = 12
 
@@ -135,6 +136,7 @@ class ReadingEvent(BaseModel):
 class ReadingService:
     assistant: AssistantService
     database: SqliteDatabase
+    _pending: dict[tuple[str, str, str], str] = field(default_factory=dict, init=False)
 
     def cached(
         self, role: PageRole, context: RoleContext, version: str | None, *, scheduled: bool = False
@@ -170,43 +172,26 @@ class ReadingService:
 
     def full(self, day: str) -> bool:
         with self.database.read() as db:
-            return (
-                db.execute(
-                    "SELECT COUNT(*) FROM assistant_brief_attempts WHERE day=?", (day,)
-                ).fetchone()[0]
-                >= DAILY_BRIEF_LIMIT
-            )
-
-    def reserve(self, day: str, role: PageRole, context: RoleContext, slot: str) -> bool:
-        with self.database.transaction(immediate=True) as db:
-            db.execute(
-                "DELETE FROM assistant_brief_attempts WHERE day < date(?, '-14 days')", (day,)
-            )
-            count = db.execute(
+            completed = db.execute(
                 "SELECT COUNT(*) FROM assistant_brief_attempts WHERE day=?", (day,)
             ).fetchone()[0]
-            if count >= DAILY_BRIEF_LIMIT:
-                return False
-            return bool(
-                db.execute(
-                    "INSERT OR IGNORE INTO assistant_brief_attempts VALUES (?, ?, ?, ?)",
-                    (day, role.id, role.object_key(context), slot),
-                ).rowcount
-            )
+        return completed + sum(d == day for d in self._pending.values()) >= DAILY_BRIEF_LIMIT
 
-    def unreserve(self, role: PageRole, context: RoleContext, slot: str) -> None:
-        with self.database.transaction(immediate=True) as db:
-            db.execute(
-                "DELETE FROM assistant_brief_attempts WHERE role=? AND object_key=? AND slot=?",
-                (role.id, role.object_key(context), slot),
-            )
+    def reserve(self, day: str, role: PageRole, context: RoleContext, slot: str) -> bool:
+        if self.full(day) or self.attempted(role, context, slot):
+            return False
+        self._pending[role.id, role.object_key(context), slot] = day
+        return True
 
     def attempted(self, role: PageRole, context: RoleContext, slot: str) -> bool:
+        key = role.id, role.object_key(context), slot
+        if key in self._pending:
+            return True
         with self.database.read() as db:
             return (
                 db.execute(
                     "SELECT 1 FROM assistant_brief_attempts WHERE role=? AND object_key=? AND slot=?",
-                    (role.id, role.object_key(context), slot),
+                    key,
                 ).fetchone()
                 is not None
             )
@@ -222,8 +207,8 @@ class ReadingService:
         latest: bool = False,
         match_data_version: bool = False,
         permitted: Callable[[], bool] = lambda: True,
+        slot: str | None = None,
         reserve: Callable[[], bool] = lambda: True,
-        unreserve: Callable[[], None] = lambda: None,
     ) -> AsyncIterator[ReadingEvent]:
         readiness_key = "quick_ready" if role.tier == "quick" and not scheduled else "ready"
 
@@ -303,26 +288,38 @@ class ReadingService:
             code = exc.detail["code"] if isinstance(exc.detail, dict) else "assistant_busy"
             yield ReadingEvent(type="error", code=code)
             return
+        brief = (role.id, key[1], slot) if slot is not None else None
         reserved = False
+        trace = TurnTrace(self.assistant.instrumentation, "reading")
+        outcome = "interrupted"
+
+        def failure(code: str) -> ReadingEvent:
+            nonlocal outcome
+            outcome = "failed"
+            trace.error = code
+            return ReadingEvent(type="error", code=code)
+
         try:
             yield ReadingEvent(type="reading")
             deadline = time.monotonic() + _service.RUN_TIMEOUT_SECONDS
             with anyio.move_on_after(max(0.0, deadline - time.monotonic())) as prep_scope:
-                facts = await asyncio.to_thread(role.facts, tools, context)
+                with trace.phase("evidence"):
+                    facts = await asyncio.to_thread(role.facts, tools, context)
             if prep_scope.cancelled_caught:
-                yield ReadingEvent(type="error", code="assistant_timeout")
+                yield failure("assistant_timeout")
                 return
             tools.attach_evidence(facts)
             single = len(facts) == 1 and role.allow_single_observation
             if len(facts) < 2 and not single:
+                outcome = "unable"
                 yield ReadingEvent(type="empty")
                 return
             if not permitted():
-                yield ReadingEvent(type="error", code="assistant_disabled")
+                yield failure("assistant_disabled")
                 return
             if role.deterministic:
                 if not (reserved := reserve()):
-                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    yield failure("assistant_disabled")
                     return
                 lines = facts
             else:
@@ -332,19 +329,23 @@ class ReadingService:
                     else lambda: self.assistant.bind_model(role.tier)
                 )
                 if bind is None:
-                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    yield failure("assistant_disabled")
                     return
                 with anyio.move_on_after(max(0.0, deadline - time.monotonic())) as bind_scope:
                     bound = await bind()
                 if bind_scope.cancelled_caught:
-                    yield ReadingEvent(type="error", code="assistant_timeout")
+                    yield failure("assistant_timeout")
                     return
                 if not permitted():
-                    yield ReadingEvent(type="error", code="assistant_disabled")
+                    yield failure("assistant_disabled")
                     return
-                async with bound.model:
+                trace.bind(bound)
+                trace.mark("request")
+                async with AsyncExitStack() as stack:
+                    stack.enter_context(trace.activate())
+                    await stack.enter_async_context(bound.model)
                     if not (reserved := reserve()):
-                        yield ReadingEvent(type="error", code="assistant_disabled")
+                        yield failure("assistant_disabled")
                         return
                     if role.preset:
                         stream = _preset_lines(
@@ -358,7 +359,7 @@ class ReadingService:
                         async with aclosing(stream):
                             async for lines in stream:
                                 if not permitted():
-                                    yield ReadingEvent(type="error", code="assistant_disabled")
+                                    yield failure("assistant_disabled")
                                     return
                                 yield ReadingEvent(type="lines", lines=lines)
                     else:
@@ -368,6 +369,8 @@ class ReadingService:
                             for i, fact in enumerate(facts)
                         ]
                         agent = Agent(
+                            name="trading-max-reading",
+                            capabilities=trace.capabilities,
                             output_type=output_type,
                             instructions=role.prompt,
                             retries=1,
@@ -381,7 +384,7 @@ class ReadingService:
                             if saw_model_event:
                                 return
                             async for event in _with_first_event_timeout(
-                                stream, first_event_timeout
+                                stream, first_event_timeout, trace
                             ):
                                 if isinstance(event, _MODEL_STREAM_EVENTS):
                                     saw_model_event = True
@@ -401,15 +404,17 @@ class ReadingService:
                                 if complete is not None and complete != emitted:
                                     emitted = complete
                                     if not permitted():
-                                        yield ReadingEvent(type="error", code="assistant_disabled")
+                                        yield failure("assistant_disabled")
                                         return
                                     yield ReadingEvent(type="lines", lines=complete)
-                            lines = _chosen(facts, (await stream.get_output()).indices)
+                            indices = (await stream.get_output()).indices
+                            with trace.phase("validation"):
+                                lines = _chosen(facts, indices)
                             if lines is None:
                                 raise AssistantUnavailable("provider_invalid_output")
                 sections = {fact.section for fact in facts if fact.section}
                 if len(sections) <= 4 and not sections.issubset({line.section for line in lines}):
-                    yield ReadingEvent(type="error", code="provider_invalid_output")
+                    yield failure("provider_invalid_output")
                     return
             reading = RoleReading(
                 role=role.id,
@@ -419,24 +424,37 @@ class ReadingService:
                 lines=lines,
             )
             if not permitted() or await unavailable_code():
-                yield ReadingEvent(type="error", code="assistant_unavailable")
+                yield failure("assistant_unavailable")
                 return
-            with self.database.transaction(immediate=True) as db:
+            with trace.phase("presentation"):
+                encoded = reading.model_dump_json(by_alias=True)
+            with trace.phase("save"), self.database.transaction(immediate=True) as db:
                 db.execute(
                     "INSERT OR REPLACE INTO assistant_readings VALUES (?, ?, ?, ?, ?)",
-                    (*key, reading.as_of.isoformat(), reading.model_dump_json(by_alias=True)),
+                    (*key, reading.as_of.isoformat(), encoded),
                 )
                 db.execute(
                     "DELETE FROM assistant_readings WHERE role=? AND object_key=? AND version NOT IN (SELECT version FROM assistant_readings WHERE role=? AND object_key=? ORDER BY as_of DESC LIMIT 16)",
                     (*key[:2], *key[:2]),
                 )
-            reserved = False
+                if brief is not None:
+                    day_key = self._pending[brief]
+                    db.execute(
+                        "DELETE FROM assistant_brief_attempts WHERE day < date(?, '-14 days')",
+                        (day_key,),
+                    )
+                    db.execute(
+                        "INSERT INTO assistant_brief_attempts VALUES (?, ?, ?, ?)",
+                        (day_key, *brief),
+                    )
+            outcome = "answered"
             yield ReadingEvent(type="result", reading=reading)
         except AssistantUnavailable as exc:
-            yield ReadingEvent(type="error", code=exc.code)
+            yield failure(exc.code)
         except Exception as exc:
-            yield ReadingEvent(type="error", code=error_code(exc))
+            yield failure(error_code(exc))
         finally:
+            trace.finish(outcome)
             self.assistant.release(reservation)
-            if reserved:
-                unreserve()
+            if reserved and brief is not None:
+                del self._pending[brief]

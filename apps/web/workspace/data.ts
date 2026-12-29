@@ -67,10 +67,12 @@ export const compact = (value: unknown, locale: Locale = "en") => {
   const n = numeric(value);
   return n == null ? "—" : compactFigures[locale].format(n);
 };
-export const compactTick = (value: unknown, locale: Locale = "en") => {
+export const rawCompactTick = (value: unknown, locale: Locale = "en") => {
   const n = numeric(value);
   return n == null ? "—" : compactTicks[locale].format(n);
 };
+export const compactTick = (value: unknown, locale: Locale = "en") =>
+  minus(rawCompactTick(value, locale));
 export type ChangeTone = "up" | "down" | "neutral";
 export const tone = (value: unknown): ChangeTone | undefined => {
   const n = numeric(value);

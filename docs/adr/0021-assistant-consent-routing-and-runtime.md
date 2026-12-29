@@ -10,6 +10,8 @@ The assistant pairs a quick tier (bounded selection/restatement) with a complex 
 
 ## Decision
 
+The quick and complex tiers keep one default connection. [ADR-0051](0051-assistant-consent-lifecycle.md) extends interactive chat to additional providers with separate consent.
+
 - **Two-tier routing & curated complex-tier floor:** `ProviderSpec.models` orders curated models so `complex_models` slices upward from `complex_model` (the complex-tier floor). When no explicit override is saved, a quick model already at or above that floor stays active for complex runs rather than downgrading. Quick selection and restatement leave `reasoning` at the provider default; saved reasoning effort applies only to `complex` and `background` runs.
   - [llm_routing.py](../../hub/api/trading_max_api/llm_routing.py) (`ProviderSpec.complex_model`)
   - [assistant_settings.py](../../hub/api/trading_max_api/assistant_settings.py) (`resolve_complex_assistant_route`)
@@ -25,14 +27,14 @@ The assistant pairs a quick tier (bounded selection/restatement) with a complex 
   - `ToolBindings` distinguishes three states: absent key (caller provides argument), bound `None` (explicit null selection), and bound value. An unreadable watchlist disables chart routing for that run without blocking tools that read immutable snapshot artifacts.
   - `_LENS_FIELDS` exposes pinned publication fields rather than `ResearchLedger.lens_snapshot` (which joins mutable watchlist, holdings, and live alerts); `valuation_evidence` omits the separately updated EPS archive unless given a pinned archive revision.
   - `published_page_sources` uses per-request `lru_cache` memos (spanning cache-version checks) and reads public refresh history (`include_system=False`) so internal queue jobs never enter model context.
-  - `SIDEBAR_FORMAT` outputs compact references resolved by the browser against completed tool outputs; offline evaluations and text-only callers use default prose.
+  - Chat uses the [intent tools](0130-maxai-intent-tool-surface.md) and turn-local fact slots. The Hub [verifies sentences](0054-assistant-verified-grounding.md) and saves each answer block with its citations before streaming `data-maxai-block`. It records the terminal `data-turn-outcome` separately. Conversation reload groups the saved parts by turn.
   - HTTP query parameter models (`routes/insights.py` `DailyQuery`, etc.) subclass assistant schemas with `strict=False` because query strings encode integers as text, while assistant JSON tool arguments remain strict.
-  - `SDK_VERSION` targets the AI SDK 6 UI message stream wire format, which AI SDK 7 in the browser retains unchanged.
+  - The Hub passes `SDK_VERSION = 7` to the UI adapter for streaming and history replay. Browser stream compatibility requires separate tests.
   - `MAX_ACTIVE_RUNS = 2` caps concurrent provider-billed runs (and forbids two simultaneous runs per conversation); `_active` entries expire after the run timeout in case a response is abandoned before streaming starts. `AssistantService._run` enters the model context manually (`__aenter__`) so the model owns its HTTP client until `StreamingResponse` finishes.
   - [agent/deps.py](../../hub/api/trading_max_api/agent/deps.py) (`ToolBindings`, `AssistantDepsFactory.for_run`)
   - [agent/tools.py](../../hub/api/trading_max_api/agent/tools.py) (`_LENS_FIELDS`, `valuation_evidence`, `_short_id`)
   - [agent/page_sources.py](../../hub/api/trading_max_api/agent/page_sources.py) (`published_page_sources`)
-  - [agent/runtime.py](../../hub/api/trading_max_api/agent/runtime.py) (`SIDEBAR_FORMAT`)
+  - [agent/runtime.py](../../hub/api/trading_max_api/agent/runtime.py) (`build_assistant_agent`)
   - [agent/service.py](../../hub/api/trading_max_api/agent/service.py) (`SDK_VERSION`, `MAX_ACTIVE_RUNS`, `AssistantService`)
   - [routes/insights.py](../../hub/api/trading_max_api/routes/insights.py) (`DailyQuery`)
 - **Conversation persistence & evidence IDs:** `agent/store.py` preserves the v1.97.2 (Pydantic AI 2.68.0) on-disk JSON contract on writes via `_RECORD_EXCLUDE` / `_ENTRY_EXCLUDE`, while reads validate both legacy and newer payloads through the SDK. A skipped tool result is stored as `interrupted` with a marker on the serialized part so older builds can open the conversation. The store restores `skipped` on read. `_db_read_history` raises `KeyError` if a parent chain hits a dangling `parent_id`, matching per-entry `read_entry()` semantics. `_short_id` prepends a prefix to the first 16 hex characters (64 bits) of a SHA-256 digest of canonical JSON (`_digest(value)[:16]`)—a deliberate trade-off that keeps inline citations compact with very low collision probability at conversation scale rather than guaranteeing strict uniqueness.

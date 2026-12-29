@@ -441,6 +441,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const turnStoreRef = useRef(restoredApproval?.store ?? initial.store);
   const nextAttemptRef = useRef(0);
   const draftRevision = useRef(0);
+  const stopPressed = useRef(false);
   const [toolDurations, setToolDurations] = useState(initial.toolDurations);
   const [failedToolCalls, setFailedToolCalls] = useState(initial.failedToolCalls);
   const [serverVerifyingTurns, setServerVerifyingTurns] = useState<Record<string, boolean>>({});
@@ -1371,10 +1372,14 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         <Button className="mx-assistant-send ms-1" type={busy ? "button" : "submit"} size="icon" tabIndex={0}
           disabled={!busy && (sendingBlocked || browsingBranch || streamBusy || !draft.trim())}
           data-assistant-stop={busy ? "" : undefined}
+          onPointerDown={event => { if (event.isPrimary) stopPressed.current = busy; }}
+          onPointerCancel={event => { if (event.isPrimary) stopPressed.current = false; }}
           onClick={event => {
-            if (!busy) return;
+            const releasingStop = event.detail > 0 && stopPressed.current;
+            stopPressed.current = false;
+            if (!busy && !releasingStop) return;
             event.preventDefault();
-            handleStop();
+            if (busy) handleStop();
           }} aria-label={busy ? t("停止", "Stop") : t("发送", "Send")}>
           {busy ? <Square size={16} aria-hidden="true" fill="currentColor" /> : <ArrowUp size={18} aria-hidden="true" />}
         </Button>

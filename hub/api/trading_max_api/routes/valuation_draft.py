@@ -28,6 +28,7 @@ from trading_max.research.valuation_preview import (
 from ..agent.deps import AssistantDeps
 from ..agent.runtime import error_code
 from ..agent.service import AssistantUnavailable
+from ..agent.tracing import TurnTrace
 from ..agent.valuation import DraftEvidence, annual_revenue_growth
 from ..assistant_settings import ASSISTANT_CONSENT_REVISION
 from ..valuation_drafts import (
@@ -194,6 +195,9 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
             yield line("error", code="assistant_busy")
             return
         events: asyncio.Queue[str] = asyncio.Queue()
+        assistant = app_service(request, "assistant")
+        trace = TurnTrace(assistant.instrumentation, "valuation")
+        outcome = "interrupted"
 
         async def generate():
             async with asyncio.timeout(TIMEOUT):
@@ -203,18 +207,20 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
                     events.put_nowait(phase)
 
                 check_preferences()
-                runner, view, parent, manifest = await asyncio.to_thread(
-                    _prepare,
-                    request,
-                    ticker,
-                    body,
-                    prefs.share_valuation_assumptions,
-                    progress,
-                )
+                with trace.phase("evidence"):
+                    runner, view, parent, manifest = await asyncio.to_thread(
+                        _prepare,
+                        request,
+                        ticker,
+                        body,
+                        prefs.share_valuation_assumptions,
+                        progress,
+                    )
 
                 check_preferences()
-                assistant = app_service(request, "assistant")
                 bound = await assistant.bind_model("complex")
+                trace.bind(bound)
+                trace.mark("request")
                 check_preferences()
                 async with bound.model:
                     selection = await runner.draft(
@@ -291,7 +297,8 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
                         raise
             return complete
 
-        task = asyncio.create_task(generate())
+        with trace.activate():
+            task = asyncio.create_task(generate())
         try:
             phase = "preparing"
             yield line(phase)
@@ -303,14 +310,19 @@ async def valuation_draft(ticker: str, body: DraftInput, request: Request):
                 if not task.done():
                     yield line(phase)
             record = task.result()
-            yield await anyio.to_thread.run_sync(deliver, record)
+            with trace.phase("save"):
+                complete = await anyio.to_thread.run_sync(deliver, record)
+            outcome = "answered"
+            yield complete
         except Exception as exc:
-            code = _failure(exc)
+            outcome = "failed"
+            code = trace.error = _failure(exc)
             yield line("error", code=code)
         finally:
             task.cancel()
             with anyio.CancelScope(shield=True), suppress(asyncio.CancelledError, Exception):
                 await task
+            trace.finish(outcome)
             drafts.running.release()
 
     return DraftStream(

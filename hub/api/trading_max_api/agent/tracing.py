@@ -1,4 +1,4 @@
-"""Local OpenTelemetry export for MaxAI chat turns."""
+"""Local OpenTelemetry export for MaxAI runs."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ import json
 import threading
 import time
 from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import get_args
@@ -21,20 +22,65 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter, Spa
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from pydantic_ai.capabilities import Instrumentation
 from pydantic_ai.models.instrumented import InstrumentationSettings
-from trading_max.llm.model import _ERROR_CODES as _PROVIDER_ERROR_CODES
+from trading_max.llm.model import PROVIDER_ERROR_CODES
+from trading_max.stage_timing import measure_stages
 
 from ..llm_routing import PROVIDER_REGISTRY
 from ..models import AssistantReasoning
+from ..valuation_drafts import DRAFT_BLOCK_REASONS
 from .intent import _INTENTS, SELECTED_CARD
 
 _MAX_BYTES = 160 * 1024 * 1024
 _SEGMENT_BYTES = 1024 * 1024
 _MODELS = {name for spec in PROVIDER_REGISTRY.values() for name in spec.models}
-_TOOLS = {*_INTENTS, SELECTED_CARD, "load_capability"}
+_TOOLS = {
+    *_INTENTS,
+    SELECTED_CARD,
+    "load_capability",
+    "connection_check",
+    "read_observations",
+    "get_valuation_basis",
+    "get_operating_evidence",
+    "get_expectations_and_changes",
+    "get_market_references",
+    "evaluate_valuation",
+}
+_RUNS = {"chat", "reading", "valuation", "probe", "diagnostic", "synthesis"}
+_TIMINGS = (
+    "thread_queue",
+    "artifact_read",
+    "calendar",
+    "calendar_lookup",
+    "event_index",
+    "event_page",
+    "listing",
+    "listing_sources",
+)
+_PHASES = {
+    "request",
+    "first_event",
+    "validation",
+    "save",
+    "terminal",
+    "evidence",
+    "presentation",
+    "worker_finished",
+    "tool_timeout",
+    "partial_failure",
+    "recovered",
+}
+_active: ContextVar[TurnTrace | None] = ContextVar("maxai_turn", default=None)
 _REASONS = {*get_args(AssistantReasoning), "none", "default"}
 _OUTCOMES = {"answered", "partial", "unable", "failed", "interrupted", "deferred"}
-_ERRORS = _PROVIDER_ERROR_CODES | {
+_ERRORS = PROVIDER_ERROR_CODES | {
+    *DRAFT_BLOCK_REASONS,
     "assistant_reasoning_invalid",
+    "assistant_tools_unsupported",
+    "assistant_unavailable",
+    "tool_timed_out",
+    "valuation-draft-settings-changed",
+    "valuation-draft-review-required",
+    "valuation-evidence-unavailable",
     "conversation_id_invalid",
     "assistant_context_invalid",
     "assistant_busy",
@@ -58,11 +104,15 @@ _ERRORS = _PROVIDER_ERROR_CODES | {
 }
 
 
+def safe_error(code: str) -> str:
+    return code if code in _ERRORS else "assistant_failed"
+
+
 def _row(span: ReadableSpan) -> dict | None:
     attrs = span.attributes or {}
     stage = attrs.get("gen_ai.operation.name")
     if stage not in ("invoke_agent", "chat", "execute_tool"):
-        if span.name not in ("request", "first_event", "validation", "save", "terminal"):
+        if span.name not in _PHASES:
             return None
         stage = span.name
     row = {
@@ -72,6 +122,12 @@ def _row(span: ReadableSpan) -> dict | None:
         "duration_ms": round((span.end_time - span.start_time) / 1e6, 3),
     }
     if stage == "execute_tool":
+        row["attempt"] = trace.format_span_id(span.context.span_id)
+    if stage in {"worker_finished", "tool_timeout"}:
+        row["attempt"] = trace.format_span_id(span.parent.span_id)
+        if stage == "worker_finished":
+            row["stages_ms"] = {k: round(attrs[k] * 1000, 3) for k in _TIMINGS if k in attrs}
+    if stage in {"execute_tool", "worker_finished", "tool_timeout", "partial_failure", "recovered"}:
         tool = attrs.get("gen_ai.tool.name")
         row["tool"] = tool if tool in _TOOLS else "unknown"
     if span.status.status_code == trace.StatusCode.ERROR:
@@ -81,6 +137,8 @@ def _row(span: ReadableSpan) -> dict | None:
             else "error"
         )
     if stage == "terminal":
+        run = attrs.get("run")
+        row["run"] = run if run in _RUNS else "chat"
         model = attrs.get("model")
         row["model"] = model if model in _MODELS else "other"
         reasoning = attrs.get("reasoning")
@@ -88,7 +146,7 @@ def _row(span: ReadableSpan) -> dict | None:
         outcome = attrs.get("outcome")
         row["outcome"] = outcome if outcome in _OUTCOMES else "failed"
     if code := attrs.get("error_code"):
-        row["error_code"] = code if code in _ERRORS else "assistant_failed"
+        row["error_code"] = safe_error(code)
     return row
 
 
@@ -134,17 +192,34 @@ class ChatExporter(SpanExporter):
         return SpanExportResult.SUCCESS
 
 
-@asynccontextmanager
-async def chat_tracing(root: Path) -> AsyncIterator[Instrumentation]:
-    exporter = ChatExporter(root)
+def local_tracing(
+    exporter: ChatExporter, service: str = "trading-max-api"
+) -> tuple[TracerProvider, Instrumentation]:
     meters = NoOpMeterProvider()
     provider = TracerProvider(
-        resource=Resource({"service.name": "trading-max-api"}),
+        resource=Resource({"service.name": service}),
         sampler=ALWAYS_ON,
         shutdown_on_exit=False,
         meter_provider=meters,
     )
     provider.add_span_processor(BatchSpanProcessor(exporter, meter_provider=meters))
+
+    instrumentation = Instrumentation(
+        settings=InstrumentationSettings(
+            tracer_provider=provider,
+            meter_provider=meters,
+            include_content=False,
+            include_binary_content=False,
+            include_model_request_parameters=False,
+        )
+    )
+    return provider, instrumentation
+
+
+@asynccontextmanager
+async def chat_tracing(root: Path) -> AsyncIterator[Instrumentation]:
+    exporter = ChatExporter(root)
+    provider, instrumentation = local_tracing(exporter)
 
     async def expire() -> None:
         while True:
@@ -153,15 +228,7 @@ async def chat_tracing(root: Path) -> AsyncIterator[Instrumentation]:
 
     cleanup = asyncio.create_task(expire())
     try:
-        yield Instrumentation(
-            settings=InstrumentationSettings(
-                tracer_provider=provider,
-                meter_provider=meters,
-                include_content=False,
-                include_binary_content=False,
-                include_model_request_parameters=False,
-            )
-        )
+        yield instrumentation
     finally:
         cleanup.cancel()
         with suppress(asyncio.CancelledError):
@@ -170,13 +237,34 @@ async def chat_tracing(root: Path) -> AsyncIterator[Instrumentation]:
 
 
 class TurnTrace:
-    def __init__(self, instrumentation: Instrumentation | None = None):
+    def __init__(self, instrumentation: Instrumentation | None = None, run: str = "chat"):
+        self.capabilities = (instrumentation,) if instrumentation else ()
         self.tracer = instrumentation.settings.tracer if instrumentation else trace.NoOpTracer()
         self.started = time.time_ns()
         self.root = self.tracer.start_span("terminal", context=Context(), start_time=self.started)
+        self.root.set_attribute("run", run)
         self.context = trace.set_span_in_context(self.root)
         self.error: str | None = None
         self.deferred = False
+
+    @contextmanager
+    def activate(self):
+        token = _active.set(self)
+        try:
+            with trace.use_span(self.root, record_exception=False, set_status_on_exception=False):
+                yield
+        finally:
+            _active.reset(token)
+
+    def bind(self, bound):
+        self.root.set_attribute("model", bound.model.model_name)
+        effort = bound.settings.get("thinking")
+        self.root.set_attribute("reasoning", "none" if effort is False else effort or "default")
+
+    def tool_event(self, name: str, tool: str):
+        self.tracer.start_span(
+            name, context=self.context, attributes={"gen_ai.tool.name": tool}
+        ).end()
 
     def phase(self, name: str):
         return self.tracer.start_as_current_span(
@@ -191,3 +279,50 @@ class TurnTrace:
         if self.error:
             self.root.set_attribute("error_code", self.error)
         self.root.end()
+
+
+def current_trace() -> TurnTrace | None:
+    return _active.get()
+
+
+@contextmanager
+def tool_timing(tool: str):
+    turn = current_trace()
+    if turn is None or not turn.root.is_recording():
+        yield None
+        return
+    started = time.time_ns()
+    context = trace.set_span_in_context(trace.get_current_span())
+
+    def report(name, attributes):
+        turn.tracer.start_span(
+            name,
+            context=context,
+            start_time=started,
+            attributes={"gen_ai.tool.name": tool, **attributes},
+        ).end()
+
+    def finished(seconds):
+        report("worker_finished", {k: seconds[k] for k in _TIMINGS if k in seconds})
+
+    with measure_stages(finished):
+        yield lambda: report("tool_timeout", {"error_code": "tool_timed_out"})
+
+
+@contextmanager
+def model_run(instrumentation: Instrumentation | None, run: str, model: str):
+    from .runtime import error_code
+
+    turn = TurnTrace(instrumentation, run)
+    turn.root.set_attribute("model", model)
+    outcome = "interrupted"
+    try:
+        with turn.activate():
+            yield (instrumentation.settings, turn.mark) if instrumentation else None
+        outcome = "answered"
+    except Exception as exc:
+        turn.error = error_code(exc)
+        outcome = "failed"
+        raise
+    finally:
+        turn.finish(outcome)

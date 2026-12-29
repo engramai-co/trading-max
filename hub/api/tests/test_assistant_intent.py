@@ -591,7 +591,12 @@ async def test_card_rejects_unbound_reads_and_keeps_existing_object_bindings(wor
     ctx = _ctx(workspace, "overview")
     role = roles.role_registry()["daily"]
     ctx = replace(ctx, deps=role.bind(ctx.deps, role.context_schema.model_validate({})))
-    tool = (await registry.get_tools(ctx))["read_portfolio"]
+    available = await registry.get_tools(ctx)
+    with pytest.raises(ModelRetry, match="conflicts with the selected object"):
+        available["read_performance"].args_validator.validate_python(
+            {"view": "benchmarks", **WINDOW}
+        )
+    tool = available["read_portfolio"]
     with pytest.raises(ModelRetry, match="conflicts with the selected object"):
         tool.args_validator.validate_python({"view": "holdings", "scope": "isa"})
     args = tool.args_validator.validate_python({"view": "holdings"})
@@ -616,6 +621,31 @@ async def test_news_identity_is_independent_of_prior_kind_reads(workspace, regis
     await read(ctx, "timeline", "filing", query)
     assert await read(ctx, "timeline", "news", query) == direct
     assert any(row["reference"] == "article-outlook" for row in direct)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("view", ["benchmarks", "daily"])
+async def test_return_window_defaults_are_replaced_as_a_pair(workspace, registry, view):
+    ctx = _ctx(workspace, "analytics")
+    page = service.ChatContext(page="analytics", **SCOPE, range="ALL", benchmark="VOO", **WINDOW)
+    defaults, meta = service._page_context_bindings(page)
+    ctx = replace(ctx, deps=replace(ctx.deps, page_bindings=defaults, page_binding_meta=meta))
+    validate = (await registry.get_tools(ctx))["read_performance"].args_validator.validate_python
+    query = {"view": view}
+    inherited = validate(query)["args"]
+    assert (inherited.start, inherited.end) == (WINDOW["start"], WINDOW["end"])
+    for selected in ("1D", "ALL"):
+        preset = validate(query | {"range": selected})["args"]
+        assert preset.range == selected and preset.start is None and preset.end is None
+    custom = validate(query | {"range": "ALL", **WINDOW})["args"]
+    assert (custom.start, custom.end) == (WINDOW["start"], WINDOW["end"])
+    for invalid in (
+        {"start": "2026-02-03"},
+        {"end": "2026-02-05"},
+        {"start": WINDOW["end"], "end": WINDOW["start"]},
+    ):
+        with pytest.raises(ModelRetry, match="both dates"):
+            validate(query | invalid)
 
 
 @pytest.mark.anyio
@@ -650,12 +680,12 @@ async def test_followup_cannot_silently_reapply_a_stale_page_window_or_security(
         query = {"view": view, "scope": "isa", "range": "1W"}
         with pytest.raises((ModelRetry, ValidationError), match="benchmark"):
             daily(query)
-        assert daily(query | {"benchmark": "QQQ"})["args"].benchmark == "QQQ"
-    params = {"view": "daily", "scope": "isa", "benchmark": "QQQ"}
-    with pytest.raises(ModelRetry):
-        daily(params)
-    assert daily(params | {"range": "1W"})["args"].range == "1W"
-    assert daily(params | {"start": "2026-01-01", "end": "2026-01-08"})["args"].start
+        args = daily(query | {"benchmark": "QQQ"})["args"]
+        assert args.benchmark == "QQQ" and args.range == "1W"
+        params = {"view": view, "scope": "isa", "benchmark": "QQQ"}
+        with pytest.raises(ModelRetry):
+            daily(params)
+        assert daily(params | WINDOW)["args"].start == WINDOW["start"]
     decisions = all_tools["read_decisions"].args_validator.validate_python
     assert decisions({"view": "recent", "scope": "isa"})["args"].range is None
     research = all_tools["read_security_research"].args_validator.validate_python

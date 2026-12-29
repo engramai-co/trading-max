@@ -2724,6 +2724,15 @@ export interface components {
             /** Warnings */
             warnings?: string[];
         };
+        /** AssistantChatConsent */
+        AssistantChatConsent: {
+            /** Acceptedconsentrevision */
+            acceptedConsentRevision: number | null;
+            /** Expecteddestination */
+            expectedDestination: string;
+            /** Route */
+            route: string;
+        };
         /** AssistantChatMessage */
         AssistantChatMessage: {
             /** Id */
@@ -2844,6 +2853,7 @@ export interface components {
             acceptedConsentRevision?: number | null;
             /** Backgroundbriefsenabled */
             backgroundBriefsEnabled?: boolean | null;
+            chatConsent?: components["schemas"]["AssistantChatConsent"] | null;
             /** Complexroute */
             complexRoute?: string | null;
             /** Enabled */
@@ -2898,6 +2908,10 @@ export interface components {
             acceptedDestination: string | null;
             /** Backgroundbriefsenabled */
             backgroundBriefsEnabled: boolean;
+            /** Chatdestinations */
+            chatDestinations?: {
+                [key: string]: string;
+            };
             /** Complexroute */
             complexRoute?: string | null;
             /** Consentrevision */

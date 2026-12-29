@@ -80,17 +80,17 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0033](0033-local-runtime-and-upgrade-invariants.md) | Local runtime process groups, standalone HTTP Host/CONNECT guard, and upgrade rollback/journal invariants | Accepted |
 | [ADR-0034](0034-macos-host-deployment-and-release-manager.md) | macOS host deployment, Tailscale discovery, release-manager safety, and read-only smoke checks | Accepted |
 | [ADR-0035](0035-market-data-review-and-valuation-rules.md) | Market-data provenance, decision-review FX finality, and trailing P/E screening | Accepted |
-| [ADR-0036](0036-maxai-bench-evaluation-contracts.md) | MaxAI-Bench evaluation, integrity, budget, and verification contracts | Accepted |
+| [ADR-0036](0036-maxai-bench-evaluation-contracts.md) | MaxAI-Bench evaluation, integrity, budget, and verification contracts | Partially superseded by [ADR-0124](0124-maxai-suite-b-agent-judging.md) and [ADR-0125](0125-suite-a-subscription-budget.md) |
 | [ADR-0037](0037-nav-balances-and-attribution-history.md) | Trading 212 cash composition, legacy NAV repair provenance, and day-attribution openings | Accepted |
 | [ADR-0038](0038-runtime-integrity-and-llm-transport-parity.md) | Build-info precedence, WAL publication crash recovery, and LLM transport parity | Accepted |
-| [ADR-0039](0039-assistant-eval-calibration-and-budget.md) | Offline MaxAI-Bench Evaluation Calibration Provenance and CJK Wire Budgeting | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
-| [ADR-0040](0040-company-summary-chinese-restatement.md) | Fail-Closed Chinese Company-Summary Restatement Verification | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0039](0039-assistant-eval-calibration-and-budget.md) | Offline MaxAI-Bench Evaluation Calibration Provenance and CJK Wire Budgeting | Partially superseded by [ADR-0124](0124-maxai-suite-b-agent-judging.md) |
+| [ADR-0040](0040-company-summary-chinese-restatement.md) | Fail-Closed Chinese Company-Summary Restatement Verification | Proposed |
 | [ADR-0041](0041-immutable-legacy-snapshot-read-compatibility.md) | Immutable Legacy Snapshot Read Compatibility and Cache Forensics | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0042](0042-log-redaction-caller-and-dependency-contracts.md) | Log Redaction Caller Contract and Third-Party Dependency Formats | Proposed |
 | [ADR-0043](0043-macos-release-rollback-and-log-rotation.md) | Local Upgrade Hashing, macOS Rollback Boundaries, and Launchd Log Rotation | Proposed |
 | [ADR-0044](0044-market-data-provider-quirks-and-venue-identity.md) | Market-Data Provider Quirks, Venue Precedence, and Session Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0045](0045-openfigi-security-search-matching.md) | OpenFIGI Script and Width-Truncation Matching Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
-| [ADR-0046](0046-pydantic-ai-wire-compatibility.md) | Pydantic AI 2.77.0 Provider Wire Compatibility Choices | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0046](0046-pydantic-ai-wire-compatibility.md) | Pydantic AI 2.77.0 Provider Wire Compatibility Choices | Proposed |
 | [ADR-0047](0047-runtime-freshness-alerts-and-live-overlays.md) | Runtime Freshness, Live Alerts, Overlay Verification, and Worker Readiness | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed |
 | [ADR-0049](0049-valuation-model-contracts-and-decision-days.md) | Valuation Model Baseline Provenance, Data Versions, Decision Days, and Read-Only Evidence Checks | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |

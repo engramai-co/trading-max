@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Proposed
 
 ## Context
 
@@ -16,7 +16,7 @@ When generating Simplified Chinese company summaries from a company's own Englis
 
 ## Consequences
 
-- Rejected candidate lines trigger a model retry rather than publishing guessed currencies, invented precision, or copied English prose.
+- The [chat verifier](0054-assistant-verified-grounding.md) can request one repair before saving the first block. Once the [preset turn](0171-maxai-preset-turns.md) returns its blocks, a failed `faithful()` check ends the [reading](../../hub/api/trading_max_api/agent/readings.py) with `provider_invalid_output`. The Hub leaves the failed summary out of the cache. The caller can request a new reading.
 - Valid English sentences that mix `"millions"` with an exact count (for example `"in 12 markets"`) must be restated qualitatively in Chinese without numerals until or unless the verifier supports clause-scoped quantity alignment.
 - Company-summary restatement rules evolve independently from provider SDK baselines and offline MaxAI-Bench calibration sets.
 - References: [restatement.py](../../hub/api/trading_max_api/agent/restatement.py), [research_roles.py](../../hub/api/trading_max_api/agent/research_roles.py), [test_company_summary.py](../../hub/api/tests/test_company_summary.py).

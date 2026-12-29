@@ -28,6 +28,15 @@ describe("dates in readings and replies", () => {
 });
 
 describe("assistant evidence routing", () => {
+  it("keeps bound strings, dropping unbound numbers except event pagination", () => {
+    const input = {ticker:"SYNT", cursor:2, limit:5, offset:9};
+    const args = (tool: string, output = {}) =>
+      completedEvidence(fieldReply(tool, output, "/status", input)).get("ev_local")?.ref.arguments;
+    expect(args("list_holdings", {bound_arguments:{limit:"10"}})).toEqual({ticker:"SYNT", limit:"10"});
+    for (const tool of ["upcoming_events", "news_and_events"]) {
+      expect(args(tool)).toEqual({ticker:"SYNT", cursor:"2", limit:"5"});
+    }
+  });
   it("routes the tool call's actual scope and ticker", () => {
     const ref = {evidenceId:"ev_test", source:"holdings" as const, tool:"list_holdings", arguments:{scope:"isa",ticker:"SYNT"}};
     expect(evidenceHref(ref)).toBe("/holdings?account=B&q=SYNT&evidence=list_holdings");

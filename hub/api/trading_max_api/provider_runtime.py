@@ -13,6 +13,7 @@ from pydantic_ai import CancellationToken
 from pydantic_ai.providers.openai_codex import OpenAICodexCredentialSource
 from trading_max.infrastructure.sqlite import SqliteDatabase
 from trading_max.llm import ModelConnection
+from trading_max.llm.model import TraceRequest
 from trading_max.llm_defaults import normalize_reasoning_for_model
 from trading_max.synthesis.providers import create_provider
 
@@ -293,6 +294,7 @@ def make_provider_factory(
     credentials: CredentialStore,
     *,
     stop: threading.Event | None = None,
+    trace_request: TraceRequest | None = None,
 ) -> Callable[[str | None], Any]:
     """Return a provider factory shared by API and dedicated worker processes.
 
@@ -377,7 +379,9 @@ def make_provider_factory(
                 api_key=secret,
                 base_url=spec.base_url,
             )
-        provider.connection = replace(provider.connection, database=preferences.database)
+        provider.connection = replace(
+            provider.connection, database=preferences.database, trace_request=trace_request
+        )
         return _annotate_provider(
             provider,
             route,
