@@ -490,8 +490,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   const userScrolledUpRef = useRef(false);
   const lastScrollTopRef = useRef(0);
   const streamingFollowEligibleRef = useRef(false);
-  const retryFollowOnReleaseRef = useRef(false);
-  const retryHandoffCheckPendingRef = useRef(false);
   const retryPauseFollowRef = useRef(false);
   const statusNodesRef = useRef<Map<string, HTMLElement>>(new Map());
   const turnArticleNodesRef = useRef<Map<string, HTMLElement>>(new Map());
@@ -535,8 +533,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       ? Math.ceil(turnBody.getBoundingClientRect().height || turnBody.offsetHeight)
       : 0;
     streamingFollowEligibleRef.current = false;
-    retryFollowOnReleaseRef.current = false;
-    retryHandoffCheckPendingRef.current = false;
     retryPauseFollowRef.current = false;
     setRetryHandoffHold(false);
     setSettleHold(true);
@@ -692,12 +688,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
   }, [initial.messages.length]);
   useEffect(() => {
     if (!retryHandoffHold) return;
-    const frame = requestAnimationFrame(() => {
-      if (!retryFollowOnReleaseRef.current || userScrolledUpRef.current) {
-        retryPauseFollowRef.current = true;
-      }
-      setRetryHandoffHold(false);
-    });
+    const frame = requestAnimationFrame(() => setRetryHandoffHold(false));
     return () => cancelAnimationFrame(frame);
   }, [retryHandoffHold]);
   useEffect(() => {
@@ -779,7 +770,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       if (statusNode) {
         pendingRetryFocusRef.current = null;
         handoffRetryFocus(statusNode, textareaElement.current, scroller.current);
-        if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
+        if (scroller.current) readTranscriptScroll(scroller.current);
         retryFocusDone = true;
       } else if (turnStore.active?.userMessageId !== targetId) {
         pendingRetryFocusRef.current = null;
@@ -789,28 +780,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         focusAssistantControl(textareaElement.current);
       }
     }
-    if (
-      retryHandoffCheckPendingRef.current &&
-      !pendingSettleAnchorRef.current &&
-      !pendingRetryFocusRef.current
-    ) {
-      retryHandoffCheckPendingRef.current = false;
-      if (retryFollowOnReleaseRef.current && scroller.current) {
-        const distanceFromBottom =
-          scroller.current.scrollHeight -
-          scroller.current.clientHeight -
-          scroller.current.scrollTop;
-        if (distanceFromBottom > 4) {
-          retryFollowOnReleaseRef.current = false;
-        }
-      }
-    }
     if (retryFocusDone) return;
     if (focusedStatusTurnRef.current && turnStore.active?.userMessageId !== focusedStatusTurnRef.current) {
       focusedStatusTurnRef.current = null;
       handoffCompletedStatusFocus(true, textareaElement.current);
     }
-  }, [followTranscript, turnStore, messages, reservedHeights, isStreamingFollowEligible]);
+  }, [followTranscript, readTranscriptScroll, turnStore, messages, reservedHeights, isStreamingFollowEligible]);
   useEffect(() => {
     if (open && wasHistory.current.history && !history && wasHistory.current.sequence === handoff?.sequence) {
       if (!focusAssistantControl(historyButton.current)) {
@@ -906,8 +881,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     if (!params.replaceUserMessageId) {
       const viewport = scroller.current;
       if (viewport) readTranscriptScroll(viewport);
-      retryFollowOnReleaseRef.current = false;
-      retryHandoffCheckPendingRef.current = false;
       retryPauseFollowRef.current = false;
       streamingFollowEligibleRef.current = true;
       setRetryHandoffHold(false);
@@ -971,8 +944,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     setReservedHeights({});
     setServerVerifyingTurns({});
     streamingFollowEligibleRef.current = false;
-    retryFollowOnReleaseRef.current = false;
-    retryHandoffCheckPendingRef.current = false;
     retryPauseFollowRef.current = false;
     setRetryHandoffHold(false);
     setSettleHold(false);
@@ -1060,14 +1031,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         ? Math.ceil(measuredNode.getBoundingClientRect().height || measuredNode.offsetHeight)
         : 0;
       const viewport = scroller.current;
-      const wasAtBottom = Boolean(
-        !userScrolledUpRef.current &&
-          (!viewport || viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4),
-      );
       streamingFollowEligibleRef.current = false;
-      retryFollowOnReleaseRef.current = wasAtBottom;
-      retryHandoffCheckPendingRef.current = true;
-      retryPauseFollowRef.current = false;
+      retryPauseFollowRef.current = viewport !== null && readTranscriptScroll(viewport) - viewport.scrollTop > 4;
       setSettleHold(false);
       setRetryHandoffHold(true);
       if (measuredHeight > 0) {
@@ -1347,8 +1312,6 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     <ThreadPrimitive.ScrollToBottom className={`mx-assistant-jump relative [margin-block-end:5px] [margin-block-start:-43px] inline-flex items-center gap-mx-xs self-center [&:disabled:not(:focus-visible)]:invisible ${questionClass}`} onClick={() => {
       userScrolledUpRef.current = false;
       retryPauseFollowRef.current = false;
-      retryFollowOnReleaseRef.current = true;
-      retryHandoffCheckPendingRef.current = false;
       setRetryHandoffHold(false);
       focusAssistantControl(scroller.current);
     }}>

@@ -258,6 +258,7 @@ def test_partial_sync_retains_only_previously_verified_failed_account(
         )
     stage.sync = SimpleNamespace(sync=sync)
     result = stage.run(context)
+    assert result.artifacts[0].key == "raw/trading212/invest.json"
     selection = store.get_json(result.artifacts[-1].artifact_id).payload
     assert selection["sync_errors"] == {"isa": "broker.sync_failed"}
     if previous:
@@ -281,6 +282,7 @@ def test_intraday_summary_preserved_without_unverified_position_analysis(tmp_pat
     stage = BrokerSyncStage(tmp_path, store, sync=service, profiles=("invest",))
     result = stage.run(StageContext(job_id="live", scope="intraday", trigger="intraday"))
     ref = result.artifacts[0]
+    assert ref.key == "raw/trading212/live/invest.json"
     assert ref.quality.coverage == "live_snapshot_only; positions_unreconciled"
     assert "GBP -1.27" in result.warnings[-1]
     assert store.get_json(ref.artifact_id).payload["account_summary"]["totalValue"] == "110.00"

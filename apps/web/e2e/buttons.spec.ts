@@ -209,6 +209,7 @@ test.describe("button primitives, focus, loading stability, copy and touch targe
   });
 
   test("CopyButton announces via a sibling live region, keeps width, and reports clipboard failure", async ({ page, request }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await page.addInitScript(() => {
       localStorage.setItem("trading_max-locale", "en");
       let fail = false;
