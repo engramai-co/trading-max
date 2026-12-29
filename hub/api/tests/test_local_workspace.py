@@ -12,11 +12,13 @@ from unittest.mock import Mock
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from trading_max.application.account_selection import SELECTION_KEY
+from trading_max.analytics.historical_nav import HistoricalNavError
+from trading_max.application.account_selection import ACCOUNT_PROFILES, SELECTION_KEY
 from trading_max.application.account_stages import AccountSnapshotStage
 from trading_max.application.broker_stages import BrokerSyncStage
 from trading_max.application.broker_sync import BrokerSyncResult, Trading212BrokerSync
 from trading_max.application.errors import StageExecutionError
+from trading_max.application.nav_stages import AccountNavStage
 from trading_max.application.research_stages import TypedPublishSnapshotStage
 from trading_max.application.stages import StageContext, StageRegistry
 from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
@@ -140,6 +142,7 @@ def _synthetic_broker_result(
     profile: str,
     *,
     credential_fingerprint: str | None,
+    total: Decimal = Decimal("100"),
 ) -> BrokerSyncResult:
     snapshot = BrokerSnapshot(
         profile=profile,
@@ -147,8 +150,8 @@ def _synthetic_broker_result(
         fetched_at=datetime.now(UTC),
         account=BrokerAccountSummary(
             currency="GBP",
-            total_value=Decimal("100"),
-            cash_available=Decimal("100"),
+            total_value=total,
+            cash_available=total,
             investments_value=Decimal("0"),
             investments_cost=Decimal("0"),
             realized_profit_loss=Decimal("0"),
@@ -186,6 +189,55 @@ def _stub_legacy_keychain(monkeypatch, entries: dict[tuple[str, str], str] | Non
     monkeypatch.setattr(subprocess, "run", fake_security)
 
 
+def publish_balances(store, profiles, *, source, overrides=None):
+    artifacts = store.immutable_artifacts
+    stamp = "2026-08-01T12:00:00Z"
+    balances = {}
+    nav = {}
+    payloads = {SELECTION_KEY: {"profiles": list(profiles)}}
+    raw = []
+    for code, profile in ACCOUNT_PROFILES:
+        if profile not in profiles:
+            continue
+        snapshot = artifacts.put_json(
+            key=f"raw/trading212/{profile}.json",
+            payload={"profile": profile, "fetched_at": stamp, "account": {"total_value": "100"}},
+        )
+        raw.append(snapshot)
+        account = {
+            "profile": profile,
+            "fetched_at": stamp,
+            "total_value_gbp": "100",
+            "source": f"artifact:{snapshot.ref.artifact_id}",
+        }
+        payloads[f"account/{profile}.json"] = account
+        balances[code] = account
+        nav[code] = {"status": "current", "asOf": stamp}
+    payloads["account/broker_snapshot_metrics.json"] = {"accounts": balances}
+    payloads["account/nav/status.json"] = nav
+    payloads.update(overrides or {})
+    return store.publish_typed(
+        scope="accounts",
+        source=source,
+        artifacts=raw
+        + [
+            artifacts.put_json(key=key, payload=payload)
+            for key, payload in payloads.items()
+            if payload is not None
+        ],
+    )
+
+
+def _mock_publication(root, job, profiles=("invest",), **overrides):
+    store = ArtifactStore(root)
+    manifest = publish_balances(
+        store, profiles, source=f"{job.trigger}:{job.job_id}", overrides=overrides
+    ).model_copy(update={"run_id": job.snapshot_run_id})
+    store.latest_manifest = Mock(return_value=manifest)
+    store.load_manifest = Mock(return_value=manifest)
+    return store
+
+
 @pytest.fixture
 def local_client(tmp_path):
     root = tmp_path / "local-state"
@@ -221,8 +273,7 @@ def local_client(tmp_path):
     app.state.credential_store = InMemoryCredentialStore(
         {"trading212:invest": "synthetic-test-secret"}
     )
-    app.state.store = Mock()
-    app.state.store.latest_manifest.return_value = SimpleNamespace(run_id="test-run")
+    app.state.store = _mock_publication(root, job)
     app.state.bootstrap_error = None
     jobs = app.state.jobs = Mock()
     jobs.latest_refreshes.return_value = (job, None)
@@ -342,6 +393,7 @@ def test_disconnecting_account_blocks_confirming_old_dual_account_run(local_clie
         "isa": _account_fp("isa-hash", 1, "synthetic-isa-secret"),
     }
 
+    app.state.store = _mock_publication(app.state.settings.data_root, _job, ("invest", "isa"))
     first = client.post(
         "/v1/local-workspace/confirm",
         json={"runId": "test-run"},
@@ -380,7 +432,7 @@ def test_replacing_secret_in_credential_store_blocks_confirming_old_run(local_cl
     assert not (app.state.settings.data_root / RECEIPT).exists()
 
 
-@pytest.mark.parametrize("change_point", ["before_replace", "after_replace"])
+@pytest.mark.parametrize("change_point", ["before_replace", "after_replace", "new_run"])
 def test_concurrent_account_change_during_confirm_returns_409_and_never_confirms_new_account(
     local_client, monkeypatch, change_point
 ):
@@ -392,7 +444,9 @@ def test_concurrent_account_change_during_confirm_returns_409_and_never_confirms
         nonlocal calls
         calls += 1
         trigger_call = 2 if change_point == "before_replace" else 3
-        if calls == trigger_call:
+        if calls == trigger_call and change_point == "new_run":
+            app.state.store.latest_manifest.return_value = SimpleNamespace(run_id="later-run")
+        elif calls == trigger_call:
             app.state.credential_store.values["trading212:invest"] = "synthetic-concurrent-secret"
             app.state.settings_repository.list_integrations.return_value[0].revision = 2
             app.state.settings_repository.list_integrations.return_value[
@@ -454,8 +508,7 @@ def test_rebuilt_state_database_at_same_path_does_not_inherit_old_receipt(tmp_pa
         )
         app.state.settings_repository = repo
         app.state.credential_store = InMemoryCredentialStore({"trading212:invest": secret})
-        app.state.store = Mock()
-        app.state.store.latest_manifest.return_value = SimpleNamespace(run_id=run_id)
+        app.state.store = _mock_publication(state_root, job)
         app.state.bootstrap_error = None
         jobs = app.state.jobs = Mock()
         jobs.latest_refreshes.return_value = (job, None)
@@ -507,7 +560,18 @@ def test_rebuilt_state_database_at_same_path_does_not_inherit_old_receipt(tmp_pa
         repo_rebuilt.close()
 
 
-def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations(tmp_path):
+def _account_refresh_stages(store, broker_stage, publish_stage):
+    return [
+        broker_stage,
+        AccountSnapshotStage(store.data_root, store.immutable_artifacts),
+        AccountNavStage(store.immutable_artifacts, store.immutable_snapshots),
+        publish_stage,
+    ]
+
+
+def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations(
+    tmp_path, monkeypatch
+):
     state_root = tmp_path / "worker-workspace"
     state_root.mkdir()
     store = ArtifactStore(state_root)
@@ -540,6 +604,8 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
         test_status="succeeded",
     )
 
+    total = Decimal("100")
+
     class FakeBrokerSync:
         def sync(self, request):
             raw = credentials.get(f"trading212:{request.profile}")
@@ -550,35 +616,8 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 api_key=parsed["api_key"],
                 api_secret=parsed["api_secret"],
             )
-            snapshot = BrokerSnapshot(
-                profile=request.profile,
-                environment="live",
-                fetched_at=datetime.now(UTC),
-                account=BrokerAccountSummary(
-                    currency="GBP",
-                    total_value=Decimal("100"),
-                    cash_available=Decimal("100"),
-                    investments_value=Decimal("0"),
-                    investments_cost=Decimal("0"),
-                    realized_profit_loss=Decimal("0"),
-                    unrealized_profit_loss=Decimal("0"),
-                ),
-                positions=[],
-            )
-            return BrokerSyncResult(
-                profile=request.profile,
-                environment="live",
-                snapshot_path=str(state_root / f"{request.profile}.json"),
-                export_path=str(state_root / f"{request.profile}.csv"),
-                snapshot=snapshot,
-                reconciliation=ReconciliationResult(
-                    status="verified",
-                    checked_at=datetime.now(UTC),
-                    tolerance=Decimal("0"),
-                    ledger_instruments=0,
-                    api_instruments=0,
-                ),
-                credential_fingerprint=creds.fingerprint(),
+            return _synthetic_broker_result(
+                state_root, request.profile, credential_fingerprint=creds.fingerprint(), total=total
             )
 
     jobs = TypedJobManager(
@@ -607,7 +646,8 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
             store.immutable_artifacts,
             store.immutable_snapshots,
         )
-        jobs.registry = StageRegistry([broker_stage, publish_stage])
+        stages = _account_refresh_stages(store, broker_stage, publish_stage)
+        jobs.registry = StageRegistry(stages)
         worker = jobs._build_worker(worker_id="synthetic-worker", lease_seconds=60)
 
         def run_account_sync() -> str:
@@ -615,10 +655,7 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 "accounts",
                 trigger="on_demand",
                 skip_sync=False,
-                stages=[
-                    ("broker.sync", broker_stage.version),
-                    ("snapshot.publish", publish_stage.version),
-                ],
+                stages=[(stage.name, stage.version) for stage in stages],
             )
             assert worker.run_once()
             finished = jobs.get(queued.job_id)
@@ -640,17 +677,48 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
         app.state.jobs = jobs
 
         with TestClient(app) as client:
+
+            def confirm(run_id):
+                return client.post(
+                    "/v1/local-workspace/confirm",
+                    json={"runId": run_id},
+                    headers={"Authorization": "Bearer synthetic-token"},
+                )
+
             first_run = run_account_sync()
             assert store.read_json(first_run, SELECTION_KEY) == {"profiles": ["invest", "isa"]}
             status = client.get("/v1/local-workspace").json()
             assert status["connectedAccounts"] == ["invest", "isa"]
             assert status["canConfirm"] and not status["confirmed"]
 
-            confirmed = client.post(
-                "/v1/local-workspace/confirm",
-                json={"runId": first_run},
-                headers={"Authorization": "Bearer synthetic-token"},
+            total = Decimal("120")
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    jobs.registry.get("accounts.nav"),
+                    "_historical_export",
+                    Mock(side_effect=[HistoricalNavError("missing historical FX"), None]),
+                )
+                partial_run = run_account_sync()
+
+            nav = store.read_json(partial_run, "account/nav/status.json")
+            assert [nav[code]["status"] for code in ("A", "B")] == ["retained", "current"]
+            balances = store.read_json(partial_run, "account/broker_snapshot_metrics.json")[
+                "accounts"
+            ]
+            assert [Decimal(balances[code]["total_value_gbp"]) for code in ("A", "B")] == [100, 120]
+            partial = client.get("/v1/local-workspace").json()
+            assert partial["readiness"]["status"] == "ready"
+            assert not partial["canConfirm"]
+            assert confirm(partial_run).status_code == 409
+            assert not (state_root / RECEIPT).exists()
+
+            recovered_run = run_account_sync()
+            assert (
+                store.read_json(recovered_run, "account/nav/status.json")["A"]["status"]
+                == "current"
             )
+            assert confirm(first_run).status_code == 409
+            confirmed = confirm(recovered_run)
             assert confirmed.status_code == 200 and confirmed.json()["confirmed"]
 
             preferences.remove_integration(provider="trading212", profile="isa")
@@ -659,14 +727,7 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
             assert after_disconnect["connectedAccounts"] == ["invest"]
             assert not after_disconnect["confirmed"]
             assert not after_disconnect["canConfirm"]
-            assert (
-                client.post(
-                    "/v1/local-workspace/confirm",
-                    json={"runId": first_run},
-                    headers={"Authorization": "Bearer synthetic-token"},
-                ).status_code
-                == 409
-            )
+            assert confirm(recovered_run).status_code == 409
 
             second_run = run_account_sync()
             assert client.get("/v1/local-workspace").json()["canConfirm"]
@@ -675,25 +736,50 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
                 _t212_secret("synthetic-invest-key", "synthetic-new-secret"),
             )
             assert not client.get("/v1/local-workspace").json()["canConfirm"]
-            assert (
-                client.post(
-                    "/v1/local-workspace/confirm",
-                    json={"runId": second_run},
-                    headers={"Authorization": "Bearer synthetic-token"},
-                ).status_code
-                == 409
-            )
+            assert confirm(second_run).status_code == 409
 
             third_run = run_account_sync()
-            final = client.post(
-                "/v1/local-workspace/confirm",
-                json={"runId": third_run},
-                headers={"Authorization": "Bearer synthetic-token"},
-            )
+            final = confirm(third_run)
             assert final.status_code == 200 and final.json()["confirmed"]
     finally:
         jobs.close()
         preferences.close()
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"account/nav/status.json": None},
+        {"account/nav/status.json": {}},
+        {"account/nav/status.json": {"A": {"status": "current"}}},
+        {"account/nav/status.json": {"A": {"status": "current", "asOf": "2026-07-31T12:00:00Z"}}},
+        {"account/nav/status.json": {"A": {"status": "baseline", "asOf": "2026-08-01T12:00:00Z"}}},
+        {"account/nav/status.json": {"A": {"status": "unavailable"}}},
+        {"account/invest.json": None},
+        {"account/broker_snapshot_metrics.json": {"accounts": {}}},
+        {"account/broker_snapshot_metrics.json": {"accounts": None}},
+        {SELECTION_KEY: {"profiles": ["isa"]}},
+        {SELECTION_KEY: {"profiles": ["invest"], "sync_errors": {"isa": "broker.sync_failed"}}},
+        {
+            "account/intraday/broker_values.json": {
+                "accounts": {"A": {"fetched_at": "2026-08-01T13:00:00Z", "total_value_gbp": "120"}}
+            }
+        },
+    ],
+)
+def test_incomplete_publication_cannot_confirm(local_client, overrides):
+    client, app, job = local_client
+    app.state.store = _mock_publication(app.state.settings.data_root, job, **overrides)
+    assert not client.get("/v1/local-workspace").json()["canConfirm"]
+    assert (
+        client.post(
+            "/v1/local-workspace/confirm",
+            json={"runId": job.snapshot_run_id},
+            headers={"Authorization": "Bearer synthetic-token"},
+        ).status_code
+        == 409
+    )
+    assert not (app.state.settings.data_root / RECEIPT).exists()
 
 
 @pytest.mark.parametrize(
@@ -997,7 +1083,8 @@ def test_local_workstation_real_adapter_computes_fingerprints_and_confirms(tmp_p
 
     real_sync.sync = recording_sync
     broker_stage.sync = real_sync
-    jobs.registry = StageRegistry([broker_stage, publish_stage])
+    stages = _account_refresh_stages(app.state.store, broker_stage, publish_stage)
+    jobs.registry = StageRegistry(stages)
     worker = jobs._build_worker(worker_id="local-real-worker", lease_seconds=60)
 
     with TestClient(app) as client:
@@ -1005,10 +1092,7 @@ def test_local_workstation_real_adapter_computes_fingerprints_and_confirms(tmp_p
             "accounts",
             trigger="on_demand",
             skip_sync=False,
-            stages=[
-                ("broker.sync", broker_stage.version),
-                ("snapshot.publish", publish_stage.version),
-            ],
+            stages=[(stage.name, stage.version) for stage in stages],
         )
         assert worker.run_once()
         finished = jobs.get(queued.job_id)
@@ -1316,7 +1400,8 @@ def test_scoped_keychain_source_install_refreshes_and_confirms_with_worker_accou
             store.immutable_artifacts,
             store.immutable_snapshots,
         )
-        jobs.registry = StageRegistry([broker_stage, publish_stage])
+        stages = _account_refresh_stages(store, broker_stage, publish_stage)
+        jobs.registry = StageRegistry(stages)
         worker = jobs._build_worker(worker_id="legacy-keychain-worker", lease_seconds=60)
 
         app = FastAPI()
@@ -1341,8 +1426,7 @@ def test_scoped_keychain_source_install_refreshes_and_confirms_with_worker_accou
 
             original_stage_specs = jobs._stage_specs
             jobs._stage_specs = lambda scope, *, skip_sync, trigger="on_demand": [
-                ("broker.sync", broker_stage.version, "Sync broker data"),
-                ("snapshot.publish", publish_stage.version, "Publish immutable snapshot"),
+                (stage.name, stage.version, stage.name) for stage in stages
             ]
             try:
                 refresh = client.post(
@@ -1495,7 +1579,8 @@ def test_local_workstation_partial_keychain_syncs_and_confirms_only_verified_acc
 
     synced_profiles: list[str] = []
     broker_stage.sync = _real_broker_sync(state_root, credentials, synced_profiles=synced_profiles)
-    jobs.registry = StageRegistry([broker_stage, publish_stage])
+    stages = _account_refresh_stages(app.state.store, broker_stage, publish_stage)
+    jobs.registry = StageRegistry(stages)
     worker = jobs._build_worker(worker_id="partial-keychain-worker", lease_seconds=60)
 
     with TestClient(app) as client:
@@ -1506,8 +1591,7 @@ def test_local_workstation_partial_keychain_syncs_and_confirms_only_verified_acc
 
         original_stage_specs = jobs._stage_specs
         jobs._stage_specs = lambda scope, *, skip_sync, trigger="on_demand": [
-            ("broker.sync", broker_stage.version, "Sync broker data"),
-            ("snapshot.publish", publish_stage.version, "Publish immutable snapshot"),
+            (stage.name, stage.version, stage.name) for stage in stages
         ]
         try:
             refresh = client.post(
