@@ -591,6 +591,15 @@ class AccountNavStage:
                     row.get("PerformanceStatus") == "eligible"
                     for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                 )
+                awaiting_cash = (
+                    prior_flows is not None
+                    and not prior_flows.verified
+                    and previous_bytes is not None
+                    and any(
+                        row.get("PerformanceStatus") == "missing_dated_cash_events"
+                        for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
+                    )
+                )
                 if (
                     not can_extend_flows
                     and not is_initial_baseline
@@ -598,7 +607,7 @@ class AccountNavStage:
                     and ledger_source is not None
                     and (prior_flows is None or prior_flows.source_digest != source_digest)
                 ):
-                    can_extend_flows = all(
+                    can_extend_flows = awaiting_cash or all(
                         re.fullmatch(r"[+-]?0+(?:[.]0+)?", row.get("MarketValueGBP") or "")
                         for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                     )
@@ -709,6 +718,8 @@ class AccountNavStage:
                 and reconstruction.broker_anchor_cash_adjustment_gbp is not None
                 else None
             )
+            if reconstruction is None and awaiting_cash:
+                cash_anchor_warning = f"account {code} returns await dated cash events"
             warning = reconstruction_warning if reconstruction is not None else baseline_warning
             if is_initial_baseline and reconstruction is None:
                 warnings.append(warning)
