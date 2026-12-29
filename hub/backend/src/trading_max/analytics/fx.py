@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 
 import pandas as pd
@@ -130,7 +131,8 @@ class HistoricalFxResolver:
         self.cache_root = cache_root
         self.history_loader = history_loader
         self._quotes: dict[tuple[str, int], list[FxQuote]] = {}
-        self._loaded_through: dict[tuple[str, int], date] = {}
+        self._checked: dict[tuple[str, int], set[date]] = {}
+        self._today: date | None = None
 
     def __call__(self, currency: str, occurred_at: datetime) -> FxQuote | None:
         currency = normalized_currency(currency)
@@ -138,19 +140,50 @@ class HistoricalFxResolver:
             return None
         occurred_at = occurred_at.astimezone(UTC)
         key = (currency, occurred_at.year)
-        yesterday = self.clock().astimezone(UTC).date() - timedelta(days=1)
-        through = min(date(occurred_at.year, 12, 31), yesterday)
-        if key not in self._quotes or self._loaded_through[key] < through:
-            self._quotes[key] = self._load(currency, occurred_at.year, through)
-            self._loaded_through[key] = through
-        eligible = [
-            quote
-            for quote in self._quotes[key]
-            if timedelta(0) <= occurred_at - quote.observed_at < MAX_FX_AGE
-        ]
-        return max(eligible, key=lambda quote: quote.observed_at) if eligible else None
+        today = self.clock().astimezone(UTC).date()
+        if self._today != today:
+            self._quotes.clear()
+            self._checked.clear()
+            self._today = today
+        through = min(date(occurred_at.year, 12, 31), today - timedelta(days=1))
+        if key not in self._quotes:
+            self._checked[key] = set()
+            self._quotes[key] = self._load(*key, through)
+            self._checked[key].update(
+                quote.observed_at.date() - timedelta(days=1) for quote in self._quotes[key]
+            )
 
-    def _load(self, currency: str, year: int, end: date) -> list[FxQuote]:
+        def latest() -> FxQuote | None:
+            eligible = (
+                quote
+                for quote in self._quotes[key]
+                if timedelta(0) <= occurred_at - quote.observed_at < MAX_FX_AGE
+            )
+            return max(eligible, key=lambda quote: quote.observed_at, default=None)
+
+        quote = latest()
+        if quote is not None:
+            return quote
+        checked = self._checked[key]
+        target = min(through, occurred_at.date() - timedelta(days=1))
+        earliest = occurred_at.date() - MAX_FX_AGE
+        while target >= earliest and target in checked:
+            target -= timedelta(days=1)
+        if target < earliest:
+            return None
+        start = max(
+            (day + timedelta(days=1) for day in checked if day < target),
+            default=date(occurred_at.year, 1, 1) - MAX_FX_AGE,
+        )
+        end = min(
+            (day - timedelta(days=1) for day in checked if target < day <= through), default=through
+        )
+        self._quotes[key] = self._load(*key, end, gap_start=start)
+        return latest()
+
+    def _load(
+        self, currency: str, year: int, end: date, *, gap_start: date | None = None
+    ) -> list[FxQuote]:
         start = date(year, 1, 1) - MAX_FX_AGE
         path = self.cache_root / f"{FX_CACHE_VERSION}-{currency}-{year}.json"
         old: list[FxQuote] = []
@@ -169,13 +202,16 @@ class HistoricalFxResolver:
         except (OSError, ValueError, TypeError, KeyError, InvalidOperation):
             old = []
             covered_until = date.min
-        if old and covered_until >= end:
+        if gap_start is None and old and covered_until >= end:
             return old
         if end < start:
             return old
         loader = self.history_loader or market_history.daily_history
         symbol = f"GBP{currency}=X"
-        request_start = max(start, covered_until - MAX_FX_AGE) if old else start
+        request_start = gap_start or (max(start, covered_until - MAX_FX_AGE) if old else start)
+        self._checked[currency, year].update(
+            request_start + timedelta(days=i) for i in range((end - request_start).days + 1)
+        )
         try:
             frame = loader(symbol, request_start, end)
         except (OSError, RuntimeError, YFException):
@@ -205,7 +241,7 @@ class HistoricalFxResolver:
             payload = {
                 "version": FX_CACHE_VERSION,
                 "currency": currency,
-                "covered_until": end.isoformat(),
+                "covered_until": max(covered_until, end).isoformat(),
                 "quotes": [quote.as_dict() for quote in result],
             }
             self.cache_root.mkdir(parents=True, exist_ok=True)
@@ -221,3 +257,8 @@ class HistoricalFxResolver:
             finally:
                 Path(temporary).unlink(missing_ok=True)
         return result
+
+
+@lru_cache(maxsize=1)
+def historical_fx_for_job(state_root: Path, job_id: str) -> HistoricalFxResolver:
+    return HistoricalFxResolver(state_root / "raw" / "fx")

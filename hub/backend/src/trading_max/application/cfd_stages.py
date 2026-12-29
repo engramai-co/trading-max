@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from trading_max.analytics.cfd import CfdAnalysis, CfdEvent, CfdLedger, analyse_cfd_ledger
-from trading_max.analytics.fx import FxResolver, HistoricalFxResolver
+from trading_max.analytics.fx import FxResolver, historical_fx_for_job
 from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
 from trading_max.ingestion.cfd_imports import CfdImportStore
@@ -256,11 +256,8 @@ class CfdAccountStage:
         *,
         fx_resolver: FxResolver | None = None,
     ) -> None:
-        self.fx_resolver = (
-            fx_resolver
-            if fx_resolver is not None
-            else HistoricalFxResolver(state_root / "raw" / "fx")
-        )
+        self.state_root = state_root.expanduser().resolve()
+        self.fx_resolver = fx_resolver
         self.imports = CfdImportStore(state_root)
         self.artifacts = artifacts
         self.snapshots = SnapshotStore(state_root)
@@ -323,7 +320,12 @@ class CfdAccountStage:
         if ledger is None:
             return StageResult(metadata={"cfd_imported": False})
         try:
-            analysis = analyse_cfd_ledger(ledger, fx_resolver=self.fx_resolver)
+            analysis = analyse_cfd_ledger(
+                ledger,
+                fx_resolver=self.fx_resolver
+                if self.fx_resolver is not None
+                else historical_fx_for_job(self.state_root, context.job_id),
+            )
         except Exception as exc:
             raise StageExecutionError("account.cfd_analysis_failed", str(exc)) from exc
         if analysis is None:

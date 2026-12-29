@@ -14,4 +14,6 @@ Use sterling settlement totals or a broker rate with a proven GBP or GBX leg. Ke
 
 Compare native fills for matching currencies. Carry the native price across holidays and convert at the valuation day's rate. Decision review retains pending sessions within the same limit.
 
-With no completed FX history, fail reconstruction so the existing recovery path preserves prior valuations. For individual gaps, record source, currency, quote date and limit in `FxEvidence`. Leave affected amounts blank and mark returns `unavailable_fx` from that interval. Keep earlier verified returns and broker marks. Retry on refresh and rebuild legacy flows.
+Fail reconstruction when required FX history has no completed close. A replay with a single valuation day also fails on any required FX gap, including a stale close. The recovery path preserves prior valuations.
+
+For individual gaps across multiple valuation days, record source, currency, quote date and limit in `FxEvidence`. Leave affected amounts blank and mark returns `unavailable_fx` from that interval. The [unsourced negative position status](0149-unsourced-positions.md) takes precedence. Keep earlier verified returns and broker marks. Retry on refresh and rebuild legacy flows.

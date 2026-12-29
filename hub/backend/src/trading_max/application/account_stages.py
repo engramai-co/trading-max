@@ -12,7 +12,7 @@ from trading_max.analytics.accounts import (
     intraday_account_value,
     metrics_from_snapshot_file,
 )
-from trading_max.analytics.fx import FxResolver, HistoricalFxResolver
+from trading_max.analytics.fx import FxResolver, historical_fx_for_job
 from trading_max.analytics.ledger import (
     load_transactions,
     normalize_transactions_gbp,
@@ -296,9 +296,9 @@ class AccountPolicyStage:
         self.state_root = state_root.expanduser().resolve()
         self.artifacts = artifacts
         self.profiles = profiles
-        self.fx_resolver = fx_resolver or HistoricalFxResolver(self.state_root / "raw" / "fx")
+        self.fx_resolver = fx_resolver
 
-    def _transactions(self, profile: str):
+    def _transactions(self, profile: str, job_id: str = ""):
         path = latest_export_path(
             profile,
             data_root=self.state_root / "trading212",
@@ -310,7 +310,8 @@ class AccountPolicyStage:
             )
         try:
             return normalize_transactions_gbp(
-                load_transactions([path]), fx_resolver=self.fx_resolver
+                load_transactions([path]),
+                fx_resolver=self.fx_resolver or historical_fx_for_job(self.state_root, job_id),
             )
         except Exception as exc:
             raise StageExecutionError(
@@ -320,7 +321,7 @@ class AccountPolicyStage:
 
     def run(self, context: StageContext) -> StageResult:
         transactions = {
-            code: self._transactions(profile)
+            code: self._transactions(profile, context.job_id)
             for code, profile in selected_accounts(self.artifacts, context)
         }
         payload = policy_metrics(transactions)
@@ -366,9 +367,9 @@ class _AccountLedgerStage:
         self.state_root = state_root.expanduser().resolve()
         self.artifacts = artifacts
         self.profiles = profiles
-        self.fx_resolver = fx_resolver or HistoricalFxResolver(self.state_root / "raw" / "fx")
+        self.fx_resolver = fx_resolver
 
-    def _transactions(self, profile: str):
+    def _transactions(self, profile: str, job_id: str = ""):
         path = latest_export_path(
             profile,
             data_root=self.state_root / "trading212",
@@ -380,7 +381,8 @@ class _AccountLedgerStage:
             )
         try:
             return normalize_transactions_gbp(
-                load_transactions([path]), fx_resolver=self.fx_resolver
+                load_transactions([path]),
+                fx_resolver=self.fx_resolver or historical_fx_for_job(self.state_root, job_id),
             )
         except Exception as exc:
             raise StageExecutionError(
@@ -445,7 +447,7 @@ class AccountDilutedCostStage(_AccountLedgerStage):
         fx_evidence: dict[str, list] = {}
         try:
             for code, profile in selected_accounts(self.artifacts, context, self.profiles):
-                transactions = self._transactions(profile)
+                transactions = self._transactions(profile, context.job_id)
                 account_rows = diluted_cost_rows(
                     code,
                     transactions,
@@ -507,7 +509,7 @@ class AccountCapitalRecoveryStage(_AccountLedgerStage):
         fx_evidence: dict[str, list] = {}
         try:
             for code, profile in selected_accounts(self.artifacts, context, self.profiles):
-                transactions = self._transactions(profile)
+                transactions = self._transactions(profile, context.job_id)
                 account_rows, account_checks = capital_recovery_rows(
                     code,
                     transactions,

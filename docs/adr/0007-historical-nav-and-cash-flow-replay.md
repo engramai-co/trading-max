@@ -19,6 +19,7 @@ Trading 212 provides no historical daily account-valuation endpoint. Reconstruct
 ### Historical FX caching and outage handling
 
 - **Reject still-forming daily candles** — Yahoo Finance daily history responses can return the current UTC day's unfinalized candle even when queried through `end = today_utc - 1d`. Because cached rows become eligible at `available = close_date + 1d`, [`hub/backend/src/trading_max/analytics/fx.py`](../../hub/backend/src/trading_max/analytics/fx.py) (`HistoricalFxResolver._load`) discards any row whose `close_date` lies outside `[request_start, end]` before creating `FxQuote` records or writing the cache file.
+- **Retry missing ledger rates** — The yearly cache's `covered_until` tracks the request horizon. If no completed close qualifies under [ADR-0148](0148-point-in-time-fx.md), recheck the gap between known closes or previously requested ranges. Account stages share one attempt per gap per refresh. A new job or UTC day allows a new attempt, including for past years. Merge recovered closes without shortening the cached horizon.
 - **Local coverage on FX fetch failures** — `HistoricalFxResolver` logs a fixed warning on provider outages and reuses verified closes within the usual seven-day limit. Parsing and quote construction run outside the outage handler.
 
 ### Provider symbol discovery, caching, and listing reconciliation
