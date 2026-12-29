@@ -233,6 +233,7 @@ class AlpacaEnhancedPriceLoader:
             baseline.cadence_seconds,
             tuple(sorted(set(baseline.sessions) | set(day) | set(night))),
             quote_cadence_seconds=merged["cadence"],
+            splits=baseline.splits,
             freshness_windows=tuple((a, b, 600) for a, b in night),
         )
         self.memory[memo] = result

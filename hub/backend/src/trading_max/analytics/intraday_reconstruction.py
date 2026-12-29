@@ -18,6 +18,7 @@ import pandas as pd
 import yfinance as yf
 
 from .historical_nav import (
+    SPLIT_ACTIONS,
     BrokerObservations,
     HistoricalNavError,
     _candidate_symbols_from_ledger,
@@ -43,6 +44,7 @@ class IntradayPrices:
     sessions: tuple[tuple[pd.Timestamp, pd.Timestamp], ...] = ()
     quote_cadence_seconds: pd.Series | None = None
     freshness_windows: tuple[tuple[pd.Timestamp, pd.Timestamp, int], ...] = ()
+    splits: tuple[tuple[pd.Timestamp, float], ...] = ()
 
 
 IntradayPriceLoader = Callable[[str, pd.Timestamp, pd.Timestamp, str], IntradayPrices]
@@ -78,7 +80,9 @@ def completed_prices(
     close.index = ends
     close = close[~close.index.duplicated(keep="last")].dropna().sort_index()
     close = close[np.isfinite(close) & (close > 0)]
-    return IntradayPrices(close, currency, seconds, active_sessions)
+    return IntradayPrices(
+        close, currency, seconds, active_sessions, splits=tuple(split[split != 1].items())
+    )
 
 
 class CachedIntradayPriceLoader:
@@ -220,6 +224,11 @@ def _marks(prices: IntradayPrices, timeline: pd.DatetimeIndex) -> pd.Series:
     close = prices.close.sort_index()
     values = close.reindex(timeline, method="ffill")
     stamps = pd.Series(close.index, index=close.index).reindex(timeline, method="ffill")
+    for effective, ratio in prices.splits:
+        carried = (timeline >= effective) & (stamps <= effective)
+        values = values.mask(
+            carried, values / ratio if ratio > 0 and math.isfinite(ratio) else np.nan
+        )
     age = (pd.Series(timeline, index=timeline) - stamps).dt.total_seconds()
     valid = age <= prices.cadence_seconds * 2
     if prices.sessions:
@@ -240,7 +249,10 @@ def _marks(prices: IntradayPrices, timeline: pd.DatetimeIndex) -> pd.Series:
 
 
 def _combined_marks(
-    hourly: IntradayPrices, fine: IntradayPrices, timeline: pd.DatetimeIndex
+    hourly: IntradayPrices,
+    fine: IntradayPrices,
+    timeline: pd.DatetimeIndex,
+    split_times: tuple[pd.Timestamp, ...] = (),
 ) -> tuple[pd.Series, str, pd.Series]:
     """Select the newest completed observation before applying one freshness gate."""
     currencies = {p.currency for p in (hourly, fine) if p.currency}
@@ -265,11 +277,19 @@ def _combined_marks(
         ]
     )
     observations = observations[~observations.index.duplicated(keep="last")].sort_index()
+    splits = {}
+    for prices in (hourly, fine):
+        for effective, ratio in prices.splits:
+            if splits.setdefault(effective, ratio) != ratio:
+                splits[effective] = np.nan
+    for effective in split_times:
+        splits.setdefault(effective, np.nan)
     combined = IntradayPrices(
         observations["close"],
         currency,
         max(p.cadence_seconds for p in available),
         tuple(sorted({session for p in available for session in p.sessions})),
+        splits=tuple(splits.items()),
         freshness_windows=tuple(
             sorted({window for p in available for window in p.freshness_windows})
         ),
@@ -342,7 +362,9 @@ def reconstruct_intraday_account(
     cash_balances = cash_delta.cumsum().reindex(timeline, method="ffill").fillna(0)
     price_cadence = pd.Series(0, index=timeline)
 
-    def load_marks(symbol: str) -> tuple[pd.Series, str, pd.Series]:
+    def load_marks(
+        symbol: str, split_times: tuple[pd.Timestamp, ...] = ()
+    ) -> tuple[pd.Series, str, pd.Series]:
         try:
             hourly_prices = history_loader(symbol, start - pd.Timedelta(days=4), end, "1h")
         except Exception:
@@ -353,7 +375,7 @@ def reconstruct_intraday_account(
                 minute_prices = history_loader(symbol, recent, end, "5m")
             except Exception:
                 minute_prices = IntradayPrices(pd.Series(dtype=float), hourly_prices.currency, 300)
-        return _combined_marks(hourly_prices, minute_prices, timeline)
+        return _combined_marks(hourly_prices, minute_prices, timeline, split_times)
 
     fx: dict[str, pd.Series] = {"GBP": pd.Series(1.0, index=timeline)}
     fx_precision: dict[str, pd.Series] = {
@@ -393,6 +415,8 @@ def reconstruct_intraday_account(
             position.get("price_currency") or rows["TradeCurrency"].iloc[-1]
         ).upper()
         prices = pd.Series(np.nan, index=timeline)
+        split_rows = rows["Action"].str.strip().str.lower().isin(SPLIT_ACTIONS)
+        split_times = tuple(rows.loc[split_rows, "Time"])
         for symbol in _candidate_symbols_from_ledger(
             ticker,
             quote_currency,
@@ -400,7 +424,7 @@ def reconstruct_intraday_account(
             isin=identity.removeprefix("isin:") if identity.startswith("isin:") else None,
         ):
             try:
-                native, provider_currency, precision = load_marks(symbol)
+                native, provider_currency, precision = load_marks(symbol, split_times)
                 if not provider_currency:
                     continue
                 candidate = native / currency_rate(provider_currency)
