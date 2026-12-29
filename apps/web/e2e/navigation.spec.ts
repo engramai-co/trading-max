@@ -889,6 +889,7 @@ test.describe("workspace navigation refinements", () => {
     await expect(main).toHaveCSS("padding-left", "59px");
     await expect(main).toHaveCSS("padding-right", "47px");
     await expect(dock).toHaveCSS("height", "48px");
+    await expect(page.locator("html")).toHaveCSS("--shell-measured-dock-height", "48px");
     const skip = page.getByRole("link", { name: /跳到正文|Skip to content/ });
     await skip.focus();
     expect((await skip.boundingBox())!.x).toBeGreaterThanOrEqual(59);
