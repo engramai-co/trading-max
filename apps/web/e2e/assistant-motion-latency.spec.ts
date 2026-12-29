@@ -6,7 +6,7 @@ import { previewCitation } from "./citation-preview";
 const ROUNDS = 30;
 const P95_BUDGET_MS = 100;
 const SAMPLE_TIMEOUT_MS = 5000;
-
+const latencyTest = test.extend({ trace: "off" });
 const p95 = (values: number[]) =>
   [...values].sort((a, b) => a - b)[Math.ceil(values.length * 0.95) - 1];
 
@@ -476,11 +476,11 @@ test("paints verified blocks before the stream closes and replays the same answe
   expect(await answer.textContent()).toBe(liveText);
 });
 
-test("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", { tag: "@solo" }, async ({
+latencyTest("measures send, stop, toolStart, and verifying visual feedback p95 separately from activation event.timeStamp across 30 synthetic rounds", { tag: "@solo" }, async ({
   page,
   isMobile,
 }) => {
-  test.setTimeout(120_000);
+  latencyTest.setTimeout(120_000);
   await installSyntheticChatHarness(page);
   await page.goto("/analytics?scope=isa&range=3M");
   await page.locator("[data-assistant-trigger]").click();
