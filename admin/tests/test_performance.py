@@ -130,3 +130,82 @@ def test_unsettled_daily_counts(tmp_path):
         raw["unsettled"] = {}
         save(db, raw)
         assert not read_performance(db, START, END).unsettled
+
+
+def test_one_prior_day_cannot_establish_weekly_cost(tmp_path):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        raw = sample(END - 1, cost=5 * USD)
+        raw["models"].extend(sample(START - 1)["models"])
+        save(db, raw)
+        report = read_performance(db, START, END)
+        assert not report.alerts and not report.compared
+        digest = weekly.summary(db, START, END)
+        for body in (
+            dashboard.performance_section(report, END - 1),
+            *weekly.bodies(WEEK_ID, digest, "https://example.test/"),
+        ):
+            assert "前 7 天小计 $1.00（覆盖 1/7 天）" in body
+            assert "变贵" not in body
+
+
+@pytest.mark.parametrize("cost", [None, 5])
+def test_single_current_day_only_shows_subtotal(tmp_path, cost):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        raw = sample(START, cost=(cost or 0) * USD)
+        if cost is None:
+            raw["models"] = []
+        save(db, raw)
+        report = read_performance(db, START, END)
+        assert not report.alerts and not report.compared
+        digest = weekly.summary(db, START, END)
+        for body in (
+            dashboard.performance_section(report, END - 1),
+            *weekly.bodies(WEEK_ID, digest, "https://example.test/"),
+        ):
+            assert f"小计 ${cost or 0}.00（覆盖 1/7 天）" in body
+            assert "本周模型花费合计" not in body
+
+
+def test_complete_empty_ledger_is_a_zero_baseline(tmp_path):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        for when in (START, END):
+            save(db, dict(sample(when), models=[]))
+        digest = weekly.summary(db, START, END)
+        for body in weekly.bodies(WEEK_ID, digest, "https://example.test/"):
+            assert "本周模型花费合计 $0.00" in body
+        save(db, sample(END - 1, cost=5 * USD))
+        assert read_performance(db, START, END).alerts == ["变贵 · synthetic / demo $0.00 → $5.00"]
+
+
+@pytest.mark.parametrize("failed", [0, 20])
+def test_weekly_api_errors_with_unchanged_latency(tmp_path, failed):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        db.executemany(
+            "INSERT INTO rounds(observed,visible,host_guard,api_sqlite,worker_sqlite) VALUES (?,1,'ok','ok','ok')",
+            ((t,) for t in range(START, END, store.FRESH)),
+        )
+        for when, errors in ((START - 1, 0), (START, failed)):
+            raw = sample(when)
+            raw["api"]["research"][0][2] = errors
+            save(db, raw)
+        digest = weekly.summary(db, START, END)
+        for body in weekly.bodies(WEEK_ID, digest, "https://example.test/"):
+            assert ("上周未发现异常" in body) == (failed == 0)
+            assert ("无需处理" in body) == (failed == 0)
+            assert ("研究 · 20 次请求中有 20 次返回 5xx" in body) == bool(failed)
+            assert "变贵" not in body
+        if failed:
+            assert "5xx" in digest.headline and "无需处理" not in digest.lead
+
+
+def test_request_errors_keep_monitoring_gap_priority(tmp_path):
+    with closing(store.writer(tmp_path / "monitor.db")) as db:
+        raw = sample(START)
+        raw["api"]["settings"] = [[0, 3, 2, 3, *([0] * 9)]]
+        save(db, raw)
+        save(db, sample(START, instance="second"))
+        digest = weekly.summary(db, START, END)
+        assert digest.headline == "周末状态待确认"
+        for body in weekly.bodies(WEEK_ID, digest, "https://example.test/"):
+            assert "研究 · 40 次请求中有 2 次返回 5xx" in body
+            assert "设置 · 3 次请求中有 2 次返回 5xx" in body
