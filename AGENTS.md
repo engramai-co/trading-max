@@ -126,8 +126,8 @@ showed the same pattern.
 
 - `CI required` includes all four offline `@critical` Playwright shards on PRs.
   Main pushes and manual CI run the full Linux suite for observation.
-  Nightly macOS covers mobile and Mac-specific layouts but has not yet finished
-  within its 50-minute limit. Keep running the full
+  Nightly macOS runs mobile and Mac-specific desktop layouts in independent
+  jobs with a 50-minute limit each. Keep running the full
   suite locally before each release pull request against the seeded broker preview
   ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
   without a backend about 70 specs fail for environmental reasons. Read the

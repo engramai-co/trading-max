@@ -15,8 +15,10 @@ if [[ $1 != nightly ]]; then
     ip -j "$family" route show table main | jq -e 'all(.[]; .dev == "lo")'
   done
   export GIO_USE_NETWORK_MONITOR=base
+  npm --prefix apps/web run build
+elif [[ $2 == build ]]; then
+  exec npm --prefix apps/web run build
 fi
-npm --prefix apps/web run build
 .venv/bin/python -m tools.ci_preview --state-root "$TRADING_MAX_STATE_ROOT"
 .venv/bin/python tools/serve_broker_preview.py --state-root "$TRADING_MAX_STATE_ROOT" --port 8791 --web-port 3791 >"$work/api.log" 2>&1 &
 api=$!
@@ -43,15 +45,22 @@ CI_PREVIEW=$(cat "$TRADING_MAX_STATE_ROOT/CI_SYNTHETIC_V1")
 export CI_PREVIEW
 cd apps/web
 result=0
+reporter=line
 run_browser_tests() {
   node_modules/.bin/playwright test --config=e2e/ci.config.ts --retries=1 \
-    --fail-on-flaky-tests --reporter=line "$@" || result=1
+    --fail-on-flaky-tests --reporter="$reporter" "$@" || result=1
 }
 
 if [[ $1 == nightly ]]; then
-  run_browser_tests --project=mobile --workers=1 --grep @solo
-  run_browser_tests --project=mobile --workers=2 --grep-invert @solo
-  run_browser_tests --project=desktop --workers=1 --grep @mac-desktop
+  reporter=list
+  if [[ $3 == repeat ]]; then
+    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "shows sectors through index errors" sectors.spec.ts
+    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "phone handoff keeps touch focus" assistant-sidebar.spec.ts
+  elif [[ $3 == @* ]]; then
+    run_browser_tests --project="$2" --workers=1 --grep "$3"
+  else
+    run_browser_tests --project="$2" --shard="$3" --workers="${MOBILE_SHARD_WORKERS:-2}" --grep-invert @solo
+  fi
 elif [[ $3 == pull_request ]]; then
   run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
 else
