@@ -17,6 +17,7 @@ import math
 import sqlite3
 import time
 from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -29,7 +30,11 @@ from typing import Any, Literal, Protocol
 import numpy as np
 import pandas as pd
 
-from trading_max.analytics.cash_flow_history import AccountCashFlow, AccountCashFlowHistory
+from trading_max.analytics.cash_flow_history import (
+    EXTERNAL_CASH_TYPES,
+    AccountCashFlow,
+    AccountCashFlowHistory,
+)
 from trading_max.analytics.fx import MAX_FX_AGE, normalized_currency
 from trading_max.analytics.ledger import (
     UNSOURCED_POSITION,
@@ -1135,13 +1140,10 @@ def _supplemental_cash_events(
         elif raw_by_ref is not None:
             extra.add("<invalid>")
         _check_cash_only_currencies(raw_values, extra, required_currency)
-    exported_references = {
-        _identifier(value)
-        for value in transactions.get("ID", pd.Series(dtype=object))
-        if _identifier(value)
-    }
-    api_events: list[dict[str, Any]] = []
-    for item in items:
+    api_events: dict[int, dict[str, Any]] = {}
+    by_reference: dict[str, list[int]] = defaultdict(list)
+    wallet_legs: dict[pd.Timestamp, list[int]] = defaultdict(list)
+    for index, item in enumerate(items):
         if not isinstance(item, dict):
             continue
         event_type = str(item.get("type") or "").strip().upper()
@@ -1161,68 +1163,57 @@ def _supplemental_cash_events(
         currency = _identifier(item.get("currency"))
         if not currency:
             raise HistoricalNavError("wallet cash event has no currency")
-        api_events.append(
-            {
-                "type": event_type,
-                "timestamp": timestamp,
-                "amount": amount,
-                "currency": currency,
-                "reference": _identifier(item.get("reference")),
-            }
-        )
+        api_events[index] = {
+            "type": event_type,
+            "timestamp": timestamp,
+            "amount": amount,
+            "currency": currency,
+        }
+        if reference := _identifier(item.get("reference")):
+            by_reference[reference].append(index)
+        if event_type in {"DEPOSIT", "WITHDRAW"}:
+            wallet_legs[timestamp].append(index)
 
-    conversion_timestamps: set[pd.Timestamp] = set()
-    for timestamp, group in pd.DataFrame(api_events).groupby("timestamp") if api_events else ():
-        types = set(group["type"])
-        currencies = set(group["currency"])
-        if {"DEPOSIT", "WITHDRAW"}.issubset(types) and len(currencies) > 1:
-            conversion_timestamps.add(timestamp)
+    conversion_legs: set[int] = set()
+    for legs in wallet_legs.values():
+        if len(legs) == 2:
+            left, right = (api_events[index] for index in legs)
+            if left["type"] != right["type"] and left["currency"] != right["currency"]:
+                conversion_legs.update(legs)
 
-    exported_signatures: list[tuple[pd.Timestamp, str, int]] = []
+    by_second: dict[tuple[pd.Timestamp, str, int], list[pd.Timestamp | None]] = defaultdict(list)
     for row in transactions.itertuples(index=False):
-        exported_signatures.append(
-            (
-                row.Time.floor("s"),
-                str(row.TotalCurrency),
-                round(float(row.TotalN) * 100),
-            )
-        )
-
-    unmatched: list[dict[str, Any]] = []
-    available_signatures = list(exported_signatures)
-    for event in api_events:
-        if event["reference"] and event["reference"] in exported_references:
+        if matches := by_reference.get(_identifier(getattr(row, "ID", None))):
+            del api_events[matches.pop()]
             continue
-        signature = (
-            event["timestamp"].floor("s"),
-            event["currency"],
-            round(event["amount"] * 100),
-        )
-        try:
-            available_signatures.remove(signature)
-        except ValueError:
-            unmatched.append(event)
+        signature = row.Time.floor("s"), str(row.TotalCurrency), round(float(row.TotalN) * 100)
+        external = str(row.Action).strip().lower() in EXTERNAL_FLOW_ACTIONS
+        by_second[signature].append(row.BusinessDate if external else None)
 
-    exported_by_day: dict[tuple[pd.Timestamp, str], list[int]] = {}
-    for row in transactions.itertuples(index=False):
-        if str(row.Action).strip().lower() not in EXTERNAL_FLOW_ACTIONS:
-            continue
-        key = (row.BusinessDate, str(row.TotalCurrency))
-        exported_by_day.setdefault(key, []).append(round(float(row.TotalN) * 100))
+    for index in sorted(api_events, key=lambda i: i in conversion_legs):
+        event = api_events[index]
+        signature = event["timestamp"].floor("s"), event["currency"], round(event["amount"] * 100)
+        if rows := by_second.get(signature):
+            rows.pop()
+            del api_events[index]
 
+    by_day = Counter(
+        (day, currency, pennies)
+        for (_, currency, pennies), days in by_second.items()
+        for day in days
+        if day is not None
+    )
     result: list[SupplementalCashEvent] = []
-    available_by_day = {key: list(values) for key, values in exported_by_day.items()}
-    for event in unmatched:
-        is_conversion = event["timestamp"] in conversion_timestamps
-        is_external = event["type"] in {"DEPOSIT", "TRANSFER", "WITHDRAW"} and not is_conversion
+    for index, event in api_events.items():
+        is_external = event["type"] in EXTERNAL_CASH_TYPES and index not in conversion_legs
         if is_external:
-            key = (_business_date(event["timestamp"]), event["currency"])
-            pennies = round(event["amount"] * 100)
-            try:
-                available_by_day.setdefault(key, []).remove(pennies)
-            except ValueError:
-                pass
-            else:
+            key = (
+                _business_date(event["timestamp"]),
+                event["currency"],
+                round(event["amount"] * 100),
+            )
+            if by_day[key]:
+                by_day[key] -= 1
                 continue
         result.append(
             SupplementalCashEvent(
