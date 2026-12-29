@@ -143,17 +143,18 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
     wasReady.current = showThread;
     if (!ready && !pending && !suspended) lastControl.current = null;
     if (!open || searchOpen) return;
-    if (handoff && handoff.sequence !== focusedHandoff.current && showThread) {
+    const focusHandoff = () => {
+      if (!handoff || handoff.sequence === focusedHandoff.current || !showThread) return false;
       const target = overlay && handoff.touch
         ? panel.current?.querySelector<HTMLElement>("[data-assistant-dismiss]")
         : composer;
-      if (focusAssistantControl(target)) {
-        focusedHandoff.current = handoff.sequence;
-        needsOpeningFocus.current = false;
-        keyboardOpen.current = false;
-        return;
-      }
-    }
+      if (!focusAssistantControl(target)) return false;
+      focusedHandoff.current = handoff.sequence;
+      needsOpeningFocus.current = false;
+      keyboardOpen.current = false;
+      return true;
+    };
+    if (focusHandoff()) return;
     const active = document.activeElement;
     if (showThread && active && active !== document.body) wasInsidePanel.current = Boolean(panel.current?.contains(active));
     if (!needsOpeningFocus.current) {
@@ -177,7 +178,7 @@ export function AssistantPanel({ page, scopeLabel, searchOpen, overlay }: { over
     };
     if (!focusPanel() && needsOpeningFocus.current) {
       const frame = requestAnimationFrame(() => {
-        if (needsOpeningFocus.current) focusPanel();
+        if (needsOpeningFocus.current && !focusHandoff()) focusPanel();
       });
       return () => cancelAnimationFrame(frame);
     }
