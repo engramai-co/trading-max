@@ -99,6 +99,13 @@ def _upstream_json(
     return None
 
 
+def _partial_live_sync(artifacts: ContentAddressedArtifactStore, context: StageContext) -> bool:
+    if context.scope != "intraday":
+        return False
+    selection = _upstream_json(artifacts, context, SELECTION_KEY)
+    return bool(selection and selection.payload.get("sync_errors"))
+
+
 def _previous_json(
     artifacts: ContentAddressedArtifactStore,
     snapshots: SnapshotStore,
@@ -997,7 +1004,9 @@ class AccountIntradayNavStage:
 
     def run(self, context: StageContext) -> StageResult:
         status = _upstream_json(self.artifacts, context, "account/nav/status.json")
-        if status and any(row["status"] != "current" for row in status.payload.values()):
+        if _partial_live_sync(self.artifacts, context) or (
+            status and any(row["status"] != "current" for row in status.payload.values())
+        ):
             return StageResult(
                 artifacts=(), warnings=("Intraday anchor deferred until accounts align",)
             )
@@ -1310,6 +1319,8 @@ class AccountDayAttributionStage:
         return baseline_from_accounts(day, accounts)
 
     def run(self, context: StageContext) -> StageResult:
+        if _partial_live_sync(self.artifacts, context):
+            return StageResult()
         accounts: dict[str, dict] = {}
         dependencies: list[str] = []
         profiles: dict[str, str] = {}

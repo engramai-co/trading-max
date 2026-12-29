@@ -587,7 +587,8 @@ def build_dashboard_data(
         "totalInvestedGbp": total_invested,
         "totalUnrealizedPnlGbp": sum(account["unrealizedPnlGbp"] for account in accounts),
         "latestModelDayReturn": None
-        if (series and series[-1]["total"] is None)
+        if aligned
+        or (series and series[-1]["total"] is None)
         or any(v["status"] != "current" for v in status.values())
         else latest_model_return,
         "accounts": accounts,

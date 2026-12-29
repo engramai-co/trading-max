@@ -56,6 +56,21 @@ def _safe_broker_stage_message(profile: str, error_code: str, exc: Exception) ->
     return base
 
 
+def _profile_failure(profile: str, exc: Exception, code: str) -> StageExecutionError:
+    if isinstance(exc, Trading212RateLimitError):
+        code = "broker.rate_limited"
+    failure = StageExecutionError(
+        code,
+        _safe_broker_stage_message(profile, code, exc),
+        retryable=exc.retryable
+        if isinstance(exc, Trading212Error)
+        else not isinstance(exc, ValueError),
+    )
+    if not isinstance(exc, (Trading212Error, TimeoutError, ConnectionError, ValueError)):
+        raise failure from exc
+    return failure
+
+
 class BrokerSyncStage:
     """Fetch read-only broker data and persist its typed raw boundary."""
 
@@ -182,29 +197,7 @@ class BrokerSyncStage:
                     retryable=False,
                 ) from exc
             except Exception as exc:
-                retryable = (
-                    exc.retryable
-                    if isinstance(exc, Trading212Error)
-                    else not isinstance(exc, ValueError)
-                )
-                stage_code = (
-                    "broker.rate_limited"
-                    if isinstance(exc, Trading212RateLimitError)
-                    else "broker.sync_failed"
-                )
-                if not isinstance(
-                    exc, (Trading212Error, TimeoutError, ConnectionError, ValueError)
-                ):
-                    raise StageExecutionError(
-                        stage_code,
-                        _safe_broker_stage_message(profile, stage_code, exc),
-                        retryable=retryable,
-                    ) from exc
-                failures[profile] = StageExecutionError(
-                    stage_code,
-                    _safe_broker_stage_message(profile, stage_code, exc),
-                    retryable=retryable,
-                )
+                failures[profile] = _profile_failure(profile, exc, "broker.sync_failed")
                 continue
             if collect_fingerprints:
                 actual_secret_fp = getattr(result, "credential_fingerprint", None)
@@ -291,6 +284,7 @@ class BrokerSyncStage:
         )
         warnings = [base_warning]
         reads = self._first_reads(profiles, stack)
+        errors: dict[str, str] = {}
         for profile in profiles:
             try:
                 raw_snapshot = self.sync.snapshot_only(
@@ -319,21 +313,12 @@ class BrokerSyncStage:
                     exc.code, _safe_broker_stage_message(profile, exc.code, exc)
                 ) from exc
             except Exception as exc:
-                retryable = (
-                    exc.retryable
-                    if isinstance(exc, Trading212Error)
-                    else not isinstance(exc, ValueError)
-                )
-                stage_code = (
-                    "broker.rate_limited"
-                    if isinstance(exc, Trading212RateLimitError)
-                    else "broker.intraday_snapshot_failed"
-                )
-                raise StageExecutionError(
-                    stage_code,
-                    _safe_broker_stage_message(profile, stage_code, exc),
-                    retryable=retryable,
-                ) from exc
+                failure = _profile_failure(profile, exc, "broker.intraday_snapshot_failed")
+                errors[profile] = failure.code
+                if len(errors) == len(profiles):
+                    raise failure from exc
+                warnings.append(f"{profile} failed: {failure.code}")
+                continue
             reconciliation = broker_snapshot_reconciliation(snapshot)
             profile_warnings = [base_warning]
             if not reconciliation.positions_match_investments:
@@ -363,7 +348,7 @@ class BrokerSyncStage:
                 ),
             )
             refs.append(artifact.ref)
-        refs.append(self._selection(profiles))
+        refs.append(self._selection(tuple(p for p in profiles if p not in errors), errors=errors))
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
 

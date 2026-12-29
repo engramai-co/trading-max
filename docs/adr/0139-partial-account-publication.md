@@ -16,3 +16,13 @@ unavailable, only some accounts have live balances, or position observations
 do not match their own account balances. Separate fetch times within a
 complete broker snapshot are expected. Selecting an absent account shows
 unavailable data. A verified empty account can show zero.
+
+Isolate export download failures and live broker errors per account. A partial
+live collection advances only the successful observations. Keep the previous
+aligned totals, valuation history and attribution until the accounts align.
+
+Only a fresh verified broker fetch can satisfy a pending reconciliation.
+The observation must predate the job start and the fetch must cover its time.
+After partial success, retry checks still bound to that job using the same
+backoff as a failed job. A newer verified live observation, or a different
+verified artifact at the same instant, replaces the pending request.

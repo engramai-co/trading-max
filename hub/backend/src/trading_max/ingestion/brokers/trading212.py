@@ -858,6 +858,10 @@ class Trading212Client:
                     csv.writer(handle).writerow(sorted(REQUIRED_EXPORT_COLUMNS))
             _publish_export(temporary, destination)
             return destination
+        except httpx.RequestError as exc:
+            raise Trading212ExportError(
+                f"Trading 212 export download failed ({type(exc).__name__})"
+            ) from exc
         finally:
             if temporary.exists():
                 temporary.unlink()

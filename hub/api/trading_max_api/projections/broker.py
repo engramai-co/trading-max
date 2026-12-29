@@ -136,6 +136,8 @@ def overlay_live_broker_snapshot(
     if not overlaid:
         return canonical
     merged = {**canonical, "accounts": merged_accounts}
+    if live.get("aligned_totals") and not canonical.get("aligned_totals"):
+        merged["aligned_totals"] = live["aligned_totals"]
     if live.get("generated_at_utc"):
         merged["generated_at_utc"] = live["generated_at_utc"]
     return merged

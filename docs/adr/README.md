@@ -180,6 +180,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Superseded by ADR-0144 |
 | [ADR-0137](0137-cash-only-first-sync.md) | Publish funded GBP accounts before their first purchase | Accepted |
 | [ADR-0138](0138-migration-window.md) | Migration checksums and rollback window | Accepted |
+| [ADR-0139](0139-partial-account-publication.md) | Partial account publication | Not recorded |
 | [ADR-0140](0140-device-sessions.md) | Shared browser and iOS device sessions | Accepted |
 | [ADR-0141](0141-historical-holding-attribution.md) | Total holding contributions beyond five days from the full ledger replay | Accepted |
 | [ADR-0143](0143-request-body-limits.md) | Limit write bodies before parsing | Accepted |

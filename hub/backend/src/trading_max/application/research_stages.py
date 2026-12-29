@@ -1101,6 +1101,13 @@ def _merge_window_baselines(
     return WindowBaselines(days=days)
 
 
+def _aligned_totals(broker: dict) -> dict:
+    return broker.get("aligned_totals") or {
+        field: sum(float(a[field]) for a in broker["accounts"].values())
+        for field in ("total_value_gbp", "cash_gbp", "investments_value_gbp")
+    }
+
+
 class TypedPublishSnapshotStage:
     """Publish the exact artifact IDs produced by preceding typed stages."""
 
@@ -1508,18 +1515,58 @@ class TypedPublishSnapshotStage:
                 reconciled.append(ref)
         return reconciled
 
+    def _retain_live_accounts(
+        self, incoming: dict[str, ArtifactRef], prior: dict[str, ArtifactRef]
+    ):
+        key = "account/intraday/broker_values.json"
+        if key not in incoming or SELECTION_KEY not in incoming:
+            return
+        selection = self.artifacts.get_json(incoming[SELECTION_KEY].artifact_id).payload
+        errors = selection.get("sync_errors")
+        if not errors:
+            return
+        live = incoming[key]
+        values = self.artifacts.get_json(live.artifact_id).payload
+        dependencies = [live.artifact_id]
+        aligned = None
+        if key in prior:
+            previous = self.artifacts.get_json(prior[key].artifact_id).payload
+            dependencies.append(prior[key].artifact_id)
+            for code, profile in ACCOUNT_PROFILES:
+                old = previous["accounts"].get(code)
+                if profile in errors and old and old.get("positions_status") == "verified":
+                    values["accounts"][code] = old
+            if len(previous["accounts"]) == len(ACCOUNT_PROFILES):
+                aligned = previous
+        if BROKER_SNAPSHOT_KEY in prior:
+            canonical = self.artifacts.get_json(prior[BROKER_SNAPSHOT_KEY].artifact_id).payload
+            if not aligned or canonical.get("generated_at_utc", "") >= aligned["generated_at_utc"]:
+                aligned = canonical
+                dependencies.append(prior[BROKER_SNAPSHOT_KEY].artifact_id)
+        if aligned:
+            values["aligned_totals"] = _aligned_totals(aligned)
+        incoming[key] = self.artifacts.put_json(
+            key=key,
+            kind=live.kind,
+            payload=values,
+            producer_version=self.version,
+            dependency_artifact_ids=dependencies,
+            quality=ArtifactQuality(status="warning", warnings=["Partial live broker update"]),
+        ).ref
+
     def _isolate_nav(
         self, new_refs: list[ArtifactRef], prior: dict[str, ArtifactRef]
     ) -> list[ArtifactRef]:
         incoming = {ref.key: ref for ref in new_refs}
+        self._retain_live_accounts(incoming, prior)
         key = "account/nav/status.json"
         state = incoming.get(key) or prior.get(key)
         if not state:
-            return new_refs
+            return list(incoming.values())
         statuses = self.artifacts.get_json(state.artifact_id).payload
         failed = {code for code, row in statuses.items() if row["status"] != "current"}
         if not failed:
-            return new_refs
+            return list(incoming.values())
         for name in (
             DAY_ATTRIBUTION_KEY,
             DAY_BASELINE_KEY,
@@ -1560,10 +1607,7 @@ class TypedPublishSnapshotStage:
             if not broker["accounts"]:
                 raise StageExecutionError("account.nav_missing", "No fresh account valuation")
             broker["generated_at_utc"] = max(a["fetched_at"] for a in broker["accounts"].values())
-            broker["aligned_totals"] = original.get("aligned_totals") or {
-                field: sum(float(a[field]) for a in original["accounts"].values())
-                for field in ("total_value_gbp", "cash_gbp", "investments_value_gbp")
-            }
+            broker["aligned_totals"] = _aligned_totals(original)
             incoming[broker_key] = self.artifacts.put_json(
                 key=broker_key,
                 kind="account",
