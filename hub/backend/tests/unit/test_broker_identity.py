@@ -12,6 +12,7 @@ from trading_max.ingestion.brokers.trading212 import (
     ManagedAccountStore,
     Trading212Credentials,
     Trading212Error,
+    Trading212HTTPError,
 )
 
 from hub.backend.tests.unit.test_trading212_adapter import _FakeClient
@@ -57,10 +58,13 @@ class CashAccount(_FakeClient):
         return destination
 
 
-def _service(root, clients, key="synthetic-key"):
+def _service(root, clients, key="synthetic-key", environments=None):
     return Trading212BrokerSync(
         credentials_factory=lambda profile: Trading212Credentials(
-            profile=profile, api_key=key, api_secret="synthetic-secret"
+            profile=profile,
+            api_key=key,
+            api_secret="synthetic-secret",
+            environment=(environments or {}).get(profile),
         ),
         client_factory=lambda creds, env: clients[creds.profile],
         store_factory=lambda profile: ManagedAccountStore(profile, data_root=root / "trading212"),
@@ -257,28 +261,33 @@ def test_selected_profile_is_not_its_own_duplicate(tmp_path, request_today):
 
 
 @pytest.mark.parametrize("unavailable", ["invest", "isa"])
-def test_first_snapshot_timeout_allows_other_account_to_sync(tmp_path, request_today, unavailable):
+@pytest.mark.parametrize("intraday", [False, True])
+def test_first_snapshot_failure_allows_other_account_to_sync(
+    tmp_path, request_today, unavailable, intraday
+):
     class Unavailable(CashAccount):
         def snapshot(self, **kwargs):
+            if intraday:
+                raise Trading212HTTPError(401, "unauthorized")
             raise TimeoutError
 
     clients = {"invest": CashAccount(1001), "isa": CashAccount(1002)}
     clients[unavailable] = Unavailable(1003)
     artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
     stage = BrokerSyncStage(tmp_path, artifacts, sync=_service(tmp_path, clients))
-    result = stage.run(StageContext(job_id="sync", scope="accounts"))
+    scope = "intraday" if intraday else "accounts"
+    result = stage.run(StageContext(job_id="sync", scope=scope, trigger=scope))
     selected = artifacts.get_json(result.artifacts[-1].artifact_id).payload
     assert selected["profiles"] == [p for p in clients if p != unavailable]
-    assert selected["sync_errors"] == {unavailable: "broker.sync_failed"}
+    error = "broker.intraday_snapshot_failed" if intraday else "broker.sync_failed"
+    assert selected["sync_errors"] == {unavailable: error}
 
 
 @pytest.mark.parametrize("intraday", [False, True])
 def test_first_reads_respect_the_profile_environment(tmp_path, request_today, intraday):
     clients = {"invest": CashAccount(1001), "isa": CashAccount(1001)}
-    service = _service(tmp_path, clients)
     environments = {"invest": "live", "isa": "demo"}
-    connect = service._connection
-    service._connection = lambda profile, environment: connect(profile, environments[profile])
+    service = _service(tmp_path, clients, environments=environments)
     artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
     stage = BrokerSyncStage(tmp_path, artifacts, sync=service)
     result = stage.run(

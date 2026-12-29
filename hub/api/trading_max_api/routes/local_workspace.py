@@ -132,10 +132,12 @@ def _current_balances(store: ArtifactStore, job: JobRecord, profiles: list[str])
         if sorted(selection["profiles"]) != profiles or selection.get("sync_errors"):
             return False
         nav = store.read_json(run, "account/nav/status.json")
-        balances = published_broker(store, run)["accounts"]
+        broker = published_broker(store, run)
+        balances = broker["accounts"]
         expected = {code: profile for code, profile in ACCOUNT_PROFILES if profile in profiles}
         if (
-            not isinstance(balances, dict)
+            broker.get("aligned_totals")
+            or not isinstance(balances, dict)
             or len(expected) != len(profiles)
             or balances.keys() != expected.keys()
         ):

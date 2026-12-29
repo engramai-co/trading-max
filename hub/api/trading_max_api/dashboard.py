@@ -10,7 +10,7 @@ from trading_max.research.listing import broker_listing
 
 from .artifacts import ArtifactStore
 from .models import SnapshotManifest
-from .projections.broker import overlay_live_broker_snapshot, positions_observed_at
+from .projections.broker import broker_balances, overlay_live_broker_snapshot, positions_observed_at
 from .projections.day_change import holding_day_changes
 from .projections.listings import HoldingListingCalendars
 from .projections.nav import intraday_nav_points, latest_daily_return, latest_twr, nav_series
@@ -294,13 +294,13 @@ def published_positions(
 
 
 def broker_totals(broker: JsonObject) -> JsonObject:
-    return broker.get("aligned_totals") or {
-        key: sum(
-            number_value(row.get(key))
+    return {
+        "unrealized_profit_loss_gbp": sum(
+            number_value(row.get("unrealized_profit_loss_gbp"))
             for code, row in broker["accounts"].items()
             if code in ("A", "B")
-        )
-        for key in ("total_value_gbp", "cash_gbp", "investments_value_gbp")
+        ),
+        **broker_balances(broker),
     }
 
 
@@ -310,14 +310,7 @@ def published_broker(store: ArtifactStore, run_id: str) -> JsonObject:
         live_broker = store.read_json(run_id, "account/intraday/broker_values.json")
     except (FileNotFoundError, TypeError, ValueError):
         live_broker = None
-    merged = overlay_live_broker_snapshot(broker, live_broker)
-    if merged is not broker and any(
-        merged["accounts"][code] is row
-        for code, row in broker["accounts"].items()
-        if code in ("A", "B")
-    ):
-        merged["aligned_totals"] = broker_totals(broker)
-    return merged
+    return overlay_live_broker_snapshot(broker, live_broker)
 
 
 def published_account_status(store: ArtifactStore, manifest: SnapshotManifest) -> JsonObject:
@@ -585,9 +578,9 @@ def build_dashboard_data(
         ),
         "totalCashGbp": total_cash,
         "totalInvestedGbp": total_invested,
-        "totalUnrealizedPnlGbp": sum(account["unrealizedPnlGbp"] for account in accounts),
+        "totalUnrealizedPnlGbp": totals["unrealized_profit_loss_gbp"],
         "latestModelDayReturn": None
-        if aligned
+        if broker.get("aligned_totals")
         or (series and series[-1]["total"] is None)
         or any(v["status"] != "current" for v in status.values())
         else latest_model_return,

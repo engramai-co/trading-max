@@ -317,9 +317,9 @@ def _retained_holdings(store, manifest, view, account):
         total_invested_gbp=number_value(accounts[account].get("investments_value_gbp"))
         if account
         else totals["investments_value_gbp"],
-        total_unrealized_pnl_gbp=sum(
-            number_value(accounts[c].get("unrealized_profit_loss_gbp")) for c in selected
-        ),
+        total_unrealized_pnl_gbp=number_value(accounts[account].get("unrealized_profit_loss_gbp"))
+        if account
+        else totals["unrealized_profit_loss_gbp"],
     )
 
 

@@ -9,11 +9,17 @@ Keep the last aligned balance separate from account detail. Do not infer a
 combined return or transfer from different observations. If no account advances,
 leave the previous publication in place.
 
-Current and cited direct holdings use the same aligned invested balance.
-Weights use the total value of all investment accounts including cash, even
-when filtering by account. Omit weights when an account is retained or
-unavailable, only some accounts have live balances, or position observations
-do not match their own account balances. Separate fetch times within a
+The overview, direct holdings and MaxAI citations use the same aligned balance.
+On a partial refresh, retain total value, cash, invested value and, when
+available, unrealised P&L from the last complete observation. Individual
+accounts still show their own latest figures. Retained totals cannot confirm
+local setup.
+
+Direct holding weights use the total value of all investment accounts
+including cash, even when filtering by account. The overview chart uses
+invested value only. Omit portfolio weights and the chart when an account is
+retained or unavailable, only some accounts have live balances, or position
+observations do not match their own account balances. Separate fetch times within a
 complete broker snapshot are expected. Selecting an absent account shows
 unavailable data. A verified empty account can show zero.
 

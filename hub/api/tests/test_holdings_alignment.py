@@ -35,6 +35,7 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
                         "total_value_gbp": amount,
                         "investments_value_gbp": amount,
                         "cash_gbp": 0,
+                        "unrealized_profit_loss_gbp": amount - 100,
                         "positions": [{"ticker": code, "current_value_gbp": amount}],
                     }
                     for code in "AB"
@@ -59,6 +60,15 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
             live = client.get(PATH).json()
             cited = client.get(PATH, params=pin).json()
             selected = client.get(PATH, params={**pin, "account": "A"}).json()
+            overview = client.get("/v1/dashboard/lens/overview", params=pin).json()
+            assert selected["totalUnrealizedPnlGbp"] == value - 100
+            assert (
+                overview["citedAccount"]["unrealizedPnlGbp"]
+                == live["totalUnrealizedPnlGbp"]
+                == cited["totalUnrealizedPnlGbp"]
+                == (0 if retained else 20)
+            )
+            assert overview["citedAccount"]["investedGbp"] == live["totalInvestedGbp"]
             assert [row.get("allocationPct") for row in live["holdings"]] == (
                 [None, None] if retained else [0.5, 0.5]
             )

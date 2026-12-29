@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/locale-provider";
 import { fetchDashboardLens } from "@/lib/dashboard-lenses";
+import type { Holding } from "@/lib/types";
 import { ApiError } from "./data";
 import { OverviewHoldings } from "./overview-holdings";
 
@@ -22,6 +23,21 @@ function render(child: ReactNode) {
 }
 
 describe("OverviewHoldings failure and empty rendering", () => {
+  it("keeps positions without recomputing cross-account weights from mixed valuations", () => {
+    const holdings = [
+      { account: "A", ticker: "AAA", name: "Alpha", currentValueGbp: 125 },
+      { account: "B", ticker: "BBB", name: "Beta", currentValueGbp: 100 },
+    ] as Holding[];
+    const mixed = render(el(OverviewHoldings, { holdings, account: "total" }));
+    expect(mixed).toContain("AAA");
+    expect(mixed).toContain("BBB");
+    expect(mixed).not.toMatch(/mx-ledger-donut|55\.6%|44\.4%/);
+    const current = holdings.map(h => ({ ...h, allocationPct: h.currentValueGbp / 250 }));
+    const complete = render(el(OverviewHoldings, { holdings: current, account: "total" }));
+    expect(complete).toContain("mx-ledger-donut");
+    expect(complete).toContain("55.6%");
+  });
+
   it("renders QueryError with retry instead of the empty state when the dashboard read fails", () => {
     const html = render(
       el(OverviewHoldings, {

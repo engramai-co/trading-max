@@ -180,10 +180,10 @@ function figures(row: LedgerRow, t: Copy, when: EvidenceTime) {
   };
 }
 
-function LedgerColumns() {
+function LedgerColumns({ showWeights = true }: { showWeights?: boolean }) {
   return <colgroup>
     <col />
-    <col className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
+    {showWeights && <col className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />}
     <col className="mx-ledger-day-column w-[calc(var(--mx-ledger-figure-width)+var(--mx-ledger-day-extra,12px))]" />
     <col span={3} className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
   </colgroup>;
@@ -215,6 +215,7 @@ export function OverviewHoldings({
   const ledgerId = useId();
   const [focus, setFocus] = useState<Focus | null>(null);
   const items = useMemo(() => holdings ?? [], [holdings]);
+  const showWeights = account !== "total" || items.every((item) => item.allocationPct != null);
   const portfolio = useQuery({ ...etfPortfolioQuery(runId ?? "", account), enabled: Boolean(runId && items.some((row) => row.isFund)) });
   const etfs = runId && portfolio.data?.runId === runId ? portfolio.data?.funds : undefined;
   const ledger = useMemo(
@@ -264,19 +265,19 @@ export function OverviewHoldings({
       ) : state === "empty" ? (
         <Empty title={t("还没有持仓", "No holdings yet")} />
       ) : (
-        <div className={ledgerLayout}>
-          <Donut ledger={ledger} palette={palette} focus={focus} setFocus={setFocus} restLabel={restLabel}
+        <div className={cn(ledgerLayout, !showWeights && "grid-cols-1")}>
+          {showWeights && <Donut ledger={ledger} palette={palette} focus={focus} setFocus={setFocus} restLabel={restLabel}
             countLabel={countLabel}
-            title={locale === "zh" ? countLabel : <>{ledger.count}<small className="ms-1 text-[13px] font-medium tracking-normal text-muted-foreground">{ledger.count === 1 ? "holding" : "holdings"}</small></>} />
+            title={locale === "zh" ? countLabel : <>{ledger.count}<small className="ms-1 text-[13px] font-medium tracking-normal text-muted-foreground">{ledger.count === 1 ? "holding" : "holdings"}</small></>} />}
           <Table label={t("持仓配置", "Holdings allocation")} className={ledgerTable} containerProps={{ className: "tm-table-wide" }}>
-            <LedgerColumns />
+            <LedgerColumns showWeights={showWeights} />
             {ledger.groups.map(({ kind, rows }) => {
               const groupId = ledgerId + "-" + kind;
               const columns = readingColumns(kind, t, day);
               return <TableBody key={kind} data-asset-class={kind}>
                 <TableRow className={ledgerHead}>
                   <TableHead scope="col" id={groupId}>{groupLabel(kind)}</TableHead>
-                  <TableHead scope="col" id={groupId + "-weight"}>{weightLabel}</TableHead>
+                  {showWeights && <TableHead scope="col" id={groupId + "-weight"}>{weightLabel}</TableHead>}
                   {columns.map((column) => <TableHead scope="col" key={column.key} id={groupId + "-" + column.key}>{column.label}</TableHead>)}
                 </TableRow>
                 {rows.map((row, index) => {
@@ -288,7 +289,7 @@ export function OverviewHoldings({
                       <TableHead scope="row" id={rowId} headers={groupId}>
                         <Link className={ledgerLink} href={row.href} {...keys(rowFocus(row))}>
                           {dot(row)}
-                          <SecurityPeek ticker={row.ticker} position={{ valueGbp: row.value, weightPct: row.weight }}
+                          <SecurityPeek ticker={row.ticker} position={{ valueGbp: row.value, weightPct: showWeights ? row.weight : null }}
                             session={{
                               label: !ledger.columnDay || (row.dayDate ?? ledger.columnDay) === today
                                 ? t("今日涨跌", "Today’s move") : dayLabel(row.dayDate ?? ledger.columnDay),
@@ -298,7 +299,7 @@ export function OverviewHoldings({
                           </SecurityPeek>
                         </Link>
                       </TableHead>
-                      <TableCell headers={headers("weight")}>{percent(row.weight)}</TableCell>
+                      {showWeights && <TableCell headers={headers("weight")}>{percent(row.weight)}</TableCell>}
                       {columns.map(({ key }) => <TableCell key={key} className={key === "day" ? "mx-ledger-day" : undefined} headers={headers(key)}>
                         {key === "day" && row.dayDate && <span className={ledgerDate}><Tag tone="warn">{dayLabel(row.dayDate)}</Tag></span>}
                         {cells[key]}
@@ -316,7 +317,7 @@ export function OverviewHoldings({
               return <section key={kind} className={ledgerPhoneGroup} aria-labelledby={headingId} data-asset-class={kind}>
                 <div className={ledgerListHeading}>
                   <h3 id={headingId}>{groupLabel(kind)}</h3>
-                  <span aria-hidden="true">{weightLabel}</span>
+                  {showWeights && <span aria-hidden="true">{weightLabel}</span>}
                 </div>
                 <div className={ledgerListHead} aria-hidden="true">
                   {columns.map((column) => <span key={column.key}>{column.short}</span>)}
@@ -329,7 +330,7 @@ export function OverviewHoldings({
                           <Link className={ledgerItemHead} href={row.href} {...keys(rowFocus(row))}>
                             {dot(row)}
                             <Instrument ticker={row.ticker} name={row.name} isin={row.isin} small />
-                            <strong><span className="sr-only">{weightLabel} </span>{percent(row.weight)}</strong>
+                            {showWeights && <strong><span className="sr-only">{weightLabel} </span>{percent(row.weight)}</strong>}
                           </Link>
                           <dl className={ledgerReadings}>
                             {columns.map(({ key, label }) => <div key={key}>

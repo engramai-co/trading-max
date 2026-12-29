@@ -95,6 +95,8 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
         pinned = lens("holdings-positions", run_id=manifest.run_id, account="A")
         assert pinned["totalUnrealizedPnlGbp"] == 20
         total = lens("overview", run_id=manifest.run_id, scope="total")
+        assert total["citedAccount"]["totalValueGbp"] == data["totalValueGbp"]
+        assert total["citedAccount"]["investedGbp"] == data["totalInvestedGbp"]
         assert total["citedAccount"]["unrealizedPnlGbp"] == 20 + isa_pnl
         for run, expected in ((manifest.run_id, 20), (original.run_id, -10)):
             assert (

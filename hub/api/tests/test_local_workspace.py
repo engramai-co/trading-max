@@ -758,6 +758,12 @@ def test_real_worker_records_synced_fingerprints_and_rejects_stale_confirmations
         {"account/invest.json": None},
         {"account/broker_snapshot_metrics.json": {"accounts": {}}},
         {"account/broker_snapshot_metrics.json": {"accounts": None}},
+        {
+            "account/intraday/broker_values.json": {
+                "accounts": {"A": {"fetched_at": "2026-08-01T12:00:00Z", "total_value_gbp": "100"}},
+                "aligned_totals": {"total_value_gbp": 200},
+            }
+        },
         {SELECTION_KEY: {"profiles": ["isa"]}},
         {SELECTION_KEY: {"profiles": ["invest"], "sync_errors": {"isa": "broker.sync_failed"}}},
         {

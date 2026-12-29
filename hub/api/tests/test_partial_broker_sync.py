@@ -14,6 +14,8 @@ from trading_max.application.research_stages import TypedPublishSnapshotStage
 from trading_max.infrastructure import job_queue
 from trading_max.ingestion.brokers import trading212
 from trading_max.worker import LIVE_LANE_TRIGGERS, DurableWorker
+from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AssistantDeps
+from trading_max_api.agent.tools import Scoped, read_portfolio_overview
 from trading_max_api.artifacts import ArtifactStore
 from trading_max_api.dashboard import build_dashboard_data, published_broker
 from trading_max_api.routes.system import _retained_holdings
@@ -46,6 +48,12 @@ class Broker:
         cash = 11 if live and self.minute == 0 else 10 + self.minute
         payload["account_summary"]["cash"]["availableToTrade"] = str(cash)
         payload["account_summary"]["totalValue"] = str(100 + cash)
+        for values in (
+            payload["account_summary"]["investments"],
+            payload["positions"][0]["walletImpact"],
+        ):
+            values["unrealizedProfitLoss"] = str(10 + self.minute)
+            values["totalCost"] = str(90 - self.minute)
         return payload
 
     def sync(self, request):
@@ -173,10 +181,17 @@ def test_live_auth_failure_preserves_verified_times_and_aligned_balance(portfoli
         assert accounts[code]["totalValueGbp"] == 120
         assert accounts[code]["asOf"] == "2026-08-07T12:10:00Z"
         assert dashboard["totalValueGbp"] == 240
+        assert dashboard["totalUnrealizedPnlGbp"] == 40
         assert dashboard["latestModelDayReturn"] is None
+        deps = AssistantDeps(store.latest_manifest(), ALL_ACCOUNT_SCOPES, store)
+        overview = read_portfolio_overview(deps, Scoped(scope="broker_total"))
+        assert overview["data"]["total_value_gbp"] == dashboard["totalValueGbp"]
+        assert overview["data"]["cash_gbp"] == dashboard["totalCashGbp"]
+        assert overview["data"]["unrealized_pnl_gbp"] == 40
         cited = _retained_holdings(store, store.latest_manifest(), "holdings-positions", None)
         assert cited.position_as_of == dashboard["positionAsOf"]
         assert cited.total_invested_gbp == dashboard["totalInvestedGbp"]
+        assert all(row.allocation_pct is None for row in cited.holdings)
     assert refresh(40, "invest", "isa", live=True).status == "failed"
     assert store.latest_manifest().run_id == run
     assert refresh(50, live=True).status == "succeeded"
@@ -192,6 +207,7 @@ def test_partial_live_update_uses_more_recent_reconciled_balance(portfolio):
     dashboard = build_dashboard_data(store)
     assert [row["totalValueGbp"] for row in dashboard["accounts"]] == [140, 130]
     assert dashboard["totalValueGbp"] == 260
+    assert dashboard["totalUnrealizedPnlGbp"] == 60
     assert dashboard["latestModelDayReturn"] is None
 
 

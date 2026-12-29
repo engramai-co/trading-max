@@ -1211,6 +1211,14 @@ def read_portfolio_overview(deps: AssistantDeps, args: Scoped) -> Json:
         else None
         for key in MONEY_FIELDS
     }
+    if codes >= BROKER_CODES and (aligned := _mapped(merged.get("aligned_totals"))):
+        issues.append("retained_broker_balances")
+        for key, field in MONEY_FIELDS.items():
+            if field in aligned and totals[key] is not None:
+                amount = _number(aligned[field])
+                if cfd and amount is not None:
+                    amount += components[-1][key]
+                totals[key] = amount
     if totals["total_value_gbp"] is None:
         return read.missing("portfolio_value_missing", keys=keys)
     if any(value is None for value in totals.values()):

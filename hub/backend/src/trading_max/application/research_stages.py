@@ -1102,9 +1102,16 @@ def _merge_window_baselines(
 
 
 def _aligned_totals(broker: dict) -> dict:
+    accounts = broker["accounts"].values()
     return broker.get("aligned_totals") or {
-        field: sum(float(a[field]) for a in broker["accounts"].values())
-        for field in ("total_value_gbp", "cash_gbp", "investments_value_gbp")
+        field: sum(float(a[field]) for a in accounts)
+        for field in (
+            "total_value_gbp",
+            "cash_gbp",
+            "investments_value_gbp",
+            "unrealized_profit_loss_gbp",
+        )
+        if field != "unrealized_profit_loss_gbp" or all(a.get(field) is not None for a in accounts)
     }
 
 
