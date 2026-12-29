@@ -72,11 +72,17 @@ Main builds can publish while the full browser suite runs.
   Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
   retry still fails the job.
 - [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC
-  or manually. It runs all mobile tests and `@mac-desktop` layouts with
-  loopback networking. It has not yet finished within its 50-minute limit, so
-  local full runs remain the release check. Use `@mac-mobile` or `@mac-desktop` only for the
-  affected project after comparing both platforms. The default local config
-  includes both tags.
+  or manually. Five jobs have 50 minutes each. Desktop `@mac-desktop` and
+  mobile `@solo` each run with one worker. Three two-worker shards cover
+  every other mobile test, including `@mac-mobile`. Use the Mac tags only for
+  the affected project after comparing both platforms. The default local
+  config includes both tags.
+
+Check the install, build and test step durations separately in each Mac job.
+The test log lists individual attempts and durations. A pass on retry still
+fails the job. To check the mobile market error and MaxAI keyboard handoff
+ten times each, enable `repeat_mobile` on a manual run. These extra checks
+use a fresh preview in the mobile `@solo` job.
 
 After installing dependencies (including Poppler, Inter and Noto CJK), the workflow
 builds and serves inside a loopback-only network namespace. Each job generates
