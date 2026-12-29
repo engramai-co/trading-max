@@ -15,6 +15,7 @@ Multi-year performance series mix observed and reconstructed intervals, and roun
 - Hide prose banners under `showHistoryEvidence={false}` while keeping dashed strokes and point flags; suppress per-point `"Estimate"` flags when mostly estimated (`>= 50%`) ([timeline-chart.tsx](../../apps/web/workspace/timeline-chart.tsx), [portfolio-value-lines.test.ts](../../apps/web/workspace/portfolio-value-lines.test.ts)).
 - Style cumulative net deposits neutral dashed, `history-estimate:*` dashed in series colour (distinct from amber `EstimateTag` badges), and assign stable colour-and-dash pairs per benchmark ([performance-return-lines.ts](../../apps/web/workspace/performance-return-lines.ts)).
 - Commit summary and `historyQuery` atomically, guard portalled menu clicks with `contains`, and lazy-load [history-records.tsx](../../apps/web/workspace/history-records.tsx) under a snapshot-pinned key ([performance.tsx](../../apps/web/workspace/performance.tsx)).
+- Retain a previous range only within the same view, account scope and citation. Leaving a citation shows current data, a loading state or a retry action.
 
 ## Consequences
 

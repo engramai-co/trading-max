@@ -130,6 +130,7 @@ export function PerformanceContent({
   const moneyCitation = params.get("evidence") === "period_performance" &&
     moneyFrom && moneyTo && /^\d{4}-\d{2}-\d{2}$/.test(moneyFrom) && /^\d{4}-\d{2}-\d{2}$/.test(moneyTo) && moneyFrom <= moneyTo;
   const pinnedMoney = view === "money" && (inspectionCitation || moneyCitation) ? citedId : null;
+  const pinnedId = pinnedMoney ?? pinnedLens;
   const retainedRisk = Boolean(pinnedLens && view === "risk");
   const selection = useMemo(() => ({range:requestedRange, scope:requestedScope, detail:"summary" as const,
     ...(retainedRisk ? {projection:"risk" as const} : {})}), [requestedRange, requestedScope, retainedRisk]);
@@ -147,8 +148,8 @@ export function PerformanceContent({
   const colours = useChartColours();
   const current = useMemo(() => (incoming || pinnedMoney) && (view !== "money" || historyQuery.data) ? {
     data: incoming, history: historyQuery.data, range: requestedRange, scope: requestedScope,
-    view, updatedAt: Math.max(summary.dataUpdatedAt, historyQuery.dataUpdatedAt),
-  } : undefined, [incoming, pinnedMoney, historyQuery.data, historyQuery.dataUpdatedAt, requestedRange, requestedScope, summary.dataUpdatedAt, view]);
+    view, pinnedId, updatedAt: Math.max(summary.dataUpdatedAt, historyQuery.dataUpdatedAt),
+  } : undefined, [incoming, pinnedMoney, pinnedId, historyQuery.data, historyQuery.dataUpdatedAt, requestedRange, requestedScope, summary.dataUpdatedAt, view]);
   const reading = useReadingBoundary();
   const identity = [view,requestedScope,requestedRange,benchmark,start,end,citedId,linkedFrom,linkedTo].join("|");
   if (selectionRange && selectionRange.identity !== identity) setSelectionRange(null);
@@ -156,8 +157,9 @@ export function PerformanceContent({
   const publicationOf = (chart: NonNullable<typeof current>) => chart.view === "money" ? chart.history?.runId : chart.data?.runId;
   const retained = useRetainedResult(current, Object.is, (next, previous) =>
     (!activeRange || publicationOf(next) === activeRange.snapshotId) &&
-    (!reading.active || next.data?.runId === pinnedLens || next.view !== previous.view || next.range !== previous.range || next.scope !== previous.scope));
-  const shown = retained?.view === view && retained.scope === requestedScope &&
+    (!reading.active || next.data?.runId === pinnedLens || next.pinnedId !== previous.pinnedId ||
+      next.view !== previous.view || next.range !== previous.range || next.scope !== previous.scope));
+  const shown = retained?.view === view && retained.scope === requestedScope && retained.pinnedId === pinnedId &&
     (!pinnedLens || (!summary.isFetching && !summary.isError && retained.data?.runId === pinnedLens)) &&
     (!pinnedMoney || (!historyQuery.isFetching && !historyQuery.isError && !wrongMoneyRecord && retained.history?.runId === pinnedMoney)) ? retained : undefined;
   const data = shown?.data;
