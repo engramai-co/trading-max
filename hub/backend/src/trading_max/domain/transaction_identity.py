@@ -133,7 +133,9 @@ class _Fill(Occurrence[Mapping[str, object]]):
         if not identified.identifier or not name:
             return True
         names = {row["Name"] for row in identified.rows if row.get("Name")}
-        return not names or name in names
+        if names and name not in names:
+            raise TransactionConflict("ambiguous transaction: conflicting fill names")
+        return True
 
 
 def _export_occurrence(row: Mapping[str, object]) -> Occurrence[Mapping[str, object]]:

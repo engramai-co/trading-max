@@ -26,7 +26,8 @@ def _fills(path, *rows):
         ([("", "")], [("", "001")], ["001"]),
         ([("Alpha", ""), ("Alpha", "")], [("Alpha", "001")], ["", "001"]),
         ([("Alpha", "001")], [("Alpha", "002")], ["001", "002"]),
-        ([("Alpha", "")], [("Beta", "001")], ["", "001"]),
+        ([("Alpha", "")], [("Beta", "")], ["", ""]),
+        ([("Alpha", "001")], [("Beta", "002")], ["001", "002"]),
         ([("Alpha", "001")], [("Beta", "001")], ["001"]),
     ],
 )
@@ -58,3 +59,28 @@ def test_fill_matches_either_name_observed_for_the_same_id(tmp_path):
     anonymous = _fills(tmp_path / "c.csv", ("Alpha", ""))
     for paths in ([first, renamed, anonymous], [anonymous, renamed, first]):
         assert load_transactions(paths)["Shares"].sum() == 2
+
+
+def test_renamed_round_trip_cannot_double_turnover_after_consolidation(tmp_path):
+    paths = []
+    for index, (name, buy, sell) in enumerate(
+        [("Alpha", "001", "002"), ("Beta", "001", "002"), ("Alpha", "", "")]
+    ):
+        path = _fills(tmp_path / f"{index}.csv", (name, buy))
+        with path.open("a") as handle:
+            handle.write(
+                f"Market sell,2026-01-02 10:00:00,US0000000001,AAA,{name},{sell},2,20,1,40,GBP,0\n"
+            )
+        paths.append(path)
+    single = merge_export_csv_files(paths, tmp_path / "single.csv")
+    assert reconcile_csv_files(single, []).status == "verified"
+    assert load_transactions([single])["TotalN"].tolist() == [40, 40]
+
+    previous = merge_export_csv_files(paths[:2], tmp_path / "previous.csv")
+    for staged in ([previous, paths[-1]], [paths[-1], previous]):
+        with pytest.raises(Trading212ExportSchemaError, match="ambiguous"):
+            reconcile_csv_files(staged, [])
+        with pytest.raises(Trading212ExportSchemaError, match="ambiguous"):
+            merge_export_csv_files(staged, tmp_path / "staged.csv")
+        with pytest.raises(ValueError, match="ambiguous"):
+            load_transactions(staged)
