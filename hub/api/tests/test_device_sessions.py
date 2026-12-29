@@ -5,6 +5,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from trading_max_api.app import create_app
 from trading_max_api.config import Settings
@@ -14,9 +15,11 @@ SESSIONS = "/v1/device-sessions"
 PROFILE = "/v1/profile"
 
 
-def hub(root: Path, enforce: bool = True) -> TestClient:
+def hub(root: Path, enforce: bool = True, preview: bool = False) -> TestClient:
     settings = Settings(
-        data_root=root, api_token="synthetic-secret", require_device_sessions=enforce
+        data_root=root,
+        api_token=None if preview else "synthetic-secret",
+        require_device_sessions=enforce,
     )
     return TestClient(create_app(settings, credential_store=InMemoryCredentialStore()))
 
@@ -188,3 +191,142 @@ def test_write_bodies_reject_unknown_fields(tmp_path):
             client.put("/v1/settings/assistant", json={"visble": True}, headers=headers).status_code
             == 422
         )
+
+
+@pytest.mark.parametrize("preview", [False, True], ids=["installed", "broker-preview"])
+def test_web_uses_its_own_session_during_staged_upgrade(tmp_path, preview):
+    with hub(tmp_path, enforce=False, preview=preview) as client:
+        phone_id, phone = enroll(client)
+        _, desktop = enroll(client)
+        for headers in (phone, desktop):
+            headers["X-Trading-Max-Session"] = "web"
+            assert client.patch(PROFILE, json={"locale": "en"}, headers=headers).status_code == 200
+        assert client.delete(f"{SESSIONS}/{phone_id}", headers=desktop).status_code == 204
+        for invalid in (
+            phone,
+            {"X-Trading-Max-Session": "web"},
+            {"X-Trading-Max-Session": "web", "Authorization": "Bearer synthetic-secret"},
+        ):
+            assert client.get(PROFILE, headers=invalid).status_code == 401
+            assert client.patch(PROFILE, json={"locale": "zh"}, headers=invalid).status_code == 401
+        assert client.get(PROFILE, headers=desktop).json()["locale"] == "en"
+        assert client.get(PROFILE).status_code == 200
+        assert client.app.state.validation_secret != b"synthetic-secret"
+
+
+def test_strict_cutover_is_opt_in_and_covers_every_product_route(tmp_path, monkeypatch):
+    from trading_max_api.routes.device_sessions import require_product_session, require_session
+
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(tmp_path))
+    monkeypatch.delenv("TRADING_MAX_REQUIRE_DEVICE_SESSIONS", raising=False)
+    assert not Settings.from_env().require_device_sessions
+    monkeypatch.setenv("TRADING_MAX_REQUIRE_DEVICE_SESSIONS", "true")
+    assert Settings.from_env().require_device_sessions
+    with hub(tmp_path) as client:
+        checked = set()
+        for group in client.app.routes:
+            routes = (
+                group.effective_route_contexts()
+                if hasattr(group, "effective_route_contexts")
+                else [group]
+            )
+            for route in routes:
+                if not hasattr(route, "dependant") or route.path.startswith("/admin/"):
+                    continue
+                dependencies = {item.call for item in route.dependant.dependencies}
+                if route.path.startswith(SESSIONS):
+                    if "POST" not in route.methods:
+                        assert require_session in dependencies
+                else:
+                    assert require_product_session in dependencies, route.path
+                    checked.add(route.path)
+        assert {PROFILE, "/v1/browser-events", "/v1/assistant/chat"} <= checked
+
+
+def test_failed_upgrade_allows_only_post_start_session_changes(tmp_path):
+    root = Path(__file__).parents[3]
+    script = (root / "deploy/local/upgrade.sh").read_text()
+    for anchor, name in (
+        ("_write_fingerprint_lib() {", "tm_fp_lib.py"),
+        ("check_backward_compatible_state() {", "check.py"),
+    ):
+        code = script.split(anchor, 1)[1].split("<<'PY'\n", 1)[1].split("\nPY\n", 1)[0]
+        (tmp_path / name).write_text(code)
+    state = tmp_path / "state"
+    state.mkdir()
+    fingerprint = tmp_path / "fingerprint.json"
+    db = state / "trading_max.db"
+    with closing(sqlite3.connect(db)) as conn:
+        conn.executescript("CREATE TABLE device_sessions(id TEXT); CREATE TABLE profile(id TEXT);")
+    result = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import json, tm_fp_lib; from pathlib import Path; print(json.dumps(tm_fp_lib.compute_backup_fingerprint(Path('state').resolve())))",
+        ],
+        cwd=tmp_path,
+    )
+    fingerprint.write_bytes(result)
+
+    def check(started):
+        return subprocess.run(
+            [
+                sys.executable,
+                tmp_path / "check.py",
+                root,
+                "HEAD",
+                state,
+                fingerprint,
+                started,
+                tmp_path,
+                "",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("INSERT INTO device_sessions VALUES ('web')")
+        conn.commit()
+        assert "device_sessions" in check("0").stderr
+        check("1").check_returncode()
+        conn.execute("INSERT INTO profile VALUES ('changed')")
+        conn.commit()
+        assert "table profile" in check("1").stderr
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_deployment_probe_is_short_lived_read_only_and_never_a_device(tmp_path, strict):
+    from trading_max.infrastructure.read_probe import make_probe
+
+    with hub(tmp_path, enforce=strict) as client:
+        token = make_probe("synthetic-secret")
+        headers = {"Authorization": f"Bearer {token}", "X-Trading-Max-Session": "web"}
+        for path in (
+            "/v1/dashboard",
+            "/v1/research/status",
+            "/v1/snapshots/latest",
+            "/v1/dashboard/lens/overview?detail=summary",
+            "/v2/dashboard/lens/overview?detail=summary",
+        ):
+            assert client.get(path, headers=headers).status_code != 401
+        for path in (
+            SESSIONS,
+            PROFILE,
+            "/v1/dashboard/lens/overview?detail=full",
+            "/v2/dashboard/lens/overview?detail=full",
+            "/v2/dashboard/lens/holdings-positions?detail=summary",
+            "/v2/dashboard/lens/overview?detail=summary&run_id=absent",
+        ):
+            assert client.get(path, headers=headers).status_code == 401
+        assert client.patch(PROFILE, json={"locale": "zh"}, headers=headers).status_code == 401
+        for invalid in (make_probe("synthetic-secret", 1), token + "x", make_probe("wrong")):
+            assert (
+                client.get(
+                    "/v1/dashboard", headers={**headers, "Authorization": f"Bearer {invalid}"}
+                ).status_code
+                == 401
+            )
+        with closing(sqlite3.connect(tmp_path / "trading_max.db")) as db:
+            assert db.execute("SELECT COUNT(*) FROM device_sessions").fetchone() == (0,)

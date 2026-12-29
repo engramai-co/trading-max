@@ -5,10 +5,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 
+const runtimeModule = path.resolve(process.cwd(), "../../deploy/local/web-runtime.mjs");
+
 describe("web runtime telemetry publisher", () => {
   const tempDirs: string[] = [];
 
   afterEach(() => {
+    delete process.env.TRADING_MAX_WEB_CACHE_SCOPE;
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
     vi.doUnmock("node:fs");
@@ -16,6 +19,16 @@ describe("web runtime telemetry publisher", () => {
     for (const dir of tempDirs.splice(0)) {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it.each([undefined, "0", "1"])("passes the legacy credential only before cutover (%s)", async flag => {
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", undefined);
+    vi.stubEnv("TRADING_MAX_API_TOKEN", "synthetic-secret");
+    vi.stubEnv("PORTFOLIO_BACKEND_TOKEN", "synthetic-secret");
+    vi.stubEnv("TRADING_MAX_WEB_SESSIONS", flag);
+    (await import(runtimeModule)).installWebRuntime();
+    expect(process.env.TRADING_MAX_API_TOKEN).toBeUndefined();
+    expect(process.env.PORTFOLIO_BACKEND_TOKEN).toBe(flag === "1" ? undefined : "synthetic-secret");
   });
 
   it("publishes running web metadata and marks stopped only for matching pid/startedAt", async () => {
@@ -35,10 +48,13 @@ describe("web runtime telemetry publisher", () => {
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
     const signalSpy = vi.spyOn(process, "once");
 
+    (await import(runtimeModule)).installWebRuntime();
     startWebRuntimeTelemetry();
 
     const filePath = path.join(root, "runtime", "web-runtime.json");
     const payload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
+    expect(process.env.TRADING_MAX_STATE_ROOT).toBeUndefined();
+    expect(process.env.TRADING_MAX_WEB_CACHE_SCOPE).toMatch(/^[a-f0-9]{64}$/);
     expect(payload.schema).toBe(1);
     expect(payload.status).toBe("running");
     expect(payload.pid).toBe(process.pid);
@@ -74,6 +90,8 @@ describe("web runtime telemetry publisher", () => {
     }));
     const { startWebRuntimeTelemetry: startAgain } = await import("./web-runtime-server");
     const signalSpy2 = vi.spyOn(process, "once");
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
+    (await import(runtimeModule)).installWebRuntime();
     startAgain();
     const sigtermHandler2 = signalSpy2.mock.calls.find(([event]) => event === "SIGTERM")?.[1] as
       | (() => void)
@@ -99,6 +117,7 @@ describe("web runtime telemetry publisher", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.useFakeTimers();
     try {
+      (await import(runtimeModule)).installWebRuntime();
       startWebRuntimeTelemetry();
       vi.advanceTimersByTime(30_000);
       expect(unlink).toHaveBeenCalledTimes(2);
@@ -130,6 +149,7 @@ describe("web runtime telemetry publisher", () => {
     vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    (await import(runtimeModule)).installWebRuntime();
     startWebRuntimeTelemetry();
 
     expect(lstatSync(path.join(runtimeDir, "web-runtime.json")).isSymbolicLink()).toBe(true);
@@ -154,6 +174,7 @@ describe("web runtime telemetry publisher", () => {
     vi.stubEnv("TRADING_MAX_TAILNET_DISCOVERY_ERROR", "tailscale BackendState is Starting");
 
     const { startWebRuntimeTelemetry } = await import("./web-runtime-server");
+    (await import(runtimeModule)).installWebRuntime();
     startWebRuntimeTelemetry();
 
     const degradedPayload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;
@@ -174,6 +195,8 @@ describe("web runtime telemetry publisher", () => {
     );
 
     const { startWebRuntimeTelemetry: startRecovered } = await import("./web-runtime-server");
+    vi.stubEnv("TRADING_MAX_STATE_ROOT", root);
+    (await import(runtimeModule)).installWebRuntime();
     startRecovered();
 
     const okPayload = JSON.parse(readFileSync(filePath, "utf8")) as Record<string, unknown>;

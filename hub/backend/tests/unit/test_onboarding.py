@@ -274,3 +274,28 @@ def test_broker_connection_is_tested_before_it_is_saved(monkeypatch) -> None:
     assert tested["secretKey"] == "secret-value"
     assert saved["validationToken"] == "short-lived-receipt"
     assert all(request.headers["authorization"] == "Bearer internal-token" for request in requests)
+
+
+def test_strict_setup_uses_a_temporary_session_and_revokes_on_failure():
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        if request.method == "POST":
+            assert "authorization" not in request.headers
+            return httpx.Response(201, json={"id": "setup", "token": "synthetic-device"})
+        assert request.headers["authorization"] == "Bearer synthetic-device"
+        return httpx.Response(204)
+
+    bootstrap = {
+        "TRADING_MAX_API_TOKEN": "synthetic-secret",
+        "TRADING_MAX_REQUIRE_DEVICE_SESSIONS": "true",
+    }
+    with (
+        httpx.Client(base_url=onboarding.API_URL, transport=httpx.MockTransport(handle)) as client,
+        pytest.raises(RuntimeError, match="setup failed"),
+        onboarding.setup_session(client, bootstrap) as token,
+    ):
+        assert token == "synthetic-device"
+        raise RuntimeError("setup failed")
+    assert seen == [("POST", "/v1/device-sessions"), ("DELETE", "/v1/device-sessions/setup")]

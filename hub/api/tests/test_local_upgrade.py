@@ -562,6 +562,10 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "        \"const port = Number(process.env.PORT || '3413');\\n\"\n"
         "        \"const buildId = fs.readFileSync(path.join(__dirname, '..', 'BUILD_ID'), 'utf8').trim();\\n\"\n"
         '        "const server = http.createServer((_req, res) => {\\n"\n'
+        "        \"  if (_req.url === '/api/backend/dashboard/lens/overview?detail=summary') {\\n\"\n"
+        "        \"    const target = new URL('/v1/dashboard/lens/overview?detail=summary', process.env.PORTFOLIO_BACKEND_URL);\\n\"\n"
+        '        "    return http.get(target, upstream => { res.writeHead(upstream.statusCode); upstream.pipe(res); });\\n"\n'
+        '        "  }\\n"\n'
         "        \"  res.writeHead(200, { 'Content-Type': 'text/plain' });\\n\"\n"
         '        "  res.end(buildId);\\n"\n'
         '        "});\\n"\n'
@@ -880,7 +884,7 @@ def _create_synthetic_checkout(tmp_path: Path, *, dir_name: str = "checkout with
 
 def _seed_broker_preview_state(
     state_root: Path,
-    research_root: Path,
+    research_root: Path | None,
     monkeypatch: pytest.MonkeyPatch,
     *,
     api_port: int,
@@ -939,7 +943,8 @@ def _seed_broker_preview_state(
         },
     }
     create_broker_inputs(state_root, fixture)
-    seed_typed_snapshot_from_fixture(research_root, ArtifactStore(state_root))
+    if research_root is not None:
+        seed_typed_snapshot_from_fixture(research_root, ArtifactStore(state_root))
     assert cli_setup(state_root) == 0
 
     env_path = state_root / "secrets" / "trading_max.env"
@@ -1129,7 +1134,7 @@ def _cleanup_mock_services(home: Path, state_root: Path) -> None:
 
 
 @pytest.fixture
-def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch):
+def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyPatch, request):
     home = tmp_path / "home"
     home.mkdir()
     state_root = tmp_path / "custom state root"
@@ -1147,7 +1152,7 @@ def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyP
 
     _seed_broker_preview_state(
         state_root,
-        research_root,
+        None if getattr(request, "param", "") == "before_first_sync" else research_root,
         monkeypatch,
         api_port=api_port,
         web_port=web_port,
@@ -1193,6 +1198,93 @@ def upgrade_env(tmp_path: Path, research_root: Path, monkeypatch: pytest.MonkeyP
         }
     finally:
         _cleanup_mock_services(home, state_root)
+
+
+def test_upgrade_missing_pointer_preserves_existing_snapshot(upgrade_env: dict) -> None:
+    checkout = upgrade_env["checkout"]
+    state = upgrade_env["state_root"]
+    latest = state / "latest.json"
+    run = json.loads(latest.read_bytes())["run_id"]
+    manifest = state / "snapshots" / run / "manifest.json"
+    original = manifest.read_bytes()
+    latest.unlink()
+    result = subprocess.run(
+        ["/bin/bash", "deploy/local/upgrade.sh", "--trust-local-tag", "v1.97.17"],
+        cwd=checkout,
+        env=upgrade_env["env"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 64
+    assert "latest.json" in result.stderr and "repair" in result.stderr
+    assert not (state / "runtime/upgrade-journal.json").exists()
+    assert not (checkout / ".git/trading-max-upgrade-journal.json").exists()
+    assert not latest.exists() and manifest.read_bytes() == original
+
+
+@pytest.mark.parametrize("upgrade_env", ["before_first_sync"], indirect=True)
+def test_upgrade_waits_for_first_snapshot_without_stopping_services(
+    upgrade_env: dict, research_root: Path
+) -> None:
+    from trading_max_api.artifacts import ArtifactStore
+
+    checkout = upgrade_env["checkout"]
+    state = upgrade_env["state_root"]
+    env = upgrade_env["env"]
+    api_port = upgrade_env["api_port"]
+    head = _git("rev-parse", "HEAD", cwd=checkout)
+    command = ["/bin/bash", "deploy/local/upgrade.sh", "--trust-local-tag", "v1.97.17"]
+    assert not (state / "latest.json").exists()
+    proc = subprocess.Popen(
+        ["/bin/bash", "deploy/local/start.sh"], cwd=checkout, env=env, start_new_session=True
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with suppress(OSError):
+                ready = _fetch_json(f"http://127.0.0.1:{api_port}/ready")
+                if (ready.get("worker") or {}).get("healthy"):
+                    break
+            time.sleep(0.25)
+        else:
+            pytest.fail("worker did not start")
+        assert ready["status"] == "not_ready"
+        refused = subprocess.run(
+            command,
+            cwd=checkout,
+            env={
+                **env,
+                "TRADING_MAX_UPGRADE_WAIT_SECONDS": "2",
+                "TRADING_MAX_UPGRADE_ROLLBACK_WAIT_SECONDS": "2",
+            },
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+        assert refused.returncode == 64, refused.stdout + refused.stderr
+        assert "first sync" in refused.stderr
+        assert proc.poll() is None
+        assert (
+            _fetch_json(f"http://127.0.0.1:{api_port}/ready")["worker"]["pid"]
+            == ready["worker"]["pid"]
+        )
+        assert _git("rev-parse", "HEAD", cwd=checkout) == head
+        assert not (state / "runtime/upgrade-journal.json").exists()
+        assert not (checkout / ".git/trading-max-upgrade-journal.json").exists()
+        seed_typed_snapshot_from_fixture(research_root, ArtifactStore(state))
+        _wait_ready(api_port, upgrade_env["web_port"])
+        result = subprocess.run(
+            command, cwd=checkout, env=env, capture_output=True, text=True, timeout=90
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert _git("rev-parse", "HEAD", cwd=checkout) == _git(
+            "rev-parse", "v1.97.17^{}", cwd=checkout
+        )
+    finally:
+        if proc.poll() is None:
+            _stop_pid_tree(proc.pid)
+        proc.wait(timeout=10)
 
 
 def test_upgrade_to_native_login_skips_legacy_install(upgrade_env: dict) -> None:
@@ -2621,6 +2713,10 @@ def test_concurrent_upgrade_lock_and_sigkill_recover(upgrade_env: dict) -> None:
     assert blocked.returncode == 65
     assert "--recover" in blocked.stderr
 
+    interrupted_dependency = next(
+        (checkout / ".venv/lib").glob("python*/site-packages/host_deps.pth")
+    )
+    interrupted_dependency.unlink()
     rec = subprocess.run(
         ["/bin/bash", upgrade, "--recover"],
         cwd=checkout,
@@ -2631,6 +2727,7 @@ def test_concurrent_upgrade_lock_and_sigkill_recover(upgrade_env: dict) -> None:
         timeout=60,
     )
     assert rec.returncode == 0, rec.stdout + rec.stderr
+    assert interrupted_dependency.is_file()
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.16"
     for port in (api_port, web_port):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
@@ -4304,6 +4401,76 @@ def test_r3_p1_2_recover_and_restore_reject_other_checkout_launch_agent(
             os.killpg(b_pid, signal.SIGKILL)
         worker_plist.unlink(missing_ok=True)
         (home / ".mock-launchd/com.engram.trading-max.local.worker.json").unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("phase", ["completed", "rolled_back", "restored"])
+def test_restore_retry_after_clearing_sessions_with_terminal_journals(
+    upgrade_env: dict, phase: str
+) -> None:
+    checkout = upgrade_env["checkout"]
+    root = upgrade_env["state_root"]
+    script = checkout / "deploy/local/upgrade.sh"
+    checkout_journal = checkout / ".git/trading-max-upgrade-journal.json"
+    state_journal = root / "runtime/upgrade-journal.json"
+    intent_file = root.with_name(f".{root.name}.trading-max-restore.json")
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["/bin/bash", *args],
+            cwd=checkout,
+            env=upgrade_env["env"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+
+    with closing(sqlite3.connect(root / "trading_max.db")) as db:
+        db.execute(
+            "INSERT INTO device_sessions VALUES ('a', 'web', 'test', zeroblob(32), 1, 2, NULL)"
+        )
+        db.commit()
+    upgraded = run(str(script), "--trust-local-tag", "v1.97.17")
+    assert upgraded.returncode == 0, upgraded.stdout + upgraded.stderr
+    for path in (checkout_journal, state_journal):
+        old = json.loads(path.read_text())
+        assert old["phase"] == "completed"
+        path.write_text(json.dumps({**old, "phase": phase}))
+
+    restore = (str(script), "--restore-backup", old["backup_dir"])
+    original = script.read_text()
+    probe = "\nclear_device_sessions(intent)\n"
+    assert original.count(probe) == 1
+    script.write_text(original.replace(probe, probe + "os._exit(77)\n"))
+    try:
+        interrupted = run(*restore)
+    finally:
+        script.write_text(original)
+    assert "restore swap failed" in interrupted.stderr, interrupted.stdout + interrupted.stderr
+    intent = json.loads(intent_file.read_text())
+    assert intent["clearing_device_sessions"]
+    assert intent["transaction_id"] != old["transaction_id"]
+    with closing(sqlite3.connect(root / "trading_max.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM device_sessions").fetchone() == (0,)
+    blocked = run("deploy/local/start.sh")
+    assert blocked.returncode == 65 and "restore swap is unfinished" in blocked.stderr
+
+    pending = state_journal.read_text()
+    state_journal.write_text(json.dumps({**json.loads(pending), "transaction_id": "foreign"}))
+    refused = run(*restore)
+    assert refused.returncode == 65 and "divergent transaction IDs" in refused.stderr
+    state_journal.write_text(pending)
+    retried = run(*restore)
+    assert retried.returncode == 0, retried.stdout + retried.stderr
+    assert not intent_file.exists()
+    assert list(root.parent.glob(f"{root.name}.before-restore-*")) == [Path(intent["failed_copy"])]
+    for path in (checkout_journal, state_journal):
+        done = json.loads(path.read_text())
+        assert done["phase"] == "restored"
+        assert done["transaction_id"] == intent["transaction_id"]
+        assert done["previous_commit"] == old["target_commit"]
+        assert done["last_restored_swap_id"] == intent["swap_id"]
+    with closing(sqlite3.connect(root / "trading_max.db")) as db:
+        assert db.execute("SELECT COUNT(*) FROM device_sessions").fetchone() == (0,)
 
 
 def test_r3_p1_3_restore_rename_interruption_retry_and_cross_checkout_lock(
@@ -6168,6 +6335,25 @@ def test_bridge_cross_layout_sigkill_recover_back_to_old_layout(upgrade_env: dic
         if pid_file.is_file():
             with suppress(Exception):
                 _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
+
+
+def test_uvicorn_targets_recognize_the_factory_and_legacy_apps():
+    source = (ROOT / "deploy/local/upgrade.sh").read_text()
+    constants = source[
+        source.index("UVICORN_APP_TARGETS =") : source.index("def proc_argv_from_procfs")
+    ]
+    parser = source[
+        source.index("def check_uvicorn_tokens") : source.index("def check_trading_max_cli_tokens")
+    ]
+    cases = """
+assert check_uvicorn_tokens(["--factory", "--port", "8421", "trading_max_api.app:create_app"])
+assert check_uvicorn_tokens(["trading_max_api.app:create_app", "--factory"])
+assert check_uvicorn_tokens(["--", "trading_max_api.app:app"])
+assert check_uvicorn_tokens(["services.api.trading_max_api.app:app"])
+assert not check_uvicorn_tokens(["--app-dir", "trading_max_api.app:app", "other.app:create_app"])
+assert not check_uvicorn_tokens(["--factory", "other.app:create_app"])
+"""
+    subprocess.run([sys.executable, "-I", "-c", constants + parser + cases], check=True)
 
 
 def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: dict) -> None:

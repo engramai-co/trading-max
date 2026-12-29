@@ -15,6 +15,8 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import Field
+from starlette.concurrency import run_in_threadpool
+from trading_max.infrastructure.read_probe import valid_probe
 
 from ..models import ApiModel
 
@@ -48,7 +50,7 @@ class ActiveSessions(ApiModel):
 
 
 @contextmanager
-def session_db(request: Request) -> Iterator[sqlite3.Connection]:
+def session_db(request: Request, *, write: bool = False) -> Iterator[sqlite3.Connection]:
     path = request.app.state.settings.data_root / "trading_max.db"
     try:
         with (
@@ -58,6 +60,10 @@ def session_db(request: Request) -> Iterator[sqlite3.Connection]:
             db,
         ):
             db.row_factory = sqlite3.Row
+            if write:
+                db.execute("PRAGMA synchronous=FULL")
+                db.execute("PRAGMA fullfsync=ON")
+                db.execute("BEGIN IMMEDIATE")
             yield db
     except sqlite3.Error as exc:
         raise HTTPException(503, "device sessions unavailable") from exc
@@ -94,8 +100,28 @@ def require_session(
 
 
 def require_product_session(request: Request, credentials: BearerCredentials) -> None:
-    if request.url.path not in {"/health", "/ready"}:
-        request.state.device_session_id = require_session(request, credentials)
+    if request.url.path in {"/health", "/ready"}:
+        return
+    if (
+        request.method == "GET"
+        and (request.url.path, request.url.query)
+        in {
+            ("/v1/dashboard", ""),
+            ("/v1/research/status", ""),
+            ("/v1/snapshots/latest", ""),
+            ("/v1/dashboard/lens/overview", "detail=summary"),
+            ("/v2/dashboard/lens/overview", "detail=summary"),
+        }
+        and credentials
+        and valid_probe(request.app.state.settings.api_token, credentials.credentials)
+    ):
+        return
+    request.state.device_session_id = require_session(request, credentials)
+
+
+async def require_marked_session(request: Request) -> None:
+    if request.headers.get("x-trading-max-session") in {"web", "ios"}:
+        await run_in_threadpool(require_product_session, request, await bearer(request))
 
 
 @router.post(
@@ -106,7 +132,7 @@ def enroll_device(request: Request, body: DeviceRegistration, response: Response
     session_id = str(uuid4())
     now = int(time.time())
     expires = now + SESSION_SECONDS
-    with session_db(request) as db:
+    with session_db(request, write=True) as db:
         db.execute(
             "INSERT INTO device_sessions (id, client, label, token_sha256, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
             (
@@ -147,7 +173,7 @@ def active_sessions(
     responses={401: {}, 503: {}},
 )
 def revoke_session(request: Request, session_id: str) -> None:
-    with session_db(request) as db:
+    with session_db(request, write=True) as db:
         updated = db.execute(
             "UPDATE device_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
             (int(time.time()), session_id),

@@ -6,6 +6,9 @@ import { freshnessClass, statusDotClass, textLinkClass, toolbarClass } from "@/u
 import { Disclosure } from "@/components/ui/disclosure";
 import { WorkspaceAlertDialog, WorkspaceDialog, WorkspaceSheet } from "./overlay";
 import { CredentialField, TextField, useRequiredFields } from "@/components/ui/form-field";
+import { useLocale } from "@/components/locale-provider";
+import { refreshSessions, useDeviceSessions } from "@/ui/device-session";
+import { formatDateTime } from "@/ui/formatters";
 import { useBuildNavigationGuard } from "@/ui/publication-provider";
 import { Checkbox } from "@/components/ui/checkbox";
 import { TabsContent } from "@/components/ui/tabs";
@@ -120,6 +123,37 @@ type SavedBanner = {
 
 function isConnectedIntegration(integration?: IntegrationSummary) {
   return Boolean(integration?.configured && integration.enabled && !integration.needsSecret);
+}
+
+function DeviceSessions() {
+  const t = useCopy();
+  const { locale, timeZone } = useLocale();
+  const current = useDeviceSessions();
+  const client = useQueryClient();
+  const revoke = useMutation({
+    mutationFn: (id: string) => api<void>("/device-sessions/" + encodeURIComponent(id), { method: "DELETE" }),
+    onSuccess: () => refreshSessions(client),
+  });
+  if (!current) return null;
+  return <Panel title={t("已登记的设备", "Registered devices")}>
+    {revoke.isError && <Notice tone="bad">{t("未能结束会话，请重试。", "Could not end the session. Try again.")}</Notice>}
+    <ul role="list">
+      {current.sessions.map(device => {
+        const label = device.label === "Mobile browser" ? t("手机浏览器", "Mobile browser")
+          : device.label === "Browser" ? t("浏览器", "Browser") : device.label;
+        const created = formatDateTime(device.createdAt, locale, timeZone);
+        const action = t("结束会话", "End session");
+        return <li key={device.id} className={settingsRowClass}>
+          <div className="min-w-0 wrap-anywhere">
+            <h3 className={settingsRowHeadingClass}>{label} {device.id === current.currentId && <Tag>{t("当前设备", "This device")}</Tag>}</h3>
+            <time className={settingsRowCopyClass} dateTime={device.createdAt}>{created}</time>
+          </div>
+          <Button type="button" variant="outline" disabled={revoke.isPending} aria-label={`${action} · ${label} · ${created}`}
+            onClick={() => revoke.mutate(device.id)}>{action}</Button>
+        </li>;
+      })}
+    </ul>
+  </Panel>;
 }
 
 export function SettingsWorkspace({
@@ -454,6 +488,7 @@ export function SettingsWorkspace({
           {data ? (
             <PersonalPreferences profile={data.profile} refresh={() => void query.refetch()} />
           ) : view === "preferences" && integrationFallback("preferences")}
+          {view === "preferences" && <DeviceSessions />}
         </TabsContent>
       </TabsScope>
       <WorkspaceDialog

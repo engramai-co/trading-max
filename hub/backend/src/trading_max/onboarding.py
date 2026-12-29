@@ -20,6 +20,7 @@ from typing import Any
 import httpx
 
 from .infrastructure.paths import repository_root
+from .infrastructure.read_probe import make_probe
 from .source_checkout import (
     CANONICAL_REPOSITORY,
     SourceCheckoutError,
@@ -169,7 +170,7 @@ def _request(
         response = client.request(
             method,
             path,
-            headers=_api_headers(token),
+            headers=_api_headers(token) if token else {},
             json=payload,
         )
     except httpx.HTTPError as exc:
@@ -185,6 +186,33 @@ def _request(
     if not isinstance(result, dict):
         raise OnboardingError("local API returned an unexpected response")
     return result
+
+
+def _strict_sessions(bootstrap: dict[str, str]) -> bool:
+    return bootstrap.get("TRADING_MAX_REQUIRE_DEVICE_SESSIONS", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+@contextmanager
+def setup_session(client: httpx.Client, bootstrap: dict[str, str]) -> Iterator[str]:
+    if not _strict_sessions(bootstrap):
+        yield bootstrap["TRADING_MAX_API_TOKEN"]
+        return
+    issued = _request(
+        client,
+        "POST",
+        "/v1/device-sessions",
+        token="",
+        payload={"client": "web", "label": "Local setup"},
+    )
+    try:
+        yield issued["token"]
+    finally:
+        _request(client, "DELETE", f"/v1/device-sessions/{issued['id']}", token=issued["token"])
 
 
 def _wait_for_api(client: httpx.Client, process: subprocess.Popen[bytes]) -> None:
@@ -211,13 +239,19 @@ def temporary_api(
 ) -> Iterator[httpx.Client]:
     with httpx.Client(base_url=API_URL, timeout=2) as existing:
         try:
+            strict = _strict_sessions(bootstrap)
+            token = bootstrap["TRADING_MAX_API_TOKEN"]
             response = existing.get(
-                "/v1/settings/integrations",
-                headers=_api_headers(bootstrap["TRADING_MAX_API_TOKEN"]),
+                "/v1/snapshots/latest" if strict else "/v1/settings/integrations",
+                headers={**_api_headers(make_probe(token)), "X-Trading-Max-Session": "web"}
+                if strict
+                else _api_headers(token),
             )
         except httpx.HTTPError:
             response = None
-        if response is not None and response.status_code == 200:
+        if response is not None and (
+            response.status_code == 200 or (strict and response.status_code == 503)
+        ):
             print("  ✓ reusing the authenticated local API already running")
             yield existing
             return
@@ -519,14 +553,17 @@ def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) ->
         print("\n[3/6] Web build skipped by request")
         if not (app_root / "apps" / "web" / ".next" / "BUILD_ID").is_file():
             raise OnboardingError("web build is missing; rerun without --skip-build")
-    with temporary_api(
-        app_root=app_root,
-        state_root=state_root,
-        bootstrap=bootstrap,
-    ) as client:
+    with (
+        temporary_api(
+            app_root=app_root,
+            state_root=state_root,
+            bootstrap=bootstrap,
+        ) as client,
+        setup_session(client, bootstrap) as session_token,
+    ):
         broker_configured = configure_integrations(
             client,
-            token=token,
+            token=session_token,
             interactive=options.interactive,
         )
     service_installed = install_macos_service(options)
@@ -536,12 +573,15 @@ def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) ->
         print(f"  ✓ API healthy at {API_URL}")
         print(f"  ✓ Trading Max available at {WEB_URL}")
         if broker_configured:
-            with httpx.Client(base_url=API_URL, timeout=10) as client:
+            with (
+                httpx.Client(base_url=API_URL, timeout=10) as client,
+                setup_session(client, bootstrap) as refresh_token,
+            ):
                 _request(
                     client,
                     "POST",
                     "/v1/jobs/refresh",
-                    token=token,
+                    token=refresh_token,
                     payload={"scope": "all"},
                 )
             print("  ✓ first portfolio refresh queued; follow progress from Health")

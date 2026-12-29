@@ -2,7 +2,7 @@
 
 ## Status
 
-Retired — The Tauri desktop App and desktop presentation surface (`desktop-routing.ts`, `/desktop/*` views, `GET /api/desktop`) were removed from `main`; the one-release redirect window has expired. Retired `/desktop/*` routes and `/api/desktop` return HTTP 404.
+Retired — The Tauri desktop App and desktop presentation surface (`desktop-routing.ts`, `/desktop/*` views, `GET /api/desktop`) were removed from `main`; the one-release redirect window has expired. The [route tests](../../apps/web/e2e/routes.spec.ts) expect HTTP 404 without redirects for `/desktop`, retired subroutes and `/api/desktop`.
 
 ## Context
 
@@ -11,7 +11,7 @@ The legacy Tauri desktop App previously loaded web routes inside a WebView befor
 ## Decision
 
 - Opted into desktop presentation solely via explicit URL state (`apps/web/workspace/desktop-routing.ts`, removed), omitting topbar locale and appearance controls handled by the native shell under `desktop` ([shell.tsx](../../apps/web/workspace/shell.tsx)).
-- Cross zero native IPC, filesystem, or credential bridges from workspace links and routes ([link.tsx](../../apps/web/workspace/link.tsx)).
+- [Workspace links](../../apps/web/workspace/link.tsx) and web routes retain ordinary browser privileges with no native IPC, filesystem or credential bridge.
 
 ## Consequences
 

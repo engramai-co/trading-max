@@ -16,6 +16,7 @@ Safari/iOS Safari 16.4+ lacks `AbortSignal.any`, emits late IME `keyCode === 229
 - Observe `parentElement` when elements switch to `display: inline`, handle `ArrowLeft`/`ArrowRight` scrolling explicitly on overflow regions, and retain explicit ARIA table roles on grid-styled phone tables ([research-header.tsx](../../apps/web/workspace/research-header.tsx), [performance-return-grid.tsx](../../apps/web/workspace/performance-return-grid.tsx)).
 - Split microsecond remainders from `Date.parse` in `shareShifts` for chronological sorting ([review-board.tsx](../../apps/web/workspace/review-board.tsx)).
 - Tolerate restricted browser storage on optional cross-tab notices ([settings-assistant.tsx](../../apps/web/workspace/settings-assistant.tsx)); note drafts follow [e-research-notebook-draft-storage.md](0077-research-notebook-draft-storage.md).
+- After the terminal line, a [reading](../../apps/web/workspace/assistant/reading.ts) still listens for caller cancellation until the stream closes.
 
 ## Consequences
 

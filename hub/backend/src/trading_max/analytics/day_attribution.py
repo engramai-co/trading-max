@@ -1,17 +1,17 @@
 """Per-position contributions to the account change over the 1D and 5D windows.
 
-Each account's first observation of a London trading day becomes its opening for
+Each account's first observation of a London weekday becomes its opening for
 that day. Later observations attribute each position's GBP change to the shares
 held through the whole window. Shares bought or sold during the day, cash, FX on
 cash and timing differences are deliberately left unattributed so that a consumer
 can show them as the residual against the account's own period result.
 
 Accounts sync independently, so openings are kept per account: an opening counts
-only on the trading day it was captured, and an account whose latest observation
-is still on an earlier trading day than the newest one neither opens nor joins
+only on the weekday it was captured, and an account whose latest observation
+is still on an earlier weekday than the newest one neither opens nor joins
 that day until its own first observation of it.
 
-The 5D window keeps the opening of each of the last five London trading days and
+The 5D window keeps the opening of each of the last five London weekdays and
 chains them: each segment from one opening to the next, and from the last opening
 to now, attributes the shares held at both of its ends. Trades between days then
 move into or out of the attribution at the next opening, and only trades within a
@@ -137,16 +137,16 @@ def _timestamp(value: Any) -> datetime:
 
 
 def observed_day(account: Mapping[str, Any]) -> date:
-    """The London trading day of an account observation."""
+    """The London weekday of an account observation."""
 
     return trading_day(_timestamp(account["fetched_at"]))
 
 
 def _own_day(baseline: DayBaseline) -> DayBaseline:
-    """The baseline without openings captured on another trading day.
+    """The baseline without openings captured on another weekday.
 
     Baselines written before openings were kept per account can hold an account's
-    observation from an earlier trading day under a later one, for example
+    observation from an earlier weekday under a later one, for example
     Friday's under Monday. Such an opening never opens that day.
     """
 
@@ -416,7 +416,7 @@ def update_window_attribution(
 
     The history callable may supply an opening the stored window lacks, for
     example from an earlier published snapshot when the window is first built.
-    Every opening counts only on the trading day it was captured, so an earlier
+    Every opening counts only on the weekday it was captured, so an earlier
     day's observation stored under a later day never starts or joins the chain.
     """
 

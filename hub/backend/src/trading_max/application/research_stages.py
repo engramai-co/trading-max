@@ -1810,12 +1810,17 @@ class TypedPublishSnapshotStage:
                 self.artifacts, self.snapshots.root, refs_by_key, loaded=loaded_research
             )
             refs = list(refs_by_key.values())
-            published = self.snapshots.publish(
-                scope=context.scope,
-                source=f"{context.trigger}:{context.job_id}",
-                artifacts=refs,
-                prepare=context.prepare_publication,
-            )
+            try:
+                published = self.snapshots.publish(
+                    scope=context.scope,
+                    source=f"{context.trigger}:{context.job_id}",
+                    artifacts=refs,
+                    prepare=context.prepare_publication,
+                )
+            except OSError as exc:
+                raise StageExecutionError(
+                    "snapshot.commit_failed", "could not durably commit the snapshot"
+                ) from exc
         if self.estimate_history is not None and estimate_batches.keys() == ESTIMATE_KEYS:
             observed_at = published.manifest.created_at
             try:

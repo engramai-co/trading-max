@@ -2,14 +2,13 @@
 
 ## Status
 
-Accepted. SEC-5 provides the Hub contract. SEC-6 and IOS-1 adopt it separately.
+Accepted. Browser adoption is opt-in. The [iPhone reader contract](../../apps/ios/README.md) uses the same sessions.
 
 ## Context
 
 [Hub configuration](../../hub/api/trading_max_api/config.py) requires
 `TRADING_MAX_API_TOKEN` in production. [Write authorization](../../hub/api/trading_max_api/routes/dependencies.py)
-checks that bearer when configured. [Next.js](../../apps/web/lib/backend.ts)
-injects `PORTFOLIO_BACKEND_TOKEN` on every backend fetch. Revoking it affects everyone.
+uses that bearer for every browser by default. Rotating it affects everyone.
 
 Tailscale sharing controls remote admission. Keep the Hub on loopback,
 [Hub guards](../../hub/api/trading_max_api/app.py), [proxy checks](../../apps/web/lib/backend-proxy.ts)
@@ -33,7 +32,18 @@ credentials independent. No user directory or roles.
   makes one short WAL read by indexed digest. No authorization cache,
   activity writes or migrations on the request path. Missing, forged,
   expired and revoked credentials return 401. Storage failures return 503.
-  On 401, silently re-enroll once and retry only reads. Never replay writes.
+  Never replay writes. A browser with no cookie enrolls on opening the app.
+- The [web endpoint](../../apps/web/app/api/backend/device-sessions/route.ts)
+  sets a host-only HttpOnly SameSite=Strict cookie. Use Secure and the
+  `__Host-` prefix on HTTPS. Plain HTTP is limited to loopback.
+  [Next.js](../../apps/web/lib/backend.ts) checks browser origin and fetch
+  metadata on writes and sends only the current session as a Hub bearer.
+  This keeps the Hub's loopback origin checks and native API intact.
+  Never relay arbitrary Cookie, Authorization or Set-Cookie headers.
+- The [active page](../../apps/web/ui/device-session.tsx) rechecks every
+  12 seconds and on resume. A 401 expires the cookie, covers the workspace
+  and clears cached portfolio and research data. Reopening can enroll
+  again. An offline or suspended device cannot be wiped remotely.
 - `GET /v1/device-sessions` lists active metadata and identifies this session.
   `DELETE /v1/device-sessions/{session_id}` commits revocation before 204.
   The next protected request fails. In-flight work may finish. A lost
@@ -42,19 +52,51 @@ credentials independent. No user directory or roles.
 - While stopped, verify the restored database, then clear all sessions
   in one transaction before reopening. [Local restore](../../deploy/local/upgrade.sh)
   records this step in the existing swap intent so retry can repeat the
-  deletion after the database fingerprint changes. [Manual restores and
+  deletion after the database fingerprint changes. The checkout and staged
+  state journals share the restore transaction ID and commit references.
+  After a terminal upgrade or restore, both start a new transaction at the
+  current checkout commit. Conflicting active IDs still block recovery.
+  [Manual restores and
   database rollbacks](../../deploy/local/README.md) require the same deletion.
-  Normal restarts and code-only rollbacks preserve sessions.
+  Normal restarts and code-only rollbacks preserve sessions. A failed local
+  upgrade permits session row changes only after candidate services start.
+  Schema and product data checks still apply.
+- During rollout, `X-Trading-Max-Session` with value `web` or `ios` selects
+  mandatory checks, including reads. It grants no access by itself.
+  Unmarked Hub clients keep their old policy until the operator sets
+  `TRADING_MAX_REQUIRE_DEVICE_SESSIONS=true` after phone acceptance.
+  Settings validation receipts use a separate process-local key and expire
+  on Hub restart.
 
 ## Consequences
 
-Session listing and revocation always require a session. Product enforcement
-defaults off. SEC-6 will use a per-browser HttpOnly SameSite=Strict host-only
-cookie (Secure over HTTPS, HTTP only on loopback), forward each request's
-token including server renders and streams, remove shared secrets from Next,
-rotate the old bearer and enable session checks on product reads and writes.
-Health, readiness and admin keep their own policies. IOS-1 will use device-only
-Keychain and the private HTTPS entry point.
+Both switches default off. Production mode does not imply enrollment.
+Existing pages and credential-free web probes keep using the server's
+legacy proxy credential. Enable `TRADING_MAX_WEB_SESSIONS=1` on an isolated
+preview to test registration. In this mode, launchers withhold both
+bootstrap tokens and a missing or revoked cookie never falls back to the
+proxy credential. The Hub keeps its token
+for legacy clients, Connected AI and rollback compatibility. The host
+wrapper owns the web heartbeat in the same OS process. This does not
+isolate Node from the service account's filesystem.
+
+[Deployment checks](../../deploy/macos/production-smoke.sh) stay GET-only
+under ADR-0034. A five-minute HMAC proof derived locally from the Hub token
+allows only dashboard, research status, latest snapshot and the exact
+overview summary query on v1 and v2. Local upgrades pass the proof to
+loopback snapshot and overview checks without registering a device.
+It cannot list sessions or write. Strict local
+setup uses a temporary session and revokes it on exit. Health, readiness
+and admin keep their own policies.
+
+Before switching the installed web service, verify Safari 16.4+, the phone PWA
+and a second browser for equal access, writes, stream cancellation, cache
+retention and independent revocation within 30 seconds online. Verify
+Tailscale removal separately. Every scheduled or upgrade overview probe
+must supply the short-lived proof before switching. Old pages without a
+cookie must reopen. Enable Hub-wide enforcement only after browser,
+deployment and end-to-end acceptance. Roll back Hub enforcement before
+restoring the legacy web mode.
 
 [Synthetic acceptance](../../hub/api/tests/test_device_sessions.py) covers
 both clients, cross-site refusal, legacy cutover, expiry, missing and forged

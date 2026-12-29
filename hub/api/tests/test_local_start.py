@@ -395,7 +395,8 @@ def test_start_sigkill_during_npm_ci_prevents_late_write_once_locks_acquired(tmp
                     stream.close()
 
 
-def test_local_web_launcher_limits_server_environment(tmp_path):
+@pytest.mark.parametrize("sessions", [False, True])
+def test_local_web_launcher_limits_server_environment(tmp_path, sessions):
     script = tmp_path / "deploy/local/run-web.sh"
     script.parent.mkdir(parents=True)
     shutil.copy2(ROOT / "deploy/local/run-web.sh", script)
@@ -407,12 +408,17 @@ def test_local_web_launcher_limits_server_environment(tmp_path):
         "T212_ISA_ENVIRONMENT=demo\n"
         "TRADING_MAX_ALLOWED_HOSTS=alias.example\n"
         "TRADING_MAX_ENV=production\n"
+        f"TRADING_MAX_WEB_SESSIONS={int(sessions)}\n"
     )
     server = tmp_path / "apps/web/.next/standalone/server.js"
     server.parent.mkdir(parents=True)
     server.write_text(
         "import os\n"
-        "assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
+        "assert 'TRADING_MAX_API_TOKEN' not in os.environ\n"
+        "if os.environ.get('TRADING_MAX_WEB_SESSIONS') == '1':\n"
+        "    assert 'PORTFOLIO_BACKEND_TOKEN' not in os.environ\n"
+        "else:\n"
+        "    assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
         "assert os.environ['TRADING_MAX_ALLOWED_HOSTS'] == 'alias.example'\n"
         "print(*sorted(set(os.environ) - {'_', 'SHLVL', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}))\n"
     )
@@ -430,7 +436,7 @@ def test_local_web_launcher_limits_server_environment(tmp_path):
     assert set(result.stdout.split()) == {
         "HOSTNAME",
         "PORT",
-        "PORTFOLIO_BACKEND_TOKEN",
+        "TRADING_MAX_WEB_SESSIONS" if sessions else "PORTFOLIO_BACKEND_TOKEN",
         "PORTFOLIO_BACKEND_URL",
         "TRADING_MAX_ALLOWED_HOSTS",
         "TRADING_MAX_DEPLOYMENT_MODE",

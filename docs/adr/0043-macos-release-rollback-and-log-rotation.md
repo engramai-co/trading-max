@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Proposed
 
 ## Context
 
@@ -15,11 +15,12 @@ Proposed (draft extracted from `services/api/tests/` comment cleanup; pending nu
 
 ## Decision
 
-1. **Additive SQLite migrations preserved across rollback:** macOS release rollback restores only the previous application symlink, dependencies, environment file, and model-routing settings; `trading_max.db` stays intact so legitimate post-upgrade writes survive rollback. Schema migrations must remain additive and readable by the previous runtime (`SimulatedHost.migrate`).
+1. **Managed macOS rollback.** Restore the retained runtime, app pointer, LaunchAgents, environment and saved model integration and routing settings. Keep the current database, broker settings, jobs and Keychain. Migrations must remain readable by the previous release. Follow [managed host recovery](../../deploy/macos/README.md#rollback-and-recovery).
 2. **Never roll back `assistant_preferences`:** Release-manager rollback deliberately leaves `assistant_preferences` untouched so revoking cloud Codex consent and switching to local Ollama can never be undone by a rollback (`test_rollback_readonly_and_toggles_preserve_56_while_release_manager_leaves_assistant_untouched`).
-3. **Reject retired recovery records.** A `preflight-backup` record has no cutover to undo. Records listing the removed `backup` service are outside the retained rollback window.
-4. **Atomic `0600` placeholder swap for `launchd` log rotation:** Rotate active `launchd` standard-stream logs by atomically swapping in a pre-created empty `0600` placeholder inode before shifting archive slots, eliminating any world-readable `0644` creation window when `launchd` reopens the path. The real-`launchd` reopen test fixture intentionally omits `Umask` from its synthetic plist (unlike production plists, which enforce `Umask=0o077`) so `launchd` runs under the default `0022` umask and proves the placeholder preserves `0600` (`test_rotate_launchd_logs_keeps_open_writer_stream_lossless_and_fresh_launchd_file`, `_run_launchd_reopen_scenario`).
-5. **Streaming backup and fingerprint hashing:** Stream SQLite table rows (`rowid` and `WITHOUT ROWID`) and binary files when hashing in [deploy/local/upgrade.sh](../../deploy/local/upgrade.sh). Streaming adds <1 MiB peak RSS over import baseline across a 21 MiB database and 24 MiB binary file (compared with >70 MiB / ~137.5 MiB total pre-fix), backing the `delta_mib < 10.0` regression test gate (`test_r3_p2_8_streaming_table_and_file_hashing_bounded_memory`).
+3. **Check recovery records before stopping services.** Verify the current rollback target. Reject retired runtimes, unknown services such as the former `backup` agent and records outside the recoverable phases. A completed rollback is terminal. A `preflight-backup` record has no cutover to undo.
+4. **Log permissions and rotation.** Before stopping services, `Deployment.tighten_product_logs` tries to restrict existing owned, single-link product logs to at most `0600`. After stopping, rotation copies the active file's permission bits to an empty replacement and verifies them before the atomic swap. This keeps the path present when `launchd` reopens it. The reopen test preserves `0600`, while standalone rotation of a `0640` file preserves `0640` on both files. Rollback skips rotation.
+5. **Local workstation recovery.** [Local upgrades](../../deploy/local/README.md#rollback-and-state-restore) keep online and quiescent backups. Use `--recover` for an interrupted upgrade. For an interruption before setup, the [compatibility check](0033-local-runtime-and-upgrade-invariants.md) uses the transaction's complete saved Python runtime when available. If compatibility cannot be established, leave services stopped and follow the recorded `--restore-backup` procedure.
+6. **Streaming fingerprints.** Hash SQLite rows from both rowid and `WITHOUT ROWID` tables and read files in chunks. The original 21 MiB database and 24 MiB file measurement showed less than 1 MiB of additional peak RSS. Separately, `test_r3_p2_8_streaming_table_and_file_hashing_bounded_memory` requires the peak Python allocation measured by `tracemalloc` to stay less than 10 MiB above its import baseline.
 
 ## Consequences
 

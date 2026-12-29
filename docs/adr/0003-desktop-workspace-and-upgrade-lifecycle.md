@@ -4,6 +4,8 @@
 
 Retired — The Tauri desktop App and these backend modules (`desktop_workspace.py` and `desktop_upgrade.py`) were removed from `main` after the 5 December 2026 retirement; the final implementation is preserved at tag `archive/tauri-final-2026-12`.
 
+For current source installations, follow [local upgrade and recovery](../../deploy/local/README.md) and [ADR-0033](0033-local-runtime-and-upgrade-invariants.md). The lifecycle below applies only to the [archived desktop App](../archive/desktop-tauri.md).
+
 ## Context
 
 Desktop-managed local workspaces must isolate all writable state inside the user-selected folder, reject pre-existing or symlink-redirected directories, and protect SQLite databases against failed schema upgrades across crashes and restarts. Releases prior to `1.97.16` recorded upgrade journals against a recovery repository rather than a per-transaction copy directory, and upgrades run across filesystems with different cloning capabilities (macOS APFS `clonefile` shares blocks; other filesystems copy every byte). Because rollback renames entries atomically via `Path.rename()`, cross-volume layouts fail with `EXDEV`, and `shutil.copytree` collects `OSError` instances into `shutil.Error` instead of stopping immediately when a copy deadline expires.

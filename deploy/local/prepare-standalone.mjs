@@ -19,10 +19,11 @@ await mkdir(path.dirname(staticTarget), { recursive: true });
 await cp(staticSource, staticTarget, { force: true, recursive: true });
 await cp(publicSource, publicTarget, { force: true, recursive: true });
 await cp(guardSource, guardTarget, { force: true });
+await cp(path.join(deployLocalDir, "web-runtime.mjs"), path.join(standaloneRoot, "web-runtime.mjs"), {force: true});
 await cp(policySource, policyTarget, { force: true });
 
 const serverSource = await readFile(serverEntry, "utf8");
-const guardSnippet = "require('./standalone-http-guard.cjs').installStandaloneHttpGuard()\n";
+const guardSnippet = "require('./web-runtime.mjs').installWebRuntime()\nrequire('./standalone-http-guard.cjs').installStandaloneHttpGuard()\n";
 const anchor = "const { startServer } = require('next/dist/server/lib/start-server')";
 if (!serverSource.includes(guardSnippet)) {
   if (!serverSource.includes(anchor)) {

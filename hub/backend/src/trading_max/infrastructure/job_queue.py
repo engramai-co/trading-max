@@ -222,7 +222,7 @@ class SqliteJobQueue:
                 for stage in stages
             ],
         )
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             if account_checks:
                 active = connection.execute(
                     "SELECT 1 FROM jobs WHERE scope IN ('all', 'accounts') AND skip_sync = 0 "
@@ -1214,7 +1214,7 @@ class SqliteJobQueue:
         now = _iso(_now())
         safe_reason = sanitize_cancel_reason(reason)
         event_payload = redact_diagnostic_payload({"reason": safe_reason})
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             row = connection.execute(
                 "SELECT status, snapshot_run_id FROM jobs WHERE job_id = ?", (job_id,)
             ).fetchone()
@@ -1278,7 +1278,7 @@ class SqliteJobQueue:
     ) -> None:
         """Persist a coalesced research refresh request on an active job."""
 
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             row = connection.execute(
                 "SELECT status, tickers_json FROM jobs WHERE job_id = ?", (job_id,)
             ).fetchone()
@@ -1695,7 +1695,7 @@ class SqliteJobQueue:
 
     def _finish(self, job_id: str, worker_id: str, **values: Any) -> JobRecord:
         status = values["status"]
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             now = _now()
             self._assert_owner(
                 connection,

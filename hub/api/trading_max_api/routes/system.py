@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -840,6 +841,18 @@ def dashboard_history(
     return history
 
 
+def _pinned_lens_response(request: Request, lens: DashboardLensV2) -> Response:
+    body = lens.model_dump_json(by_alias=True, exclude_defaults=True, exclude_none=True).encode()
+    tag = f'"{hashlib.sha256(body).hexdigest()}"'
+    headers = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Authorization"}
+    for value in request.headers.getlist("if-none-match"):
+        if value.strip() == "*" or any(
+            item.strip().removeprefix("W/") == tag for item in value.split(",")
+        ):
+            return Response(status_code=304, headers=headers)
+    return Response(body, media_type="application/json", headers=headers)
+
+
 @router.get(
     "/v1/dashboard/lens/{view}",
     response_model=DashboardLensSnapshot,
@@ -871,7 +884,7 @@ def dashboard_lens(
             "megabytes on a long-running installation."
         ),
     ),
-) -> DashboardLensV2:
+) -> DashboardLensV2 | Response:
     legacy = request.scope["route"].response_model is DashboardLensSnapshot
     overview_pin = (
         run_id is not None
@@ -917,6 +930,8 @@ def dashboard_lens(
         )
         if legacy and any(row.allocation_pct is None for row in lens.holdings):
             raise HTTPException(404, "Cited allocation unavailable")
+        if not legacy and view == "holdings-positions":
+            return _pinned_lens_response(request, lens)
         return lens
     manifest = _dashboard_manifest(request, run_id)
     if overview_pin:
@@ -929,7 +944,7 @@ def dashboard_lens(
             (row["values_as_of"] for row in record["components"] if row.get("values_as_of")),
             default=None,
         )
-        return DashboardLensV2(
+        lens = DashboardLensV2(
             view=view,
             run_id=manifest.run_id,
             generated_at=manifest.created_at.isoformat(),
@@ -937,6 +952,7 @@ def dashboard_lens(
             research_as_of="",
             cited_account=CitedAccountBalance(scope=account_scope, as_of=as_of, **record),
         )
+        return lens if legacy else _pinned_lens_response(request, lens)
     if legacy and view in {"overview", "holdings-positions", "holdings-lookthrough"}:
         manifest, dashboard_data = _legacy_dashboard(request, manifest, detail != "summary")
     else:
