@@ -11,7 +11,7 @@ Default CLDR Chinese region names for Hong Kong, Macao, and the UAE are overly v
 ## Decision
 
 - Override verbose Chinese CLDR defaults for Hong Kong (`HK`), Macao (`MO`), and the UAE (`AE`) with concise display labels ([exposure-names.ts](../../apps/web/workspace/exposure-names.ts)).
-- Align sector taxonomy to the March 2023 GICS revision while mapping the five Yahoo Finance fallback sector labels.
+- Use the March 2023 GICS revision as the starting point for sector labels. Keep translations aligned with the [default 2026 GICS nodes](../../hub/backend/src/trading_max/reference/data/gics-nodes-2026.json) and retain the five Yahoo Finance fallback labels.
 - Prefer security-master GICS over provider fundamentals on research overview so sector labels stay consistent with Look-Through exposure breakdowns ([research-overview.tsx](../../apps/web/workspace/research-overview.tsx)).
 
 ## Consequences

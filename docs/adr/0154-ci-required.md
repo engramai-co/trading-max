@@ -9,23 +9,32 @@ cancellation blocks merging.
 
 The `changes` job in [ci.yml](../../.github/workflows/ci.yml) combines matches
 across all files. Every PR runs release policy, repository checks, secret
-scanning, frontend, admin and dependency audit. Frontend tests also read
+scanning, frontend, admin, dependency audit and all four offline
+[`@critical` browser shards](0172-ci-preview.md). Frontend tests also read
 Hub and deployment files.
 
 Backend checks and suites run by default. Skip the backend-specific steps,
 core, eval, Linux upgrades and backend summary only for changes confined to
-`admin/`, `apps/web/` and `docs/`. Backend tests read web package.json,
-lib/api-schema.ts, workspace files and architecture, installation and
-operations docs, so those paths restore the full backend group.
+`admin/`, `apps/web/` and `docs/`. Restore the backend group for
+`admin/pyproject.toml`, `admin/uv.lock`, web `package.json`,
+`lib/api-schema.ts`, `workspace/**` and the architecture, installation
+and operations docs. The shared [listing price refusal](../../apps/web/tests/fixtures/listing-prices-unavailable.json)
+also selects the backend so the Hub and the web price query verify the
+same 404 response on a fixture-only PR.
 
 Deployment, migration, infrastructure and associated tests, root Python
 manifest or lock changes and ci.yml select migration and deployment checks.
-Main runs all suites with one exception. Both main and PRs reserve the
-macOS upgrade for deploy/local, test_local_upgrade.py or ci.yml.
-Distribute the same sorted test IDs across four Mac runners and split the
-core API suite across the existing core and eval jobs. Every selected shard
-must pass. Default manual CI runs every suite. The opt-in `e2e_only` manual
-run has its own concurrency group, no release path and no PR gate.
+Main runs the backend and operations groups unconditionally. Both main
+and PRs reserve the macOS upgrade (60-minute timeout) for `deploy/local/**`,
+`hub/api/tests/test_local_upgrade.py` or `.github/workflows/ci.yml`.
+For upgrades, the [pytest runner](../../tools/run_ci_pytest.py) uses CRC32 of
+each full node ID, including parameters, to select one of three Linux or
+four Mac shards. We chose the seed by replaying historical test durations
+to reduce the longest shard. Keep it fixed so adding a case leaves others
+in place. Core API tests alternate by sorted ID across the core and eval
+jobs. Every selected shard must pass. Default manual CI runs every suite.
+The opt-in `e2e_only` manual run has its own concurrency group, no release
+path and no PR gate.
 
 For contracts/openapi.json changes, digest-pinned oasdiff v1.46.0 compares
 the PR merge result with its first parent. Clients tolerate new optional

@@ -10,8 +10,8 @@ Trailing and NTM P/E history charts display capped multiples, break lines across
 
 ## Decision
 
-- Mirror `MEANINGFUL_PE_CAP` and `SEGMENT_JUMP` from [trailing_pe.py](../../hub/backend/src/trading_max/research/trailing_pe.py) as `PE_CAP` and `SEGMENT_JUMP` in [research-pe-history.tsx](../../apps/web/workspace/research-pe-history.tsx#L33-L34).
-- Filter NTM percentile samples strictly to `point.segment === latest?.segment` so consensus NTM series are never pooled with `yahoo-forward-pe` fallback points, and compute empirical CDF percentiles using inclusive `<=` to match server `latestPercentile`.
+- [Trailing P/E screening](../../hub/backend/src/trading_max/research/trailing_pe.py#L90-L116) withholds multiples below 1× or above 400×. If the multiple changes by a factor greater than five across an earnings boundary, withhold the new segment. Mirror `MEANINGFUL_PE_CAP` and `SEGMENT_JUMP` as `PE_CAP` and `SEGMENT_JUMP` in [research-pe-history.tsx](../../apps/web/workspace/research-pe-history.tsx#L33-L34).
+- [NTM percentile samples](../../hub/backend/src/trading_max/research/forward_pe.py#L106-L114) include only observations from the latest source, keeping consensus separate from the `yahoo-forward-pe` fallback. The [chart readout](../../apps/web/workspace/research-pe-history.tsx#L101-L119) counts ties with `<=` to match [`bisect_right`](../../hub/backend/src/trading_max/research/trailing_pe.py#L331-L341).
 - Keep midpoint `null` break separators off keyboard and pointer navigation via dual series, and let `belowFloor` (`< 1×`) fall through to generic `"Not meaningful"` copy.
 
 ## Consequences

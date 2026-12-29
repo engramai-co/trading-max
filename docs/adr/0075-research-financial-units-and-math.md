@@ -11,12 +11,12 @@ London feeds mix pence (`GBp`, `GBX`, `GBx`) with pounds (`GBP`), labels such as
 ## Decision
 
 - Divide case-sensitive `GBp`, `GBX`, and `GBx` by `100` to reach `GBP` ([financial-values.ts](../../apps/web/workspace/financial-values.ts)).
-- Classify `statementUnits` with an exact-key allowlist rather than substring matching.
-- Require four complete quarters for TTM (preserving stock, flow, ratio, and share-average rules), falling back `frequency=ttm` to annual for segments ([research-math.ts](../../apps/web/workspace/research-math.ts), [research-financials.tsx](../../apps/web/workspace/research-financials.tsx)).
-- In `reportedGrowth`, return `null` on zero/missing/non-finite bases and divide by `Math.abs(previous)` on loss bases; return `undefined` from `expirationSummary` instead of inheriting all-expirations totals.
+- Classify statement units by normalized full keys. [`trailingStatement`](../../apps/web/workspace/financial-values.ts) requires four complete quarters for each TTM value. Use the appropriate opening or closing balance, sum flows, average share counts and leave ratios blank.
+- [Business segments](../../apps/web/workspace/research-evidence.tsx#L38-L54) use annual data when `frequency=ttm`.
+- [`reportedGrowth`](../../apps/web/workspace/research-math.ts) returns `null` on zero, missing or non-finite bases and divides by `Math.abs(previous)` on loss bases. `expirationSummary` returns `undefined` for a missing expiry.
 - Preserve reverse-DCF bound sentinels, 52/53-week fiscal quarter matching, parallel-array pairing in `sensitivityPoints`, and exclusion of partial dividend years ([research-display.ts](../../apps/web/workspace/research-display.ts), [research-dividends.ts](../../apps/web/workspace/research-dividends.ts)).
 
 ## Consequences
 
 - New statement metrics must be registered in `statementUnits`.
-- Analyst targets require an explicit quote unit matching the displayed currency, including for non-GBP listings.
+- [Analyst targets](../../apps/web/workspace/analyst-data.test.ts) require an explicit quote unit matching the displayed currency, including for non-GBP listings.

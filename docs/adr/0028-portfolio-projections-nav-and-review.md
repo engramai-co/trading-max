@@ -10,6 +10,7 @@ The Hub publishes account, research, live-broker overlay, and decision-review sc
 
 ## Decision
 
+- **Dashboard wire formats.** Lens and history responses omit default values to keep scoped payloads small. Both lens versions may omit unavailable cost and FX observations. Only v2 may omit unavailable weights. Required nullable keys still travel as `null`. The aggregate dashboard uses stricter `Holding` and `NavPoint` models so an omitted observation key cannot silently pass full snapshot validation.
 - **Independent scope publishing & participating accounts:** Account refreshes publish independently so fresh installations show a usable portfolio dashboard with empty research summaries before the first research run. The canonical broker snapshot defines participating accounts: an unconnected account has no NAV, while a missing connected NAV is an error. `DashboardLensSnapshot.review_as_of` records the account observation timestamp of the review replay (which can trail `broker_as_of` when a later lightweight snapshot carries the review forward).
   - [dashboard.py](../../hub/api/trading_max_api/dashboard.py) (`build_dashboard_data`)
   - [dashboard_models.py](../../hub/api/trading_max_api/dashboard_models.py) (`DashboardLensSnapshot.review_as_of`)

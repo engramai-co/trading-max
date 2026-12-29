@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Proposed
 
 ## Context
 
@@ -12,7 +12,7 @@ Hub freshness evaluation, live price alerts, dashboard live overlays, and worker
 
 1. **Distinguish `broker_profiles=()` from `broker_profiles=None`:** In `evaluate_runtime_freshness`, an explicit empty tuple `()` represents an empty workspace or all broker accounts disabled (zero expected accounts, status `not_due`). Unknown selection (`None`) with no snapshot retains the legacy `("invest", "isa")` default for pre-selection callers (`test_explicit_empty_broker_profiles_and_disabled_accounts_are_preserved`).
 2. **Order live alert cycles by start time:** Overlapping `AlertMonitor` cycles writing to `LiveAlertStore` resolve precedence by `cycleStartedAt`, not completion wall-clock time, so a slow earlier cycle finishing after a newer cycle cannot overwrite newer state, quotes, or phase (`test_concurrent_background_and_manual_alert_refresh_preserve_newest_quote_and_time`).
-3. **Attribute refresh failures by job start time:** Refresh jobs resolve their active broker profiles when execution starts. Attribute failed jobs to accounts by `started_at` (not `finished_at`) relative to account enrollment time, so newly enrolled accounts never inherit failures from in-flight jobs that started before enrollment (`test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_account`).
+3. **Attribute refresh failures by account selection time.** `BrokerSyncStage.run` reads active accounts when `broker.sync` starts. An explicit account list limits attribution to its members. Without a list, compare enrollment with the start of `broker.sync`, falling back to job start and then job creation. An account enrolled after job start but before sync can therefore share the failure (`test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_account`).
 4. **Live alerts require a verified current-session quote:** Without a verified current-session live quote, `/v1/research/{ticker}/alerts` must not fall back to the historical snapshot price to emit a `:support-breach` trigger; snapshot-derived triggers remain solely on `snapshot_alerts` (`test_live_alerts_compare_verified_quote_units`).
 5. **Re-verify live position overlays:** Dashboard live overlay logic re-checks reconciliation rather than blindly trusting producer flags (`positions_status="verified"` / `checks.positions_match_investments=True`), ensuring a malformed empty live positions list with nonzero `investments_value_gbp` never erases the last verified canonical holding (`test_dashboard_overlays_live_totals_and_only_reconciled_positions`).
 6. **Readiness allows mixed-version rolling restarts:** `/ready` checks snapshot availability, bootstrap state, and worker heartbeat freshness only—never cross-component API/worker version equality (`test_mixed_version_and_stale_worker_keep_readiness_semantics_and_preserve_identity`).

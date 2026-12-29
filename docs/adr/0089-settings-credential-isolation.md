@@ -16,5 +16,5 @@ Settings submits broker API keys and validation tokens. Retaining credentials in
 
 ## Consequences
 
-- Credentials do not outlive mutation settlement in client caches or leak via error serialization.
+- Alpaca keys and validation tokens stay out of mutation variables and results. Validation errors omit rejected input and arbitrary server context.
 - Concurrency and retry mechanics can evolve separately under [e-settings-optimistic-concurrency.md](0090-settings-optimistic-concurrency.md).

@@ -288,7 +288,7 @@ def parse_universe(
             "not quoted on this market"
             if symbol is None
             else "residual holding"
-            if weight < RESIDUAL_WEIGHT_PCT
+            if weight <= RESIDUAL_WEIGHT_PCT
             else "no GICS sector"
             if sector_name not in GICS_SECTORS
             else ""

@@ -11,11 +11,13 @@ import zlib
 from collections.abc import Iterable, Iterator
 from contextlib import closing, suppress
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from pydantic import Field, ValidationError
 
 from .artifacts import ArtifactStore
-from .dashboard_models import NavPoint, WindowAttribution
+from .dashboard_models import NavPoint, ProjectedNavPoint, WindowAttribution
 from .history_projection import (
     HistoryRange,
     HistoryScope,
@@ -51,8 +53,8 @@ class HistorySnapshot(ApiModel):
     run_id: str
     broker_as_of: str
     data_revision: str
-    nav: list[NavPoint]
-    intraday_nav: list[NavPoint]
+    nav: list[ProjectedNavPoint]
+    intraday_nav: list[ProjectedNavPoint]
     range_attribution: WindowAttribution | None = None
     unavailable_days: list[str] = Field(default_factory=list)
 
@@ -167,10 +169,21 @@ class HistoryReader:
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if self.path.is_symlink() or self.path.parent.is_symlink():
+        if self.path.parent.is_symlink():
             raise ValueError("history cache must not be a symlink")
-        fresh = not self.path.exists()
-        con = sqlite3.connect(self.path, timeout=20)
+        if not self.path.exists():
+            with NamedTemporaryFile(dir=self.path.parent, delete_on_close=False) as staging:
+                staging.close()
+                self._open(Path(staging.name), fresh=True).close()
+                with suppress(FileExistsError):
+                    self.path.hardlink_to(staging.name)
+        if self.path.is_symlink():
+            raise ValueError("history cache must not be a symlink")
+        return self._open(self.path)
+
+    @staticmethod
+    def _open(path: Path, *, fresh: bool = False) -> sqlite3.Connection:
+        con = sqlite3.connect(f"{path.as_uri()}?mode=rw", timeout=20, uri=True)
         try:
             if fresh:
                 con.execute("PRAGMA auto_vacuum=FULL")
@@ -188,7 +201,7 @@ class HistoryReader:
                 CREATE INDEX IF NOT EXISTS member_observation ON members(observation);
                 CREATE INDEX IF NOT EXISTS observation_day ON observations(day);
             """)
-            self.path.chmod(0o600)
+            path.chmod(0o600)
             return con
         except BaseException:
             con.close()
@@ -323,7 +336,7 @@ class HistoryReader:
                         con.execute("DELETE FROM members")
                         con.execute("DELETE FROM observations")
                         con.execute("DELETE FROM datasets")
-        except (sqlite3.DatabaseError, zlib.error, ValidationError, CorruptHistoryCache):
+        except (OSError, sqlite3.DatabaseError, zlib.error, ValidationError, CorruptHistoryCache):
             logging.getLogger(__name__).warning(
                 "History query index unavailable; reading immutable source"
             )

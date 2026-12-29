@@ -37,8 +37,10 @@ from trading_max.research.calendar import (
     DefaultSessionCalendarProvider,
     exchange_calendar_bounds,
     exchange_session_windows,
+    session_claims,
 )
 from trading_max.research.venues import (
+    VenueClaim,
     VenueResolution,
     resolve_venue,
     row_claims,
@@ -284,6 +286,23 @@ class YFinanceQuoteProvider:
         return quotes
 
 
+def _quote_venue_error(
+    row: JsonObject, claims: tuple[VenueClaim, ...], venue: VenueResolution
+) -> FreshnessReasonCode | None:
+    if venue.conflict:
+        return "venue_conflict"
+    evidence = session_claims(claims)
+    if not evidence and ("provider_venue" in row or "providerVenue" in row or "symbol" in row):
+        return "unknown_exchange"
+    if evidence and not resolve_session_calendar(venue):
+        return "unknown_exchange"
+    if not venue.calendar and any(
+        not resolve_venue(None, VenueClaim(claim.source, claim.value)).venues for claim in evidence
+    ):
+        return "unknown_exchange"
+    return None
+
+
 def convert_quote_row(
     ticker: str,
     row: Any,
@@ -302,7 +321,12 @@ def convert_quote_row(
     currency = row.get("currency")
     if not isinstance(currency, str) or not currency or not unit:
         return None
-    if pinned.venue(*row_claims(ticker, row)).conflict or not math.isfinite(price) or price <= 0:
+    claims = row_claims(ticker, row)
+    if (
+        _quote_venue_error(row, claims, pinned.venue(*claims))
+        or not math.isfinite(price)
+        or price <= 0
+    ):
         return None
     major, divisor = major_quote_unit(currency)
     target, multiplier = major_quote_unit(unit)
@@ -1184,6 +1208,7 @@ class LiveAlertStore:
         now: datetime | None = None,
         calendar_provider: SessionCalendarProvider | None = None,
         max_age_seconds: int | None = None,
+        eligible_on: Callable[[str], bool] | None = None,
     ) -> tuple[float, str] | None:
         """Return a live quote eligible to trigger alerts for the current open exchange session."""
 
@@ -1223,6 +1248,7 @@ class LiveAlertStore:
             or not clock.is_open
             or clock.current_session is None
             or not clock.current_session.contains_observation(observed_at)
+            or (eligible_on is not None and not eligible_on(clock.current_session.session_date))
         ):
             return None
         return converted
@@ -1327,16 +1353,14 @@ class AlertMonitor:
         interval = self._interval_for(held=held)
         return max(interval * 3, DEFAULT_MIN_QUOTE_MAX_AGE_SECONDS)
 
-    def _item_venue(
-        self, ticker: str, item: Any, observed: JsonObject | None = None
-    ) -> VenueResolution:
+    def _item_venue(self, ticker: str, item: Any, *observed: VenueClaim) -> VenueResolution:
         claims = watchlist_claims(
             ticker,
             getattr(item, "exchange", "") or "",
             getattr(item, "bloomberg_ticker", "") or "",
             getattr(item, "exchange_source", None),
         )
-        return resolve_venue(ticker, *claims, *(row_claims(ticker, observed) if observed else ()))
+        return resolve_venue(ticker, *claims, *observed)
 
     def _pin_and_calendar(
         self,
@@ -1441,19 +1465,20 @@ class AlertMonitor:
         currency = observed.get("currency")
         if not isinstance(currency, str) or not currency.strip():
             return None, "invalid_quote", clock
+        unit = getattr(pinned, "quote_unit", "") or getattr(item, "broker_price_currency", None)
+        if unit and major_quote_unit(currency)[0] != major_quote_unit(unit)[0]:
+            return None, "invalid_quote", clock
         as_of = parse_utc_timestamp(observed.get("asOf"))
         if as_of is None:
             return None, "invalid_quote", clock
         if (as_of - now).total_seconds() > self.future_skew_seconds:
             return None, "invalid_quote", clock
-        if pinned is not None:
-            venue = pinned.venue(*row_claims(ticker, observed))
-            if venue.conflict:
-                return None, "venue_conflict", clock
-        elif clock is None:
-            venue = resolve_venue(ticker, *row_claims(ticker, observed))
-        else:
-            venue = self._item_venue(ticker, item, observed)
+        claims = row_claims(ticker, observed)
+        venue = (
+            pinned.venue(*claims) if pinned is not None else self._item_venue(ticker, item, *claims)
+        )
+        if reason := _quote_venue_error(observed, claims, venue):
+            return None, reason, clock
         if self.quote_max_age_seconds is None and venue.us_otc:
             max_age_seconds = OTC_QUOTE_MAX_AGE_SECONDS
 
@@ -1644,7 +1669,7 @@ class AlertMonitor:
             else None
         )
         payload = {
-            "v": 1,
+            "v": 2,
             "runId": manifest_run_id,
             "ticker": ticker,
             "held": held,

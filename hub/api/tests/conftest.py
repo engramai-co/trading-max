@@ -63,7 +63,9 @@ def write_json(path: Path, payload: object) -> None:
     )
 
 
-def seed_typed_snapshot_from_fixture(research_root: Path, store) -> object:
+def seed_typed_snapshot_from_fixture(
+    research_root: Path, store, *, technical_day: str | None = None
+) -> object:
     """Translate the test fixture into the same typed contract as the worker.
 
     The fixture intentionally retains the historical source shape so dashboard
@@ -169,8 +171,15 @@ def seed_typed_snapshot_from_fixture(research_root: Path, store) -> object:
         )
     if technical:
         technical_payload = json.loads(technical.read_text(encoding="utf-8"))
+        if technical_day:
+            for row in technical_payload["rows"]:
+                row["as_of"] = technical_day
         add_json(
-            "research/technical.json", technical, kind="technical", producer="technical-analysis-v1"
+            "research/technical.json",
+            technical,
+            kind="technical",
+            producer="technical-analysis-v1",
+            payload=technical_payload,
         )
         add_json(
             "research/options.json",

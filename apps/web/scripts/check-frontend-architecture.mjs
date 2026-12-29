@@ -352,6 +352,91 @@ async function filesUnder(directory) {
   return nested.flat();
 }
 
+function onlyTypes(node) {
+  if (ts.isImportDeclaration(node)) {
+    const clause = node.importClause;
+    if (!clause || clause.name) return clause?.isTypeOnly;
+    const bindings = clause.namedBindings;
+    return clause.isTypeOnly || (bindings && ts.isNamedImports(bindings)
+      && bindings.elements.length > 0 && bindings.elements.every(item => item.isTypeOnly));
+  }
+  const clause = node.exportClause;
+  return node.isTypeOnly || (clause && ts.isNamedExports(clause)
+    && clause.elements.length > 0 && clause.elements.every(item => item.isTypeOnly));
+}
+
+const transportGlobals = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource"]);
+
+function isTransportReference(node) {
+  if (ts.isIdentifier(node)) return transportGlobals.has(node.text);
+  if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
+  const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+  if (!ts.isIdentifier(node.expression) || !(ts.isIdentifier(key) || ts.isStringLiteralLike(key))) return false;
+  if (node.expression.text === "navigator") return key.text === "sendBeacon";
+  return ["globalThis", "window", "self"].includes(node.expression.text) && transportGlobals.has(key.text);
+}
+
+export function findPortfolioViolations(sources) {
+  const violations = new Set();
+  const inspected = new Set();
+
+  function inspect(path) {
+    if (inspected.has(path)) return;
+    inspected.add(path);
+    const tree = ts.createSourceFile(path, sources.get(path), ts.ScriptTarget.Latest, true);
+    function follow(specifier) {
+      const parts = moduleArgumentParts(specifier);
+      if (parts.includes(null)) {
+        violations.add(`Unresolved portfolio runtime dependency: ${path} -> ${specifier.getText(tree)}`);
+        return;
+      }
+      const target = parts.join("");
+      const file = target.startsWith("@/") ? resolve(root, target.slice(2))
+        : target.startsWith(".") ? resolve(root, path, "..", target) : undefined;
+      if (!file) {
+        violations.add(`External runtime import in pure portfolio dependency: ${path} -> ${target}`);
+        return;
+      }
+      const base = relative(root, file);
+      if (!base.startsWith("lib/")) {
+        violations.add(`Portfolio runtime dependency outside shared lib: ${path} -> ${target}`);
+        return;
+      }
+      const dependency = [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts"), join(base, "index.tsx")]
+        .find(candidate => sources.has(candidate));
+      if (dependency) inspect(dependency);
+      else violations.add(`Unresolved portfolio runtime dependency: ${path} -> ${target}`);
+    }
+
+    function visit(node) {
+      if (ts.isExpressionStatement(node) && ts.isStringLiteral(node.expression)
+        && ["use client", "use server"].includes(node.expression.text)) {
+        violations.add(`Framework boundary in pure portfolio dependency: ${path}`);
+      } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+        if (node.moduleSpecifier && !onlyTypes(node)) follow(node.moduleSpecifier);
+      } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
+        follow(node.moduleReference.expression);
+      } else if (ts.isVariableDeclaration(node) && node.initializer && isTransportReference(ts.skipParentheses(node.initializer))) {
+        violations.add(`Transport in pure portfolio dependency: ${path}`);
+      } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+        const callee = ts.skipParentheses(node.expression);
+        if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
+          if (node.arguments?.length) follow(node.arguments[0]);
+        } else if (isTransportReference(callee)) {
+          violations.add(`Transport in pure portfolio dependency: ${path}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+
+    visit(tree);
+  }
+  for (const path of sources.keys()) {
+    if (path.startsWith("lib/portfolio/") && !path.includes(".test.")) inspect(path);
+  }
+  return [...violations];
+}
+
 export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
   const violations = [];
   const pxCounts = {};
@@ -400,11 +485,13 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     });
   }
 
+  const sharedSources = new Map();
   const sourceFiles = files.filter((file) => sourceExtensions.has(extname(file)));
   for (const file of sourceFiles) {
     const path = relative(root, file);
     const source = await readFile(file, "utf8");
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    if (path.startsWith("lib/")) sharedSources.set(path, source);
     if (file.endsWith(".ts") || file.endsWith(".tsx")) {
       const count = await countUtilityPxSpacing(tree);
       if (count) pxCounts[path] = count;
@@ -427,48 +514,7 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     }
   }
 
-  const authoredPaths = new Set(sourceFiles);
-  const inspected = new Set();
-  async function inspectPortfolioModule(file) {
-    if (inspected.has(file)) return;
-    inspected.add(file);
-    const path = relative(root, file);
-    if (!path.startsWith("lib/")) {
-      violations.push(`Portfolio runtime dependency outside shared lib: ${path}`);
-      return;
-    }
-    const source = await readFile(file, "utf8");
-    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
-    for (const statement of tree.statements) {
-      if (ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression)
-        && ["use client", "use server"].includes(statement.expression.text)) {
-        violations.push(`Framework boundary in pure portfolio dependency: ${path}`);
-      }
-      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
-      const specifier = statement.moduleSpecifier;
-      if (!specifier || !ts.isStringLiteral(specifier)) continue;
-      if (ts.isExportDeclaration(statement) && statement.isTypeOnly) continue;
-      const clause = ts.isImportDeclaration(statement) ? statement.importClause : undefined;
-      if (clause?.isTypeOnly || clause?.namedBindings && ts.isNamedImports(clause.namedBindings)
-        && !clause.name && clause.namedBindings.elements.every((item) => item.isTypeOnly)) continue;
-      const target = specifier.text;
-      const base = target.startsWith("@/") ? resolve(root, target.slice(2))
-        : target.startsWith(".") ? resolve(file, "..", target) : undefined;
-      if (!base) {
-        violations.push(`External runtime import in pure portfolio dependency: ${path} -> ${target}`);
-        continue;
-      }
-      const dependency = [base, `${base}.ts`, `${base}.tsx`, join(base, "index.ts")]
-        .find((candidate) => authoredPaths.has(candidate));
-      if (!dependency) violations.push(`Unresolved portfolio runtime dependency: ${path} -> ${target}`);
-      else await inspectPortfolioModule(dependency);
-    }
-  }
-  for (const file of sourceFiles) {
-    if (relative(root, file).startsWith("lib/portfolio/") && !file.includes(".test.")) {
-      await inspectPortfolioModule(file);
-    }
-  }
+  violations.push(...findPortfolioViolations(sharedSources));
 
   const orderedCounts = Object.fromEntries(Object.entries(pxCounts).sort(([a], [b]) => a.localeCompare(b)));
   if (updatePxBaseline) {

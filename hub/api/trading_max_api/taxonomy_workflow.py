@@ -42,7 +42,13 @@ def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
         raise
 
 
-_LIMITS = {"model_rate_limit", "model_concurrency_limit", "provider_circuit_open"}
+_LIMITS = {
+    "model_daily_limit",
+    "model_monthly_limit",
+    "model_rate_limit",
+    "model_concurrency_limit",
+    "provider_circuit_open",
+}
 
 
 class ConfiguredTaxonomyJudge:

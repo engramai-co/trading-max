@@ -32,7 +32,7 @@ Accepted
    - `SelectContent` (`apps/web/components/ui/select.tsx`; tested in `apps/web/e2e/choice-controls.spec.ts`): wrap `ArrowUp` on the first enabled option and `ArrowDown` on the last enabled option via `event.preventBaseUIHandler()`, leaving interior navigation to `@base-ui/react@1.9.0`.
    - `Input` (`apps/web/components/ui/input.tsx`): revert Tailwind v4 Preflight resets on WebKit native date pseudo-elements so date segments and their selection highlight remain aligned.
    - `Disclosure` (`apps/web/components/ui/disclosure.tsx` paired with `apps/web/app/styles/05-settings-jobs-command.css`): omit `opacity: 0` from reveal keyframes so disclosure content stays visible if a WebView pauses animation on the first frame.
-   - `Toaster` (`apps/web/components/ui/toast.tsx`): restrict toasts to optional user-action feedback; workspace status disclosures and error recovery belong inline beside the affected content.
+   - Keep workspace status disclosures and error recovery inline beside the affected content.
 
 5. **Typography and CJK spacing** (`apps/web/components/ui/empty.tsx`, `apps/web/ui/centered-copy.tsx`):
    - Apply `text-pretty` to `:lang(zh)` empty-state descriptions only at `min-[360px]:` so narrow viewports keep ordinary Chinese line wrapping.

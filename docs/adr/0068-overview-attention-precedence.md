@@ -6,14 +6,13 @@ Accepted (pipeline attention strip retired by [ADR-0146](0146-decouple-operation
 
 ## Context
 
-When upstream sync pipelines fail, downstream performance queries fail alongside them, and holding-level threshold alerts would compete with stale-data warnings if shown with equal priority.
+The original Overview grouped downstream failures under one upstream outage notice. Holding signals describe individual investments and remain useful independently of pipeline alerts.
 
 ## Decision
 
-- *(Retired by [ADR-0146](0146-decouple-operational-status-from-product-ui.md))* The top Overview `Attention` strip (`attentionItems`, `/refresh/attention`) previously surfaced pipeline outages and stale-data warnings; operational alerts now live exclusively in `admin/`.
-- Evaluate holding attention thresholds inclusively while preserving each metric's native unit convention (points, decimal shares, `trackingPp`), capping displayed holdings across equities and funds while retaining every crossed threshold fact for each included holding ([attention.ts](../../apps/web/workspace/attention.ts), [attention.test.ts](../../apps/web/workspace/attention.test.ts)).
+- [ADR-0146](0146-decouple-operational-status-from-product-ui.md) retired the Overview attention strip and its `/refresh/attention` polling. Admin handles operational alerts.
+- [Evaluate thresholds](../../apps/web/workspace/attention.ts) inclusively in each metric's native units. Rank equities and funds together by severity and flag up to four holdings. Keep [every triggered reason](../../apps/web/workspace/attention.test.ts) for each flagged holding.
 
 ## Consequences
 
-- A single sync outage produces one actionable notice rather than cascading duplicate warnings.
-- Included holdings always report all reasons they triggered instead of silently dropping secondary threshold breaches.
+- The [holdings ledger](../../apps/web/workspace/overview-holdings.tsx#L150-L182) shows the reasons alongside the affected readings, including both score and RSI when both thresholds are crossed.

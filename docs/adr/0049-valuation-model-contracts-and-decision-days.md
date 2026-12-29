@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Proposed
 
 ## Context
 
@@ -11,11 +11,11 @@ Valuation preview endpoints, residual-income calculators, estimate-history reade
 ## Decision
 
 1. **Residual-income numerical baseline (`f01c32af` / `v1.57.1`):** The 12-decimal golden outputs (`valueRange` and `valueRange10`) in `test_residual_period_and_roe_ignore_revenue_in_batch_desk_and_evidence` record the published annual and TTM outputs before reordering the calculation to sum discounted dividends and the terminal price, enforcing backward numerical equivalence within `1e-12`.
-2. **Frozen V1 valuation-preview schema (`3d152ecb` / `v1.53.0`):** [valuation-preview-v1-schema.json](../../hub/api/tests/fixtures/valuation-preview-v1-schema.json) captures the frozen `/v1/research/{ticker}/valuation-preview` response contract published at commit `3d152ecb` (`v1.53.0`). Saving a model requires explicit `family` and `formulaVersion` even for a five-input worksheet. Default preview responses stay compatible with this schema while newer fields use family-aware opt-in (`test_published_preview_client_and_family_aware_opt_in`).
+2. The **V1 valuation-preview schema** remains frozen at `3d152ecb` (`v1.53.0`). The [V1 contract test](../../hub/api/tests/test_research_model_routes.py#L381-L433) validates both GET and POST responses against the [published schema](../../hub/api/tests/fixtures/valuation-preview-v1-schema.json). [V1](../../hub/api/trading_max_api/routes/research.py#L100-L121) returns HTTP 422 for families other than cash flow, empty scenarios or a starting margin outside [−1, 1]. Use V2 for family-aware previews. [Saving a model](../../hub/api/trading_max_api/research_journal.py#L92-L95) requires explicit `family` and `formulaVersion` even for a five-input worksheet.
 3. **Broker spot refreshes preserve `basis.dataVersion`:** Intraday broker spot price updates intentionally do not bump `basis.dataVersion` on valuation previews, so users editing valuation assumptions do not have in-progress saves invalidated by live ticks (`test_valuation_preview_prices_held_securities_at_the_broker_price`).
-4. **Decision days follow the broker's UTC trade day:** Unlike earnings calendars (which use the listing's exchange-local timezone), broker trade decisions are keyed by the broker's UTC trade day. `models/as-of?day=YYYY-MM-DD` therefore includes model versions saved through the end of that UTC day (`test_review_finds_the_version_saved_by_the_end_of_a_decision_day`).
-5. **SQLite WAL `-shm` exclusion in read-only valuation evidence checks:** `SqliteDatabase` runs in WAL mode (`PRAGMA journal_mode=WAL` in [sqlite.py](../../hub/backend/src/trading_max/infrastructure/sqlite.py)). Even a strictly read-only `SELECT` query (`EstimateHistory.valuation_window` in [estimate_history.py](../../hub/backend/src/trading_max/research/estimate_history.py)) can update volatile read marks in the SQLite shared-memory WAL-index file (`*-shm`). To distinguish SQLite coordination bytes from durable writes without weakening the read-only check, `test_estimate_history_is_read_only_and_revisions_match_currency_period_and_cutoff` (`test_valuation_evidence.py:553`) combines three guards:
-   - Byte-for-byte before/after snapshots of all durable files under `tmp_path`—including the main `.sqlite` database, `-wal` file, and snapshot artifacts—excluding only `*-shm` files (`durable_bytes()` at line 588).
+4. **Decision days** follow the broker's UTC trade day. [`models/as-of?day=YYYY-MM-DD`](../../hub/api/trading_max_api/routes/valuation_notices.py#L128-L141) selects the newest version with scenarios saved strictly before the next UTC midnight ([decision-day test](../../hub/api/tests/test_valuation_notices.py#L266)).
+5. **Read-only evidence checks** allow shared-memory read marks to change in [SQLite WAL mode](../../hub/backend/src/trading_max/infrastructure/sqlite.py). The [estimate history test](../../hub/api/tests/test_valuation_evidence.py#L552) checks [`EstimateHistory.valuation_window`](../../hub/backend/src/trading_max/research/estimate_history.py) in three ways.
+   - [`durable_bytes()`](../../hub/api/tests/test_valuation_evidence.py#L583) compares the database, WAL and snapshot artifacts byte for byte before and after the read. It excludes only `*-shm` files.
    - SQLite trace verification (`connection.set_trace_callback`) asserting exactly one statement executes and starts with `SELECT`.
    - Write-path denial monkeypatches (`Path.write_bytes`, `Path.write_text`, `ArtifactStore.publish_typed`, `EstimateHistory.append`, `EstimateHistory.recover`, `SqliteDatabase.transaction`) that fail immediately if called.
 

@@ -9,7 +9,9 @@ The API keeps two derived SQLite caches separate from business records:
 - `runtime/history-query-cache-v1/index.sqlite3` (latest published snapshot reads)
 - `runtime/retained-history-query-cache-v1/index.sqlite3` (pinned older snapshot reads)
 
-Each retains at most 2 datasets within a 64 MiB budget; misses rebuild from the pinned snapshot. To reset a suspected corrupt cache, stop the API, copy privately if diagnosing, remove only that cache directory and restart. Never delete `trading_max.db` or `artifacts/`. See [history storage](../architecture/history-storage.md#rebuildable-history-query-index).
+Each retains at most 2 datasets within a 64 MiB budget. Misses rebuild from the pinned snapshot. If initial creation is interrupted, the next read retries automatically. The API leaves an existing database with an unknown application ID untouched.
+
+To reset a confirmed history cache, stop the API, copy privately if diagnosing, remove only that cache directory and restart. Never delete `trading_max.db` or `artifacts/`. See [history storage](../architecture/history-storage.md#rebuildable-history-query-index).
 
 ## Disclosure cache
 

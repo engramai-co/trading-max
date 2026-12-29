@@ -62,6 +62,7 @@ import { LocalOnboarding } from "./local-onboarding";
 import { LOCAL_ONBOARDING_QUERY_KEY } from "./local-onboarding-query";
 import { ASSISTANT_NAME } from "./assistant-settings";
 import {
+  modelRoutingForm,
   reconcileModelRoutingDraft,
   sameStringRecord,
   type ModelRoutingSubmission,
@@ -1071,16 +1072,34 @@ function ModelRouting({
   const t = useCopy();
   const client = useQueryClient();
   const { routing: draft, setRouting: setDraft } = useSettingsDrafts();
-  const activeDraft = draft?.baseRevision === policy.revision ? draft : undefined;
+  const mutation = useMutation({
+    mutationFn: (submitted: ModelRoutingSubmission) =>
+      api<LLMRoutePolicy>("/settings/llm/routes", jsonRequest("PUT", submitted)),
+    onError: (error, submitted) => {
+      if (!(error instanceof ApiError) || error.status !== 409) return;
+      setDraft((current) => current && current.baseRevision !== submitted.expectedRevision
+        ? current
+        : { ...current, baseRevision: submitted.expectedRevision, conflict: submitted });
+    },
+    onSuccess: async (committed, submitted) => {
+      await client.cancelQueries({ queryKey: settingsKey });
+      setDraft((current) => reconcileModelRoutingDraft(current, submitted, committed));
+      client.setQueryData<IntegrationOverview>(settingsKey, (overview) =>
+        overview && (overview.llmRoutePolicy?.revision ?? 0) <= committed.revision
+          ? { ...overview, llmRoutePolicy: committed }
+          : overview,
+      );
+      refresh();
+    },
+  });
+  const { activeDraft, baseRevision, defaultRoute, overrides, daily, monthly } =
+    modelRoutingForm(policy, draft, mutation.isPending ? mutation.variables : undefined);
+  const conflict = Boolean(activeDraft?.conflict);
   useEffect(() => {
-    if (draft && draft.baseRevision < policy.revision) {
+    if (draft && !activeDraft && draft.baseRevision < policy.revision) {
       setDraft((current) => current === draft ? undefined : current);
     }
-  }, [draft, policy.revision, setDraft]);
-  const defaultRoute = activeDraft?.defaultRoute ?? policy.defaultRoute;
-  const overrides = activeDraft?.overrides ?? policy.overrides;
-  const daily = activeDraft?.daily ?? String(policy.dailyLimitCents / 100);
-  const monthly = activeDraft?.monthly ?? String(policy.monthlyLimitCents / 100);
+  }, [activeDraft, draft, policy.revision, setDraft]);
   const dailyLimitCents = Math.round(Number(daily) * 100);
   const monthlyLimitCents = Math.round(Number(monthly) * 100);
   const limitsChanged = dailyLimitCents !== policy.dailyLimitCents || monthlyLimitCents !== policy.monthlyLimitCents;
@@ -1145,20 +1164,6 @@ function ModelRouting({
   }
 
   const lenses = [{ value: "taxonomy", label: t("代码识别", "Ticker matching") }];
-  const mutation = useMutation({
-    mutationFn: (submitted: ModelRoutingSubmission) =>
-      api<LLMRoutePolicy>("/settings/llm/routes", jsonRequest("PUT", submitted)),
-    onSuccess: async (committed, submitted) => {
-      await client.cancelQueries({ queryKey: settingsKey });
-      setDraft((current) => reconcileModelRoutingDraft(current, submitted, committed));
-      client.setQueryData<IntegrationOverview>(settingsKey, (overview) =>
-        overview && (overview.llmRoutePolicy?.revision ?? 0) <= committed.revision
-          ? { ...overview, llmRoutePolicy: committed }
-          : overview,
-      );
-      refresh();
-    },
-  });
   const savedRevision =
     mutation.isSuccess &&
     mutation.data.revision === mutation.variables.expectedRevision + 1 &&
@@ -1179,13 +1184,13 @@ function ModelRouting({
         onKeyDown={guardSettingsFormEnter}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!mutation.isPending) {
+          if (!mutation.isPending && !conflict) {
             mutation.mutate({
               defaultRoute,
               dailyLimitCents,
               monthlyLimitCents,
               overrides,
-              expectedRevision: policy.revision,
+              expectedRevision: baseRevision,
             });
           }
         }}
@@ -1207,10 +1212,10 @@ function ModelRouting({
               value={defaultRoute}
               onChange={(value) => {
                 const next = value ?? policy.defaultRoute;
-                const changed = next !== policy.defaultRoute || mutation.isPending;
+                const changed = next !== policy.defaultRoute || mutation.isPending || conflict;
                 setDraft(changed || limitsChanged || activeDraft?.overrides ? {
                   ...activeDraft,
-                  baseRevision: policy.revision,
+                  baseRevision,
                   defaultRoute: changed ? next : undefined,
                 } : undefined);
               }}
@@ -1233,10 +1238,10 @@ function ModelRouting({
                       const next = { ...overrides };
                       if (value) next[lens.value] = value;
                       else delete next[lens.value];
-                      const changed = mutation.isPending || !sameStringRecord(next, policy.overrides);
+                      const changed = mutation.isPending || conflict || !sameStringRecord(next, policy.overrides);
                       setDraft(changed || limitsChanged || activeDraft?.defaultRoute ? {
                         ...activeDraft,
-                        baseRevision: policy.revision,
+                        baseRevision,
                         overrides: changed ? next : undefined,
                       } : undefined);
                     }}
@@ -1262,15 +1267,15 @@ function ModelRouting({
                 value={name === "daily" ? daily : monthly}
                 onChange={(event) => setDraft({
                   ...activeDraft,
-                  baseRevision: policy.revision,
+                  baseRevision,
                   [name]: event.target.value,
                 })}
               />
             ))}
           </div>
-          {mutation.isError && (
+          {(mutation.isError || conflict) && (
             <Notice tone="bad">
-              {mutation.error instanceof ApiError && mutation.error.status === 409
+              {conflict
                 ? t(
                     "设置已在其他窗口更新。重新加载后再保存。",
                     "Settings changed in another window. Reload before saving.",
@@ -1288,12 +1293,13 @@ function ModelRouting({
             <Button
               type="submit"
               className="max-w-full whitespace-normal [&>span]:min-w-0"
+              disabled={conflict}
               loading={mutation.isPending}
               loadingLabel={t("保存中…", "Saving…")}
             >
               {t("保存模型分配", "Save model assignments")}
             </Button>
-            {dirty && (
+            {(dirty || conflict) && (
               <>
                 <Button
                   type="button"
@@ -1302,6 +1308,7 @@ function ModelRouting({
                   onClick={() => {
                     setDraft(undefined);
                     mutation.reset();
+                    if (conflict && policy.revision === baseRevision) refresh();
                   }}
                 >
                   {t("放弃修改", "Discard changes")}

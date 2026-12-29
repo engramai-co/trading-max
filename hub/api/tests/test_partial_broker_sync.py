@@ -258,6 +258,48 @@ def test_live_totals_follow_only_accounts_with_a_verified_baseline(portfolio, mi
     assert build_dashboard_data(store)["totalValueGbp"] == 300
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "recover_live"), [("isa", "invest", True), ("invest", "isa", False)]
+)
+def test_alternating_first_failures_wait_for_a_paired_balance(
+    portfolio, first, second, recover_live
+):
+    store, _, refresh = portfolio
+    assert refresh(0, first).status == "succeeded"
+    app = create_app(Settings(data_root=store.data_root, embedded_worker=False))
+    overview = "/v2/dashboard/lens/overview"
+    holdings = "/v2/dashboard/lens/holdings-positions"
+    with TestClient(app) as client:
+        for minute, failed, live in ((10, second, False), (20, first, False), (30, second, True)):
+            job = refresh(minute, failed, live=live)
+            assert job.status == "succeeded"
+            pin = {"run_id": job.snapshot_run_id, "detail": "summary"}
+            data = client.get(overview).json()
+            assert {row["code"] for row in data["accounts"]} == {"A", "B"}
+            assert "householdTotalValueGbp" not in data
+            for result in (
+                data,
+                client.get(holdings).json(),
+                client.get(holdings, params=pin).json(),
+            ):
+                assert len(result["holdings"]) == 2
+                assert "totalValueGbp" not in result and "totalCashGbp" not in result
+                assert "totalInvestedGbp" not in result and "totalUnrealizedPnlGbp" not in result
+            assert client.get(overview, params=pin).status_code == 404
+            deps = AssistantDeps(store.latest_manifest(), ALL_ACCOUNT_SCOPES, store)
+            assert (
+                read_portfolio_overview(deps, Scoped(scope="broker_total"))["status"]
+                == "unavailable"
+            )
+            for row in data["accounts"]:
+                selected = client.get(overview, params={**pin, "scope": row["profile"]}).json()
+                assert selected["citedAccount"]["totalValueGbp"] == row["totalValueGbp"]
+
+        assert refresh(40, live=recover_live).status == "succeeded"
+        assert client.get(overview).json()["totalValueGbp"] == 300
+        assert client.get(overview, params=pin).status_code == 404
+
+
 def test_partial_reconciliation_keeps_more_recent_complete_live_balance(portfolio):
     store, _, refresh = portfolio
     assert refresh(0).status == "succeeded"

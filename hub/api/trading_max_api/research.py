@@ -61,6 +61,7 @@ from trading_max.stage_timing import staged
 from .agent.cache import turn_cache
 from .artifacts import ArtifactStore
 from .dashboard_models import (
+    OptionAvailability,
     OptionSnapshot,
     PriceSeriesPoint,
     ResearchDirectoryInstrument,
@@ -290,6 +291,20 @@ def _raw_options(raw):
     embedded = raw.get("options")
     rows = embedded.values() if isinstance(embedded, dict) else raw.get("rows") or []
     return [row for row in rows if isinstance(row, dict) and {"spot", "expiry_count"} & row.keys()]
+
+
+def refreshed_option_chain(
+    chain: OptionSnapshot, context: ResearchContext | None
+) -> OptionSnapshot:
+    fund = context is not None and any(c.reason == "fund-research" for c in context.capabilities)
+    availability = chain_availability(
+        chain.captured_at,
+        [{"expiry": e.expiry, "expiryInstant": e.expiry_instant} for e in chain.expiries],
+        allow_unverified_future=fund,
+    )
+    return chain.model_copy(
+        update={"availability": OptionAvailability.model_validate(availability)}
+    )
 
 
 def _fundamentals_rows(raw: JsonObject) -> list[JsonObject]:
@@ -1439,9 +1454,7 @@ class ResearchLedger:
                     view,
                     detail,
                     sorted((a.key, a.sha256) for a in manifest.artifacts if a.key in fund_keys),
-                    datetime.now(UTC).isoformat(timespec="minutes")
-                    if view == "options"
-                    else datetime.now(UTC).date().isoformat(),
+                    datetime.now(UTC).date().isoformat(),
                 ]
             )
         if view == "options":
@@ -2304,14 +2317,33 @@ class ResearchLedger:
         alerts: list[ResearchAlert] = []
         pinned = self.pin_listing(ticker, manifest)
 
-        def quote_for(row):
+        def quote_for(row: JsonObject, kind: str):
             unit = row.get("currency") or ""
+
+            def eligible_on(session_date: str) -> bool:
+                if kind == "technical":
+                    bars = self._published_technicals(manifest).get("rows") or []
+                    level_date = (exact_row(bars, pinned.ticker) or {}).get("as_of")
+                else:
+                    level_date = row.get("capturedAt")
+                observed = _parse_date(str(level_date or ""))
+                session = _parse_date(session_date)
+                return (
+                    observed is not None
+                    and session is not None
+                    and observed <= session
+                    and _business_day_age(observed, session) <= FRESHNESS_DAYS[kind][1]
+                )
+
             if live_quote_row is not self._LIVE_QUOTE_UNSET:
                 if not isinstance(live_quote_row, dict):
                     return None
                 if require_live_price and (
                     live_quote_row.get("validForAlerts") is False
                     or live_quote_row.get("currentSession") is False
+                    or not eligible_on(
+                        live_quote_row.get("sessionDate") or live_quote_row.get("asOf")
+                    )
                 ):
                     return None
                 from .alert_monitor import convert_quote_row
@@ -2326,6 +2358,7 @@ class ResearchLedger:
                     now=now,
                     calendar_provider=calendar_provider,
                     max_age_seconds=max_age_seconds,
+                    eligible_on=eligible_on,
                 )
                 if self.live_alerts
                 else None
@@ -2452,7 +2485,7 @@ class ResearchLedger:
         if impact.held and snapshot.technical:
             technical = snapshot.technical
             unit = technical.get("currency")
-            live_quote = quote_for(technical)
+            live_quote = quote_for(technical, "technical")
             if require_live_price:
                 price = live_quote[0] if live_quote else None
                 price_as_of = live_quote[1] if live_quote else None
@@ -2531,7 +2564,7 @@ class ResearchLedger:
 
         if snapshot.options:
             unit = snapshot.options.get("currency")
-            live_quote = quote_for(snapshot.options)
+            live_quote = quote_for(snapshot.options, "options")
             if require_live_price:
                 spot = live_quote[0] if live_quote else None
                 spot_as_of = live_quote[1] if live_quote else None

@@ -7274,7 +7274,7 @@
           },
           "holdings": {
             "items": {
-              "$ref": "#/components/schemas/Holding"
+              "$ref": "#/components/schemas/LegacyProjectedHolding"
             },
             "title": "Holdings",
             "type": "array"
@@ -7292,7 +7292,7 @@
           },
           "intradayNav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Intradaynav",
             "type": "array"
@@ -7320,7 +7320,7 @@
           },
           "nav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Nav",
             "type": "array"
@@ -7672,7 +7672,7 @@
           },
           "intradayNav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Intradaynav",
             "type": "array"
@@ -7700,7 +7700,7 @@
           },
           "nav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Nav",
             "type": "array"
@@ -14663,14 +14663,14 @@
           },
           "intradayNav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Intradaynav",
             "type": "array"
           },
           "nav": {
             "items": {
-              "$ref": "#/components/schemas/NavPoint"
+              "$ref": "#/components/schemas/ProjectedNavPoint"
             },
             "title": "Nav",
             "type": "array"
@@ -17961,6 +17961,220 @@
         "title": "LLMRoutePolicyUpdate",
         "type": "object"
       },
+      "LegacyProjectedHolding": {
+        "properties": {
+          "account": {
+            "enum": [
+              "A",
+              "B"
+            ],
+            "title": "Account",
+            "type": "string"
+          },
+          "allocationPct": {
+            "title": "Allocationpct",
+            "type": "number"
+          },
+          "costGbp": {
+            "title": "Costgbp",
+            "type": "number"
+          },
+          "currentPrice": {
+            "title": "Currentprice",
+            "type": "number"
+          },
+          "currentValueGbp": {
+            "title": "Currentvaluegbp",
+            "type": "number"
+          },
+          "dayChangeClosedOn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Exchange-local date (YYYY-MM-DD) when no scheduled session covered this zero or missing day change.",
+            "title": "Daychangeclosedon"
+          },
+          "dayChangeDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangedate"
+          },
+          "dayChangeGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangegbp"
+          },
+          "dayChangePct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daychangepct"
+          },
+          "dilutedCostCurrency": {
+            "title": "Dilutedcostcurrency",
+            "type": "string"
+          },
+          "dilutedCostGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostgbp"
+          },
+          "dilutedCostPerShareGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostpersharegbp"
+          },
+          "dilutedCostPerShareNative": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dilutedcostpersharenative"
+          },
+          "fundIsin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fundisin"
+          },
+          "fxImpactGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fximpactgbp"
+          },
+          "isFund": {
+            "title": "Isfund",
+            "type": "boolean"
+          },
+          "listingMarket": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "LSE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listingmarket"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pnlGbp": {
+            "title": "Pnlgbp",
+            "type": "number"
+          },
+          "pnlPct": {
+            "title": "Pnlpct",
+            "type": "number"
+          },
+          "priceCurrency": {
+            "title": "Pricecurrency",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "number"
+          },
+          "researchTicker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Researchticker"
+          },
+          "snapshotFxRateNativePerGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshotfxratenativepergbp"
+          },
+          "ticker": {
+            "title": "Ticker",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "ticker",
+          "name",
+          "quantity",
+          "currentPrice",
+          "dilutedCostCurrency",
+          "priceCurrency",
+          "currentValueGbp",
+          "costGbp",
+          "pnlGbp",
+          "pnlPct",
+          "allocationPct",
+          "isFund"
+        ],
+        "title": "LegacyProjectedHolding",
+        "type": "object"
+      },
       "Lens": {
         "enum": [
           "overview",
@@ -19824,12 +20038,7 @@
           "name",
           "quantity",
           "currentPrice",
-          "dilutedCostGbp",
-          "dilutedCostPerShareGbp",
-          "dilutedCostPerShareNative",
           "dilutedCostCurrency",
-          "snapshotFxRateNativePerGbp",
-          "fxImpactGbp",
           "priceCurrency",
           "currentValueGbp",
           "costGbp",
@@ -21776,6 +21985,481 @@
           "detail"
         ],
         "title": "ProfileRevisionConflictResponse",
+        "type": "object"
+      },
+      "ProjectedNavPoint": {
+        "properties": {
+          "cadenceSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cadenceseconds"
+          },
+          "cfd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfd"
+          },
+          "cfdNetContributionsGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdnetcontributionsgbp"
+          },
+          "cfdNetPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdnetpnlgbp"
+          },
+          "cfdNetRealisedPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdnetrealisedpnlgbp"
+          },
+          "cfdOvernightInterestGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdovernightinterestgbp"
+          },
+          "cfdPnlDrawdownGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdpnldrawdowngbp"
+          },
+          "cfdProxyDrawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfdproxydrawdown"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "flowStatus": {
+            "enum": [
+              "daily_official",
+              "verified",
+              "unverified"
+            ],
+            "title": "Flowstatus",
+            "type": "string"
+          },
+          "household": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Household"
+          },
+          "householdInternalTransferCounterflowGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdinternaltransfercounterflowgbp"
+          },
+          "householdNetContributionsGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdnetcontributionsgbp"
+          },
+          "householdNetPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdnetpnlgbp"
+          },
+          "householdPnlDrawdownGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdpnldrawdowngbp"
+          },
+          "householdTransferMatchStatus": {
+            "anyOf": [
+              {
+                "enum": [
+                  "verified",
+                  "partial"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdtransfermatchstatus"
+          },
+          "householdUnmatchedInternalTransferGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Householdunmatchedinternaltransfergbp"
+          },
+          "includesExtendedHours": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Includesextendedhours"
+          },
+          "intraday": {
+            "title": "Intraday",
+            "type": "boolean"
+          },
+          "invest": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invest"
+          },
+          "investDrawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investdrawdown"
+          },
+          "investModelValueGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investmodelvaluegbp"
+          },
+          "investNetContributionsGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investnetcontributionsgbp"
+          },
+          "investNetPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investnetpnlgbp"
+          },
+          "investPnlDrawdownGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investpnldrawdowngbp"
+          },
+          "investTwr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investtwr"
+          },
+          "isa": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isa"
+          },
+          "isaDrawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isadrawdown"
+          },
+          "isaModelValueGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isamodelvaluegbp"
+          },
+          "isaNetContributionsGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isanetcontributionsgbp"
+          },
+          "isaNetPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isanetpnlgbp"
+          },
+          "isaPnlDrawdownGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isapnldrawdowngbp"
+          },
+          "isaTwr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isatwr"
+          },
+          "modelAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelat"
+          },
+          "modelPriceCadenceSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelpricecadenceseconds"
+          },
+          "priceCadenceSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pricecadenceseconds"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "totalDrawdown": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totaldrawdown"
+          },
+          "totalNetContributionsGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalnetcontributionsgbp"
+          },
+          "totalNetPnlGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalnetpnlgbp"
+          },
+          "totalPnlDrawdownGbp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalpnldrawdowngbp"
+          },
+          "totalTwr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totaltwr"
+          },
+          "valuationSource": {
+            "anyOf": [
+              {
+                "enum": [
+                  "broker",
+                  "reconstructed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuationsource"
+          }
+        },
+        "required": [
+          "date",
+          "flowStatus"
+        ],
+        "title": "ProjectedNavPoint",
         "type": "object"
       },
       "ProjectionYear": {
@@ -33986,7 +34670,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.103.0"
+    "version": "1.103.1"
   },
   "openapi": "3.1.0",
   "paths": {

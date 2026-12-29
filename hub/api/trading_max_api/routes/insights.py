@@ -242,7 +242,7 @@ def _deps(
 ) -> AssistantDeps:
     deps = request.app.state.assistant.deps_for_run(None, None)
     try:
-        manifest = deps.store.load_manifest(run_id)
+        manifest = deps.store.load_manifest(run_id, require_retained=True)
     except FileNotFoundError:
         raise HTTPException(404, "snapshot not found") from None
     return replace(deps, manifest=manifest)

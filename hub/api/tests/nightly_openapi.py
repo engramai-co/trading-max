@@ -1,6 +1,5 @@
 import json
 from contextlib import asynccontextmanager
-from pathlib import Path
 
 from fastapi.testclient import TestClient
 from pydantic_ai.models.test import TestModel as OfflineModel
@@ -22,10 +21,11 @@ from .test_assistant_settings import _enable, _register
 from .test_cfd_imports import _valid_csv
 from .test_indices import NOW, FakePrices
 from .test_oauth import successful_login
+from .test_openapi_contract import CONTRACT
+from .test_openapi_responses import json_response_validator
 from .test_valuation_draft import selecting
 from .test_valuation_evidence import MATURE, _publish, _request
 
-CONTRACT = Path(__file__).resolve().parents[3] / "contracts/openapi.json"
 UNSEEDED_RESOURCES = {
     "/v1/analysis/artifacts/{artifact_id}",
     "/v1/analysis/latest",
@@ -128,8 +128,7 @@ def _requests(app, run_id):
     }
 
 
-def _operations():
-    paths = json.loads(CONTRACT.read_text())["paths"]
+def _operations(paths):
     operations = {
         (method, path): operation
         for path, methods in paths.items()
@@ -156,6 +155,16 @@ def test_openapi(
 ):
     root = tmp_path / "hub"
     store = ArtifactStore(root)
+    nav = research_root / "accounts" / "outputs" / "three-account-report" / "yahoo_nav"
+    (nav / "daily_nav_c.csv").write_text(
+        "Date,SyntheticNAVGBP,ExternalFlowGBP,RealizedPnLGBP,CFDProxyDrawdownGBP\n"
+        "2026-07-31,100,100,0,0\n"
+        "2026-08-01,70,0,-30,-30\n"
+    )
+    metrics = nav / "synthetic_nav_metrics.json"
+    accounts = json.loads(metrics.read_text())
+    accounts["C"] = {"end": "2026-08-01", "ending_nav_gbp": 70}
+    metrics.write_text(json.dumps(accounts))
     typed_fixture(research_root, store)
     snapshots = store.immutable_snapshots
     refs = {ref.key: ref for ref in snapshots.latest().manifest.artifacts}
@@ -238,6 +247,30 @@ def _send(client, admin, method, path, operation, values, bodies):
     return client.request(method, path.format(**fields), params=query, headers=headers, **kwargs)
 
 
+def _dashboard_projections(client, contract, run_id, subtests):
+    for lens in ("/v1/dashboard/lens/{view}", "/v2/dashboard/lens/{view}"):
+        params = contract["paths"][lens]["get"]["parameters"]
+        view_schema = next(param["schema"] for param in params if param["name"] == "view")
+        for view in view_schema["enum"]:
+            with subtests.test(path=lens, view=view):
+                response = client.get(lens.format(view=view), params={"detail": "summary"})
+                assert response.status_code == 200
+                payload = response.json()
+                json_response_validator(contract, "get", lens, response).validate(payload)
+                if view == "analytics":
+                    assert any(row["code"] == "C" for row in payload["accounts"])
+                elif view in {"overview", "holdings-positions"}:
+                    assert payload["holdings"]
+    history = "/v1/dashboard/history"
+    for scope in ("invest", "isa", "total", "household", "cfd"):
+        with subtests.test(scope=scope):
+            response = client.get(history, params={"run_id": run_id, "scope": scope})
+            assert response.status_code == 200
+            payload = response.json()
+            json_response_validator(contract, "get", history, response).validate(payload)
+            assert payload["nav"][-1][scope] is not None
+
+
 def _scan(client, run_id, subtests):
     admin = client.app.state.diagnostics_store.issue_credential(label="synthetic")
     bodies = _requests(client.app, run_id)
@@ -260,7 +293,8 @@ def _scan(client, run_id, subtests):
         "end": "2026-08-01",
         "on_or_before": "2026-08-01",
     }
-    for method, path, operation in _operations():
+    contract = json.loads(CONTRACT.read_text())
+    for method, path, operation in _operations(contract["paths"]):
         with subtests.test(method=method, path=path):
             response = _send(client, admin, method, path, operation, values, bodies)
             if path in UNSEEDED_RESOURCES:
@@ -269,6 +303,9 @@ def _scan(client, run_id, subtests):
                 assert response.status_code == 409
             else:
                 assert response.is_success, response.status_code
+                validator = json_response_validator(contract, method, path, response)
+                if validator is not None:
+                    validator.validate(response.json())
             if method == "get" and path == "/v2/research/{ticker}/valuation-preview":
                 view = response.json()
                 bodies["DraftInput"] = {
@@ -281,6 +318,7 @@ def _scan(client, run_id, subtests):
             if path == "/v1/device-sessions":
                 values["session_id"] = response.json()["id"]
                 client.headers["Authorization"] = f"Bearer {response.json()['token']}"
+                _dashboard_projections(client, contract, run_id, subtests)
             elif path == "/v1/jobs/refresh":
                 values["job_id"] = response.json()["jobId"]
             elif path == "/v1/analysis/runs":

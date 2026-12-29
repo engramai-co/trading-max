@@ -543,7 +543,7 @@ class TypedAnalysisManager:
         snapshot_run_id: str | None = None,
     ) -> AnalysisArtifact:
         manifest = (
-            self.store.load_manifest(snapshot_run_id)
+            self.store.load_manifest(snapshot_run_id, require_retained=True)
             if snapshot_run_id
             else self.store.latest_manifest()
         )

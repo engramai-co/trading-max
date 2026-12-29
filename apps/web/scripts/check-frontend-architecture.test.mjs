@@ -6,9 +6,54 @@ import {
   countTailwindPxSpacing,
   findForbiddenStylesheetImports,
   findForbiddenUiImports,
+  findPortfolioViolations,
   findPxSpacingViolations,
   validateGlobalsManifest,
 } from "./check-frontend-architecture.mjs";
+
+const calculation = "lib/portfolio/calculate.ts";
+
+test("follows dynamic portfolio dependencies through shared re-exports to transport code", () => {
+  for (const request of ['fetch("/synthetic")', 'globalThis.fetch("/synthetic")', 'new WebSocket(url)', 'window["fetch"]("/synthetic")']) {
+    const sources = new Map([
+      [calculation, 'export async function load() { return import("@/lib/" + "bridge"); }'],
+      ["lib/bridge.ts", 'export * from "./transport";'],
+      ["lib/transport.ts", `export const request = () => ${request};`],
+    ]);
+    assert.deepEqual(findPortfolioViolations(sources), ["Transport in pure portfolio dependency: lib/transport.ts"]);
+  }
+});
+
+test("rejects a static import of an aliased transport even when exported from lib", () => {
+  assert.deepEqual(findPortfolioViolations(new Map([
+    [calculation, 'import { request } from "../transport";'],
+    ["lib/transport.ts", "export const request = globalThis.fetch;"],
+  ])), ["Transport in pure portfolio dependency: lib/transport.ts"]);
+});
+
+test("rejects dynamic UI, external and unknown portfolio dependencies inside functions", () => {
+  for (const [expression, reason] of [
+    ['import("@/workspace/data")', "outside shared lib"],
+    ['require("node:https")', "External runtime import"],
+    ['import(`../${name}`)', "Unresolved portfolio runtime dependency"],
+  ]) {
+    const sources = new Map([[calculation, `const load = () => ${expression};`]]);
+    assert.match(findPortfolioViolations(sources).join("\n"), new RegExp(reason));
+  }
+});
+
+test("allows pure portfolio cycles and type-only dependencies", () => {
+  const sources = new Map([
+    [calculation, [
+      'import type { State } from "@/workspace/data";',
+      'export { type Request } from "../transport";',
+      'type Result = typeof import("external");',
+      'export const load = () => import("../pure");',
+    ].join("\n")],
+    ["lib/pure/index.ts", 'export * from "../portfolio/calculate";'],
+  ]);
+  assert.deepEqual(findPortfolioViolations(sources), []);
+});
 
 test("forbids static, type-only, re-exported, dynamic and CommonJS UI imports", () => {
   const cases = [

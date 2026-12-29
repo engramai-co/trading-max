@@ -669,12 +669,12 @@ class ObservedHolding(ApiModel):
     listing_market: Literal["US", "LSE"] | None = None
     quantity: float
     current_price: float
-    diluted_cost_gbp: float | None
-    diluted_cost_per_share_gbp: float | None
-    diluted_cost_per_share_native: float | None
+    diluted_cost_gbp: float | None = None
+    diluted_cost_per_share_gbp: float | None = None
+    diluted_cost_per_share_native: float | None = None
     diluted_cost_currency: str
-    snapshot_fx_rate_native_per_gbp: float | None
-    fx_impact_gbp: float | None
+    snapshot_fx_rate_native_per_gbp: float | None = None
+    fx_impact_gbp: float | None = None
     price_currency: str
     current_value_gbp: float
     cost_gbp: float
@@ -696,9 +696,17 @@ class ObservedHolding(ApiModel):
     research_ticker: str | None = None
 
 
-class NavPoint(ApiModel):
+class SnapshotHolding(ObservedHolding):
+    diluted_cost_gbp: float | None
+    diluted_cost_per_share_gbp: float | None
+    diluted_cost_per_share_native: float | None
+    snapshot_fx_rate_native_per_gbp: float | None
+    fx_impact_gbp: float | None
+
+
+class ProjectedNavPoint(ApiModel):
     date: str
-    intraday: bool = False
+    intraday: bool = Field(default_factory=bool)
     valuation_source: Literal["broker", "reconstructed"] | None = None
     cadence_seconds: int | None = None
     price_cadence_seconds: int | None = None
@@ -708,11 +716,11 @@ class NavPoint(ApiModel):
     invest_model_value_gbp: float | None = None
     isa_model_value_gbp: float | None = None
     flow_status: Literal["daily_official", "verified", "unverified"]
-    invest: float | None
-    isa: float | None
-    cfd: float | None
-    total: float | None
-    household: float | None
+    invest: float | None = None
+    isa: float | None = None
+    cfd: float | None = None
+    total: float | None = None
+    household: float | None = None
     invest_net_contributions_gbp: float | None = None
     isa_net_contributions_gbp: float | None = None
     total_net_contributions_gbp: float | None = None
@@ -733,6 +741,22 @@ class NavPoint(ApiModel):
     household_pnl_drawdown_gbp: float | None = None
     cfd_overnight_interest_gbp: float | None = None
     cfd_net_realised_pnl_gbp: float | None = None
+    invest_twr: float | None = None
+    isa_twr: float | None = None
+    total_twr: float | None = None
+    invest_drawdown: float | None = None
+    isa_drawdown: float | None = None
+    total_drawdown: float | None = None
+    cfd_proxy_drawdown: float | None = None
+
+
+class NavPoint(ProjectedNavPoint):
+    intraday: bool = False
+    invest: float | None
+    isa: float | None
+    cfd: float | None
+    total: float | None
+    household: float | None
     invest_twr: float | None
     isa_twr: float | None
     total_twr: float | None
@@ -1500,8 +1524,8 @@ class DashboardLensV2(ApiModel):
     review_summaries: list[OverviewReviewSummary] = Field(default_factory=list)
     position_as_of: dict[InvestableAccountCode, str | None] = Field(default_factory=dict)
     holdings: list[ObservedHolding] = Field(default_factory=list)
-    nav: list[NavPoint] = Field(default_factory=list)
-    intraday_nav: list[NavPoint] = Field(default_factory=list)
+    nav: list[ProjectedNavPoint] = Field(default_factory=list)
+    intraday_nav: list[ProjectedNavPoint] = Field(default_factory=list)
     risk: dict[InvestableAccountCode, RiskMetrics] = Field(default_factory=dict)
     benchmark_series: dict[str, list[BenchmarkPricePoint]] = Field(default_factory=dict)
     technical: list[TechnicalRow] = Field(default_factory=list)
@@ -1514,11 +1538,11 @@ class DashboardSnapshot(ApiModel):
     generated_at: str
     broker_as_of: str
     research_as_of: str
-    total_value_gbp: float
+    total_value_gbp: float | None
     household_total_value_gbp: float | None
-    total_cash_gbp: float
-    total_invested_gbp: float
-    total_unrealized_pnl_gbp: float
+    total_cash_gbp: float | None
+    total_invested_gbp: float | None
+    total_unrealized_pnl_gbp: float | None
     latest_model_day_return: float | None
     position_as_of: dict[InvestableAccountCode, str | None] = Field(default_factory=dict)
     accounts: list[AccountSummary]
@@ -1527,7 +1551,7 @@ class DashboardSnapshot(ApiModel):
     account_report: AccountReportData
     cfd: CfdSummary | None
     cfd_review: CfdAccountReview | None = None
-    holdings: list[ObservedHolding]
+    holdings: list[SnapshotHolding]
     nav: list[NavPoint]
     intraday_nav: list[NavPoint]
     risk: dict[InvestableAccountCode, RiskMetrics]
@@ -1535,11 +1559,15 @@ class DashboardSnapshot(ApiModel):
     technical: list[TechnicalRow]
     options: list[OptionSnapshot]
     valuations: list[ValuationRow]
-    lookthrough: LookthroughData
+    lookthrough: LookthroughData | None
     policy: PolicySummary
 
 
-class Holding(ObservedHolding):
+class Holding(SnapshotHolding):
+    allocation_pct: float
+
+
+class LegacyProjectedHolding(ObservedHolding):
     allocation_pct: float
 
 
@@ -1552,8 +1580,13 @@ class DashboardLensSnapshot(DashboardLensV2):
     being shipped to unrelated pages.
     """
 
-    holdings: list[Holding] = Field(default_factory=list)
+    holdings: list[LegacyProjectedHolding] = Field(default_factory=list)
 
 
 class DashboardResponse(DashboardSnapshot):
+    total_value_gbp: float
+    total_cash_gbp: float
+    total_invested_gbp: float
+    total_unrealized_pnl_gbp: float
     holdings: list[Holding]
+    lookthrough: LookthroughData

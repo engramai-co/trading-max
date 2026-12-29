@@ -1,12 +1,13 @@
-import type { DashboardLens, NavPoint } from "@/lib/types";
+import type { HistorySnapshot, NavPoint } from "@/lib/types";
 import { navNumber, type Range, type Scope } from "@/lib/portfolio/nav";
 import { historySeries } from "@/lib/portfolio/series";
 import { selectPortfolioHistory, type CalendarTimeline, type PortfolioHistory } from "@/lib/portfolio/history";
 import { portfolioMoney } from "@/lib/portfolio/money";
 
 export type HistorySelection = { runId: string; range: Range; scope: Scope };
-type Attribution = { rangeAttribution?: DashboardLens["windowAttribution"] };
-export type HistoryInput = Attribution & { runId: string; brokerAsOf: string; dataRevision: string; nav?: NavPoint[]; intradayNav?: NavPoint[] };
+type Attribution = Pick<HistorySnapshot, "rangeAttribution">;
+export type HistoryInput = Attribution & Pick<HistorySnapshot, "runId" | "brokerAsOf" | "dataRevision">
+  & Partial<Pick<HistorySnapshot, "nav" | "intradayNav">>;
 export type Money = ReturnType<typeof portfolioMoney>;
 const arrays = ["pnls", "pnlPercents", "drawdown", "drawdownPercents", "periodFlows", "valueChanges", "valueChangePercents"] as const;
 export const SYNC_MS = 5 * 60_000;

@@ -30,6 +30,8 @@ Use `/v2/dashboard/lens/{view}` to see current holdings. An absent `allocationPc
 
 Pass `detail=summary` on dashboard lenses unless you need embedded history (`detail=full` embeds complete NAV and intraday history and can reach ~15 MB on long-running installs). Read pinned chart history from `/v1/dashboard/history` using the lens's `runId`; see [on-demand portfolio history](../architecture/interface-and-ui.md#on-demand-portfolio-history).
 
+Both lens versions can omit missing diluted cost and FX observations. Lens and history NAV rows always include `date` and `flowStatus` and may omit unavailable or out-of-scope metrics. An absent `intraday` means a daily point. The full `/v1/dashboard` keeps required nullable keys, including those with `null` values. The [nightly scan](../../hub/api/tests/nightly_openapi.py) validates successful JSON responses against the published schema.
+
 `/health` and `/ready` can return HTTP 200 with `degraded` or `not_ready`. Readiness requires a published snapshot, no `bootstrapError` and a healthy worker (main and `-live` lanes). It does not prove broker totals were reconciled by the user. `trading-max doctor` checks source, bootstrap and schema offline without querying these routes.
 
 ## Write authorisation

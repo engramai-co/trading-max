@@ -10,7 +10,8 @@ The command palette searches securities and navigation routes locally across Eng
 
 ## Decision
 
-- Exclude ETF aliases and index lenses from command search while keeping bare lenses safe, maintain an allowlisted ephemeral recent-visit history, and hand off `/research?find=` queries in place ([command-search.ts](../../apps/web/workspace/command-search.ts), [command-search.test.ts](../../apps/web/workspace/command-search.test.ts), [command-palette.tsx](../../apps/web/workspace/command-palette.tsx)).
+- Keep the `ETF` alias on the [dedicated look-through command](../../apps/web/workspace/command-search.test.ts). Match securities by ticker and name. [Lens queries](../../apps/web/workspace/command-search.ts) exclude indices and require an explicit security or a current ticker.
+- Keep an allowlisted ephemeral recent-visit history. [Hand off](../../apps/web/workspace/shell.tsx) `/research?find=` queries in place on research pages without an `evidence` parameter.
 - Normalize full-width ASCII via 1:1 `foldWidth` so string length and match-highlight indices remain exact.
 - Enforce tri-state selection inside the palette so clearing or filtering does not silently execute an unintended default target.
 

@@ -58,3 +58,12 @@ def latest_or_503(request: Request) -> SnapshotManifest:
         detail = request.app.state.bootstrap_error or "no published snapshot"
         raise HTTPException(status_code=503, detail=detail)
     return manifest
+
+
+def requested_manifest(request: Request, run_id: str | None) -> SnapshotManifest:
+    if run_id is None:
+        return latest_or_503(request)
+    try:
+        return app_service(request, "store").load_manifest(run_id, require_retained=True)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="snapshot not found") from None

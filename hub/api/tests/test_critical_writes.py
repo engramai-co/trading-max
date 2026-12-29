@@ -43,7 +43,8 @@ def test_user_commands_commit_with_full_sync(tmp_path, monkeypatch):
         )
         queue = SqliteJobQueue(settings.database)
         job = queue.enqueue("research")
-        queue.request_research_follow_up(job.job_id, tickers=["ABC"])
+        assert queue.enqueue_watchlist_research(ticker="ABC", stages=(), logs_root=tmp_path) is None
+        assert ("INSERT INTO job_events", True, 2, 1) in writes
         queue.cancel(job.job_id)
         state = SimpleNamespace(
             settings=SimpleNamespace(data_root=tmp_path), settings_repository=settings

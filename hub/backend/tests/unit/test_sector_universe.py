@@ -141,6 +141,20 @@ def test_parse_universe_keeps_one_markets_equities_and_renormalises_weights() ->
     }
 
 
+def test_parse_universe_excludes_weights_at_or_below_0_001_percent() -> None:
+    universe = parse_universe(
+        UNIVERSES["hk"],
+        points([holding("81", 0.0009), holding("82", 0.001), holding("83", 0.0011)]),
+        fetched_at=NOW,
+    )
+
+    assert [(item.symbol, item.weight) for item in universe.constituents] == [("0083.HK", 1.0)]
+    assert {(item.ticker, item.reason) for item in universe.excluded} == {
+        ("81", "residual holding"),
+        ("82", "residual holding"),
+    }
+
+
 def test_parse_universe_records_other_exchanges_in_a_single_market_fund() -> None:
     universe = parse_universe(
         UNIVERSES["us"],

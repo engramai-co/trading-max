@@ -585,6 +585,9 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
             )
     filters = yaml.safe_load(jobs["changes"]["steps"][-1]["with"]["filters"])
     assert "admin/{pyproject.toml,uv.lock}" in filters["backend"]
+    assert [path for path in filters["backend"] if path.startswith("apps/web/tests/")] == [
+        "apps/web/tests/fixtures/listing-prices-unavailable.json"
+    ]
     assert filters["openapi"] == ["contracts/openapi.json"]
     script = step_script("ci.yml", "Reject breaking changes")
     assert "git show HEAD^1:contracts/openapi.json" in script
@@ -960,6 +963,26 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "1 failed" in fail_summary_text
     assert "exit 1" in fail_summary_text
     assert "test_boom" in fail_summary_text
+
+
+@pytest.mark.parametrize("count", [3, 4])
+def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
+    prefix = "hub/api/tests/test_local_upgrade.py::"
+    cases = [f"{prefix}test_restore[case-{i}]" for i in range(24)]
+    expanded = [prefix + "test_before_restore", *reversed(cases)]
+
+    def partition(nodeids):
+        shards = []
+        for shard in range(1, count + 1):
+            positions = run_ci_pytest.select_shard_positions(nodeids, shard, count)
+            assert positions == sorted(positions)
+            shards.append([nodeids[i] for i in positions])
+        assert Counter(case for shard in shards for case in shard) == Counter(nodeids)
+        return shards
+
+    for before, after in zip(partition(cases), partition(expanded), strict=True):
+        assert before
+        assert [case for case in after if case in cases] == before[::-1]
 
 
 def test_run_ci_pytest_shards_ignore_collection_order_across_hash_seeds(tmp_path: Path):

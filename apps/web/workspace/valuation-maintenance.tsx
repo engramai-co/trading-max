@@ -79,9 +79,14 @@ export function distinct(first: Figure, second: Figure, unit: string, locale: Lo
   const { scale, unit: suffix } = ratio ? { scale: 0.01, unit: "%" } : compactUnit(Math.max(Math.abs(first), Math.abs(second)), locale);
   const gap = Math.abs(first - second) / scale;
   const digits = gap > 0 ? Math.min(4, Math.max(ratio ? 1 : 0, Math.ceil(Math.log10(10 / gap)))) : 1;
-  const format = new Intl.NumberFormat(localeTag(locale), { minimumFractionDigits: digits, maximumFractionDigits: digits });
-  const text = (value: number) => (value < 0 ? MINUS : "") + format.format(Math.abs(value) / scale) + suffix;
-  return [text(first), text(second)];
+  for (let precision = digits; precision <= 9; precision++) {
+    const format = new Intl.NumberFormat(localeTag(locale), { minimumFractionDigits: precision, maximumFractionDigits: precision });
+    const text = (value: number) => (value < 0 ? MINUS : "") + format.format(Math.abs(value) / scale) + suffix;
+    const before = text(first), after = text(second);
+    if (first === second || before !== after) return [before, after];
+  }
+  const original = new Intl.NumberFormat(localeTag(locale), { style: ratio ? "percent" : "decimal", maximumSignificantDigits: 17 });
+  return [original.format(first).replace("-", MINUS), original.format(second).replace("-", MINUS)];
 }
 
 function unitOf(unit: string, currency: string | null | undefined) {

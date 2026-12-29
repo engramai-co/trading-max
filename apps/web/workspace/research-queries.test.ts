@@ -1,10 +1,21 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import listingRefusal from "../tests/fixtures/listing-prices-unavailable.json";
+import { ApiError } from "./data";
 import { researchLensQuery, researchPriceQuery } from "./research-queries";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("research requests", () => {
+  it("preserves the listing refusal the price chart uses to hide cached bars", async () => {
+    const client = new QueryClient();
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(listingRefusal, { status: 404 })));
+    const request = client.fetchQuery({ ...researchPriceQuery("TEST.L"), retry: false });
+    await expect(request).rejects.toBeInstanceOf(ApiError);
+    await expect(request).rejects.toMatchObject({ status: 404, message: "security-price-history-unavailable" });
+    client.clear();
+  });
+
   it("coalesces equivalent consumers without mixing tickers or history windows", async () => {
     const client = new QueryClient();
     const fetch = vi.fn(async () => Response.json({ ticker: "TEST", points: [] }));

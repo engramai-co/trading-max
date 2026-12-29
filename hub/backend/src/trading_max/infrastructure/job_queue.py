@@ -246,43 +246,47 @@ class SqliteJobQueue:
                     )
                     if not result.rowcount:
                         raise QueueConflict("account check is no longer ready")
-            try:
-                connection.execute(
-                    "INSERT INTO jobs(job_id, scope, trigger, skip_sync, tickers_json, "
-                    "status, attempts, created_at, scheduled_for, log_path) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            self._insert_job(connection, record)
+        return record
+
+    @staticmethod
+    def _insert_job(connection: Any, record: JobRecord) -> None:
+        try:
+            connection.execute(
+                "INSERT INTO jobs(job_id, scope, trigger, skip_sync, tickers_json, "
+                "status, attempts, created_at, scheduled_for, log_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    record.job_id,
+                    record.scope,
+                    record.trigger,
+                    int(record.skip_sync),
+                    json.dumps(record.tickers),
+                    record.status,
+                    record.attempts,
+                    _iso(record.created_at),
+                    _iso(record.scheduled_for) if record.scheduled_for else None,
+                    record.log_path,
+                ),
+            )
+            connection.executemany(
+                "INSERT INTO job_stages(job_id, name, version, label, status) "
+                "VALUES (?, ?, ?, ?, ?)",
+                [
                     (
                         record.job_id,
-                        record.scope,
-                        record.trigger,
-                        int(record.skip_sync),
-                        json.dumps(record.tickers),
-                        record.status,
-                        record.attempts,
-                        _iso(record.created_at),
-                        _iso(record.scheduled_for) if record.scheduled_for else None,
-                        record.log_path,
-                    ),
-                )
-                connection.executemany(
-                    "INSERT INTO job_stages(job_id, name, version, label, status) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    [
-                        (
-                            record.job_id,
-                            stage.name,
-                            stage.version,
-                            stage.label,
-                            stage.status,
-                        )
-                        for stage in record.stages
-                    ],
-                )
-            except Exception as exc:
-                if "UNIQUE constraint failed: jobs.job_id" in str(exc):
-                    raise QueueConflict(f"job already exists: {record.job_id}") from exc
-                raise
-        return record
+                        stage.name,
+                        stage.version,
+                        stage.label,
+                        stage.status,
+                    )
+                    for stage in record.stages
+                ],
+            )
+        except Exception as exc:
+            if "UNIQUE constraint failed: jobs.job_id" in str(exc):
+                raise QueueConflict(f"job already exists: {record.job_id}") from exc
+            raise
 
     def get(self, job_id: str) -> JobRecord:
         with self.database.read() as connection:
@@ -1270,36 +1274,71 @@ class SqliteJobQueue:
             error_message="job cancelled at a stage boundary",
         )
 
-    def request_research_follow_up(
+    def enqueue_watchlist_research(
         self,
-        job_id: str,
         *,
-        tickers: list[str],
-    ) -> None:
-        """Persist a coalesced research refresh request on an active job."""
-
+        ticker: str | None,
+        stages: Sequence[tuple[str, str, str]],
+        logs_root: Path,
+    ) -> JobRecord | None:
         with self.database.durable_write() as connection:
-            row = connection.execute(
-                "SELECT status, tickers_json FROM jobs WHERE job_id = ?", (job_id,)
+            active = connection.execute(
+                "SELECT job_id FROM jobs WHERE status IN ('queued', 'running') "
+                "AND trigger NOT IN ('intraday', 'live', 'system') ORDER BY created_at LIMIT 1"
             ).fetchone()
-            if row is None:
-                raise KeyError(f"job not found: {job_id}")
-            if row["status"] not in {JobStatus.QUEUED, JobStatus.RUNNING}:
-                raise QueueConflict(f"job is no longer active: {job_id}")
-            merged_tickers = list(dict.fromkeys([*json.loads(row["tickers_json"]), *tickers]))
-            connection.execute(
-                "UPDATE jobs SET follow_up_research = 1, tickers_json = ? WHERE job_id = ?",
-                (json.dumps(merged_tickers), job_id),
+            if active is not None:
+                if ticker is not None:
+                    connection.execute(
+                        "INSERT INTO job_events(job_id, created_at, event_type, payload_json) "
+                        "VALUES (?, ?, 'follow_up_requested', ?)",
+                        (
+                            active["job_id"],
+                            _iso(_now()),
+                            json.dumps({"scope": "research", "tickers": [ticker]}),
+                        ),
+                    )
+                    connection.execute(
+                        "UPDATE jobs SET follow_up_research = 1 WHERE job_id = ?",
+                        (active["job_id"],),
+                    )
+                return None
+            requests = connection.execute(
+                "SELECT job_id, payload_json FROM job_events WHERE event_type = 'follow_up_requested' "
+                "AND job_id IN (SELECT job_id FROM jobs WHERE follow_up_research = 1 "
+                "AND status IN ('succeeded', 'failed', 'interrupted')) ORDER BY event_id"
+            ).fetchall()
+            tickers = [t for row in requests for t in json.loads(row["payload_json"])["tickers"]]
+            if ticker is not None:
+                tickers.append(ticker)
+            if not tickers:
+                return None
+            job_id = secrets.token_hex(16)
+            record = JobRecord(
+                job_id=job_id,
+                scope="research",
+                skip_sync=True,
+                tickers=list(dict.fromkeys(tickers)),
+                log_path=str(logs_root / "jobs" / f"{job_id}.log"),
+                stages=[
+                    JobStageRecord(name=name, version=version, label=label)
+                    for name, version, label in stages
+                ],
             )
-            connection.execute(
-                "INSERT INTO job_events(job_id, created_at, event_type, payload_json) "
-                "VALUES (?, ?, ?, ?)",
-                (
-                    job_id,
-                    _iso(_now()),
-                    "follow_up_requested",
-                    json.dumps({"scope": "research", "tickers": tickers}),
-                ),
+            self._insert_job(connection, record)
+            connection.executemany(
+                "UPDATE jobs SET follow_up_research = 0 WHERE job_id = ?",
+                [(source,) for source in {row["job_id"] for row in requests}],
+            )
+            return record
+
+    def has_research_follow_up(self) -> bool:
+        with self.database.read() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM jobs WHERE follow_up_research = 1 "
+                    "AND status IN ('succeeded', 'failed', 'interrupted') LIMIT 1"
+                ).fetchone()
+                is not None
             )
 
     def pending_account_checks(self) -> dict[str, AccountEvidence]:
@@ -1316,22 +1355,6 @@ class SqliteJobQueue:
                 )
                 for row in rows
             }
-
-    def consume_follow_up(self, job_id: str) -> list[str] | None:
-        """Atomically consume a coalesced follow-up request after completion."""
-
-        with self.database.transaction(immediate=True) as connection:
-            row = connection.execute(
-                "SELECT follow_up_research, tickers_json FROM jobs WHERE job_id = ?",
-                (job_id,),
-            ).fetchone()
-            if row is None or not row["follow_up_research"]:
-                return None
-            connection.execute(
-                "UPDATE jobs SET follow_up_research = 0 WHERE job_id = ?",
-                (job_id,),
-            )
-            return json.loads(row["tickers_json"])
 
     def claim(
         self,

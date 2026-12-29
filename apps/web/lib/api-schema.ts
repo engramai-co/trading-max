@@ -4205,16 +4205,16 @@ export interface components {
             /** Generatedat */
             generatedAt: string;
             /** Holdings */
-            holdings?: components["schemas"]["Holding"][];
+            holdings?: components["schemas"]["LegacyProjectedHolding"][];
             /** Householdtotalvaluegbp */
             householdTotalValueGbp?: number | null;
             /** Intradaynav */
-            intradayNav?: components["schemas"]["NavPoint"][];
+            intradayNav?: components["schemas"]["ProjectedNavPoint"][];
             /** Latestmodeldayreturn */
             latestModelDayReturn?: number | null;
             lookthrough?: components["schemas"]["LookthroughData"] | null;
             /** Nav */
-            nav?: components["schemas"]["NavPoint"][];
+            nav?: components["schemas"]["ProjectedNavPoint"][];
             policy?: components["schemas"]["PolicySummary"] | null;
             /** Positionasof */
             positionAsOf?: {
@@ -4292,12 +4292,12 @@ export interface components {
             /** Householdtotalvaluegbp */
             householdTotalValueGbp?: number | null;
             /** Intradaynav */
-            intradayNav?: components["schemas"]["NavPoint"][];
+            intradayNav?: components["schemas"]["ProjectedNavPoint"][];
             /** Latestmodeldayreturn */
             latestModelDayReturn?: number | null;
             lookthrough?: components["schemas"]["LookthroughData"] | null;
             /** Nav */
-            nav?: components["schemas"]["NavPoint"][];
+            nav?: components["schemas"]["ProjectedNavPoint"][];
             policy?: components["schemas"]["PolicySummary"] | null;
             /** Positionasof */
             positionAsOf?: {
@@ -6481,9 +6481,9 @@ export interface components {
             /** Datarevision */
             dataRevision: string;
             /** Intradaynav */
-            intradayNav: components["schemas"]["NavPoint"][];
+            intradayNav: components["schemas"]["ProjectedNavPoint"][];
             /** Nav */
-            nav: components["schemas"]["NavPoint"][];
+            nav: components["schemas"]["ProjectedNavPoint"][];
             rangeAttribution?: components["schemas"]["WindowAttribution"] | null;
             /** Runid */
             runId: string;
@@ -7565,6 +7565,65 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** LegacyProjectedHolding */
+        LegacyProjectedHolding: {
+            /**
+             * Account
+             * @enum {string}
+             */
+            account: "A" | "B";
+            /** Allocationpct */
+            allocationPct: number;
+            /** Costgbp */
+            costGbp: number;
+            /** Currentprice */
+            currentPrice: number;
+            /** Currentvaluegbp */
+            currentValueGbp: number;
+            /**
+             * Daychangeclosedon
+             * @description Exchange-local date (YYYY-MM-DD) when no scheduled session covered this zero or missing day change.
+             */
+            dayChangeClosedOn?: string | null;
+            /** Daychangedate */
+            dayChangeDate?: string | null;
+            /** Daychangegbp */
+            dayChangeGbp?: number | null;
+            /** Daychangepct */
+            dayChangePct?: number | null;
+            /** Dilutedcostcurrency */
+            dilutedCostCurrency: string;
+            /** Dilutedcostgbp */
+            dilutedCostGbp?: number | null;
+            /** Dilutedcostpersharegbp */
+            dilutedCostPerShareGbp?: number | null;
+            /** Dilutedcostpersharenative */
+            dilutedCostPerShareNative?: number | null;
+            /** Fundisin */
+            fundIsin?: string | null;
+            /** Fximpactgbp */
+            fxImpactGbp?: number | null;
+            /** Isfund */
+            isFund: boolean;
+            /** Listingmarket */
+            listingMarket?: ("US" | "LSE") | null;
+            /** Name */
+            name: string;
+            /** Pnlgbp */
+            pnlGbp: number;
+            /** Pnlpct */
+            pnlPct: number;
+            /** Pricecurrency */
+            priceCurrency: string;
+            /** Quantity */
+            quantity: number;
+            /** Researchticker */
+            researchTicker?: string | null;
+            /** Snapshotfxratenativepergbp */
+            snapshotFxRateNativePerGbp?: number | null;
+            /** Ticker */
+            ticker: string;
+        };
         /** @enum {string} */
         Lens: "overview" | "fundamentals" | "technical" | "analyst" | "valuation" | "options" | "ledger";
         /** LinkedObservation */
@@ -8105,15 +8164,15 @@ export interface components {
             /** Dilutedcostcurrency */
             dilutedCostCurrency: string;
             /** Dilutedcostgbp */
-            dilutedCostGbp: number | null;
+            dilutedCostGbp?: number | null;
             /** Dilutedcostpersharegbp */
-            dilutedCostPerShareGbp: number | null;
+            dilutedCostPerShareGbp?: number | null;
             /** Dilutedcostpersharenative */
-            dilutedCostPerShareNative: number | null;
+            dilutedCostPerShareNative?: number | null;
             /** Fundisin */
             fundIsin?: string | null;
             /** Fximpactgbp */
-            fxImpactGbp: number | null;
+            fxImpactGbp?: number | null;
             /** Isfund */
             isFund: boolean;
             /** Listingmarket */
@@ -8131,7 +8190,7 @@ export interface components {
             /** Researchticker */
             researchTicker?: string | null;
             /** Snapshotfxratenativepergbp */
-            snapshotFxRateNativePerGbp: number | null;
+            snapshotFxRateNativePerGbp?: number | null;
             /** Ticker */
             ticker: string;
         };
@@ -8726,6 +8785,98 @@ export interface components {
             detail: {
                 [key: string]: string;
             };
+        };
+        /** ProjectedNavPoint */
+        ProjectedNavPoint: {
+            /** Cadenceseconds */
+            cadenceSeconds?: number | null;
+            /** Cfd */
+            cfd?: number | null;
+            /** Cfdnetcontributionsgbp */
+            cfdNetContributionsGbp?: number | null;
+            /** Cfdnetpnlgbp */
+            cfdNetPnlGbp?: number | null;
+            /** Cfdnetrealisedpnlgbp */
+            cfdNetRealisedPnlGbp?: number | null;
+            /** Cfdovernightinterestgbp */
+            cfdOvernightInterestGbp?: number | null;
+            /** Cfdpnldrawdowngbp */
+            cfdPnlDrawdownGbp?: number | null;
+            /** Cfdproxydrawdown */
+            cfdProxyDrawdown?: number | null;
+            /** Date */
+            date: string;
+            /**
+             * Flowstatus
+             * @enum {string}
+             */
+            flowStatus: "daily_official" | "verified" | "unverified";
+            /** Household */
+            household?: number | null;
+            /** Householdinternaltransfercounterflowgbp */
+            householdInternalTransferCounterflowGbp?: number | null;
+            /** Householdnetcontributionsgbp */
+            householdNetContributionsGbp?: number | null;
+            /** Householdnetpnlgbp */
+            householdNetPnlGbp?: number | null;
+            /** Householdpnldrawdowngbp */
+            householdPnlDrawdownGbp?: number | null;
+            /** Householdtransfermatchstatus */
+            householdTransferMatchStatus?: ("verified" | "partial") | null;
+            /** Householdunmatchedinternaltransfergbp */
+            householdUnmatchedInternalTransferGbp?: number | null;
+            /** Includesextendedhours */
+            includesExtendedHours?: boolean | null;
+            /** Intraday */
+            intraday?: boolean;
+            /** Invest */
+            invest?: number | null;
+            /** Investdrawdown */
+            investDrawdown?: number | null;
+            /** Investmodelvaluegbp */
+            investModelValueGbp?: number | null;
+            /** Investnetcontributionsgbp */
+            investNetContributionsGbp?: number | null;
+            /** Investnetpnlgbp */
+            investNetPnlGbp?: number | null;
+            /** Investpnldrawdowngbp */
+            investPnlDrawdownGbp?: number | null;
+            /** Investtwr */
+            investTwr?: number | null;
+            /** Isa */
+            isa?: number | null;
+            /** Isadrawdown */
+            isaDrawdown?: number | null;
+            /** Isamodelvaluegbp */
+            isaModelValueGbp?: number | null;
+            /** Isanetcontributionsgbp */
+            isaNetContributionsGbp?: number | null;
+            /** Isanetpnlgbp */
+            isaNetPnlGbp?: number | null;
+            /** Isapnldrawdowngbp */
+            isaPnlDrawdownGbp?: number | null;
+            /** Isatwr */
+            isaTwr?: number | null;
+            /** Modelat */
+            modelAt?: string | null;
+            /** Modelpricecadenceseconds */
+            modelPriceCadenceSeconds?: number | null;
+            /** Pricecadenceseconds */
+            priceCadenceSeconds?: number | null;
+            /** Total */
+            total?: number | null;
+            /** Totaldrawdown */
+            totalDrawdown?: number | null;
+            /** Totalnetcontributionsgbp */
+            totalNetContributionsGbp?: number | null;
+            /** Totalnetpnlgbp */
+            totalNetPnlGbp?: number | null;
+            /** Totalpnldrawdowngbp */
+            totalPnlDrawdownGbp?: number | null;
+            /** Totaltwr */
+            totalTwr?: number | null;
+            /** Valuationsource */
+            valuationSource?: ("broker" | "reconstructed") | null;
         };
         /** ProjectionYear */
         ProjectionYear: {

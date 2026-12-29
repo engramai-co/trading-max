@@ -17,9 +17,16 @@ import pandas as pd
 import yfinance as yf
 from pydantic import Field
 
+from trading_max.analytics.fx import MAX_FX_AGE
 from trading_max.domain import DomainModel
 from trading_max.reference.quote_units import major_quote_unit
-from trading_max.research.calendar import completed_daily_bars, completed_months, frame_venue
+from trading_max.research.calendar import (
+    completed_daily_bars,
+    completed_months,
+    frame_venue,
+    fx_rate_due,
+    market_calendar,
+)
 from trading_max.research.option_terms import contract_terms, treasury_rate
 from trading_max.research.technical_scoring import technical_score
 from trading_max.research.venues import resolve_venue, row_claims, yahoo_venue_metadata
@@ -328,19 +335,45 @@ def history_coverage(ticker: str, frame: pd.DataFrame, requested_period: str) ->
     }
 
 
+def _adr_close(ticker: str, period: str, day: pd.Timestamp) -> float | None:
+    frame = history(ticker, period, minimum_rows=1)
+    closes = frame.loc[frame.index.tz_localize(None).normalize() == day, "Close"]
+    if closes.empty:
+        return None
+    value = float(closes.iloc[-1])
+    return value if math.isfinite(value) and value > 0 else None
+
+
 def adr_research(
     ticker: str,
     adr_frame: pd.DataFrame,
     period: str,
 ) -> dict[str, Any] | None:
     config = ADR_CONFIG.get(ticker)
-    if config is None:
+    if config is None or adr_frame.empty:
         return None
-    primary = history(str(config["primary_ticker"]), period, minimum_rows=1)
-    fx = history(str(config["fx_ticker"]), period, minimum_rows=1)
-    adr_spot = float(adr_frame["Close"].dropna().iloc[-1])
-    primary_spot = float(primary["Close"].dropna().iloc[-1])
-    local_per_usd = float(fx["Close"].dropna().iloc[-1])
+    adr_spot = float(adr_frame["Close"].iloc[-1])
+    if not math.isfinite(adr_spot) or adr_spot <= 0:
+        return None
+    day = pd.Timestamp(adr_frame.index[-1].date())
+    days = pd.date_range(day - MAX_FX_AGE, day)
+    due = days[fx_rate_due(days)]
+    if due.empty or due[-1].date() >= pd.Timestamp.now(tz="UTC").date():
+        return None
+    primary_ticker = config["primary_ticker"]
+    venue = resolve_venue(primary_ticker).calendar
+    adr_market = market_calendar("XNYS", day.year, day.year)
+    if not venue or not adr_market.is_session(day):
+        return None
+    cutoff = adr_market.session_close(day)
+    closes = market_calendar(venue, day.year, day.year).closes
+    primary_day = closes[closes <= cutoff].index[-1]
+    primary_spot = _adr_close(primary_ticker, period, primary_day)
+    if primary_spot is None:
+        return None
+    local_per_usd = _adr_close(config["fx_ticker"], period, due[-1])
+    if local_per_usd is None:
+        return None
     ordinary_per_adr = float(config["ordinary_shares_per_adr"])
     parity_usd = primary_spot * ordinary_per_adr / local_per_usd
     return {

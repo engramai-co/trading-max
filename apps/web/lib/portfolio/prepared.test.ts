@@ -85,7 +85,7 @@ describe("indexed history display preserves full-source accounting", () => {
       brokerAsOf: records.at(-1)!.date }, { range: "1M", scope: "total" });
     const { chart } = result;
     const timeline = decodeTimeline(chart.history.timeline);
-    const data = historySeries(chart.history.points.map((p) => p.date), chart.history.points.map((p) => p.total), true, timeline);
+    const data = historySeries(chart.history.points.map((p) => p.date), chart.history.points.map((p) => p.total ?? null), true, timeline);
     const outage = data.filter((p) => p.value[1] != null && chart.history.points[timeline.rowIndexes[p.value[0]!]!].valuationSource === "reconstructed");
     expect(chart.history.reconstructedCount).toBe(13 * 144);
     expect(outage.length).toBeGreaterThan(150);

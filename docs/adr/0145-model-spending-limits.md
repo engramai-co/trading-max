@@ -56,8 +56,11 @@ limits across API and worker processes (`0036_model_limits.sql`):
   tasks (`TypedAnalysisManager.execute`, `TaxonomyWorkflowManager.execute`,
   `OpenCodeWebSearchResolver.resolve`) use `shared_turn_budget()` so only the first
   admitted completion consumes a per-minute turn while every completion still enforces
-  concurrency, spend and circuit checks. Taxonomy aborts without writing on limit or
-  circuit refusals instead of voting `manual_review`. Direct calls that bypass
+  concurrency, spend and circuit checks. A daily or monthly budget refusal, a rate
+  or concurrency limit, or an open circuit stops the taxonomy run without a
+  `manual_review` vote. The current security keeps its status and decision ID
+  until a later run can classify it. Assigned securities
+  and those awaiting manual review remain skipped. Direct calls that bypass
   `__aenter__` fall back to per-request turn admission.
 - **Concurrency and rate limit (`model_turns`):** an immediate SQLite
   transaction caps active non-expired turns at `2` (`model_concurrency_limit`)

@@ -85,15 +85,15 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0038](0038-runtime-integrity-and-llm-transport-parity.md) | Build-info precedence, WAL publication crash recovery, and LLM transport parity | Accepted |
 | [ADR-0039](0039-assistant-eval-calibration-and-budget.md) | Offline MaxAI-Bench Evaluation Calibration Provenance and CJK Wire Budgeting | Partially superseded by [ADR-0124](0124-maxai-suite-b-agent-judging.md) |
 | [ADR-0040](0040-company-summary-chinese-restatement.md) | Fail-Closed Chinese Company-Summary Restatement Verification | Proposed |
-| [ADR-0041](0041-immutable-legacy-snapshot-read-compatibility.md) | Immutable Legacy Snapshot Read Compatibility and Cache Forensics | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0041](0041-immutable-legacy-snapshot-read-compatibility.md) | Immutable Legacy Snapshot Read Compatibility and Cache Forensics | Proposed |
 | [ADR-0042](0042-log-redaction-caller-and-dependency-contracts.md) | Log Redaction Caller Contract and Third-Party Dependency Formats | Proposed |
 | [ADR-0043](0043-macos-release-rollback-and-log-rotation.md) | Local Upgrade Hashing, macOS Rollback Boundaries, and Launchd Log Rotation | Proposed |
 | [ADR-0044](0044-market-data-provider-quirks-and-venue-identity.md) | Market-Data Provider Quirks, Venue Precedence, and Session Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
-| [ADR-0045](0045-openfigi-security-search-matching.md) | OpenFIGI Script and Width-Truncation Matching Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0045](0045-openfigi-security-search-matching.md) | OpenFIGI Script and Width-Truncation Matching Rules | Proposed |
 | [ADR-0046](0046-pydantic-ai-wire-compatibility.md) | Pydantic AI 2.77.0 Provider Wire Compatibility Choices | Proposed |
-| [ADR-0047](0047-runtime-freshness-alerts-and-live-overlays.md) | Runtime Freshness, Live Alerts, Overlay Verification, and Worker Readiness | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0047](0047-runtime-freshness-alerts-and-live-overlays.md) | Runtime Freshness, Live Alerts, Overlay Verification, and Worker Readiness | Proposed |
 | [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed |
-| [ADR-0049](0049-valuation-model-contracts-and-decision-days.md) | Valuation Model Baseline Provenance, Data Versions, Decision Days, and Read-Only Evidence Checks | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0049](0049-valuation-model-contracts-and-decision-days.md) | Valuation Model Baseline Provenance, Data Versions, Decision Days, and Read-Only Evidence Checks | Proposed |
 | [ADR-0050](0050-assistant-citation-routing.md) | MaxAI Citation Identity, Origin Validation, and Routing | Accepted |
 | [ADR-0051](0051-assistant-consent-lifecycle.md) | MaxAI Consent Revision Pinning and Draft Suspension | Accepted |
 | [ADR-0052](0052-assistant-reading-cache-and-markers.md) | MaxAI Reading Caches and Post-Layout Chart Markers | Accepted |

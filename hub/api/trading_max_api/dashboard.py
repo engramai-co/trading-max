@@ -190,7 +190,7 @@ def published_positions(
     run_id: str,
     broker: JsonObject,
     account_codes,
-    total_value: float,
+    total_value: float | None,
     lookthrough: JsonObject,
     status: JsonObject,
 ) -> list[JsonObject]:
@@ -410,9 +410,13 @@ def build_dashboard_data(
     try:
         lookthrough = published_lookthrough(store, run_id)
     except FileNotFoundError:
-        lookthrough = _empty_lookthrough(invested_value=total_invested, cash_value=total_cash)
+        lookthrough = (
+            _empty_lookthrough(invested_value=total_invested, cash_value=total_cash)
+            if total_invested is not None and total_cash is not None
+            else None
+        )
     holdings = published_positions(
-        store, run_id, broker, account_codes, total_value, lookthrough, status
+        store, run_id, broker, account_codes, total_value, lookthrough or {}, status
     )
 
     account_names = {"A": "Invest", "B": "Stocks ISA"}
@@ -577,7 +581,7 @@ def build_dashboard_data(
         "totalValueGbp": total_value,
         "householdTotalValueGbp": (
             None
-            if cfd_summary and cfd_summary["endingValueGbp"] is None
+            if total_value is None or (cfd_summary and cfd_summary["endingValueGbp"] is None)
             else total_value + (cfd_summary["endingValueGbp"] if cfd_summary else 0.0)
         ),
         "totalCashGbp": total_cash,

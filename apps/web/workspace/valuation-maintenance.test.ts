@@ -23,6 +23,19 @@ describe("new evidence figures", () => {
     expect(pair(1.52e9, 1.49e9, "shares", null, "en")).toBe("1.520bn → 1.490bn");
   });
 
+  it.each([
+    ["en", "1.000000bn → 1.000001bn USD", "1.0bn → 1.0bn USD"],
+    ["zh", "10.00000亿 → 10.00001亿 USD", "10.0亿 → 10.0亿 USD"],
+  ] as const)("keeps small revenue restatements visible in %s", (locale, changed, unchanged) => {
+    expect(pair(1e9, 1_000_001_000, "currency", "USD", locale)).toBe(changed);
+    expect(pair(1e9, 1e9, "currency", "USD", locale)).toBe(unchanged);
+  });
+
+  it("uses original amounts when scaling erases the difference", () => {
+    expect(pair(1_000_000_000.0000002, 1_000_000_000.0000001, "currency", "USD", "en"))
+      .toBe("1,000,000,000.0000002 → 1,000,000,000.0000001 USD");
+  });
+
   it("names a statement period by its kind and end", () => {
     expect(periodText("ttm:2026-03-31", "en")).toMatch(/^TTM to 31 Mar/);
     expect(periodText("annual:2025-12-31", "zh")).toBe("财年 截至 2025年12月31日");

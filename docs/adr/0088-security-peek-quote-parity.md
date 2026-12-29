@@ -10,11 +10,13 @@ Accepted
 
 ## Decision
 
-- Align `SecurityPeek` intraday baselines to exchange time and suppress daily-fallback sparklines via `bars === session.length` ([security-peek.tsx](../../apps/web/workspace/security-peek.tsx)).
+- For [`DayPeek`](../../apps/web/workspace/security-peek.tsx), discard missing and non-finite closes. Use the exchange date of the last remaining bar. Prepend the last close from an earlier date when available, excluding it from the session count. A market move needs a nonzero earlier close.
 - Separate broker snapshot attribution from market-path attribution, keep `MarketQuoteBasis` and `DayPeek` in parity, and match the sparkline stroke colour to the displayed `move`.
-- Prefer ISIN over ticker in `companyLogoSrc` so ambiguous funds sharing a ticker do not display the wrong logo ([foundation.tsx](../../apps/web/workspace/foundation.tsx)).
+- Pass the ISIN when available in [`companyLogoSrc`](../../apps/web/workspace/foundation.tsx). The proxy can still fall back to the ticker ([ADR-0101](0101-company-logo-proxy-resolution-and-safety.md)).
 
 ## Consequences
 
-- When intraday exchange bars are incomplete or unavailable, the popover omits the sparkline rather than misrepresenting daily closes as today's session.
+- Draw the sparkline with at least two finite closes on that date. A [missing 09:45 close between 09:30 and 10:00](../../apps/web/workspace/security-peek.test.ts) still leaves two points.
+- One close, including a daily fallback, can supply a price and a move against an earlier close without a sparkline. With no valid closes, omit the path and show `—` for the market price after loading. A supplied broker snapshot still provides its own price and move.
+- [Overview holdings](../../apps/web/workspace/overview-holdings.tsx) pass a separate `session` to `SessionPeek` and bypass these market-path rules.
 - Keyboard focus and pointer hover share a stable timer callback. Unmounting cancels pending changes.

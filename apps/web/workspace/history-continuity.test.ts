@@ -46,7 +46,7 @@ describe("gaps at the selected display cadence", () => {
     const input = ["2026-09-07T09:00Z", "2026-09-07T09:20Z", "2026-09-08T09:00Z", "2026-09-10T09:00Z", "2026-09-10T09:20Z"]
       .map((date, i) => ({ ...rows[0], date, total: 100 + i }));
     const h = selectPortfolioHistory({ intraday: input, range, scope: "total", requireCashFlows: true });
-    const series = historySeries(h.points.map((p) => p.date), h.points.map((p) => p.total), false, h.timeline);
+    const series = historySeries(h.points.map((p) => p.date), h.points.map((p) => p.total ?? null), false, h.timeline);
     const gaps = historyGapSeries(series);
     expect(h.timeline.displayIntervalMinutes).toBe(1440);
     expect(gaps).toHaveLength(3);
@@ -67,7 +67,7 @@ describe("gaps at the selected display cadence", () => {
 describe("observable gaps and one accounting cutoff", () => {
   it("connects bounded gaps with endpoint-only dashes, preserving leading and trailing missing values", () => {
     const timeline = { categories: dates, rowIndexes: [null, 1, null, null, 4, 5, null, 7, null] };
-    const series = historySeries(dates, rows.map((p) => p.total), true, timeline);
+    const series = historySeries(dates, rows.map((p) => p.total ?? null), true, timeline);
     expect(historyGapSeries(series)).toEqual([[1, 101], [4, 104], [4, null], [5, 105], [7, 107], [7, null]]);
     expect(series.every((p) => p.symbolSize === 0)).toBe(true);
     expect(series.filter((p) => p.value[1] != null).map((p) => p.value[0])).toEqual([1, 4, 5, 7]);
@@ -103,7 +103,7 @@ describe("observable gaps and one accounting cutoff", () => {
   });
   it("keeps gap connectors out of hover readings and suppresses disconnected circles", () => {
     const colours = { brand: "blue", accent: "orange", negative: "red" } as ChartColours;
-    const layers = [{ label: "Value", lines: [{ name: "NAV", values: rows.map((p) => p.total) }] }];
+    const layers = [{ label: "Value", lines: [{ name: "NAV", values: rows.map((p) => p.total ?? null) }] }];
     const calendar = { categories: dates, rowIndexes: [0, 1, null, null, 4, 5, 6, 7, 8] };
     const option = timelineOption(dates, layers, colours, String, calendar);
     const series = option.series as Array<{ id?: string; silent?: boolean; symbol?: string; showSymbol?: boolean; areaStyle?: unknown; tooltip?: unknown; lineStyle?: { type?: string } }>;

@@ -4,6 +4,37 @@ import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { collectBundleBaseline } from "./record-bundle-baseline.mjs";
+
+export function bundleSizeViolations(routes, budget, today = new Date().toISOString().slice(0, 10)) {
+  const failures = [];
+  for (const { route, asset, maxBytes, until, reason } of budget.exceptions) {
+    const expiry = Date.parse(until);
+    if (!budget.routes[route]?.[asset] || !Number.isSafeInteger(maxBytes) || !reason?.trim()
+      || !Number.isFinite(expiry) || new Date(expiry).toISOString().slice(0, 10) !== until || until <= today) {
+      failures.push(`${route}: invalid or expired ${asset} budget exception`);
+    }
+  }
+  for (const { route, firstLoadJsGzipBytes: js, entryCssGzipBytes: css } of routes) {
+    const baseline = budget.routes[route];
+    if (!baseline) {
+      failures.push(`${route}: missing budget`);
+      continue;
+    }
+    for (const [asset, bytes] of Object.entries({ js, css })) {
+      const reference = baseline[asset];
+      if (![bytes, reference].every(n => Number.isSafeInteger(n) && n > 0)) {
+        failures.push(`${route}: missing ${asset} gzip size or reference`);
+        continue;
+      }
+      const delta = bytes - reference;
+      if (delta <= 5 * 1024 && delta * 100 <= reference * 2) continue;
+      if (budget.exceptions.some(e => e.route === route && e.asset === asset && bytes <= e.maxBytes)) continue;
+      failures.push(`${route}: ${asset} gzip grew by ${delta} bytes (${reference} -> ${bytes})`);
+    }
+  }
+  return failures;
+}
 
 function chunkPath(path) {
   return path.replaceAll("\\", "/").match(/(?:^|\/)(static\/chunks\/[^/]+\.js)$/)?.[1];
@@ -58,7 +89,8 @@ async function* analyzerRecords(stream) {
 
 async function main() {
   const webRoot = fileURLToPath(new URL("../", import.meta.url));
-  const routes = JSON.parse(await readFile(resolve(webRoot, ".next/diagnostics/route-bundle-stats.json"), "utf8"));
+  const { routes } = await collectBundleBaseline();
+  const budget = JSON.parse(await readFile(new URL("./bundle-budget.json", import.meta.url), "utf8"));
   if (!routes.length) throw new Error("The production bundle manifest has no routes.");
   const nextCli = fileURLToPath(import.meta.resolve("next/dist/bin/next"));
   const analyzer = spawn(process.execPath, [nextCli, "analyze", "export"], {
@@ -68,8 +100,10 @@ async function main() {
   const violations = await initialBundleViolations(routes.map(({ route }) => route), analyzerRecords(analyzer.stdout));
   const [code] = await exited;
   if (code !== 0) throw new Error("Could not export the Turbopack bundle. Run npm run build -- --analyze first.");
-  if (violations.length) throw new Error(`Initial JavaScript bundle check failed:\n${violations.join("\n")}`);
-  console.log(`Checked initial JavaScript modules for ${routes.length} routes.`);
+  violations.push(...bundleSizeViolations(routes, budget));
+  console.table(routes.map(({ route, firstLoadJsGzipBytes, entryCssGzipBytes }) => ({ route, firstLoadJsGzipBytes, entryCssGzipBytes })));
+  if (violations.length) throw new Error(`Initial bundle check failed:\n${violations.join("\n")}`);
+  console.log(`Checked initial JavaScript modules and gzip budgets for ${routes.length} routes.`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

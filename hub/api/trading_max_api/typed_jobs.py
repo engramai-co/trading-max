@@ -989,6 +989,17 @@ class TypedJobManager:
     ) -> DurableWorker:
         queue = queue if queue is not None else self.queue
 
+        def process_research_follow_up() -> None:
+            try:
+                if queue.has_research_follow_up():
+                    queue.enqueue_watchlist_research(
+                        ticker=None,
+                        stages=self._stage_specs("research", skip_sync=True),
+                        logs_root=self.store.logs_root,
+                    )
+            except Exception:
+                LOGGER.exception("failed to enqueue coalesced research follow-up")
+
         def finished(status: DomainJobStatus, claimed: ClaimedJob) -> None:
             if status not in {
                 DomainJobStatus.SUCCEEDED,
@@ -1018,20 +1029,8 @@ class TypedJobManager:
                 )
             except Exception:
                 LOGGER.exception("failed to reconcile watchlist research status")
-            if status != DomainJobStatus.SUCCEEDED:
-                return
-            follow_up = queue.consume_follow_up(claimed.record.job_id)
-            if follow_up is not None:
-                try:
-                    queue.enqueue(
-                        "research",
-                        trigger="on_demand",
-                        skip_sync=True,
-                        tickers=follow_up,
-                        stages=self._stage_specs("research", skip_sync=True),
-                    )
-                except Exception:
-                    LOGGER.exception("failed to enqueue coalesced research follow-up")
+            if record.trigger in MAIN_LANE_TRIGGERS:
+                process_research_follow_up()
 
         return DurableWorker(
             queue,
@@ -1039,6 +1038,9 @@ class TypedJobManager:
             worker_id=worker_id,
             lease_seconds=lease_seconds,
             on_job_finished=finished,
+            before_claim=process_research_follow_up
+            if allowed_triggers is None or "on_demand" in allowed_triggers
+            else None,
             stop_event=self._stop,
             allowed_triggers=allowed_triggers,
             account_evidence=partial(_verified_account_evidence, self.store),
@@ -1278,10 +1280,13 @@ class TypedJobManager:
         )
         return _api_record(record)
 
-    def request_research_follow_up(self, tickers: list[str]) -> None:
-        active = self.active_job_id
-        if active is not None:
-            self.queue.request_research_follow_up(active, tickers=tickers)
+    def submit_watchlist_research(self, ticker: str) -> JobRecord | None:
+        record = self.queue.enqueue_watchlist_research(
+            ticker=ticker,
+            stages=self._stage_specs("research", skip_sync=True),
+            logs_root=self.store.logs_root,
+        )
+        return _api_record(record) if record is not None else None
 
     def cancel(self, job_id: str, *, reason: str = "cancelled by operator") -> JobRecord:
         try:
