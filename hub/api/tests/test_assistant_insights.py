@@ -182,9 +182,13 @@ def test_undated_isa_quote_does_not_inherit_balance_time(
         else {}
     )
     with TestClient(app) as client:
-        response = client.get("/v1/dashboard/lens/holdings-positions", params=query)
+        legacy = client.get("/v1/dashboard/lens/holdings-positions", params=query)
+        assert legacy.status_code == (404 if query else 503)
+        response = client.get("/v2/dashboard/lens/holdings-positions", params=query)
         assert response.is_success
         lens = response.json()
+        assert lens["runId"] == manifest.run_id
+        assert "allocationPct" not in lens["holdings"][0]
         assert lens["holdings"][0]["currentPrice"] == 7
         assert lens["brokerAsOf"] == stamp
         assert lens["positionAsOf"] == {"B": None}

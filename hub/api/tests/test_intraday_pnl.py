@@ -84,7 +84,7 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
 
         def lens(view, **params):
             response = client.get(
-                f"/v1/dashboard/lens/{view}", params={"detail": "summary", **params}
+                f"/v2/dashboard/lens/{view}", params={"detail": "summary", **params}
             )
             response.raise_for_status()
             return response.json()
@@ -92,6 +92,7 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
         for view in ("overview", "holdings-positions"):
             data = lens(view)
             assert data["runId"] == manifest.run_id
+            assert all("allocationPct" not in h for h in data["holdings"])
             row = next(h for h in data["holdings"] if h["account"] == "A")
             assert (row["currentValueGbp"], row["pnlGbp"]) == (120, 20)
             assert data["totalValueGbp"] == (920 if complete else 890)
@@ -99,6 +100,8 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
             by_code = {a["code"]: a["unrealizedPnlGbp"] for a in data["accounts"]}
             assert by_code == {"A": 20, "B": isa_pnl}
         pinned = lens("holdings-positions", run_id=manifest.run_id, account="A")
+        assert pinned["runId"] == manifest.run_id
+        assert "allocationPct" not in pinned["holdings"][0]
         assert pinned["totalUnrealizedPnlGbp"] == 20
         total = lens("overview", run_id=manifest.run_id, scope="total")
         assert total["citedAccount"]["totalValueGbp"] == data["totalValueGbp"]

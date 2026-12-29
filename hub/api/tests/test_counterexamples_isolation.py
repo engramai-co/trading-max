@@ -376,7 +376,14 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
 
         isa_nav_rows = read_published_nav_rows(store, "B")
         with api_client(tmp_path) as api:
-            dash2 = api.get("/v1/dashboard").json()
+            legacy = api.get("/v1/dashboard").json()
+            assert {
+                account["asOf"][:10] for account in legacy["accounts"] if account["isInvestable"]
+            } == {"2026-01-05"}
+            assert all(row["allocationPct"] is not None for row in legacy["holdings"])
+            dash2 = api.get("/v2/dashboard/lens/overview?detail=summary").json()
+            assert dash2["runId"] == manifest_day2.run_id
+            assert all("allocationPct" not in row for row in dash2["holdings"])
             hist_a = api.get("/v1/dashboard/history?range=ALL&scope=invest").json()
             hist_b = api.get("/v1/dashboard/history?range=ALL&scope=isa").json()
             hist_total = api.get("/v1/dashboard/history?range=ALL&scope=total").json()
@@ -535,7 +542,12 @@ def test_one_account_nav_failure_still_publishes_healthy_account(
 
     assert third.status.value == "succeeded", third.error
     with api_client(tmp_path) as api:
-        dash3 = api.get("/v1/dashboard").json()
+        dash3 = api.get("/v2/dashboard/lens/overview?detail=summary").json()
+        assert dash3["runId"] == third.snapshot_run_id
+        assert (
+            dash3["holdings"] == api.get("/v1/dashboard/lens/holdings-positions").json()["holdings"]
+        )
+        assert all(row["allocationPct"] is not None for row in dash3["holdings"])
         hist3_total = api.get("/v1/dashboard/history?range=ALL&scope=total").json()
 
     with expect_defect("AUD-4.1"):
