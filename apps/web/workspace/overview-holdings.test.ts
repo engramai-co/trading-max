@@ -32,6 +32,9 @@ describe("OverviewHoldings failure and empty rendering", () => {
     expect(mixed).toContain("AAA");
     expect(mixed).toContain("BBB");
     expect(mixed).not.toMatch(/mx-ledger-donut|55\.6%|44\.4%/);
+    const selected = render(el(OverviewHoldings, { holdings: [holdings[0]], account: "invest" }));
+    expect(selected).toContain("AAA");
+    expect(selected).not.toContain("mx-ledger-donut");
     const current = holdings.map(h => ({ ...h, allocationPct: h.currentValueGbp / 250 }));
     const complete = render(el(OverviewHoldings, { holdings: current, account: "total" }));
     expect(complete).toContain("mx-ledger-donut");

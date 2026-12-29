@@ -215,13 +215,13 @@ export function OverviewHoldings({
   const ledgerId = useId();
   const [focus, setFocus] = useState<Focus | null>(null);
   const items = useMemo(() => holdings ?? [], [holdings]);
-  const showWeights = account !== "total" || items.every((item) => item.allocationPct != null);
   const portfolio = useQuery({ ...etfPortfolioQuery(runId ?? "", account), enabled: Boolean(runId && items.some((row) => row.isFund)) });
   const etfs = runId && portfolio.data?.runId === runId ? portfolio.data?.funds : undefined;
   const ledger = useMemo(
     () => holdingsLedger({ holdings: items, technical, valuations, etfs, signals: holdingSignals({ holdings: items, technical, valuations, etfs }) }),
     [items, technical, valuations, etfs],
   );
+  const showWeights = ledger.rows.every((row) => row.weight != null);
   const state = overviewHoldingsState({
     waiting,
     hasData: holdings !== undefined,
