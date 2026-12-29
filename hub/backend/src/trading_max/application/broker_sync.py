@@ -30,6 +30,7 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Credentials,
     Trading212Error,
     Trading212ExportSchemaError,
+    Trading212ExportTerminated,
     Trading212IdentityError,
     Trading212RateLimiter,
     Trading212RateLimitError,
@@ -328,7 +329,11 @@ class Trading212BrokerSync:
                 time_to=time_to,
                 window_end=pending_end,
             )
-        report = client.wait_for_export(report_id)
+        try:
+            report = client.wait_for_export(report_id)
+        except Trading212ExportTerminated:
+            store.clear_pending(window_end=pending_end)
+            raise
         destination = store.export_destination(
             report_id=report_id,
             start=start_date,

@@ -151,6 +151,10 @@ class Trading212ExportError(Trading212Error):
     """Raised when an asynchronous broker export is invalid or fails."""
 
 
+class Trading212ExportTerminated(Trading212ExportError):
+    pass
+
+
 class Trading212ExportSchemaError(Trading212ExportError):
     """A deterministic export contract failure that retrying cannot repair."""
 
@@ -828,7 +832,9 @@ class Trading212Client:
                         )
                     return report
                 if status in FINISHED_EXPORT_STATUSES:
-                    raise Trading212ExportError(f"report {report_id} ended with status {status}")
+                    raise Trading212ExportTerminated(
+                        f"report {report_id} ended with status {status}"
+                    )
             if self._monotonic() >= deadline:
                 raise TimeoutError(
                     f"report {report_id} did not finish within {timeout_seconds:.0f} seconds"
