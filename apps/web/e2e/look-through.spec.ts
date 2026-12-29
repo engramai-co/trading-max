@@ -174,6 +174,7 @@ test.describe("look-through companies", () => {
   });
 
   test("the exposure sheet requests and shows the quote basis only on touch", async ({ page, isMobile }) => {
+    if (!isMobile) await page.clock.install();
     await open(page);
     const priceRequests: string[] = [];
     await page.route("**/api/backend/research/SYN01/prices*", (route) => {
@@ -192,8 +193,13 @@ test.describe("look-through companies", () => {
       } });
     });
     const holding = page.getByRole("button", { name: /SYN01/ }).first();
-    if (isMobile) await holding.tap();
-    else await holding.press("Enter");
+    if (isMobile) {
+      await holding.tap();
+    } else {
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+      await holding.press("Enter");
+      await page.clock.runFor(1_000);
+    }
     const drawer = page.getByRole("dialog", { name: "Underlying exposure" });
     await expect(drawer.getByText("Total exposure", { exact: true })).toBeVisible();
     if (!isMobile) {
@@ -201,8 +207,13 @@ test.describe("look-through companies", () => {
       await expect(close).toBeFocused();
       await expect(drawer).not.toContainText(/Market quote|Market close|\+4\.17%/);
       await close.press("Escape");
+      await page.clock.runFor(100);
       await expect(drawer).toHaveCount(0);
+      await expect(holding).toBeFocused();
       expect(priceRequests).toHaveLength(0);
+      await page.clock.resume();
+      await expect(page.locator(".mx-peek")).toContainText("Market quote");
+      expect(priceRequests).toHaveLength(1);
       return;
     }
     await expect(drawer).toContainText("Market quote");
