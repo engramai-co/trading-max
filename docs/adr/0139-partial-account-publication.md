@@ -11,9 +11,11 @@ leave the previous publication in place.
 
 The overview, direct holdings and MaxAI citations use the same aligned balance.
 On a partial refresh, retain total value, cash, invested value and, when
-available, unrealised P&L from the last complete observation. Individual
-accounts still show their own latest figures. Retained totals cannot confirm
-local setup.
+available, unrealised P&L from the latest complete observation across live
+and reconciled snapshots. Keep its own observation time with the totals so
+partial updates and publication order cannot move that time forward.
+Individual accounts still show their own latest figures. Retained totals
+cannot confirm local setup.
 
 Direct holding weights use the total value of all investment accounts
 including cash, even when filtering by account. The overview chart uses
@@ -26,6 +28,8 @@ unavailable data. A verified empty account can show zero.
 Isolate export download failures and live broker errors per account. A partial
 live collection advances only the successful observations. Keep the previous
 aligned totals, valuation history and attribution until the accounts align.
+An earlier NAV failure still applies to the historical series. It cannot
+discard a subsequent live observation or replace that collection's errors.
 
 Only a fresh verified broker fetch can satisfy a pending reconciliation.
 The observation must predate the job start and the fetch must cover its time.

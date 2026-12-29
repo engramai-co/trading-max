@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from trading_max.domain import DomainModel
+from trading_max.domain.freshness import parse_utc_timestamp
 from trading_max.ingestion.brokers.trading212 import (
     BrokerPosition,
     BrokerSnapshot,
@@ -78,6 +79,34 @@ class IntradayAccountValue(DomainModel):
     positions_status: Literal["verified", "unreconciled"]
     positions: list[AccountPositionMetrics] | None = None
     checks: dict[str, bool]
+
+
+def retained_balances(canonical: dict, live: dict | None) -> dict:
+    def observed_at(snapshot):
+        if snapshot.get("aligned_totals"):
+            return parse_utc_timestamp(snapshot.get("aligned_totals_as_of"))
+        return parse_utc_timestamp(snapshot.get("generated_at_utc"))
+
+    source = canonical
+    stamp = observed_at(canonical)
+    if live and (
+        live.get("aligned_totals") or live["accounts"].keys() == canonical["accounts"].keys()
+    ):
+        live_stamp = observed_at(live)
+        if live_stamp and (not stamp or live_stamp > stamp):
+            source, stamp = live, live_stamp
+    accounts = source["accounts"].values()
+    totals = source.get("aligned_totals") or {
+        field: sum(float(a[field]) for a in accounts)
+        for field in (
+            "total_value_gbp",
+            "cash_gbp",
+            "investments_value_gbp",
+            "unrealized_profit_loss_gbp",
+        )
+        if field != "unrealized_profit_loss_gbp" or all(a.get(field) is not None for a in accounts)
+    }
+    return {"aligned_totals": totals, "aligned_totals_as_of": stamp.isoformat() if stamp else None}
 
 
 def display_ticker(ticker: str) -> str:
@@ -240,4 +269,5 @@ __all__ = [
     "intraday_account_value",
     "latest_snapshot_path",
     "metrics_from_snapshot_file",
+    "retained_balances",
 ]

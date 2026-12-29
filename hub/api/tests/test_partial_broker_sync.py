@@ -211,6 +211,61 @@ def test_partial_live_update_uses_more_recent_reconciled_balance(portfolio):
     assert dashboard["latestModelDayReturn"] is None
 
 
+def test_partial_reconciliation_keeps_more_recent_complete_live_balance(portfolio):
+    store, _, refresh = portfolio
+    assert refresh(0).status == "succeeded"
+    assert refresh(10, live=True).status == "succeeded"
+    assert refresh(20, "isa").status == "succeeded"
+    dashboard = build_dashboard_data(store)
+    assert dashboard["totalValueGbp"] == 240
+    assert dashboard["totalUnrealizedPnlGbp"] == 40
+    assert [row["totalValueGbp"] for row in dashboard["accounts"]] == [130, 120]
+
+
+def test_late_reconciliation_supersedes_only_older_aligned_live_totals(portfolio):
+    store, _, refresh = portfolio
+    assert refresh(0).status == "succeeded"
+    assert refresh(10, live=True).status == "succeeded"
+    assert refresh(30, "isa", live=True).status == "succeeded"
+
+    def assert_balances(invest):
+        dashboard = build_dashboard_data(store)
+        assert dashboard["totalValueGbp"] == 260
+        assert dashboard["totalUnrealizedPnlGbp"] == 60
+        assert dashboard["totalCashGbp"] == 60
+        assert [row["totalValueGbp"] for row in dashboard["accounts"]] == [invest, 130]
+        cited = _retained_holdings(store, store.latest_manifest(), "holdings-positions", None)
+        assert cited.total_unrealized_pnl_gbp == 60
+        deps = AssistantDeps(store.latest_manifest(), ALL_ACCOUNT_SCOPES, store)
+        overview = read_portfolio_overview(deps, Scoped(scope="broker_total"))
+        assert overview["data"]["total_value_gbp"] == 260
+        assert overview["data"]["unrealized_pnl_gbp"] == 60
+
+    assert refresh(20).status == "succeeded"
+    assert_balances(140)
+    assert refresh(40, "isa", live=True).status == "succeeded"
+    assert_balances(150)
+
+
+def test_live_success_is_independent_of_previous_nav_failure(portfolio):
+    store, _, refresh = portfolio
+    assert refresh(0).status == "succeeded"
+    assert refresh(10, "isa").status == "succeeded"
+    job = refresh(20, "invest", live=True)
+    assert job.status == "succeeded"
+    dashboard = build_dashboard_data(store)
+    assert [row["totalValueGbp"] for row in dashboard["accounts"]] == [120, 130]
+    assert dashboard["totalValueGbp"] == 220
+    assert store.read_json(job.snapshot_run_id, "account/selection.json")["sync_errors"] == {
+        "invest": "broker.intraday_snapshot_failed"
+    }
+    assert (
+        store.read_json(job.snapshot_run_id, "account/nav/status.json")["B"]["status"] == "retained"
+    )
+    assert refresh(30, live=True).status == "succeeded"
+    assert build_dashboard_data(store)["totalValueGbp"] == 280
+
+
 @pytest.mark.parametrize("covered", [True, False])
 def test_retained_raw_snapshot_cannot_confirm_a_same_second_live_check(
     portfolio, monkeypatch, covered

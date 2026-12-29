@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from math import fsum, isfinite
 
+from trading_max.analytics.accounts import retained_balances
+
 from .values import JsonObject, nullable_number, number_value
 
 
@@ -147,14 +149,18 @@ def overlay_live_broker_snapshot(
     if not overlaid:
         return canonical
     merged = {**canonical, "accounts": merged_accounts}
-    if live.get("aligned_totals") and not canonical.get("aligned_totals"):
-        merged["aligned_totals"] = live["aligned_totals"]
-    elif any(
+    mixed = any(
         merged_accounts[code] is row
         for code, row in canonical_accounts.items()
         if code in ("A", "B")
-    ):
+    )
+    if live.get("aligned_totals") or (mixed and canonical.get("aligned_totals")):
+        merged.update(retained_balances(canonical, live))
+    elif mixed:
         merged["aligned_totals"] = broker_balances(canonical)
+    else:
+        merged.pop("aligned_totals", None)
+        merged.pop("aligned_totals_as_of", None)
     if live.get("generated_at_utc"):
         merged["generated_at_utc"] = live["generated_at_utc"]
     return merged
