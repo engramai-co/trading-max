@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { packSnapshotCache, readSnapshotCache, snapshotCacheMaxAge, snapshotCacheMaxSize } from "./snapshot-cache";
+import { packSnapshotCache, readSnapshotCache, snapshotCacheMaxAge, snapshotCacheMaxSize, snapshotCacheVersion } from "./snapshot-cache";
 
 const now = Date.parse("2026-11-12T12:00:00Z");
 const brokerAsOf = "2026-11-10T15:00:00Z";
@@ -14,7 +14,7 @@ describe("snapshot query persistence", () => {
     const raw = packSnapshotCache([dashboard], "workspace-one", now);
     expect(readSnapshotCache(raw, "workspace-one", now)).toEqual([dashboard]);
     expect(readSnapshotCache(raw, "workspace-two", now)).toEqual([]);
-    expect(readSnapshotCache(raw.replace('"version":1', '"version":0'), "workspace-one", now)).toEqual([]);
+    expect(readSnapshotCache(JSON.stringify({ ...JSON.parse(raw), version: 1 }), "workspace-one", now)).toEqual([]);
     expect(readSnapshotCache(raw.slice(0, -2), "workspace-one", now)).toEqual([]);
   });
 
@@ -42,7 +42,7 @@ describe("snapshot query persistence", () => {
         data: { ticker: "OTHER", view: "overview", runId: "synthetic-run", generatedAt: brokerAsOf } },
       { ...dashboard, key: ["portfolio-history", { runId: "other", scope: "total", range: "3M" }] },
     ];
-    const raw = JSON.stringify({ version: 1, scope: "workspace-one", entries: [...rejected, dashboard] });
+    const raw = JSON.stringify({ version: snapshotCacheVersion, scope: "workspace-one", entries: [...rejected, dashboard] });
     expect(readSnapshotCache(raw, "workspace-one", now)).toEqual([dashboard]);
   });
 
@@ -52,7 +52,7 @@ describe("snapshot query persistence", () => {
       key: ["dashboard-lens", "latest", "overview", null, { detail: "full" }],
       data: { ...dashboard.data, holdings: [null] },
     };
-    const raw = JSON.stringify({ version: 1, scope: "workspace-one", entries: [corrupt, dashboard] });
+    const raw = JSON.stringify({ version: snapshotCacheVersion, scope: "workspace-one", entries: [corrupt, dashboard] });
     expect(readSnapshotCache(raw, "workspace-one", now)).toEqual([dashboard]);
     expect(readSnapshotCache(packSnapshotCache([corrupt, dashboard], "workspace-one", now), "workspace-one", now)).toEqual([dashboard]);
   });
@@ -65,7 +65,7 @@ describe("snapshot query persistence", () => {
         holdings: [{ account: "A", ticker: "SYN", name: "Synthetic holding", [field]: 42 }],
       },
     };
-    const raw = JSON.stringify({ version: 1, scope: "workspace-one", entries: [corrupt] });
+    const raw = JSON.stringify({ version: snapshotCacheVersion, scope: "workspace-one", entries: [corrupt] });
     expect(readSnapshotCache(raw, "workspace-one", now)).toEqual([]);
     expect(JSON.parse(packSnapshotCache([corrupt], "workspace-one", now)).entries).toEqual([]);
   });
@@ -73,14 +73,14 @@ describe("snapshot query persistence", () => {
   it("rejects a truncated Overview snapshot while preserving valid empty snapshots", () => {
     const truncated = { ...dashboard, data: { runId: dashboard.data.runId, brokerAsOf } };
     const empty = { ...dashboard, data: { ...dashboard.data, brokerAsOf: "", generatedAt: "" } };
-    const saved = JSON.stringify({ version: 1, scope: "workspace-one", entries: [truncated, empty] });
+    const saved = JSON.stringify({ version: snapshotCacheVersion, scope: "workspace-one", entries: [truncated, empty] });
     expect(readSnapshotCache(saved, "workspace-one", now)).toEqual([empty]);
     expect(readSnapshotCache(packSnapshotCache([truncated, empty], "workspace-one", now), "workspace-one", now)).toEqual([empty]);
   });
 
   it.each(["brokerAsOf", "generatedAt", "researchAsOf"] as const)("excludes invalid Overview %s from saved and restored snapshots", (field) => {
     const corrupt = { ...dashboard, data: { ...dashboard.data, [field]: "not-a-timestamp" } };
-    const raw = JSON.stringify({ version: 1, scope: "workspace-one", entries: [corrupt, dashboard] });
+    const raw = JSON.stringify({ version: snapshotCacheVersion, scope: "workspace-one", entries: [corrupt, dashboard] });
     expect(readSnapshotCache(raw, "workspace-one", now)).toEqual([dashboard]);
     expect(JSON.parse(packSnapshotCache([corrupt, dashboard], "workspace-one", now)).entries).toEqual([dashboard]);
   });

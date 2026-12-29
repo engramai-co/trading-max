@@ -27,7 +27,7 @@ In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/tradin
 
 ### 3. Unkeyed Event Identity and Deduplication
 
-In [`hub/backend/src/trading_max/analytics/cfd.py`](../../hub/backend/src/trading_max/analytics/cfd.py) (`_event_economic_identity`), compare keyed records (`Transaction`, `Order`, `Closed position`) field-by-field to detect conflicting amounts across overlapping exports that share a broker ID. For standalone unkeyed records (`Overnight interest`, `Dividend adjustment`), return `(*common, event.event_id)`, relying on `_event_identity` hashing their economic fields into `event_id`.
+In [`combine_cfd_ledgers`](../../hub/backend/src/trading_max/analytics/cfd.py), follow [ADR-0144](0144-transaction-identity.md). Match broker IDs first and reject conflicting economic evidence for the same ID. Match anonymous cash rows across exports by compatible evidence, allowing at most one anonymous row per file for each occurrence. Preserve source rows and stop on ambiguous matches.
 
 ### 4. Broker Exchange-Rate Direction and GBP Precision
 
@@ -55,7 +55,7 @@ In [`hub/backend/src/trading_max/application/cfd_stages.py`](../../hub/backend/s
 - Reordered or alias-renamed CFD CSV exports parse deterministically without losing verbatim broker headers or unknown non-empty columns.
 - Cross-currency notional and GBP conversions depend on Trading 212 maintaining its instrument-per-account quotation direction; non-sterling cross trades safely fall back to dated FX.
 - Dividend rows with gross only and blank tax surface downstream as unquantified (`dividend_net = None`) instead of silently overstating net return.
-- `_event_identity` hashes `amount`, `dividend_net`, and `gross_result` (not `dividend_gross` or `withholding_tax`); any change to standalone economic fields must update `_event_identity` in lockstep with `_event_economic_identity`.
+- Identical anonymous charges within one file remain separate and raise a warning. Overlapping exports retain the largest count observed in any one file.
 - Fixed `1e-8` GBP quantization guarantees exact associative bucket sums regardless of grouping order without 1p per-event rounding loss; allocated standalone charges absorb at most a few `1e-8` GBP residual units into the final slice.
 - Known internal transfers are never double-counted as household deposits or withdrawals even when same-day matching lags or lacks FX, while unverified status remains explicitly disclosed.
 - Isolated `scope='cfd'` imports avoid re-running broker sync or NAV stages, but full and account plans rely on stage registry ordering to execute `accounts.nav` before `accounts.cfd`.

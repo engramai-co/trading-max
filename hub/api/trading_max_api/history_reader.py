@@ -297,7 +297,7 @@ class HistoryReader:
         if scope == "household":
             keys.update(_CFD_SOURCES)
         references = sorted((a.key, a.sha256) for a in manifest.artifacts if a.key in keys)
-        identity = [4, references, scope]
+        identity = [5, references, scope]
         revision = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         broker = self.store.read_json(manifest.run_id, _BROKER_KEY)
         live = None

@@ -9,7 +9,7 @@ from typing import Any
 import pandas as pd
 
 from trading_max.analytics.account_review import CALCULATION_VERSION, build_account_review
-from trading_max.analytics.fx import FxResolver, HistoricalFxResolver
+from trading_max.analytics.fx import FxResolver, historical_fx_for_job
 from trading_max.analytics.ledger import (
     load_transactions,
     normalize_transactions_gbp,
@@ -47,7 +47,7 @@ class AccountReviewStage:
     ) -> None:
         self.state_root = state_root.expanduser().resolve()
         self.artifacts = artifacts
-        self.fx_resolver = fx_resolver or HistoricalFxResolver(self.state_root / "raw" / "fx")
+        self.fx_resolver = fx_resolver
 
     def _json(
         self,
@@ -99,7 +99,7 @@ class AccountReviewStage:
             f"missing upstream artifact {key}",
         )
 
-    def _transactions(self, profile: str) -> pd.DataFrame:
+    def _transactions(self, profile: str, fx_resolver: FxResolver) -> pd.DataFrame:
         path = latest_export_path(profile, data_root=self.state_root / "trading212")
         if path is None:
             raise StageExecutionError(
@@ -107,9 +107,7 @@ class AccountReviewStage:
                 f"no managed Trading 212 export for {profile}",
             )
         try:
-            return normalize_transactions_gbp(
-                load_transactions([path]), fx_resolver=self.fx_resolver
-            )
+            return normalize_transactions_gbp(load_transactions([path]), fx_resolver=fx_resolver)
         except Exception as exc:
             raise StageExecutionError(
                 "account.review_ledger_invalid",
@@ -215,6 +213,7 @@ class AccountReviewStage:
         return list(dict.fromkeys(warnings))
 
     def run(self, context: StageContext) -> StageResult:
+        fx_resolver = self.fx_resolver or historical_fx_for_job(self.state_root, context.job_id)
         lookthrough, lookthrough_id, lookthrough_warnings = self._json(
             context,
             "account/lookthrough_metrics.json",
@@ -244,7 +243,7 @@ class AccountReviewStage:
                 f"{code}: {warning}"
                 for warning in (*account_warnings, *performance_warnings, *nav_warnings)
             )
-            transactions = self._transactions(profile)
+            transactions = self._transactions(profile, fx_resolver)
             transactions_by_account[profile] = transactions
             campaigns, _ = reconstruct_campaigns(transactions)
             for campaign in campaigns:
@@ -308,7 +307,7 @@ class AccountReviewStage:
         marker_rows = transaction_marker_rows(
             transactions_by_account,
             (position for positions in positions_by_account.values() for position in positions),
-            fx_resolver=self.fx_resolver,
+            fx_resolver=fx_resolver,
         )
         marker_artifact = self.artifacts.put_json(
             key="account/trade_markers.json",

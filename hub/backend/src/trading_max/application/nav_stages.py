@@ -54,13 +54,19 @@ from trading_max.analytics.intraday_reconstruction import (
 )
 from trading_max.analytics.ledger import UNSOURCED_POSITION, is_buy, is_sell, load_transactions
 from trading_max.analytics.nav import append_valuation
-from trading_max.analytics.security_pnl import security_pnl_key
+from trading_max.analytics.security_pnl import (
+    AccountSecurityPnl,
+    mark_security_pnl,
+    security_pnl_key,
+)
 from trading_max.domain import ArtifactQuality
+from trading_max.domain.transaction_actions import UNMAPPED_ACTION
 from trading_max.infrastructure import (
     ArtifactIntegrityError,
     ContentAddressedArtifactStore,
     SnapshotIntegrityError,
     SnapshotStore,
+    StoredArtifact,
 )
 from trading_max.infrastructure.job_queue import QueueConflict
 from trading_max.infrastructure.object_packs import PackIndexMissingError
@@ -91,6 +97,13 @@ def _upstream_json(
         if ref.key == key:
             return artifacts.get_json(artifact_id)
     return None
+
+
+def _partial_live_sync(artifacts: ContentAddressedArtifactStore, context: StageContext) -> bool:
+    if context.scope != "intraday":
+        return False
+    selection = _upstream_json(artifacts, context, SELECTION_KEY)
+    return bool(selection and selection.payload.get("sync_errors"))
 
 
 def _previous_json(
@@ -411,7 +424,7 @@ class AccountNavStage:
     """Backfill or append trusted, cash-flow-aware account NAV histories."""
 
     name = "accounts.nav"
-    version = "nav-v11"
+    version = "nav-v12"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.snapshot",)
 
@@ -472,7 +485,7 @@ class AccountNavStage:
             return False
         if not rows:
             return True
-        if any(row.get("PerformanceStatus") == "unavailable_fx" for row in rows):
+        if any(row.get("PerformanceStatus") in {"unavailable_fx", UNMAPPED_ACTION} for row in rows):
             return True
         if any(str(row.get("PerformanceStatus") or "") == "eligible" for row in rows):
             return "ExternalFlowGBP" in rows[0] and "FxEvidence" not in rows[0]
@@ -591,6 +604,15 @@ class AccountNavStage:
                     row.get("PerformanceStatus") == "eligible"
                     for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                 )
+                awaiting_cash = (
+                    prior_flows is not None
+                    and not prior_flows.verified
+                    and previous_bytes is not None
+                    and any(
+                        row.get("PerformanceStatus") == "missing_dated_cash_events"
+                        for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
+                    )
+                )
                 if (
                     not can_extend_flows
                     and not is_initial_baseline
@@ -598,7 +620,7 @@ class AccountNavStage:
                     and ledger_source is not None
                     and (prior_flows is None or prior_flows.source_digest != source_digest)
                 ):
-                    can_extend_flows = all(
+                    can_extend_flows = awaiting_cash or all(
                         re.fullmatch(r"[+-]?0+(?:[.]0+)?", row.get("MarketValueGBP") or "")
                         for row in csv.DictReader(io.StringIO(previous_bytes.decode("utf-8-sig")))
                     )
@@ -617,6 +639,23 @@ class AccountNavStage:
                     )
                     else None
                 )
+                security_history = None
+                security_ref = previous_refs.get(security_pnl_key(code))
+                if (
+                    export_path is None
+                    and flow_coverage_current
+                    and can_extend_flows
+                    and security_ref
+                ):
+                    prior = AccountSecurityPnl.model_validate(
+                        self.artifacts.get_json(security_ref.artifact_id).payload
+                    )
+                    if prior.days and prior.days[-1].isoformat() != previous_ref.as_of:
+                        export_path = ledger_source
+                    else:
+                        security_history = mark_security_pnl(
+                            prior, account.payload.get("positions", []), fetched_at
+                        )
                 if export_path is not None:
                     in_reconstruction = True
                     kwargs: dict[str, Any] = (
@@ -632,6 +671,7 @@ class AccountNavStage:
                         **kwargs,
                     )
                     content = reconstruction.content
+                    security_history = reconstruction.securities
                 else:
                     raw_cash = account.payload.get("cash_gbp")
                     raw_invested = account.payload.get("investments_value_gbp")
@@ -700,6 +740,8 @@ class AccountNavStage:
                 else f"account {code} retains broker valuations without observation timestamps; "
                 "same-date cash-flow ordering is unknown, so performance ratios are suppressed"
                 if reconstruction is not None and not reconstruction.valuation_timing_verified
+                else f"account {code} has unmapped ledger actions. Returns spanning them are unavailable"
+                if reconstruction is not None and reconstruction.has_unmapped_actions
                 else f"account {code} reconstructed cash differs from the broker by GBP "
                 f"{abs(reconstruction.broker_anchor_cash_adjustment_gbp):.2f}; "
                 "the broker-native terminal value is retained, but performance ratios "
@@ -709,6 +751,8 @@ class AccountNavStage:
                 and reconstruction.broker_anchor_cash_adjustment_gbp is not None
                 else None
             )
+            if reconstruction is None and awaiting_cash:
+                cash_anchor_warning = f"account {code} returns await dated cash events"
             warning = reconstruction_warning if reconstruction is not None else baseline_warning
             if is_initial_baseline and reconstruction is None:
                 warnings.append(warning)
@@ -737,6 +781,7 @@ class AccountNavStage:
                     "dependency_artifact_ids": dependency_artifact_ids,
                     "is_initial_baseline": is_initial_baseline,
                     "reconstruction": reconstruction,
+                    "security_history": security_history,
                     "cash_anchor_warning": cash_anchor_warning,
                     "quality_warnings": quality_warnings,
                     "price_warnings": price_warnings,
@@ -913,10 +958,10 @@ class AccountNavStage:
                 refs.append(flows.ref)
             elif item["previous_flows"] is not None:
                 refs.append(item["previous_flows"].ref)
-            if reconstruction is not None:
+            if item["security_history"] is not None:
                 securities = self.artifacts.put_json(
                     key=security_pnl_key(item["code"]),
-                    payload=reconstruction.securities.model_dump(mode="json", by_alias=False),
+                    payload=item["security_history"].model_dump(mode="json", by_alias=False),
                     kind="account_security_pnl",
                     as_of=fetched_at.isoformat(),
                     producer_version=self.version,
@@ -959,13 +1004,15 @@ class AccountIntradayNavStage:
 
     def run(self, context: StageContext) -> StageResult:
         status = _upstream_json(self.artifacts, context, "account/nav/status.json")
-        if status and any(row["status"] != "current" for row in status.payload.values()):
+        if _partial_live_sync(self.artifacts, context) or (
+            status and any(row["status"] != "current" for row in status.payload.values())
+        ):
             return StageResult(
                 artifacts=(), warnings=("Intraday anchor deferred until accounts align",)
             )
-        accounts: dict[str, dict] = {}
-        dependencies: list[str] = []
-        for _, profile in selected_accounts(self.artifacts, context):
+        selection = selected_accounts(self.artifacts, context)
+        snapshots_by_code: dict[str, StoredArtifact] = {}
+        for code, profile in selection:
             account = _upstream_json(
                 self.artifacts,
                 context,
@@ -980,10 +1027,11 @@ class AccountIntradayNavStage:
                     "account.snapshot_dependency_missing",
                     f"missing current account artifact for {profile}",
                 )
-            code = "A" if profile == "invest" else "B"
-            accounts[code] = account.payload
-            dependencies.append(account.ref.artifact_id)
+            snapshots_by_code[code] = account
 
+        accounts = {code: account.payload for code, account in snapshots_by_code.items()}
+        source_ids = [account.ref.artifact_id for account in snapshots_by_code.values()]
+        dependencies = source_ids.copy()
         previous = _previous_json(
             self.artifacts,
             self.snapshots,
@@ -1001,7 +1049,7 @@ class AccountIntradayNavStage:
                 previous.payload if previous is not None else None,
                 accounts,
                 account_codes=tuple(accounts),
-                source_artifact_ids=dependencies[: len(accounts)],
+                source_artifact_ids=source_ids,
                 interval_seconds=self.interval_seconds,
                 retention_days=self.retention_days,
             )
@@ -1038,7 +1086,7 @@ class AccountIntradayNavStage:
                 accounts=(),
                 previous_refs={},
             )
-            for code, profile in selected_accounts(self.artifacts, context):
+            for code, profile in selection:
                 try:
                     export = latest_export_path(profile, data_root=self.state_root / "trading212")
                     if export is None:
@@ -1085,7 +1133,7 @@ class AccountIntradayNavStage:
                             price_cadence_seconds=int(
                                 max(row.price_cadence for row in rows.values())
                             ),
-                            source_artifact_ids=dependencies[: len(accounts)],
+                            source_artifact_ids=source_ids,
                         )
                     )
                 series = merge_valuation_history(
@@ -1134,8 +1182,7 @@ class AccountIntradayNavStage:
                 self.artifacts,
                 self.snapshots,
                 self.state_root,
-                accounts,
-                dependencies[:2],
+                snapshots_by_code,
                 self.version,
             )
             if context.scope == "intraday"
@@ -1272,6 +1319,8 @@ class AccountDayAttributionStage:
         return baseline_from_accounts(day, accounts)
 
     def run(self, context: StageContext) -> StageResult:
+        if _partial_live_sync(self.artifacts, context):
+            return StageResult()
         accounts: dict[str, dict] = {}
         dependencies: list[str] = []
         profiles: dict[str, str] = {}

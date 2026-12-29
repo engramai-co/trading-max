@@ -4,13 +4,12 @@ import { combinedHoldingPnl, finite, groupHoldings, holdingTechnical, holdingVal
 
 export type AttentionFact = { kind: "score" | "rsi" | "upside" | "loss" | "tracking"; value: number; severity: number };
 
-export type HoldingSignal = { ticker: string; facts: AttentionFact[]; href: string; severity: number };
+export type HoldingSignal = { listingKey: string; ticker: string; facts: AttentionFact[]; href: string; severity: number };
 
 export const SIGNAL_LIMIT = 4;
 export const THRESHOLD = { score: 30, rsiHigh: 75, rsiLow: 25, upside: -0.2, loss: -0.2, trackingPp: -0.50 } as const;
 
 function factsFor(
-  ticker: string,
   positions: HoldingGroup,
   technical: DashboardLens["technical"],
   valuations: DashboardLens["valuations"],
@@ -30,7 +29,7 @@ function factsFor(
       facts.push({ kind: "upside", value: upside, severity: 55 + Math.min(30, (THRESHOLD.upside - upside) * 100) });
     }
   } else {
-    const fund = findETF(etfs, ticker, positions[0].fundIsin);
+    const fund = findETF(etfs, positions[0].researchTicker ?? "", positions[0].fundIsin);
     const tracking = fund?.tracking;
     const difference = finite(tracking?.differencePp);
     if (tracking?.state === "available" && difference != null && difference <= THRESHOLD.trackingPp) {
@@ -63,13 +62,15 @@ export function holdingSignals({
   limit?: number;
 }): HoldingSignal[] {
   const signals: HoldingSignal[] = [];
-  for (const [ticker, positions] of groupHoldings(holdings)) {
-    const facts = factsFor(ticker, positions, technical, valuations, etfs);
+  for (const [listingKey, positions] of groupHoldings(holdings)) {
+    const facts = factsFor(positions, technical, valuations, etfs);
     if (!facts.length) continue;
+    const { ticker, researchTicker } = positions[0];
     signals.push({
+      listingKey,
       ticker,
       facts,
-      href: hrefFor(positions[0].researchTicker ?? ticker, facts[0]),
+      href: researchTicker ? hrefFor(researchTicker, facts[0]) : "/holdings",
       severity: facts[0].severity + 5 * (facts.length - 1),
     });
   }

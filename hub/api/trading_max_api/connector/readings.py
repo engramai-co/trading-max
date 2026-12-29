@@ -75,6 +75,7 @@ class Reading:
         self.run = self.manifest.run_id
         self.refs = {ref.key: ref for ref in self.manifest.artifacts}
         broker = published_broker(self.deps.store, self.run)
+        self.retained_totals = bool(broker.get("aligned_totals"))
         self.published_profiles = frozenset(
             tools.CODE_SCOPE[code]
             for code in broker.get("accounts", {})

@@ -63,7 +63,7 @@ from .credentials import (
 )
 from .dashboard import build_dashboard_data
 from .dashboard_models import (
-    DashboardResponse,
+    DashboardSnapshot,
     ResearchLensName,
     ResearchLensSnapshot,
     ResearchShell,
@@ -274,8 +274,8 @@ def create_app(
         entity_resolver=web_entity_resolver.resolve,
     )
 
-    dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardResponse] = SingleFlightCache(4)
-    retained_dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardResponse] = (
+    dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardSnapshot] = SingleFlightCache(4)
+    retained_dashboard_cache: SingleFlightCache[tuple[str, bool], DashboardSnapshot] = (
         SingleFlightCache(2)
     )
     research_cache_lock = threading.Lock()
@@ -291,11 +291,11 @@ def create_app(
 
     def cached_dashboard(
         manifest: SnapshotManifest, *, include_history: bool = True, retained: bool = False
-    ) -> DashboardResponse:
+    ) -> DashboardSnapshot:
         cache = retained_dashboard_cache if retained else dashboard_cache
         return cache.get_or_compute(
             (manifest.run_id, include_history),
-            lambda: DashboardResponse.model_validate(
+            lambda: DashboardSnapshot.model_validate(
                 build_dashboard_data(store, manifest, include_history=include_history),
             ),
         )

@@ -729,3 +729,79 @@ def test_withdrawal_missing_from_the_ledger_leaves_cash_when_the_broker_deducts_
     assert rows.loc["2026-09-04T10:00Z", "cash"] == 100
     assert rows.loc["2026-09-04T10:10Z", "cash"] == 60
     assert rows.loc["2026-09-04T16:50Z", "value"] == 160
+
+
+def test_dividend_rate_is_not_a_fill_price(tmp_path):
+    rows = reconstruct(
+        tmp_path,
+        [
+            ("Deposit", "08:00", None, 100, None),
+            ("Market buy", "09:00", 5, 50, 10),
+            ("Dividend (Ordinary)", "10:00", 5, 1, 0.2),
+        ],
+        5,
+    )
+    assert rows.loc["2026-09-04T10:10Z", "value"] == 101
+
+
+@pytest.mark.parametrize(("ratio", "fine_ratio"), [(2, 2), (0, 0), (2, 3)])
+def test_cached_intraday_split_never_carries_the_old_share_price(
+    tmp_path, monkeypatch, ratio, fine_ratio
+):
+    from trading_max.analytics import intraday_reconstruction as module
+
+    times = pd.date_range("2026-09-04T08:00Z", "2026-09-04T16:00Z", freq="1h")
+    calls = []
+
+    class Ticker:
+        def history(self, **kwargs):
+            calls.append(kwargs["interval"])
+            before = 5 if ratio else 10
+            if kwargs["interval"] == "5m":
+                return pd.DataFrame(
+                    {"Close": [before, None], "Stock Splits": [0, fine_ratio]},
+                    index=pd.date_range(end=times[6], periods=2, freq="5min"),
+                )
+            return pd.DataFrame(
+                {"Close": [before] * 6 + [None, 5, 5], "Stock Splits": [0] * 6 + [ratio, 0, 0]},
+                index=times,
+            )
+
+        def get_history_metadata(self):
+            return {"currency": "GBP"}
+
+    monkeypatch.setattr(module.yf, "Ticker", lambda symbol: Ticker())
+    events = [
+        ("Deposit", "08:00", None, 100, None),
+        ("Market buy", "09:00", 5, 50, 10),
+        ("Stock split close", "14:00", 5, 0, None),
+        ("Stock split open", "14:00", 10, 0, None),
+    ]
+    cold, warm = [
+        reconstruct(tmp_path, events, 10, module.CachedIntradayPriceLoader(tmp_path))
+        for _ in range(2)
+    ]
+    assert calls == ["1h", "5m"]
+    for rows in (cold, warm):
+        gap = rows.loc["2026-09-04T14:00Z":"2026-09-04T15:50Z"]
+        assert gap.value.tolist() == ([100] * 12 if ratio == fine_ratio == 2 else [])
+        assert rows.loc["2026-09-04T13:50Z", "value"] == 100
+        assert rows.loc["2026-09-04T16:00Z", "value"] == 100
+
+
+def test_split_does_not_renew_expired_quote_or_anticipate_the_next_close():
+    prices = completed_prices(
+        pd.DataFrame(
+            {"Close": [5, None, 6], "Stock Splits": [0, 2, 0]},
+            index=pd.to_datetime(["2026-09-04T12:00Z", "2026-09-04T14:00Z", "2026-09-04T15:00Z"]),
+        ),
+        "GBP",
+        "1h",
+    )
+    timeline = pd.to_datetime(
+        ["2026-09-04T13:50Z", "2026-09-04T14:00Z", "2026-09-04T15:10Z", "2026-09-04T16:00Z"]
+    )
+    marks = _marks(prices, timeline)
+    assert marks.iloc[:2].tolist() == [10, 5]
+    assert pd.isna(marks.iloc[2])
+    assert marks.iloc[3] == 6

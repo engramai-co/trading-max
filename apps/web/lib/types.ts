@@ -43,7 +43,7 @@ export type AccountReportRow = Record<string, unknown>;
 
 export type AccountReportData = ApiSchemas["AccountReportData"];
 
-export type Holding = ApiSchemas["Holding"];
+export type Holding = ApiSchemas["ObservedHolding"];
 
 export type NavPoint = ApiSchemas["NavPoint"];
 
@@ -146,7 +146,7 @@ export type DashboardLensName =
   | "review"
   | "account-analysis";
 
-export type DashboardLens = ApiSchemas["DashboardLensSnapshot"];
+export type DashboardLens = ApiSchemas["DashboardLensV2"];
 
 export type RefreshAttention = ApiSchemas["RefreshAttention"];
 

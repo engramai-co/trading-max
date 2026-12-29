@@ -55,12 +55,16 @@ def test_cached_daily_rates_are_available_only_after_their_close_date(tmp_path) 
     assert resolver("USD", datetime(2026, 1, 13, tzinfo=UTC)) is None
     assert len(calls) == 1
 
-    def offline(*_args):
-        raise AssertionError("the previously fetched quotes should be reusable")
+    def offline(*args):
+        calls.append(args)
+        raise RuntimeError("synthetic outage")
 
     again = HistoricalFxResolver(tmp_path, history_loader=offline)
     assert resolve_fx("USD", EVENT, resolver=again) == tuesday
+    assert len(calls) == 1
     assert resolve_fx("USD", datetime(2026, 2, 1, tzinfo=UTC), resolver=again) is None
+    assert resolve_fx("USD", EVENT, resolver=again) == tuesday
+    assert len(calls) == 2
 
 
 def test_provider_failure_is_local_unavailability(tmp_path, caplog) -> None:

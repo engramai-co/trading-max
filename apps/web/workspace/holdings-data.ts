@@ -28,9 +28,10 @@ export function dayChangeColumn(holdings: Holding[]) {
 }
 
 export function compareHoldings(a: Holding, b: Holding, sort: string, direction: string) {
-  if (sort === "day") {
-    const left = a.dayChangeGbp ?? null;
-    const right = b.dayChangeGbp ?? null;
+  if (sort === "day" || sort === "allocation") {
+    const field = sort === "day" ? "dayChangeGbp" : "allocationPct";
+    const left = a[field];
+    const right = b[field];
     if (left == null || right == null) {
       return left == null && right == null ? a.ticker.localeCompare(b.ticker) : left == null ? 1 : -1;
     }
@@ -38,7 +39,6 @@ export function compareHoldings(a: Holding, b: Holding, sort: string, direction:
   }
   const comparison = sort === "ticker" ? a.ticker.localeCompare(b.ticker)
     : sort === "pnl" ? a.pnlGbp - b.pnlGbp
-    : sort === "allocation" ? a.allocationPct - b.allocationPct
     : a.currentValueGbp - b.currentValueGbp;
   return (direction === "asc" ? comparison : -comparison) || a.ticker.localeCompare(b.ticker);
 }

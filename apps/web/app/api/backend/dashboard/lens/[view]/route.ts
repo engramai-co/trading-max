@@ -45,8 +45,9 @@ export async function GET(
   }
   if (runId) forwarded.set("run_id", runId);
   const query = forwarded.size ? `?${forwarded}` : "";
+  const version = request.headers.get("X-Trading-Max-Lens") === "2" ? "v2" : "v1";
   return proxyToBackend(
-    `/v1/dashboard/lens/${view}${query}`,
+    `/${version}/dashboard/lens/${view}${query}`,
     { signal: request.signal },
   );
 }

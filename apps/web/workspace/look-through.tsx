@@ -1263,6 +1263,7 @@ function Exposure({
         title={t("穿透后的真实敞口", "Underlying exposure")}
         closeLabel={t("关闭底层敞口", "Close underlying exposure")}
         finalFocus={() => {
+          if (dockedAssistant && document.activeElement?.closest("#mx-assistant-panel")) return false;
           if (detailTrigger.current?.isConnected && !detailTrigger.current.closest("[data-company-inactive]")) return detailTrigger.current;
           const key = detailCompanyKey.current;
           return (key ? companyButton(document, key) : null) ?? searchInput.current ?? true;

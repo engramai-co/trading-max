@@ -38,6 +38,7 @@ import pandas as pd
 
 from trading_max.analytics.decision_prices import SecurityPrices
 from trading_max.analytics.review_evidence import HoldingMove
+from trading_max.domain.transaction_actions import trade_side
 from trading_max.research.calendar import market_calendar
 
 CALCULATION_VERSION = "decisions-v8"
@@ -228,16 +229,8 @@ def build_decision_review(
     before, and a session without a close withholds the change.
     """
 
-    fills = trades[
-        trades["Action"].astype(str).str.contains(r"buy|sell", case=False, regex=True)
-        & trades["SecurityIdentity"].notna()
-    ].copy()
-    fills["Side"] = (
-        fills["Action"]
-        .astype(str)
-        .str.lower()
-        .map(lambda action: "buy" if "buy" in action else "sell")
-    )
+    sides = trades["Action"].map(trade_side)
+    fills = trades.assign(Side=sides).loc[sides.notna() & trades["SecurityIdentity"].notna()].copy()
     fills["AmountGBP"] = pd.to_numeric(fills.get("TotalGBP"), errors="coerce").abs()
     fills["SharesN"] = pd.to_numeric(fills.get("Shares"), errors="coerce").abs()
     purchases = fills["AmountGBP"].where(fills["Side"] == "buy")

@@ -198,6 +198,19 @@ class Portfolio:
         profile = tools._ticker_row(self.profiles, ticker) or {}
         return _category(by, profile.get(by))
 
+    def direct_weights_available(self) -> bool:
+        read = self.read
+        if read.scope == "all" and (
+            read.retained_totals
+            or any(
+                row.get("status") in {"retained", "unavailable"}
+                for row in read.data("account/nav/status.json").values()
+            )
+        ):
+            read.gap("Direct weights", "account_balances_not_aligned")
+            return False
+        return True
+
     def weight(self, ticker: str) -> float | None:
         values = [number(row.get("current_value_gbp")) for row in self.rows.get(ticker, ())]
         if self.total is None or self.total <= 0 or None in values:
@@ -261,6 +274,8 @@ class Portfolio:
             quality = "verified" if self.coverage() else "partial"
             stamp = self.fund_date
         else:
+            if not self.direct_weights_available():
+                return
             weights = defaultdict(float)
             for ticker in self.rows:
                 weight = self.weight(ticker)
@@ -315,18 +330,20 @@ class Portfolio:
                 or tools._ticker_row(read.data(tools.TECHNICAL), ticker)
             ):
                 raise ToolError("unknown_listing")
-        direct = self.weight(ticker)
-        if direct is None:
-            read.gap("Direct weight", "position_value_unavailable")
-            return
-        read.add(
-            "Trading 212 positions",
-            f"{ticker} represents {direct:.2%} of invested assets directly.",
-            f"{ticker} 直接持仓占已投资资产的 {direct:.2%}。",
-            ratio("direct_weight", direct),
-            as_of=self.as_of,
-            quality=self.quality,
-        )
+        direct = None
+        if self.direct_weights_available():
+            direct = self.weight(ticker)
+            if direct is None:
+                read.gap("Direct weight", "position_value_unavailable")
+                return
+            read.add(
+                "Trading 212 positions",
+                f"{ticker} represents {direct:.2%} of invested assets directly.",
+                f"{ticker} 直接持仓占已投资资产的 {direct:.2%}。",
+                ratio("direct_weight", direct),
+                as_of=self.as_of,
+                quality=self.quality,
+            )
         through = None
         if self.lookthrough_issue:
             read.gap("Fund look-through", self.lookthrough_issue)
@@ -343,13 +360,18 @@ class Portfolio:
                 quality="verified" if complete else "partial",
             )
         if isinstance(args, PreTradeCheckArgs):
-            self.trade(args, ticker, direct, through)
+            if direct is not None:
+                self.trade(args, ticker, direct, through)
             return
         costs = [number(row.get("total_cost_gbp")) for row in lines]
         if None in costs or sum(costs) <= 0:
             read.gap("Open position return", "cost_basis_unavailable")
             return
-        gain = sum(number(row["current_value_gbp"]) for row in lines) / sum(costs) - 1
+        values = [number(row.get("current_value_gbp")) for row in lines]
+        if None in values:
+            read.gap("Open position return", "position_value_unavailable")
+            return
+        gain = sum(values) / sum(costs) - 1
         read.add(
             "Trading 212 positions",
             f"The unrealised return on the open {ticker} position is {gain:+.2%} in GBP.",

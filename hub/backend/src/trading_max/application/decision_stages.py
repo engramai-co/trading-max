@@ -29,7 +29,7 @@ from trading_max.analytics.decision_review import (
     CALCULATION_VERSION,
     build_decision_review,
 )
-from trading_max.analytics.fx import FxResolver, HistoricalFxResolver
+from trading_max.analytics.fx import FxResolver, historical_fx_for_job
 from trading_max.analytics.historical_nav import (
     HistoricalNavError,
     HistoryLoader,
@@ -90,7 +90,7 @@ class AccountDecisionStage:
         self.cache_root = self.state_root / "cache" / "decision-prices"
         self.now = now
         self.history_loader = history_loader or CachedDailyHistory(self.cache_root, now=now)
-        self.fx_resolver = fx_resolver or HistoricalFxResolver(self.state_root / "raw" / "fx")
+        self.fx_resolver = fx_resolver
         self.events_loader = events_loader or CachedSecurityEvents(
             self.state_root / "cache" / "decision-events"
         )
@@ -176,7 +176,10 @@ class AccountDecisionStage:
         if path is None:
             return {"status": "unavailable", "reason": "no managed Trading 212 export"}, partial
         transactions = load_transactions([path])
-        normalized = normalize_transactions_gbp(transactions, fx_resolver=self.fx_resolver)
+        normalized = normalize_transactions_gbp(
+            transactions,
+            fx_resolver=self.fx_resolver or historical_fx_for_job(self.state_root, context.job_id),
+        )
         trades = _trade_columns(normalized)
         campaigns, _ = reconstruct_campaigns(normalized)
         account = self._account(context, profile)

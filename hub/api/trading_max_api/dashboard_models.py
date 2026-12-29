@@ -662,7 +662,7 @@ class AccountReportData(ApiModel):
     capital_recovery: dict[str, Any] | None
 
 
-class Holding(ApiModel):
+class ObservedHolding(ApiModel):
     account: InvestableAccountCode
     ticker: str
     name: str
@@ -680,7 +680,7 @@ class Holding(ApiModel):
     cost_gbp: float
     pnl_gbp: float
     pnl_pct: float
-    allocation_pct: float
+    allocation_pct: float | None = None
     day_change_gbp: float | None = None
     day_change_pct: float | None = None
     day_change_date: str | None = None
@@ -1468,15 +1468,7 @@ class AccountDecisions(ApiModel):
     observing_count: int | None = None
 
 
-class DashboardLensSnapshot(ApiModel):
-    """A page-scoped dashboard payload.
-
-    Dashboard routes render a stable shell first and request exactly one lens.
-    Optional fields are populated only when the selected interface needs them,
-    preventing account history, look-through data, and research tables from
-    being shipped to unrelated pages.
-    """
-
+class DashboardLensV2(ApiModel):
     view: DashboardLensName
     run_id: str
     generated_at: str
@@ -1507,7 +1499,7 @@ class DashboardLensSnapshot(ApiModel):
     cfd_review: CfdAccountReview | None = None
     review_summaries: list[OverviewReviewSummary] = Field(default_factory=list)
     position_as_of: dict[InvestableAccountCode, str | None] = Field(default_factory=dict)
-    holdings: list[Holding] = Field(default_factory=list)
+    holdings: list[ObservedHolding] = Field(default_factory=list)
     nav: list[NavPoint] = Field(default_factory=list)
     intraday_nav: list[NavPoint] = Field(default_factory=list)
     risk: dict[InvestableAccountCode, RiskMetrics] = Field(default_factory=dict)
@@ -1518,7 +1510,7 @@ class DashboardLensSnapshot(ApiModel):
     policy: PolicySummary | None = None
 
 
-class DashboardResponse(ApiModel):
+class DashboardSnapshot(ApiModel):
     generated_at: str
     broker_as_of: str
     research_as_of: str
@@ -1535,7 +1527,7 @@ class DashboardResponse(ApiModel):
     account_report: AccountReportData
     cfd: CfdSummary | None
     cfd_review: CfdAccountReview | None = None
-    holdings: list[Holding]
+    holdings: list[ObservedHolding]
     nav: list[NavPoint]
     intraday_nav: list[NavPoint]
     risk: dict[InvestableAccountCode, RiskMetrics]
@@ -1545,3 +1537,23 @@ class DashboardResponse(ApiModel):
     valuations: list[ValuationRow]
     lookthrough: LookthroughData
     policy: PolicySummary
+
+
+class Holding(ObservedHolding):
+    allocation_pct: float
+
+
+class DashboardLensSnapshot(DashboardLensV2):
+    """A page-scoped dashboard payload.
+
+    Dashboard routes render a stable shell first and request exactly one lens.
+    Optional fields are populated only when the selected interface needs them,
+    preventing account history, look-through data, and research tables from
+    being shipped to unrelated pages.
+    """
+
+    holdings: list[Holding] = Field(default_factory=list)
+
+
+class DashboardResponse(DashboardSnapshot):
+    holdings: list[Holding]

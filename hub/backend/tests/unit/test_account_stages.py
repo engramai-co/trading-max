@@ -114,6 +114,8 @@ def test_intraday_snapshot_publishes_summary_only_when_positions_are_unreconcile
 
     aggregate = artifacts.get_json(refs["account/intraday/broker_values.json"].artifact_id)
     assert aggregate.payload["accounts"]["A"]["positions"][0]["ticker"] == "BE"
+    assert aggregate.payload["accounts"]["A"]["unrealized_profit_loss_gbp"] == "9"
+    assert aggregate.payload["accounts"]["B"]["unrealized_profit_loss_gbp"] == "9"
     assert "positions" not in aggregate.payload["accounts"]["B"]
 
     nav_result = AccountIntradayNavStage(artifacts, SnapshotStore(tmp_path)).run(

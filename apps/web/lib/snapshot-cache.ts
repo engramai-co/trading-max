@@ -1,7 +1,7 @@
 import { hashKey, type QueryKey } from "@tanstack/react-query";
 import { isOverviewSnapshot } from "./overview-snapshot";
 
-export const snapshotCacheVersion = 1;
+export const snapshotCacheVersion = 2;
 export const snapshotCacheStorageKey = "trading_max-snapshot-cache";
 export const snapshotCacheMaxAge = 24 * 60 * 60_000;
 export const snapshotCacheMaxSize = 768 * 1024;

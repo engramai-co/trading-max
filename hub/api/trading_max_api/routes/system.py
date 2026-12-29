@@ -23,6 +23,8 @@ from trading_max.analytics.review_evidence import (
     InvestmentReviewEvidence,
     ReviewRules,
 )
+from trading_max.application.account_selection import ACCOUNT_PROFILES, SELECTION_KEY
+from trading_max.application.broker_stages import broker_snapshot_key
 from trading_max.application.decision_stages import REVIEW_EVIDENCE_KEY
 from trading_max.infrastructure import (
     ArtifactIntegrityError,
@@ -30,6 +32,7 @@ from trading_max.infrastructure import (
     get_runtime_build_info,
     get_sqlite_runtime_info,
 )
+from trading_max.ingestion.brokers.trading212 import Trading212IdentityError, account_identity
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 
@@ -40,6 +43,9 @@ from ..assistant_settings import ASSISTANT_CONSENT_REVISION
 from ..broker_runtime import broker_profiles_loader
 from ..dashboard import (
     benchmark_series,
+    broker_totals,
+    positions_aligned,
+    published_account_status,
     published_broker,
     published_lookthrough,
     published_positions,
@@ -52,7 +58,9 @@ from ..dashboard_models import (
     CitedAccountBalance,
     DashboardLensName,
     DashboardLensSnapshot,
+    DashboardLensV2,
     DashboardResponse,
+    DashboardSnapshot,
     DayAttribution,
     InvestableAccountCode,
     NavPoint,
@@ -71,7 +79,7 @@ from ..models import (
     SnapshotManifest,
     SqliteRuntimeStatus,
 )
-from ..projections.broker import positions_observed_at
+from ..projections.broker import broker_observed_at, positions_observed_at
 from ..projections.day_change import within_trading_days
 from ..projections.range_attribution import range_attribution
 from ..projections.values import number_value
@@ -224,7 +232,7 @@ def _benchmark_series_for_nav(
 
 def _retained_analytics(
     store: ArtifactStore, manifest: SnapshotManifest, scope: str, projection: str
-) -> DashboardLensSnapshot:
+) -> DashboardLensV2:
     run = manifest.run_id
     broker = store.read_json(run, "account/broker_snapshot_metrics.json")
     try:
@@ -249,7 +257,7 @@ def _retained_analytics(
         except FileNotFoundError:
             metrics = {}
         codes = ("A", "B") if scope == "total" else ("A",) if scope == "invest" else ("B",)
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             research_as_of="",
             risk={
@@ -266,7 +274,7 @@ def _retained_analytics(
         ticker: [BenchmarkPricePoint.model_validate(p) for p in points]
         for ticker, points in benchmark_series(technical).items()
     }
-    return DashboardLensSnapshot(
+    return DashboardLensV2(
         **base,
         research_as_of=str(technical.get("as_of") or ""),
         benchmark_series=_benchmark_series_for_nav(nav, series),
@@ -288,15 +296,18 @@ def _retained_holdings(store, manifest, view, account):
             raise HTTPException(404, "Cited allocation unavailable") from None
         lookthrough = {}
     if view == "holdings-lookthrough":
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base, broker_as_of=lookthrough.get("brokerAsOf") or "", lookthrough=lookthrough
         )
     broker = published_broker(store, run)
     accounts = broker["accounts"]
     investable = [code for code in ("A", "B") if code in accounts]
-    selected = [code for code in investable if account is None or code == account]
-    total = sum(number_value(accounts[code].get("total_value_gbp")) for code in investable)
-    return DashboardLensSnapshot(
+    if account and account not in investable:
+        raise HTTPException(404, {"code": "account_unavailable"})
+    selected = [account] if account else investable
+    totals = broker_totals(broker)
+    status = published_account_status(store, manifest)
+    return DashboardLensV2(
         **base,
         broker_as_of=(
             accounts.get(account, {}).get("fetched_at")
@@ -306,13 +317,15 @@ def _retained_holdings(store, manifest, view, account):
         if account
         else broker.get("generated_at_utc") or "",
         position_as_of={code: positions_observed_at(accounts[code]) for code in selected},
-        holdings=published_positions(store, run, broker, selected, total, lookthrough),
-        total_invested_gbp=sum(
-            number_value(accounts[c].get("investments_value_gbp")) for c in selected
+        holdings=published_positions(
+            store, run, broker, selected, totals["total_value_gbp"], lookthrough, status
         ),
-        total_unrealized_pnl_gbp=sum(
-            number_value(accounts[c].get("unrealized_profit_loss_gbp")) for c in selected
-        ),
+        total_invested_gbp=number_value(accounts[account].get("investments_value_gbp"))
+        if account
+        else totals["investments_value_gbp"],
+        total_unrealized_pnl_gbp=number_value(accounts[account].get("unrealized_profit_loss_gbp"))
+        if account
+        else totals["unrealized_profit_loss_gbp"],
     )
 
 
@@ -604,9 +617,122 @@ def readiness(request: Request) -> ReadinessResponse:
     )
 
 
+def _published_identities(store: ArtifactStore, run: str, accounts: dict, status: dict):
+    try:
+        selection = store.read_json(run, SELECTION_KEY)
+        selected = set(selection["profiles"]).union(selection.get("sync_errors", {}))
+        profiles = {code: profile for code, profile in ACCOUNT_PROFILES if profile in selected}
+        canonical = store.read_json(run, "account/broker_snapshot_metrics.json")["accounts"]
+        if (
+            not profiles
+            or set(profiles.values()) != selected
+            or profiles.keys() != accounts.keys()
+            or canonical.keys() != accounts.keys()
+            or (status and status.keys() != accounts.keys())
+        ):
+            return None
+        identities = {}
+        for code, profile in profiles.items():
+            key = broker_snapshot_key(profile, intraday=False)
+            _, ref = store.artifact_path(run, key)
+            raw = store.read_json(run, key)
+            source = f"artifact:{store.artifact_id(ref)}"
+            if (
+                not ref.verified
+                or raw["profile"] != profile
+                or canonical[code]["profile"] != profile
+                or canonical[code]["source"] != source
+                or accounts[code]["profile"] != profile
+            ):
+                return None
+            identity = account_identity(raw["environment"], raw["account"]["account_id"])
+            if accounts[code]["source"] != source:
+                live_key = broker_snapshot_key(profile, intraday=True)
+                _, live_ref = store.artifact_path(run, live_key)
+                live = store.read_json(run, live_key)
+                if (
+                    accounts[code]["source"] != f"artifact:{store.artifact_id(live_ref)}"
+                    or account_identity(live["environment"], live["account_summary"]["id"])
+                    != identity
+                ):
+                    return None
+                raw = live
+            stamp = broker_observed_at(raw)
+            if (
+                not stamp
+                or stamp != broker_observed_at(accounts[code])
+                or identity in identities.values()
+            ):
+                return None
+            identities[code] = identity
+        return identities
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        Trading212IdentityError,
+        ArtifactIntegrityError,
+        SnapshotIntegrityError,
+    ):
+        return None
+
+
+def _previous_aligned_run(
+    store: ArtifactStore, manifest: SnapshotManifest, status: dict
+) -> str | None:
+    current = published_broker(store, manifest.run_id)
+    identities = _published_identities(store, manifest.run_id, current["accounts"], status)
+    if not identities:
+        return None
+    for candidate in store.iter_manifests():
+        if candidate.created_at >= manifest.created_at:
+            continue
+        try:
+            broker = published_broker(store, candidate.run_id)
+            status = published_account_status(store, candidate)
+            if (
+                broker["accounts"].keys() == identities.keys()
+                and positions_aligned(broker, status)
+                and (
+                    broker_totals(broker)["total_value_gbp"]
+                    or not any(row.get("positions") for row in broker["accounts"].values())
+                )
+                and _published_identities(store, candidate.run_id, broker["accounts"], status)
+                == identities
+            ):
+                return candidate.run_id
+        except (FileNotFoundError, ArtifactIntegrityError, SnapshotIntegrityError):
+            continue
+    return None
+
+
+def _legacy_dashboard(
+    request: Request, manifest: SnapshotManifest, include_history: bool
+) -> tuple[SnapshotManifest, DashboardSnapshot]:
+    state = request.app.state
+    data = state.cached_dashboard(manifest, include_history=include_history)
+    if data.holdings and all(row.allocation_pct is not None for row in data.holdings):
+        return manifest, data
+    store = app_service(request, "store")
+    status = published_account_status(store, manifest)
+    if not data.holdings and positions_aligned(published_broker(store, manifest.run_id), status):
+        return manifest, data
+    run = state.retained_lenses.get_or_compute(
+        ("aligned", manifest.run_id), lambda: _previous_aligned_run(store, manifest, status)
+    )
+    if not run:
+        raise HTTPException(503, "Aligned holdings unavailable")
+    try:
+        prior = store.load_manifest(run, require_retained=True)
+    except FileNotFoundError:
+        raise HTTPException(503, "Aligned holdings unavailable") from None
+    return prior, state.cached_dashboard(prior, include_history=include_history, retained=True)
+
+
 @router.get("/v1/dashboard", response_model=DashboardResponse)
-def dashboard(request: Request) -> DashboardResponse:
-    return request.app.state.cached_dashboard(latest_or_503(request))
+def dashboard(request: Request) -> DashboardSnapshot:
+    return _legacy_dashboard(request, latest_or_503(request), True)[1]
 
 
 @router.get("/v1/dashboard/etfs", response_model=ETFPortfolio, response_model_exclude_none=True)
@@ -720,6 +846,13 @@ def dashboard_history(
     response_model_exclude_defaults=True,
     response_model_exclude_none=True,
 )
+@router.get(
+    "/v2/dashboard/lens/{view}",
+    name="dashboard_lens_v2",
+    response_model=DashboardLensV2,
+    response_model_exclude_defaults=True,
+    response_model_exclude_none=True,
+)
 def dashboard_lens(
     view: DashboardLensName,
     request: Request,
@@ -738,7 +871,8 @@ def dashboard_lens(
             "megabytes on a long-running installation."
         ),
     ),
-) -> DashboardLensSnapshot:
+) -> DashboardLensV2:
+    legacy = request.scope["route"].response_model is DashboardLensSnapshot
     overview_pin = (
         run_id is not None
         and view == "overview"
@@ -773,7 +907,7 @@ def dashboard_lens(
             raise HTTPException(422, "Unsupported retained dashboard projection")
         manifest = _dashboard_manifest(request, run_id)
         store = app_service(request, "store")
-        return request.app.state.retained_lenses.get_or_compute(
+        lens = request.app.state.retained_lenses.get_or_compute(
             (run_id, view, scope, account, projection),
             lambda: (
                 _retained_holdings(store, manifest, view, account)
@@ -781,6 +915,9 @@ def dashboard_lens(
                 else _retained_analytics(store, manifest, scope or "total", projection)
             ),
         )
+        if legacy and any(row.allocation_pct is None for row in lens.holdings):
+            raise HTTPException(404, "Cited allocation unavailable")
+        return lens
     manifest = _dashboard_manifest(request, run_id)
     if overview_pin:
         account_scope = "broker_total" if scope in (None, "total") else scope
@@ -792,7 +929,7 @@ def dashboard_lens(
             (row["values_as_of"] for row in record["components"] if row.get("values_as_of")),
             default=None,
         )
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             view=view,
             run_id=manifest.run_id,
             generated_at=manifest.created_at.isoformat(),
@@ -800,9 +937,12 @@ def dashboard_lens(
             research_as_of="",
             cited_account=CitedAccountBalance(scope=account_scope, as_of=as_of, **record),
         )
-    dashboard_data = request.app.state.cached_dashboard(
-        manifest, include_history=detail != "summary", retained=review_pin
-    )
+    if legacy and view in {"overview", "holdings-positions", "holdings-lookthrough"}:
+        manifest, dashboard_data = _legacy_dashboard(request, manifest, detail != "summary")
+    else:
+        dashboard_data = request.app.state.cached_dashboard(
+            manifest, include_history=detail != "summary", retained=review_pin
+        )
     base = {
         "view": view,
         "run_id": manifest.run_id,
@@ -854,7 +994,7 @@ def dashboard_lens(
                     phase_count=len(cfd_review.phases.items),
                 )
             )
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             **balances,
             latest_model_day_return=dashboard_data.latest_model_day_return,
@@ -885,7 +1025,7 @@ def dashboard_lens(
             intraday_nav=_latest_intraday_points(dashboard_data.intraday_nav),
         )
     if view == "holdings-positions":
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             position_as_of=dashboard_data.position_as_of,
             accounts=[item for item in dashboard_data.accounts if item.is_investable],
@@ -896,12 +1036,12 @@ def dashboard_lens(
             holdings=dashboard_data.holdings,
         )
     if view == "holdings-lookthrough":
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             lookthrough=dashboard_data.lookthrough,
         )
     if view == "analytics":
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             accounts=dashboard_data.accounts,
             cfd=dashboard_data.cfd,
@@ -944,7 +1084,7 @@ def dashboard_lens(
             (row.as_of for row in evidence.accounts.values() if row.as_of is not None),
             default=None,
         )
-        return DashboardLensSnapshot(
+        return DashboardLensV2(
             **base,
             accounts=dashboard_data.accounts,
             cfd=dashboard_data.cfd,
@@ -964,7 +1104,7 @@ def dashboard_lens(
     selected_review = (
         dashboard_data.account_reviews.get(selected) if selected in {"A", "B"} else None
     )
-    return DashboardLensSnapshot(
+    return DashboardLensV2(
         **base,
         cfd=dashboard_data.cfd if selected == "C" else None,
         selected_account=selected_account,

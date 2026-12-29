@@ -214,7 +214,7 @@ def test_cold_dashboard_has_its_own_deadline_and_failure_is_fatal() -> None:
 curl() {
     echo "$*" >&2
     case "$*" in
-        */v1/dashboard) return 28 ;;
+        */v2/dashboard/lens/overview?detail=summary) return 28 ;;
     esac
 }
 fetch_json "$API_BASE/ready"
@@ -222,7 +222,7 @@ fetch_json "$API_BASE/ready"
     dashboard = next(
         line
         for line in PRODUCTION_SMOKE_SCRIPT.read_text().splitlines()
-        if line.startswith('fetch_json "$API_BASE/v1/dashboard"')
+        if line.startswith('fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary"')
     )
     result = subprocess.run(
         [
@@ -237,8 +237,11 @@ fetch_json "$API_BASE/ready"
     )
     assert result.returncode == 28
     assert "--max-time 15 http://127.0.0.1:8421/ready" in result.stderr
-    assert "--max-time 30 http://127.0.0.1:8421/v1/dashboard" in result.stderr
-    assert "Smoke failed on /v1/dashboard" in result.stderr
+    assert (
+        "--max-time 30 http://127.0.0.1:8421/v2/dashboard/lens/overview?detail=summary"
+        in result.stderr
+    )
+    assert "Smoke failed on /v2/dashboard/lens/overview?detail=summary" in result.stderr
     assert "unexpected" not in result.stdout
 
 
@@ -281,14 +284,7 @@ def _run_production_smoke(
         if health_payload is _DEFAULT
         else health_payload,
         "/ready": {"status": "ready"} if ready_payload is _DEFAULT else ready_payload,
-        "/v1/dashboard": {
-            "generatedAt": "2026-12-15T00:00:00Z",
-            "brokerAsOf": "2026-12-15T00:00:00Z",
-            "researchAsOf": "",
-            "totalValueGbp": 0.0,
-            "accounts": [],
-            "holdings": [],
-        }
+        "/v2/dashboard/lens/overview?detail=summary": _valid_empty_overview(omit_default_lists=True)
         if dashboard_payload is _DEFAULT
         else dashboard_payload,
         "/v1/research/status": {"runId": "run-synthetic-1", "artifacts": []},
@@ -325,6 +321,9 @@ def _run_production_smoke(
                 )
                 return
             if self.path == "/api/backend/dashboard/lens/overview?detail=summary":
+                if self.headers.get("X-Trading-Max-Lens") != "2":
+                    self.send_error(400)
+                    return
                 status, encoding, body = overview_responder(
                     self.headers.get("Accept-Encoding", ""), node, gzip
                 )
@@ -492,7 +491,17 @@ def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
         ({"ready_payload": {"status": "not_ready", "detail": marker}}, "/ready", "status"),
         ({"health_payload": None}, "/health", "object"),
         ({"ready_payload": None}, "/ready", "object"),
-        ({"dashboard_payload": None}, "/v1/dashboard", "object"),
+        (
+            {"dashboard_payload": {**_valid_empty_overview(), "view": "other"}},
+            "/v2/dashboard/lens/overview?detail=summary",
+            "view",
+        ),
+        (
+            {"dashboard_payload": {**_valid_empty_overview(), "holdings": None}},
+            "/v2/dashboard/lens/overview?detail=summary",
+            "holdings",
+        ),
+        ({"dashboard_payload": None}, "/v2/dashboard/lens/overview?detail=summary", "object"),
         (
             {
                 "dashboard_payload": {
@@ -501,7 +510,7 @@ def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
                     "holdings": [{"ticker": marker}, {"ticker": f"{marker}-2"}],
                 }
             },
-            "/v1/dashboard",
+            "/v2/dashboard/lens/overview?detail=summary",
             "generatedAt",
         ),
     ]

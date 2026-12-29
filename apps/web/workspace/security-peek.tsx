@@ -285,8 +285,9 @@ function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; pri
   const t = useCopy();
   const { locale, timeZone } = useLocale();
   const { today, now } = useCurrentDay();
-  const symbol = priceTicker || ticker;
+  const symbol = priceTicker || (quote ? "" : ticker);
   const query = useQuery({
+    enabled: Boolean(symbol),
     queryKey: ["workspace-prices", symbol, "15m", "peek"],
     queryFn: ({ signal }) => api<ResearchPriceSeries>(
       `/research/${encodeURIComponent(symbol)}/prices?limit=160&interval=15m`, { signal }),
@@ -313,7 +314,7 @@ function DayPeek({ ticker, priceTicker, position, quote }: { ticker: string; pri
   return (
     <>
       <PeekHead ticker={ticker} price={price} note={basis.note} />
-      {query.isPending ? <div className={peekSkeletonClass} /> : bars > 1 && <Sparkline values={closes} className={peekSparkMargin + " mx-" + tone(move)} />}
+      {query.isLoading ? <div className={peekSkeletonClass} /> : bars > 1 && <Sparkline values={closes} className={peekSparkMargin + " mx-" + tone(move)} />}
       <Facts
         className={peekFactsClass}
         rows={[

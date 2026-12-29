@@ -403,6 +403,42 @@ def _publish(app, accounts, extra=None):
     )
 
 
+@pytest.mark.parametrize("marker", ["aligned_totals", "retained", "unavailable"])
+def test_unaligned_accounts_withhold_only_combined_weights_and_projections(app, marker):
+    accounts = {
+        "A": _account({"ticker": "TEST", "current_value_gbp": 125, "total_cost_gbp": 100}),
+        "B": _account({"ticker": "FICT", "current_value_gbp": 100, "total_cost_gbp": 100}),
+    }
+    accounts["B"]["fetched_at"] = "2026-02-03T16:00:00Z"
+    if marker == "aligned_totals":
+        extra = {
+            tools.BROKER: {"accounts": accounts, "aligned_totals": {"investments_value_gbp": 200}}
+        }
+    else:
+        if marker == "unavailable":
+            del accounts["B"]
+        extra = {"account/nav/status.json": {"A": {"status": "current"}, "B": {"status": marker}}}
+    _publish(app, accounts, extra)
+    holding = read(app, "holding", ticker="TEST")
+    trade = read(app, "pre_trade_check", ticker="TEST", side="buy", weight_change=0.05)
+    for pack in (holding, trade, read(app, "exposure"), read(app, "exposure", lookthrough=False)):
+        assert "account_balances_not_aligned" in gaps(pack)
+        assert not values(pack, "direct_weight")
+        assert not values(pack, "weight")
+        assert not any(v.name.endswith("_after") for fact in pack.facts for v in fact.values)
+    assert value(holding, "return_since_purchase") == 0.25
+    assert value(holding, "last_trade") == date.fromisoformat(DATES[-1])
+    assert value(read(app, "holding", scope="invest", ticker="TEST"), "direct_weight") == 1
+    assert (
+        value(read(app, "exposure", scope="invest", by="company", lookthrough=False), "weight") == 1
+    )
+    scoped = read(
+        app, "pre_trade_check", scope="invest", ticker="TEST", side="sell", weight_change=0.05
+    )
+    assert value(scoped, "direct_weight_after") == 0.95
+    assert "account_balances_not_aligned" not in gaps(scoped)
+
+
 def test_daily_attribution_uses_the_actual_opening_and_rejects_mismatched_days(app):
     test = {"ticker": "TEST", "current_value_gbp": "80", "quantity": "2", "name": "raw name"}
     fict = {"ticker": "FICT", "current_value_gbp": "120", "quantity": "3"}

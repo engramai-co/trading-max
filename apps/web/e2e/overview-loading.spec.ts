@@ -14,11 +14,15 @@ const nav: NavPoint[] = ["2026-11-19", friday].map((date, index) => ({
   totalDrawdown: null, investDrawdown: null, isaDrawdown: null,
   flowStatus: "daily_official", valuationSource: "broker", intraday: false,
 }));
-const holdings = (count: number, mixedQuoteDates = false) => Array.from({ length: count }, (_, index) => ({
-  account: "A", ticker: "SYN" + index, name: "Synthetic holding " + index,
-  currentValueGbp: count + 79 - index, costGbp: count + 71, pnlGbp: 8 - index, priceCurrency: "GBP",
-  ...(mixedQuoteDates && { dayChangeDate: index % 10 === 0 ? "2026-11-19" : friday, dayChangeGbp: 1, dayChangePct: 0.01 }),
-}));
+function holdings(count: number, mixedQuoteDates = false, missingWeights = false) {
+  const rows = Array.from({ length: count }, (_, index) => ({
+    account: "A", ticker: "SYN" + index, name: "Synthetic holding " + index,
+    currentValueGbp: count + 79 - index, costGbp: count + 71, pnlGbp: 8 - index, priceCurrency: "GBP",
+    ...(mixedQuoteDates && { dayChangeDate: index % 10 === 0 ? "2026-11-19" : friday, dayChangeGbp: 1, dayChangePct: 0.01 }),
+  }));
+  const total = rows.reduce((sum, row) => sum + row.currentValueGbp, 0);
+  return rows.map(row => ({ ...row, allocationPct: missingWeights ? null : row.currentValueGbp / total }));
+}
 const lens = {
   view: "overview", generatedAt: saturday, researchAsOf: "",
   runId, brokerAsOf: friday + "T21:00:00Z", dataRevision: runId, nav,
@@ -53,6 +57,7 @@ async function mockOverview(page: Page, controls: {
   holdingCount?: () => number;
   fundCount?: number;
   mixedQuoteDates?: boolean;
+  missingWeights?: boolean;
   emptyHistory?: boolean;
   estimatedLoss?: boolean;
   exactMove?: boolean;
@@ -74,7 +79,7 @@ async function mockOverview(page: Page, controls: {
       return route.fulfill(controls.lensFails?.() ? { status: 503, json: {} } : { json: {
         ...reading,
         holdings: controls.fullPage ? holdings(13, true).map((row, index) => ({ ...row, dayChangeDate: friday, isFund: index >= 8 }))
-          : count > lens.holdings.length ? holdings(count, controls.mixedQuoteDates).map((row, index) => ({
+          : count > lens.holdings.length ? holdings(count, controls.mixedQuoteDates, controls.missingWeights).map((row, index) => ({
             ...row, isFund: index >= count - (controls.fundCount ?? 0),
           })) : lens.holdings.slice(0, count),
         ...(controls.fullPage && !controls.estimatedLoss && { dayAttribution: { day: friday, accounts: {
@@ -531,6 +536,7 @@ test.describe("Overview loading and recovery", () => {
       await mockOverview(page, {
         holdingCount: () => 240,
         mixedQuoteDates: true,
+        missingWeights: true,
         beforeLens: async () => ready?.promise,
       });
       await page.addInitScript(key => localStorage.removeItem(key), snapshotCacheStorageKey);
@@ -632,7 +638,7 @@ test.describe("Overview loading and recovery", () => {
             localStorage.setItem(key, JSON.stringify({ ...reservation, ledger: 500_000 }));
             return reservation.rows;
           }, layoutKey);
-          expect(rows).toEqual({ stocks: 240, funds: 0, dateTagged: 24 });
+          expect(rows).toEqual({ stocks: 240, funds: 0, dateTagged: 24, chart: false });
         }
         const tolerance = invalidHeight ? 2 : 0;
         const hydration = await holdHydration(page);
@@ -642,6 +648,7 @@ test.describe("Overview loading and recovery", () => {
           await hydration.waitForScripts();
           await expect(overview).toHaveAttribute("data-layout-bootstrap", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");
+          await expect(pending.locator(".mx-ledger-chart")).toBeHidden();
           if (invalidHeight) {
             await expect.poll(() => page.evaluate(() =>
               document.documentElement.style.getPropertyValue("--mx-boot-ledger-rows-size").trim()
@@ -653,6 +660,7 @@ test.describe("Overview loading and recovery", () => {
 
           hydration.release();
           await expect(overview).not.toHaveAttribute("data-layout-bootstrap");
+          await expect(pending.locator(".mx-ledger-chart")).toBeHidden();
           if (invalidHeight) await expect(pending).not.toHaveAttribute("data-measured");
           else await expect(pending).toHaveAttribute("data-measured", "true");
           await expect(pending).toHaveCSS("--mx-ledger-rows", "240");

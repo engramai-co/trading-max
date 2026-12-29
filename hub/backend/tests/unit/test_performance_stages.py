@@ -93,14 +93,15 @@ def test_account_performance_stage_fails_without_trusted_nav(tmp_path: Path) -> 
     "status", ["missing_dated_cash_events", "unverified_broker_observation_time"]
 )
 @pytest.mark.parametrize("wealth", ["", "2"])
+@pytest.mark.parametrize(("flow", "net_flows"), [("100", 200), ("0", 100), ("", None)])
 def test_explicitly_ineligible_nav_cannot_revive_performance(
-    tmp_path: Path, status: str, wealth: str
+    tmp_path: Path, status: str, wealth: str, flow: str, net_flows: int | None
 ) -> None:
     nav = (
         "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP,ExternalFlowGBP,"
         "WeightedExternalFlowGBP,DailyReturn,TWRWealth,Drawdown,PerformanceStatus\n"
         "2026-08-01,10,90,100,100,0,,,,eligible\n"
-        f"2026-08-02,110,90,200,100,0,,,,{status}\n"
+        f"2026-08-02,110,90,200,{flow},0,,,,{status}\n"
         f"2026-08-03,110,90,200,0,0,,{wealth},,eligible\n"
     )
     artifacts, snapshots = _seed_nav(tmp_path, nav)
@@ -114,7 +115,7 @@ def test_explicitly_ineligible_nav_cannot_revive_performance(
     assert payload["max_drawdown"] is None
     assert payload["sharpe"] is None
     assert payload["sortino"] is None
-    assert payload["net_external_flows_gbp"] == 200
+    assert payload["net_external_flows_gbp"] == net_flows
     assert ref.quality.status == "warning"
     assert "unverified cash-flow timing" in result.warnings[0]
 

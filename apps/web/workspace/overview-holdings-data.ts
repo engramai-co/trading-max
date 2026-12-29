@@ -3,7 +3,7 @@ import type { DashboardLens, Holding } from "@/lib/types";
 import type { LedgerRows } from "@/lib/overview-layout-storage";
 import type { AttentionFact, HoldingSignal } from "./attention";
 import { findETF, type Copy, type ETFReading } from "./etf-data";
-import { combinedHoldingPnl, finite, groupHoldings, holdingTechnical, holdingValuation, isFundHolding } from "./holding-groups";
+import { combinedHoldingPnl, finite, groupHoldings, holdingLabels, holdingTechnical, holdingValuation, isFundHolding } from "./holding-groups";
 
 export type OverviewHoldingsState = "pending" | "error" | "empty" | "ready";
 
@@ -36,12 +36,13 @@ export function overviewHoldingsState({
 export const COLOURED_HOLDINGS = 8;
 
 export type LedgerRow = {
+  listingKey: string;
   ticker: string;
   name: string;
   quotePrice: number | null;
   quoteCurrency: string;
   value: number;
-  weight: number;
+  weight: number | null;
   day: number | null;
   dayClosed: boolean;
   dayDate: string | null;
@@ -74,7 +75,7 @@ export function readingColumns(kind: LedgerGroup["kind"], t: Copy, day: string) 
 export type HoldingsLedger = {
   rows: LedgerRow[];
   groups: LedgerGroup[];
-  rest: { count: number; value: number; weight: number };
+  rest: { count: number; value: number; weight: number | null };
   columnDay: string | null;
   count: number;
   total: number;
@@ -109,13 +110,17 @@ function latestLedgerDay(moves: Iterable<ReturnType<typeof dayMove>>) {
   return latest;
 }
 
+function hasWeights(holdings: Holding[]) {
+  return holdings.every((holding) => finite(holding.allocationPct) != null);
+}
+
 export function overviewLedgerRows(holdings: Holding[]): LedgerRows {
   const groups = [...groupHoldings(holdings).values()];
   const funds = groups.filter(isFundHolding).length;
   const moves = groups.map(dayMove);
   const latest = latestLedgerDay(moves);
   const dateTagged = moves.filter(({ date }) => date && date !== latest).length;
-  return { stocks: groups.length - funds, funds, ...(dateTagged ? { dateTagged } : {}) };
+  return { stocks: groups.length - funds, funds, ...(dateTagged ? { dateTagged } : {}), ...(!hasWeights(holdings) && { chart: false }) };
 }
 
 export function holdingsLedger({ holdings, technical, valuations, etfs, signals }: {
@@ -125,26 +130,30 @@ export function holdingsLedger({ holdings, technical, valuations, etfs, signals 
   etfs?: ETFReading[];
   signals: HoldingSignal[];
 }): HoldingsLedger {
-  const securities = [...groupHoldings(holdings)].map(([ticker, positions]) => ({
-    ticker,
+  const label = holdingLabels(holdings);
+  const securities = [...groupHoldings(holdings)].map(([listingKey, positions]) => ({
+    listingKey,
+    ticker: label(positions[0]),
+    move: dayMove(positions),
     positions,
     fund: isFundHolding(positions),
     value: positions.reduce((sum, h) => sum + (finite(h.currentValueGbp) ?? 0), 0),
   })).sort((a, b) => b.value - a.value || a.ticker.localeCompare(b.ticker));
   const total = securities.reduce((sum, security) => sum + security.value, 0);
-  const share = (value: number) => (total > 0 ? value / total : 0);
-  const moves = new Map(securities.map((security) => [security.ticker, dayMove(security.positions)]));
-  const columnDay = latestLedgerDay(moves.values());
-  const flagged = new Map(signals.map((signal) => [signal.ticker, signal]));
+  const aligned = hasWeights(holdings);
+  const share = (value: number) => !aligned ? null : total > 0 ? value / total : 0;
+  const columnDay = latestLedgerDay(securities.map(({ move }) => move));
+  const flagged = new Map(signals.map((signal) => [signal.listingKey, signal]));
   let colours = 0;
   const rows = securities.map((security, index): LedgerRow => {
-    const { ticker, positions, value, fund } = security;
-    const move = moves.get(ticker)!;
-    const signal = flagged.get(ticker);
+    const { listingKey, ticker, positions, value, fund, move } = security;
+    const { researchTicker, fundIsin } = positions[0];
+    const signal = flagged.get(listingKey);
     const coloured = index < COLOURED_HOLDINGS || signal !== undefined;
     const valuation = fund ? undefined : holdingValuation(valuations, positions);
-    const etf = fund ? findETF(etfs, ticker, positions[0].fundIsin) : undefined;
+    const etf = fund ? findETF(etfs, researchTicker ?? "", fundIsin) : undefined;
     return {
+      listingKey,
       ticker,
       name: positions[0].name,
       quotePrice: finite(positions[0].currentPrice),
@@ -157,13 +166,13 @@ export function holdingsLedger({ holdings, technical, valuations, etfs, signals 
       pnl: combinedHoldingPnl(positions),
       fund,
       etf,
-      isin: positions[0].fundIsin || etf?.isin || null,
+      isin: fundIsin || etf?.isin || null,
       score: finite(holdingTechnical(technical, positions)?.score),
       upside: finite(valuation?.ev5Upside),
       baselineId: valuation?.baselineModelId,
       colour: coloured ? colours++ : null,
       facts: signal?.facts ?? [],
-      href: signal?.href ?? "/research?ticker=" + encodeURIComponent(positions[0].researchTicker ?? ticker),
+      href: signal?.href ?? (researchTicker ? "/research?ticker=" + encodeURIComponent(researchTicker) : "/holdings"),
     };
   });
   const groups: LedgerGroup[] = [

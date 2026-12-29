@@ -40,6 +40,7 @@ from trading_max.domain.broker_balance import (
     reconcile_broker_components,
 )
 from trading_max.domain.contracts import DomainModel
+from trading_max.domain.transaction_actions import trade_side
 from trading_max.domain.transaction_identity import (
     CASH_ONLY_ACTIONS,
     TransactionConflict,
@@ -96,6 +97,24 @@ class Trading212CredentialsError(Trading212Error):
     retryable = False
 
 
+class Trading212IdentityError(Trading212Error):
+    retryable = False
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
+def account_identity(environment: str, account_id: object) -> tuple[str, str]:
+    if (
+        environment not in API_BASE_URLS
+        or type(account_id) not in (int, str)
+        or not str(account_id).strip()
+    ):
+        raise Trading212IdentityError("broker.account_unverified")
+    return environment, str(account_id).strip()
+
+
 class Trading212HTTPError(Trading212Error):
     """Keep the broker status without exposing its response body to settings."""
 
@@ -132,6 +151,10 @@ class Trading212ExportError(Trading212Error):
     """Raised when an asynchronous broker export is invalid or fails."""
 
 
+class Trading212ExportTerminated(Trading212ExportError):
+    pass
+
+
 class Trading212ExportSchemaError(Trading212ExportError):
     """A deterministic export contract failure that retrying cannot repair."""
 
@@ -156,7 +179,7 @@ def _profile_token(profile: str) -> str:
     return clean
 
 
-def _keychain_credentials(profile: str) -> tuple[str, str] | None:
+def _keychain_credentials(profile: str) -> Trading212Credentials | None:
     """Read one JSON credential pair without ever printing the secret."""
 
     import keyring
@@ -176,7 +199,7 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
     return _decode_credentials(profile, payload) if payload is not None else None
 
 
-def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
+def _decode_credentials(profile: str, text: str) -> Trading212Credentials:
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
@@ -190,20 +213,32 @@ def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
         raise Trading212CredentialsError(
             f"incomplete Trading 212 credentials in Keychain profile {profile!r}"
         )
-    return payload["api_key"].strip(), payload["api_secret"].strip()
+    if "environment" in payload and payload["environment"] not in ("live", "demo"):
+        raise Trading212CredentialsError(
+            f"invalid Trading 212 environment in Keychain profile {profile!r}"
+        )
+    return Trading212Credentials(
+        profile=profile,
+        api_key=payload["api_key"].strip(),
+        api_secret=payload["api_secret"].strip(),
+        environment=payload.get("environment"),
+    )
 
 
 class Trading212Credentials(DomainModel):
     profile: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
     api_secret: str = Field(min_length=1)
+    environment: Literal["live", "demo"] | None = None
 
-    def fingerprint(self) -> str:
-        canonical = json.dumps(
-            {"api_key": self.api_key, "api_secret": self.api_secret},
+    def keyring_json(self) -> str:
+        return json.dumps(
+            self.model_dump(by_alias=False, exclude={"profile"}, exclude_none=True),
             separators=(",", ":"),
         )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self.keyring_json().encode("utf-8")).hexdigest()[:12]
 
     @classmethod
     def from_sources(cls, profile: str) -> Self:
@@ -215,8 +250,7 @@ class Trading212Credentials(DomainModel):
                 f"missing credentials for profile {normalized!r}; configure Keychain "
                 f"service {service!r}, account {f'trading212:{normalized}'!r}"
             )
-        key, secret = keychain
-        return cls(profile=normalized, api_key=key, api_secret=secret)
+        return keychain
 
 
 def default_data_root() -> Path:
@@ -798,7 +832,9 @@ class Trading212Client:
                         )
                     return report
                 if status in FINISHED_EXPORT_STATUSES:
-                    raise Trading212ExportError(f"report {report_id} ended with status {status}")
+                    raise Trading212ExportTerminated(
+                        f"report {report_id} ended with status {status}"
+                    )
             if self._monotonic() >= deadline:
                 raise TimeoutError(
                     f"report {report_id} did not finish within {timeout_seconds:.0f} seconds"
@@ -828,6 +864,10 @@ class Trading212Client:
                     csv.writer(handle).writerow(sorted(REQUIRED_EXPORT_COLUMNS))
             _publish_export(temporary, destination)
             return destination
+        except httpx.RequestError as exc:
+            raise Trading212ExportError(
+                f"Trading 212 export download failed ({type(exc).__name__})"
+            ) from exc
         finally:
             if temporary.exists():
                 temporary.unlink()
@@ -920,6 +960,25 @@ def _write_private_json(path: Path, payload: Mapping[str, Any]) -> None:
     commit_bytes(path, content.encode())
 
 
+def _history_identity(data_root: Path, profile: str) -> tuple[str, str] | None:
+    root = data_root / _profile_token(profile)
+    metadata = latest_export_metadata(profile, data_root=data_root)
+    if metadata is not None:
+        return account_identity(metadata.get("environment"), metadata["account"].get("id"))
+    binding = root / "account_identity.json"
+    if binding.is_file():
+        saved = json.loads(binding.read_text(encoding="utf-8"))
+        return account_identity(saved["environment"], saved["id"])
+    latest = max((root / "snapshots").glob("snapshot_*.json"), default=None)
+    if latest is not None:
+        payload = json.loads(latest.read_text(encoding="utf-8"))
+        return account_identity(payload["environment"], payload["account_summary"].get("id"))
+    return None
+
+
+_BINDING_LOCK = Lock()
+
+
 class ManagedAccountStore:
     """Private state store for one broker profile."""
 
@@ -940,6 +999,51 @@ class ManagedAccountStore:
             durable_directory(path)
             with suppress(OSError):
                 path.chmod(0o700)
+
+    def has_account_history(self) -> bool:
+        return (
+            self.manifest_path.exists()
+            or (self.root / "account_identity.json").exists()
+            or any(self.snapshots_dir.glob("snapshot_*.json"))
+        )
+
+    def bind_account(
+        self, environment: str, account_id: object, selected_profiles: tuple[str, ...]
+    ) -> None:
+        identity = account_identity(environment, account_id)
+        with _BINDING_LOCK:
+            try:
+                prior = _history_identity(self.data_root, self.profile)
+                if prior is not None and prior != identity:
+                    raise Trading212IdentityError("broker.account_changed")
+                for other in selected_profiles:
+                    if (
+                        _profile_token(other) != self.profile
+                        and _history_identity(self.data_root, other) == identity
+                    ):
+                        raise Trading212IdentityError("broker.duplicate_account")
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                AttributeError,
+                Trading212ExportError,
+            ) as exc:
+                raise Trading212IdentityError("broker.account_unverified") from exc
+            if prior is None:
+                if (
+                    self.cash_transactions_path.exists()
+                    or self.live_cash_transactions_path.exists()
+                    or self.partial_history_path.exists()
+                    or any(self.root.glob("pending_*.json"))
+                    or any(self.exports_dir.glob("*.csv"))
+                ):
+                    raise Trading212IdentityError("broker.account_unverified")
+                _write_private_json(
+                    self.root / "account_identity.json",
+                    {"environment": environment, "id": identity[1]},
+                )
 
     def export_destination(self, *, report_id: int, start: date, end: date) -> Path:
         return self.exports_dir / (
@@ -1048,8 +1152,12 @@ class ManagedAccountStore:
     def read_cash_transactions(self) -> list[dict[str, Any]]:
         """Read the cached official cash-movement feed for this profile."""
 
+        items, _ = self.read_cash_history()
+        return items
+
+    def read_cash_history(self) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
         if not self.cash_transactions_path.is_file():
-            return []
+            return [], {}
         try:
             payload = json.loads(self.cash_transactions_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -1057,7 +1165,13 @@ class ManagedAccountStore:
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise Trading212ExportError("cached cash transaction history has invalid items")
-        return items
+        currencies = payload.get("reference_currencies", {})
+        if not isinstance(currencies, dict) or not all(
+            isinstance(values, list) and all(isinstance(value, str) for value in values)
+            for values in currencies.values()
+        ):
+            raise Trading212ExportError("cached cash transaction history has invalid currencies")
+        return items, currencies
 
     def write_cash_transactions(
         self,
@@ -1464,9 +1578,10 @@ def _compare_positions(
         identity = f"isin:{isin}" if isin else f"ticker:{ticker}"
         if identity.endswith(":") or not quantity:
             continue
-        if "sell" in action or action == "stock split close":
+        side = trade_side(action)
+        if side == "sell" or action == "stock split close":
             delta = -quantity
-        elif "buy" in action or action == "stock split open":
+        elif side == "buy" or action == "stock split open":
             delta = quantity
         else:
             continue
@@ -1621,7 +1736,9 @@ __all__ = [
     "Trading212CredentialsError",
     "Trading212Error",
     "Trading212ExportError",
+    "Trading212IdentityError",
     "Trading212ReconciliationError",
+    "account_identity",
     "broker_snapshot_reconciliation",
     "default_data_root",
     "export_window",

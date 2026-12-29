@@ -302,10 +302,13 @@ export function renderToolField(tool: string, output: Json, pointer: string, loc
   const formatted = pageFormat ?? formatField(tool, row, locale);
   if (!formatted) return null;
   const {parent, field} = row;
+  const components = tool === "portfolio_overview" && parent === data ? objects(data.components) : [];
+  const account = components.length === 1 && components[0].scope === output.scope ? components[0] : parent;
   const pageDate = pageFormat && (tool === "sector_headline" && parent.instant ? dateText(parent.instant) : tool === "market_sector" && field === "weight" ? dateText(data.weights_as_of) :
     dateText(parent.date) || dateText(data.day) || dateText(data.finished_at));
   const date = pageDate || dateText(parent.observed_at) || dateText(parent.as_of) || dateText(parent.date)
-    || dateText(field.includes("pnl") ? parent.pnl_as_of : parent.values_as_of) || dateText(data.broker_as_of);
+    || (field === "unrealized_pnl_gbp" && dateText(account.unrealized_pnl_as_of))
+    || dateText(field.includes("pnl") ? account.pnl_as_of : account.values_as_of) || dateText(data.broker_as_of);
   const fxWindow = tool === "holding_fx_split" && ["invest","isa"].includes(str(parent.scope))
     ? object(object(data.accounts)[str(parent.scope)]) : {};
   const datedItem = (tool==="daily_returns" || tool==="selected_daily") && (row.group==="worst_day" || row.group==="largest_move" || row.group==="items");

@@ -238,3 +238,52 @@ def test_invest_to_isa_transfer_preserves_total_but_requires_both_legs(
     assert Decimal(str(point["isaNetContributionsGbp"])) == Decimal("86.25")
     assert Decimal(str(point["totalNetContributionsGbp"])) == Decimal("180.00")
     assert point["totalNetPnlGbp"] == point["totalTwr"] == 0
+
+
+@pytest.mark.parametrize(
+    ("round_trip", "transfer", "capital"),
+    [
+        pytest.param(True, False, 1600, id="deposit-and-withdrawal"),
+        pytest.param(False, True, 1100, id="internal-transfer"),
+        pytest.param(True, True, 1600, id="both"),
+        pytest.param(False, False, 1100, id="no-flows"),
+    ],
+)
+def test_combined_return_preserves_time_in_market_when_net_flow_is_zero(
+    tmp_path: Path, round_trip: bool, transfer: bool, capital: int
+) -> None:
+    observed = "2026-01-06T20:00:00Z"
+    rows = [invest_row("Deposit", "2026-01-05 08:00:00", "1000", rid="opening")]
+    if round_trip:
+        rows.extend(
+            [
+                invest_row("Deposit", "2026-01-06 05:00:00", "1000", rid="deposit"),
+                invest_row("Withdrawal", "2026-01-06 15:00:00", "-1000", rid="withdrawal"),
+            ]
+        )
+    rows.append(invest_row("Interest on cash", "2026-01-06 18:00:00", "100", rid="profit"))
+    invest = _replay(
+        tmp_path / "invest.csv",
+        rows,
+        "1050" if transfer else "1100",
+        observed,
+        transfer="-50" if transfer else None,
+    )
+    isa = _replay(
+        tmp_path / "isa.csv",
+        [invest_row("Deposit", "2026-01-05 08:00:00", "100", rid="isa")],
+        "150" if transfer else "100",
+        observed,
+        transfer="50" if transfer else None,
+    )
+    assert invest.performance_eligible and isa.performance_eligible
+    invest_csv = invest.content.decode()
+    point = nav_series(invest_csv, isa.content.decode(), include_daily_returns=True)[-1]
+    assert point["totalNetContributionsGbp"] == 1100
+    assert point["totalNetPnlGbp"] == 100
+    assert point["totalDailyReturn"] == pytest.approx(100 / capital)
+    assert point["totalTwr"] == pytest.approx(100 / capital)
+    if not transfer:
+        single = nav_series(invest_csv, "")[-1]
+        assert single["totalTwr"] == pytest.approx(100 / (capital - 100))
+        assert single["totalTwr"] == pytest.approx(point["investTwr"])

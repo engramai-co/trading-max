@@ -981,7 +981,7 @@ def test_exact_listing_spreads_illiquid_gdr_return_across_market_dates(
     assert float(rows[-1]["TWRWealth"]) == 1.16
 
 
-def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) -> None:
+def test_post_sale_close_cannot_confirm_a_missing_sale_day_quote(tmp_path: Path) -> None:
     export_path = tmp_path / "closed.csv"
     pd.DataFrame(
         [
@@ -1023,7 +1023,7 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
         ]
     ).to_csv(export_path, index=False)
     days = pd.bdate_range("2026-01-02", "2026-01-16")
-    requested_ends = []
+    cache = HistoricalListingCache(tmp_path / "listings")
 
     def history(symbol: str, _start, end) -> pd.DataFrame:
         if symbol == "GBPUSD=X":
@@ -1032,16 +1032,13 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
                 index=days,
             )
         if symbol == "CLOSED":
-            requested_ends.append(end)
-            if end != pd.Timestamp("2026-01-06").date():
-                return pd.DataFrame()
             return pd.DataFrame(
                 {
                     "Close": [10.0, 12.0],
                     "Stock Splits": [0.0, 0.0],
                 },
-                index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
-            )
+                index=pd.to_datetime(["2026-01-05", "2026-01-07"]),
+            ).loc[: pd.Timestamp(end)]
         return pd.DataFrame()
 
     result = reconstruct_historical_nav(
@@ -1054,14 +1051,18 @@ def test_closed_position_market_history_stops_after_final_trade(tmp_path: Path) 
             "positions": [],
         },
         history_loader=history,
+        listing_cache=cache,
     )
 
     assert result.stale_prices == ()
     assert result.symbols == {"isin:US0000000002": "CLOSED"}
-    assert requested_ends == [pd.Timestamp("2026-01-06").date()]
+    assert not list(cache.directory.glob("*.json"))
 
 
-def test_closed_position_retries_full_window_for_later_forward_split(tmp_path: Path) -> None:
+@pytest.mark.parametrize("split", [10.0, 1.25, 1.05])
+def test_post_sale_split_preserves_daily_nav_returns_and_drawdown(
+    tmp_path: Path, split: float
+) -> None:
     export_path = tmp_path / "forward-split.csv"
     pd.DataFrame(
         [
@@ -1105,48 +1106,85 @@ def test_closed_position_retries_full_window_for_later_forward_split(tmp_path: P
     days = pd.bdate_range("2026-01-02", "2026-01-12")
     requested_ends = []
 
-    def history(symbol: str, _start, end) -> pd.DataFrame:
-        if symbol == "GBPUSD=X":
-            return pd.DataFrame(
-                {"Close": 1.0, "Stock Splits": 0.0},
-                index=days,
-            )
-        if symbol == "FORWARD":
-            requested_ends.append(end)
-            if end == pd.Timestamp("2026-01-06").date():
+    def replay(factor: float):
+        def history(symbol: str, _start, end) -> pd.DataFrame:
+            if symbol == "GBPUSD=X":
+                return pd.DataFrame({"Close": 1.0}, index=days)
+            if symbol == "FORWARD":
+                requested_ends.append(end)
                 return pd.DataFrame(
                     {
-                        "Close": [10.0, 12.0],
-                        "Stock Splits": [0.0, 0.0],
+                        "Close": [100.0 / factor, 120.0 / factor, 115.0 / factor],
+                        "Stock Splits": [0.0, 0.0, factor if factor != 1.0 else 0.0],
                     },
-                    index=pd.to_datetime(["2026-01-05", "2026-01-06"]),
-                )
-            return pd.DataFrame(
-                {
-                    "Close": [10.0, 12.0, 11.5],
-                    "Stock Splits": [0.0, 0.0, 10.0],
-                },
-                index=pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-09"]),
-            )
-        return pd.DataFrame()
+                    index=pd.to_datetime(["2026-01-05", "2026-01-06", "2026-01-09"]),
+                ).loc[: pd.Timestamp(end)]
+            return pd.DataFrame()
 
+        result = reconstruct_historical_nav(
+            export_path=export_path,
+            account={
+                "fetched_at": "2026-01-12T20:00:00Z",
+                "total_value_gbp": 120.0,
+                "cash_gbp": 120.0,
+                "investments_value_gbp": 0.0,
+                "positions": [],
+            },
+            history_loader=history,
+        )
+        assert result.symbols == {"isin:US0000000003": "FORWARD"}
+        assert result.performance_eligible
+        return [
+            (row["Date"], row["SyntheticNAVGBP"], row["DailyReturn"], row["Drawdown"])
+            for row in csv.DictReader(io.StringIO(result.content.decode()))
+        ]
+
+    assert replay(split) == replay(1.0)
+    assert requested_ends == [days[-1].date()] * 2
+
+
+@pytest.mark.parametrize(("close", "split_gain"), [(6.0, 10.0), (0.0, 0.0), (None, 0.0)])
+def test_split_while_held_restores_pre_split_prices_only(
+    tmp_path: Path, close: float | None, split_gain: float
+) -> None:
+    path = _export(tmp_path / "held-split.csv")
+    ledger = pd.read_csv(path).to_dict("records")
+    for leg, shares in [("close", 10.0), ("open", 20.0)]:
+        ledger.append(
+            {
+                **ledger[1],
+                "Action": f"Stock split {leg}",
+                "Time (UTC)": "2026-01-06T10:00:00Z",
+                "ID": leg,
+                "No. of shares": shares,
+                "Price / share": 0.0,
+                "Total": 0.0,
+            }
+        )
+    pd.DataFrame(ledger).to_csv(path, index=False)
+
+    def history(symbol, start, end):
+        frame = _history(symbol, start, end)
+        if symbol == "AAA":
+            frame["Close"] = [5.0, close]
+            frame["Stock Splits"] = [0.0, 2.0]
+        return frame
+
+    account = {**_account(quantity=20.0), "fetched_at": "2026-01-07T20:00:00Z"}
+    account["positions"][0]["current_value_gbp"] = 60.0
     result = reconstruct_historical_nav(
-        export_path=export_path,
-        account={
-            "fetched_at": "2026-01-12T20:00:00Z",
-            "total_value_gbp": 120.0,
-            "cash_gbp": 120.0,
-            "investments_value_gbp": 0.0,
-            "positions": [],
-        },
+        export_path=path,
+        account=account,
         history_loader=history,
     )
-
-    assert result.symbols == {"isin:US0000000003": "FORWARD"}
-    assert requested_ends == [
-        pd.Timestamp("2026-01-06").date(),
-        pd.Timestamp("2026-01-12").date(),
+    rows = list(csv.DictReader(io.StringIO(result.content.decode())))
+    assert [float(row["SyntheticNAVGBP"]) for row in rows] == [100, 100, 100 + split_gain, 110]
+    assert [float(row["DailyReturn"]) for row in rows[1:]] == [
+        0,
+        split_gain / 100,
+        (10 - split_gain) / 100,
     ]
+    assert [result.securities.securities[0].at(i) for i in range(4)] == [0, 0, split_gain, 10]
 
 
 def test_reconstructs_cash_flow_adjusted_history_and_broker_native_terminal_point(

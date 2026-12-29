@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { Holding } from "@/lib/types";
 import { allocationChartColours } from "../tests/fixtures/theme-colours";
 import { holdingSignals, SIGNAL_LIMIT } from "./attention";
+import { holdingListingKey } from "./holding-groups";
 import { COLOURED_HOLDINGS, holdingsLedger, overviewHoldingsState, overviewScopedHoldings, readingColumns } from "./overview-holdings-data";
 
 const holding = (ticker: string, value: number, extra: Partial<Holding> = {}) =>
-  ({ ticker, researchTicker: ticker, name: ticker + " Inc", account: "A", currentValueGbp: value, costGbp: value, pnlGbp: 0, pnlPct: 0, isFund: false, ...extra }) as Holding;
+  ({ ticker, researchTicker: ticker, name: ticker + " Inc", account: "A", currentValueGbp: value, allocationPct: 0.1, costGbp: value, pnlGbp: 0, pnlPct: 0, isFund: false, ...extra }) as Holding;
 const tickers = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
 
 describe("overview holdings ledger", () => {
@@ -19,9 +20,9 @@ describe("overview holdings ledger", () => {
     expect(ledger.rows[0]).toMatchObject({ value: 1100, colour: 0 });
     expect(ledger.rows.map((row) => row.colour)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, null, null]);
     expect(ledger.rest).toMatchObject({ count: 2, value: 1150 });
-    expect(ledger.rows.reduce((sum, row) => sum + row.weight, 0)).toBeCloseTo(1);
+    expect(ledger.rows.reduce((sum, row) => sum + row.weight!, 0)).toBeCloseTo(1);
     const coloured = ledger.rows.filter((row) => row.colour !== null);
-    expect(coloured.reduce((sum, row) => sum + row.weight, 0) + ledger.rest.weight).toBeCloseTo(1);
+    expect(coloured.reduce((sum, row) => sum + row.weight!, 0) + ledger.rest.weight!).toBeCloseTo(1);
   });
 
   it("gives each flagged holding beyond the eight its own colour, segment and signal link", () => {
@@ -29,7 +30,7 @@ describe("overview holdings ledger", () => {
     const facts = [{ kind: "score" as const, value: 7, severity: 83 }];
     const ledger = holdingsLedger({
       holdings,
-      signals: ["J", "K"].map((ticker) => ({ ticker, facts, href: "/research?ticker=" + ticker + "&view=technical", severity: 83 })),
+      signals: holdings.slice(-2).map((h, index) => ({ listingKey: holdingListingKey(h, index), ticker: h.ticker, facts, href: "/research?ticker=" + h.ticker + "&view=technical", severity: 83 })),
     });
     expect(ledger.rows.slice(-3)).toMatchObject([
       { ticker: "I", colour: null, facts: [] },
@@ -37,7 +38,7 @@ describe("overview holdings ledger", () => {
       { ticker: "K", colour: 9, facts, href: "/research?ticker=K&view=technical" },
     ]);
     expect(ledger.rest).toMatchObject({ count: 1, value: 600 });
-    expect(ledger.rows.reduce((sum, row) => sum + row.weight, 0)).toBeCloseTo(1);
+    expect(ledger.rows.reduce((sum, row) => sum + row.weight!, 0)).toBeCloseTo(1);
   });
 
   it("orders groups by total class weight and lists every fund and stock in its group", () => {
@@ -47,7 +48,7 @@ describe("overview holdings ledger", () => {
     ];
     const before = holdingsLedger({ holdings, signals: [] });
     expect(before.groups.map(({ kind }) => kind)).toEqual(["funds", "stocks"]);
-    const after = holdingsLedger({ holdings, signals: [{ ticker: "F4", facts: [], href: "/holdings", severity: 45 }] });
+    const after = holdingsLedger({ holdings, signals: [{ listingKey: holdingListingKey(holdings[9], 9), ticker: "F4", facts: [], href: "/holdings", severity: 45 }] });
     expect(after.groups.map(({ kind, rows }) => [kind, rows.map((row) => row.ticker)])).toEqual([
       ["funds", ["F0", "F1", "F2", "F3", "F4", "F5"]],
       ["stocks", ["S0", "S1", "S2", "S3", "S4"]],
@@ -171,7 +172,10 @@ it("reads a London equity baseline by its research listing", () => {
   expect(holdingsLedger({ holdings: [london], valuations, signals: [] }).rows[0]).toMatchObject({
     upside: 0.25, baselineId: "saved", href: "/research?ticker=SYN.L",
   });
-  expect(holdingsLedger({ holdings: [london, holding("SYN", 60, { researchTicker:"SYN" })], valuations, signals: [] }).rows[0].upside).toBeNull();
+  expect(holdingsLedger({ holdings: [london, holding("SYN", 60)], valuations, signals: [] }).rows).toMatchObject([
+    { ticker: "SYN.L", upside: 0.25, baselineId: "saved" },
+    { ticker: "SYN", upside: -0.4 },
+  ]);
 });
 
 describe("overview holdings availability state", () => {

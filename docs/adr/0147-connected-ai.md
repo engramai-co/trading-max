@@ -32,6 +32,12 @@ selected facts from retained publications and reject private or monetary
 facts. Keep at most 4,096 rows in `connected_ai_evidence` so verification
 can replay a disclosed fact only for its link and retained publication.
 
+For all-account reads, withhold direct weights, direct exposure and projected
+trade weights when the [published balances](0139-partial-account-publication.md)
+are retained or an account is retained or unavailable. Report
+`account_balances_not_aligned`. Single-account readings and independent facts
+such as trade dates remain available.
+
 Install `max-connector` from the [GitHub Release wheel](https://github.com/engramai-co/max-connector/releases/download/python-v0.2.0/max_connector-0.2.0-py3-none-any.whl)
 via `tool.uv.sources` with the SHA-256 pinned in `uv.lock`.
 

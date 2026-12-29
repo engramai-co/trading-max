@@ -107,13 +107,16 @@ def local_client(app):
 def workspace(tmp_path, monkeypatch, request):
     from tools.assistant_eval_fixture import build_eval_workspace
 
+    from .test_local_workspace import publish_balances
+
     root = tmp_path / "workspace"
-    publication = build_eval_workspace(root)
+    profiles = getattr(request, "param", ("invest", "isa"))
     app = create_app(
         Settings(data_root=root, api_token="synthetic-api", diagnostics_enabled=False),
         credential_store=InMemoryCredentialStore(),
     )
-    seed(app, publication.primary_snapshot_id, getattr(request, "param", ("invest", "isa")))
+    balances = publish_balances(app.state.store, profiles, source="on_demand:job")
+    seed(app, balances.run_id, profiles)
     monkeypatch.setattr(device, "request_code", AsyncMock(return_value=CODE))
     monkeypatch.setattr(device, "poll_for_credential", AsyncMock(return_value=MACHINE))
     monkeypatch.setattr(device, "unlink", AsyncMock(return_value=True))
@@ -124,10 +127,9 @@ def workspace(tmp_path, monkeypatch, request):
     )
     monkeypatch.setattr(manager, "MachineLink", TestLink)
     with local_client(app) as client:
-        response = client.post(
-            "/v1/local-workspace/confirm", json={"runId": publication.primary_snapshot_id}
-        )
+        response = client.post("/v1/local-workspace/confirm", json={"runId": balances.run_id})
         assert response.status_code == 200 and response.json()["confirmed"], response.text
+        build_eval_workspace(root)
         yield client, app
 
 
