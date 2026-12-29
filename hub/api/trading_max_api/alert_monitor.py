@@ -46,7 +46,13 @@ from trading_max.research.venues import (
     yahoo_venue_metadata,
 )
 
-from .india_sessions import INDIA_END, INDIA_START, INDIAN_EXCHANGES, india_sessions
+from .india_sessions import (
+    INDIA_END,
+    INDIA_START,
+    INDIAN_EXCHANGES,
+    india_calendar_known,
+    india_sessions,
+)
 from .models import ResearchAlert, SnapshotManifest
 from .sector_sessions import MARKETS, XSHG_END, XSHG_START, exchange_sessions
 
@@ -154,6 +160,8 @@ def classify_session_clock(
         return None
     if cache is not None and calendar in cache:
         return cache[calendar]
+    if calendar in INDIAN_EXCHANGES and not india_calendar_known(calendar, now):
+        return None
     clock = classify_market_clock(calendar, now, provider)
     result = clock if clock.coverage_known else None
     if cache is not None:

@@ -1206,6 +1206,50 @@ def test_plain_health_probe_skips_freshness_collector_and_reads_instruments_once
     assert instrument_calls == 1
 
 
+@pytest.mark.parametrize(
+    "instant, expected",
+    [
+        ("2027-01-01T05:15Z", ["SYN.BO", "SYN.NS"]),
+        ("2027-01-04T04:00Z", ["SYN.BO", "SYN.NS"]),
+        ("2027-01-04T05:15Z", ["SYN.BO", "SYN.NS", "SYN.SS"]),
+        ("2027-01-04T10:00Z", []),
+        ("2027-01-26T05:15Z", ["SYN.SS"]),
+        ("2027-10-29T05:15Z", ["SYN.SS"]),
+        ("2028-01-03T05:15Z", []),
+    ],
+)
+def test_2027_live_alerts_only_during_verified_sessions(tmp_path, instant, expected):
+    now = datetime.fromisoformat(instant)
+    manifest = SnapshotManifest(
+        run_id="run-asia", created_at=now, scope="all", source="synthetic", artifacts=[]
+    )
+    triggered = []
+    currencies = {"SYN.NS": "INR", "SYN.BO": "INR", "SYN.SS": "CNY"}
+    research = SimpleNamespace(
+        instruments=lambda _: [
+            SimpleNamespace(
+                ticker=ticker, exchange="", bloomberg_ticker="", held=ticker != "SYN.BO"
+            )
+            for ticker in currencies
+        ],
+        alerts=_record_live_alerts(triggered),
+    )
+    quotes = {
+        ticker: {"price": 100, "currency": currency, "asOf": now.isoformat()}
+        for ticker, currency in currencies.items()
+    }
+    monitor = AlertMonitor(
+        SimpleNamespace(latest_manifest=lambda: manifest),
+        research,
+        LiveAlertStore(tmp_path, now=lambda: now),
+        enabled=True,
+        quote_provider=SequencedQuotes([quotes]),
+        now=lambda: now,
+    )
+    monitor.run_once()
+    assert sorted(triggered) == expected
+
+
 def test_asian_mic_calendars_and_unknown_exchange_handling(tmp_path: Path) -> None:
     manifest = SnapshotManifest(
         run_id="run-asia",
