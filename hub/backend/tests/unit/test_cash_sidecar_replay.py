@@ -4,7 +4,12 @@ import json
 
 import pandas as pd
 import pytest
-from trading_max.analytics.historical_nav import reconstruct_historical_nav
+from trading_max.analytics.historical_nav import (
+    _supplemental_cash_events,
+    _trade_columns,
+    reconstruct_historical_nav,
+)
+from trading_max.analytics.ledger import load_transactions
 from trading_max.analytics.nav import append_valuation
 from trading_max.ingestion.brokers.trading212 import merge_export_csv_files
 
@@ -78,7 +83,13 @@ def test_friday_matches_leave_weekend_transfers_in_native_returns(tmp_path, reve
 
 @pytest.mark.parametrize(
     "second, amount, export_time",
-    [("00", -20, None), ("01", -20, None), ("00", -20, "14:05:00"), ("00", -50, "14:00:00")],
+    [
+        ("00", -20, None),
+        ("01", -20, None),
+        ("00", -20, "14:05:00"),
+        ("00", -50, "14:00:00"),
+        ("01", -50, "14:00:00"),
+    ],
 )
 def test_transfer_near_wallet_conversion_remains_external(tmp_path, second, amount, export_time):
     export = tmp_path / "export.csv"
@@ -121,3 +132,48 @@ def test_transfer_near_wallet_conversion_remains_external(tmp_path, second, amou
     row = list(csv.DictReader(io.StringIO(result.content.decode())))[-1]
     assert float(row["ExternalFlowGBP"]) == amount
     assert float(row["DailyReturn"]) == 0
+
+
+def test_identified_deposit_does_not_hide_wallet_pair(tmp_path):
+    export = tmp_path / "cash.csv"
+    export.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\nDeposit,2026-01-05 14:00:00,20,GBP,in\n"
+    )
+    items = [
+        _cash("DEPOSIT", "in", "05T14:00:00", 20),
+        _cash("WITHDRAW", "from-gbp", "05T14:00:00", -50),
+        _cash("DEPOSIT", "to-usd", "05T14:00:00", 100, "USD"),
+    ]
+    sidecar = tmp_path / "cash.json"
+    sidecar.write_text(json.dumps({"items": items}))
+
+    events = _supplemental_cash_events(sidecar, _trade_columns(load_transactions([export])))
+    assert [(event.amount, event.external_flow, event.withdrawal) for event in events] == [
+        (-50, False, False),
+        (100, False, False),
+    ]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("same_second", ["DEPOSIT", "INTEREST_ON_FREE_CASH"])
+def test_interest_and_deposit_share_a_second_without_sharing_a_match(
+    tmp_path, reverse, same_second
+):
+    export = tmp_path / "cash.csv"
+    rows = [
+        "Deposit,2026-01-09 14:00:00,5,GBP,in\n",
+        "Interest on cash,2026-01-09 14:00:00,5,GBP,interest\n",
+    ]
+    export.write_text(
+        "Action,Time (UTC),Total,Currency (Total),ID\n" + "".join(rows[::-1] if reverse else rows)
+    )
+    items = [_cash(same_second, "same-second", "09T14:00:00", 5)]
+    if same_second == "DEPOSIT":
+        items.append(_cash("TRANSFER", "weekend", "10T10:00:00", 5))
+    else:
+        items.append(_cash("DEPOSIT", "delayed", "09T14:00:01", 5))
+    sidecar = tmp_path / "cash.json"
+    sidecar.write_text(json.dumps({"items": items}))
+
+    events = _supplemental_cash_events(sidecar, _trade_columns(load_transactions([export])))
+    assert [event.timestamp.day for event in events] == ([10] if same_second == "DEPOSIT" else [])

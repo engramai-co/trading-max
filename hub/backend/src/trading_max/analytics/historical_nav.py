@@ -1142,7 +1142,6 @@ def _supplemental_cash_events(
         _check_cash_only_currencies(raw_values, extra, required_currency)
     api_events: dict[int, dict[str, Any]] = {}
     by_reference: dict[str, list[int]] = defaultdict(list)
-    wallet_legs: dict[pd.Timestamp, list[int]] = defaultdict(list)
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             continue
@@ -1171,8 +1170,25 @@ def _supplemental_cash_events(
         }
         if reference := _identifier(item.get("reference")):
             by_reference[reference].append(index)
-        if event_type in {"DEPOSIT", "WITHDRAW"}:
-            wallet_legs[timestamp].append(index)
+
+    by_second: dict[tuple[pd.Timestamp, str, int, bool], list[pd.Timestamp]] = defaultdict(list)
+    for row in transactions.itertuples(index=False):
+        if matches := by_reference.get(_identifier(getattr(row, "ID", None))):
+            del api_events[matches.pop()]
+            continue
+        external = str(row.Action).strip().lower() in EXTERNAL_FLOW_ACTIONS
+        signature = (
+            row.Time.floor("s"),
+            str(row.TotalCurrency),
+            round(float(row.TotalN) * 100),
+            external,
+        )
+        by_second[signature].append(row.BusinessDate)
+
+    wallet_legs: dict[pd.Timestamp, list[int]] = defaultdict(list)
+    for index, event in api_events.items():
+        if event["type"] in {"DEPOSIT", "WITHDRAW"}:
+            wallet_legs[event["timestamp"]].append(index)
 
     conversion_legs: set[int] = set()
     for legs in wallet_legs.values():
@@ -1181,27 +1197,25 @@ def _supplemental_cash_events(
             if left["type"] != right["type"] and left["currency"] != right["currency"]:
                 conversion_legs.update(legs)
 
-    by_second: dict[tuple[pd.Timestamp, str, int], list[pd.Timestamp | None]] = defaultdict(list)
-    for row in transactions.itertuples(index=False):
-        if matches := by_reference.get(_identifier(getattr(row, "ID", None))):
-            del api_events[matches.pop()]
+    for index in list(api_events):
+        if index in conversion_legs:
             continue
-        signature = row.Time.floor("s"), str(row.TotalCurrency), round(float(row.TotalN) * 100)
-        external = str(row.Action).strip().lower() in EXTERNAL_FLOW_ACTIONS
-        by_second[signature].append(row.BusinessDate if external else None)
-
-    for index in sorted(api_events, key=lambda i: i in conversion_legs):
         event = api_events[index]
-        signature = event["timestamp"].floor("s"), event["currency"], round(event["amount"] * 100)
+        signature = (
+            event["timestamp"].floor("s"),
+            event["currency"],
+            round(event["amount"] * 100),
+            event["type"] in EXTERNAL_CASH_TYPES,
+        )
         if rows := by_second.get(signature):
             rows.pop()
             del api_events[index]
 
     by_day = Counter(
         (day, currency, pennies)
-        for (_, currency, pennies), days in by_second.items()
+        for (_, currency, pennies, external), days in by_second.items()
+        if external
         for day in days
-        if day is not None
     )
     result: list[SupplementalCashEvent] = []
     for index, event in api_events.items():
