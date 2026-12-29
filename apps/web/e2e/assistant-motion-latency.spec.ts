@@ -733,7 +733,7 @@ for (const { rootFontSize, scale } of [
       let maxLowerAnchorShiftPx = 0;
       let alwaysConnected = true;
       let frameCount = 0;
-      let active = true;
+      let sampleFrame: number;
 
       const sample = () => {
         frameCount += 1;
@@ -749,15 +749,17 @@ for (const { rootFontSize, scale } of [
         if (userShift > maxUserShiftPx) maxUserShiftPx = userShift;
         if (turnShift > maxTurnTopShiftPx) maxTurnTopShiftPx = turnShift;
         if (composerShift > maxLowerAnchorShiftPx) maxLowerAnchorShiftPx = composerShift;
-        if (active) requestAnimationFrame(sample);
+        sampleFrame = requestAnimationFrame(sample);
       };
-      requestAnimationFrame(sample);
+      sampleFrame = requestAnimationFrame(sample);
 
       (window as SyntheticChatWindow).__mxFrameProbe = {
         stop: async () => {
-          await new Promise<void>(resolve => window.setTimeout(resolve, 360));
-          active = false;
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const sampleUntil = performance.now() + 360;
+          for (let frame = 0; frame < 4 || performance.now() < sampleUntil; frame++) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          }
+          cancelAnimationFrame(sampleFrame);
           const finalBody = host.querySelector<HTMLElement>("[data-turn-body]");
           const bodyRect = finalBody?.getBoundingClientRect();
           const children = finalBody ? Array.from(finalBody.children) as HTMLElement[] : [];
