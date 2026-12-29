@@ -16,6 +16,10 @@ In [`hub/backend/src/trading_max/portfolio_math/_calendar.py`](../../hub/backend
 
 ### 2. ECMAScript Scalar, Timestamp, and ISO Parsing Rules
 
+For range selection, both implementations interpret legacy ISO snapshot times
+without an offset as UTC. Explicit offsets are preserved. Benchmark comparisons
+use the published daily `close` and leave gaps where a close is missing.
+
 In [`hub/backend/src/trading_max/portfolio_math/_js.py`](../../hub/backend/src/trading_max/portfolio_math/_js.py):
 
 | Rule | Symbol | Specification |

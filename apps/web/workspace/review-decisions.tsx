@@ -140,24 +140,6 @@ export function pendingOutcome(row: TradeDecision, horizon: Horizon, days: numbe
   return t("等待数据", "Awaiting data");
 }
 
-export function latestDecisions(reviews: DashboardLens["decisionReviews"], limit = 8) {
-  const accounts = (["A", "B"] as const).map((code) => [code, reviews?.[code]] as const);
-  const rows = accounts
-    .flatMap(([code, review]) => (review?.decisions ?? []).map((row) => ({ ...row, account: code })))
-    .sort((a, b) => b.date.localeCompare(a.date) || (b.amountGbp ?? 0) - (a.amountGbp ?? 0));
-  const kept = rows.filter(observing);
-  const count = accounts.reduce(
-    (sum, [, review]) => sum + (review?.observingCount ?? (review?.decisions ?? []).filter(observing).length),
-    0,
-  );
-  return {
-    watchingCount: count,
-    watching: [...new Set(kept.map((row) => row.ticker))],
-    watchingMore: count > kept.length,
-    recent: rows.filter((row) => !observing(row)).slice(0, limit),
-  };
-}
-
 export function verdictWord(side: "buy" | "sell", effect: number, t: Copy) {
   const rounded = Math.round(effect);
   if (!rounded) return "";

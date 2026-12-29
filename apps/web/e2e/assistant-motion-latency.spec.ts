@@ -977,6 +977,7 @@ for (const { rootFontSize, scale } of [
       streamIdx += 1;
       expectedTurns += 1;
       await expect(panel.locator(".mx-turn-assistant")).toHaveCount(expectedTurns);
+      await expect(panel.locator(".mx-turn-assistant").last().locator(".mx-reading-line")).toHaveCount(4);
     }
     expect(await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 40)).toBe(true);
 

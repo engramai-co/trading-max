@@ -169,6 +169,23 @@ def test_one_failed_comparison_is_retried_without_losing_other_notices(desk, mon
     assert calls == ["OTHER", "SYNM", "OTHER"]
 
 
+def test_uncomparable_model_is_cached_for_the_snapshot(desk, monkeypatch):
+    client, _, switch, _ = desk
+    switch.evidence_notices_enabled = True
+    view, body = inputs(client)
+    save(client, view, body["scenarios"])
+    calls = []
+
+    def uncomparable(ticker, *args, **kwargs):
+        calls.append(ticker)
+        raise HTTPException(status_code=422)
+
+    monkeypatch.setattr(valuation_notices, "family_valuation_preview", uncomparable)
+    assert notices(client)["notices"] == []
+    assert notices(client)["notices"] == []
+    assert calls == ["SYNM"]
+
+
 def test_comparison_does_not_hide_programming_errors(desk, monkeypatch):
     client, _, switch, _ = desk
     switch.evidence_notices_enabled = True

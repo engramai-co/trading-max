@@ -92,9 +92,13 @@ def _connections(request: Request) -> tuple[list[str], dict[str, str], datetime 
             deployment_mode=settings.deployment_mode,
         )
     except CredentialStoreError as exc:
-        raise HTTPException(
-            status_code=503, detail={"code": exc.code, "message": "Cannot read account credentials"}
-        ) from None
+        raise _credential_unavailable(exc) from None
+
+
+def _credential_unavailable(exc: CredentialStoreError) -> HTTPException:
+    return HTTPException(
+        status_code=503, detail={"code": exc.code, "message": "Cannot read account credentials"}
+    )
 
 
 def _synced_fingerprints(request: Request, full: JobRecord | None) -> dict[str, str] | None:
@@ -353,6 +357,8 @@ def first_refresh(request: Request) -> JobRecord:
         return jobs.get(active_job_id)
     try:
         return jobs.submit("all", skip_sync=False, tickers=[], trigger="on_demand")
+    except CredentialStoreError as exc:
+        raise _credential_unavailable(exc) from None
     except JobConflict as exc:
         active_job_id = jobs.active_job_id
         if active_job_id:

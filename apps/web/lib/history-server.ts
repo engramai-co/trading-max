@@ -1,5 +1,6 @@
 import "server-only";
 import { backendFetch } from "./backend";
+import { historySessionKey } from "./device-session-server";
 import { prepareHistory, type HistoryInput, type HistorySelection } from "@/lib/portfolio/prepared";
 
 type Prepared = ReturnType<typeof prepareHistory>;
@@ -39,16 +40,22 @@ function evictRun(runId: string) {
   }
 }
 
+async function checkHistory(runId: string) {
+  const check = await backendFetch(`/v1/dashboard/history?run_id=${encodeURIComponent(runId)}`, { method: "HEAD" });
+  if (!check.ok) {
+    if (check.status === 404) evictRun(runId);
+    throw new HistoryRequestError("History snapshot is unavailable", check.status);
+  }
+  return check;
+}
+
 export async function readPreparedHistory(selection: HistorySelection, retained = false): Promise<ClassifiedHistory> {
-  const key = JSON.stringify(selection);
+  const session = await historySessionKey();
+  const key = JSON.stringify([session, selection]);
   const cache = retainedCache.entries.has(key) ? retainedCache : liveCache;
   const existing = cache.entries.get(key);
   if (existing && existing.expires > Date.now()) {
-    const check = await backendFetch(`/v1/dashboard/history?run_id=${encodeURIComponent(selection.runId)}`, {method:"HEAD"});
-    if (!check.ok) {
-      if (check.status === 404) evictRun(selection.runId);
-      throw new HistoryRequestError("History snapshot is unavailable", check.status);
-    }
+    const check = await checkHistory(selection.runId);
     const archived = retained || cache === retainedCache || check.headers.get("X-History-Retained") === "1";
     if (cache.entries.get(key) === existing) {
       cache.entries.delete(key);
@@ -59,7 +66,10 @@ export async function readPreparedHistory(selection: HistorySelection, retained 
   if (existing) cache.entries.delete(key);
   const {pending} = retained || cache === retainedCache ? retainedCache : liveCache;
   const inFlight = pending.get(key);
-  if (inFlight) return inFlight;
+  if (inFlight) {
+    if (session) await checkHistory(selection.runId);
+    return inFlight;
+  }
   if (pending.size >= 4) throw new HistoryRequestError("History is busy. Please retry shortly.", 503);
   const promise = (async () => {
     const params = new URLSearchParams({ run_id: selection.runId, range: selection.range, scope: selection.scope });

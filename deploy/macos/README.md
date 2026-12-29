@@ -39,6 +39,34 @@ matching live broker identities. Missing or conflicting identities block
 sharing. A change of accounts or credentials requires disconnecting the old
 link, syncing, checking the totals and approving the new link.
 
+## Rehearse deployment account isolation
+
+Use a disposable Mac with synthetic data, the default paths and two separate
+logins. Run a trusted copy of the [offline check](../../tools/deployment_isolation.py)
+in each account, substituting the same service short name both times.
+
+```bash
+python3 -I tools/deployment_isolation.py service <service-user>
+python3 -I tools/deployment_isolation.py runner <service-user>
+```
+
+The first checks ownership and modes. Keep the service's `Library` and
+`Services/trading-max` private (0700), with no group or other writes on parent
+directories. The second checks the `tm-runner` identity, privileged groups and
+directory access. Neither command opens files in those directories, contacts
+a service or changes permissions. Check custom paths separately.
+
+Before any authorized change to production, record the following in private.
+
+1. Verify the runner process UID, no elevation or writable service tools, and
+   denial of a synthetic state file and Keychain item readable by the service.
+2. Verify the service can use both listeners while the runner cannot read
+   private data or enroll on either API or web, including through the private
+   proxy. A loopback bind alone is insufficient. Stop on any successful access.
+3. Rehearse a [service-owned poll](../../docs/adr/0152-rollback-hold-and-smoke.md),
+   compare deployed HEAD with the authorized release, force a smoke failure,
+   and verify rollback, hold and explicit resume. Record SHAs and outcomes only.
+
 ## Deploy
 
 ```bash
@@ -53,7 +81,7 @@ deploy/macos/deploy.sh <40-character-main-commit-sha>
 Cutover sequence:
 
 1. Capture service definitions and env under `state/secrets/deployment-backups`.
-2. Stop the three services, rotate oversized LaunchAgent logs by rename, snapshot non-secret model metadata.
+2. Try to restrict owned product logs to at most `0600`. Stop the three services, rotate oversized LaunchAgent logs by atomic swap, then snapshot non-secret model metadata.
 3. Retain the previous release and atomically switch `app` to the candidate.
 4. Run `configure-host.py --preserve-credentials` to replace the legacy root key with `TRADING_MAX_STATE_ROOT` in the bootstrap file. Apply additive migrations, start services and verify `/ready`, worker health and dynamic web routes. Before recording `healthy`, run the installed smoke and, if different, the protected-main smoke staged by `deploy.sh` (ops pins main for implicit releases and the target for explicit SHAs). Either failure triggers rollback.
 5. After `healthy` is recorded and before releasing `.deployment.lock`, run bounded cleanup of older release directories under `releases/` (warnings only; cleanup errors never fail or roll back the deploy).
@@ -66,11 +94,13 @@ Bootstrap env file (**sensitive** — mode `0600`; stricter `0400` preserved):
 ~/Library/Application Support/Trading Max/secrets/trading_max.env
 ```
 
-The web service requires an explicit `PORTFOLIO_BACKEND_TOKEN`. The file stores the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN`, and older hosts with deferred or preserved migration may retain unmigrated provider credentials. When troubleshooting, inspect only path, permissions and needed non-sensitive fields — never print the whole file. Provider secrets belong in the login Keychain under `com.engram.trading-max.credentials`. `deploy.sh` runs `configure-host.py --preserve-credentials` without opening Keychain; credential migration requires an explicit operator run in an unlocked login session.
+The file retains `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN` for Hub, web proxy and rollback compatibility, and older hosts with deferred or preserved migration may retain unmigrated provider credentials. When troubleshooting, inspect only path, permissions and needed non-sensitive fields — never print the whole file. Provider secrets belong in the login Keychain under `com.engram.trading-max.credentials`. `deploy.sh` runs `configure-host.py --preserve-credentials` without opening Keychain; credential migration requires an explicit operator run in an unlocked login session.
 
 The API and worker ignore provider keys in the environment. Reconnect via **Settings → Model connections** before upgrading an environment-only installation.
 
-`run-web.sh` clears inherited exports before starting Node. Tailnet discovery gets only the search path and optional Tailscale binary override. The server gets loopback binding, backend URL and token, host policy, state paths and cache scope. Only `PORTFOLIO_BACKEND_TOKEN` carries the internal token.
+`run-web.sh` clears inherited exports before starting Node. Tailnet discovery gets only the search path and optional Tailscale binary override. The default web server requires the existing `PORTFOLIO_BACKEND_TOKEN`. Only opt-in session mode withholds both tokens from Node. The standalone wrapper keeps the state path for the runtime heartbeat and gives the app an opaque cache scope. See [device sessions](../../docs/adr/0140-device-sessions.md) for browser and Hub acceptance gates.
+
+Before switching web modes, ensure all scheduled and release checks run from the release root with `TRADING_MAX_STATE_ROOT` set as in the release manager. The script generates a short-lived proof for its four product reads. No session is created.
 
 Defaults written by `configure-host.py`:
 
@@ -93,7 +123,8 @@ See [log redaction](../../docs/operations/logging-redaction.md) for the redactio
 
 ## Rollback and recovery
 
-Ops holds implicit upgrades after an explicit downgrade until a manual dispatch with `resume` enabled and `ref` empty. After a direct `--recover` rollback, manually dispatch **Deploy Trading Max** with `ref` set to the restored SHA to establish the hold before the next poll reinstalls the release. See [ADR-0152](../../docs/adr/0152-rollback-hold-and-smoke.md).
+- After a successful automatic rollback, `deploy.sh` exits with **80**. Ops skips automatic retries of that SHA and runs the restored version's smoke. A new release is eligible immediately. Manually dispatch **Deploy Trading Max** with the failed SHA in `ref` to retry it.
+- An explicit downgrade holds all implicit upgrades. After direct `--recover`, establish the same hold before the next poll by manually dispatching **Deploy Trading Max** with **hold** checked and the restored full SHA in **ref**. This works before the next tag exists. To resume, check only **resume** and leave **ref** empty. See [ADR-0152](../../docs/adr/0152-rollback-hold-and-smoke.md).
 
 **Before deploying:** verify backward compatibility of schema migrations, configuration and model-tier settings during release acceptance before upgrading (preflight target SHA reachability with `TRADING_MAX_DEPLOY_VALIDATE_ONLY=true deploy/macos/deploy.sh <sha>`). Because this profile keeps no state backup and never rewinds the database, keep retained release directories and private configuration backups under `state/secrets/deployment-backups` until acceptance and the rollback retention period end.
 

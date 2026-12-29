@@ -3,7 +3,7 @@
 import type { components } from "@/lib/api-schema";
 import { useQuery } from "@tanstack/react-query";
 import type { Reading } from "./evidence";
-import { abortReason } from "../abort";
+import { abortReason, signalAfterTimeout } from "../abort";
 import { useAssistant } from "./context";
 
 function drainReadingStream(
@@ -49,6 +49,12 @@ function drainReadingStream(
         if (settled) continue;
         if (parseChunk(value)) {
           settled = true;
+          const caller = signalAfterTimeout(signal);
+          if (caller !== signal) {
+            signal.removeEventListener("abort", onAbort);
+            signal = caller;
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
         }
       }
     } catch (error) {

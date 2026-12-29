@@ -38,7 +38,11 @@ fi
 
 typeset +x PATH TRADING_MAX_TAILSCALE_BINARY
 export PORTFOLIO_BACKEND_URL="${PORTFOLIO_BACKEND_URL:-http://127.0.0.1:8421}"
-export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:?run configure-host.py --preserve-credentials}"
+if [[ "${TRADING_MAX_WEB_SESSIONS:-}" == 1 ]]; then
+  export TRADING_MAX_WEB_SESSIONS
+else
+  export PORTFOLIO_BACKEND_TOKEN="${PORTFOLIO_BACKEND_TOKEN:?run configure-host.py --preserve-credentials}"
+fi
 export TRADING_MAX_DEPLOYMENT_MODE="${TRADING_MAX_DEPLOYMENT_MODE:-personal_tailnet}"
 export TRADING_MAX_STATE_ROOT="$STATE_ROOT"
 

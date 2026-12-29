@@ -1,6 +1,9 @@
 import "server-only";
 
 import { backendFetch, backendUrl } from "@/lib/backend";
+import { webSessionsEnabled } from "@/lib/device-session-server";
+import { isLoopbackHost } from "@/lib/local-workstation";
+import { isHostAllowed, parseAuthority, resolveHostPolicy } from "@/lib/web-entry-policy.mjs";
 
 export const PRIVATE_JSON_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -12,7 +15,7 @@ export const JSON_MEDIA_TYPES = ["application/json"] as const;
 
 const ALLOWED_FETCH_SITES = new Set(["same-origin", "none"]);
 
-function parseHttpOrigin(raw: string): string | null {
+export function parseHttpOrigin(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === "null") return null;
   try {
@@ -92,6 +95,16 @@ function expectedRequestOrigin(request: Request): string | null {
   }
 
   return requestHostOrigin(request, proto);
+}
+
+function privateOriginMatches(origin: string, expected: string) {
+  if (!origin.startsWith("https://")) return false;
+  const policy = resolveHostPolicy();
+  if (policy.mode !== "personal_tailnet") return false;
+  const source = parseAuthority(new URL(origin).host);
+  const target = new URL(expected);
+  return source && (isLoopbackHost(target.hostname) || source.canonical === target.host)
+    && (!policy.enforced || isHostAllowed(source, policy.entries));
 }
 
 function requestMediaType(request: Request): string | null {
@@ -174,11 +187,16 @@ export function validateWriteRequest(
     );
   }
 
-  const rawOrigin = fetchSite === null ? request.headers.get("origin") : null;
+  const session = webSessionsEnabled();
+  const rawOrigin = fetchSite === null || session ? request.headers.get("origin") : null;
+  if (session && request.method !== "GET" && !rawOrigin && fetchSite !== "same-origin") {
+    return privateJsonResponse({ detail: "Same-origin request required" }, { status: 403 });
+  }
   if (rawOrigin !== null) {
     const origin = parseHttpOrigin(rawOrigin);
     const expected = expectedRequestOrigin(request);
-    if (!origin || !expected || origin !== expected) {
+    if (!origin || !expected || (origin !== expected &&
+      !(fetchSite === "same-origin" && privateOriginMatches(origin, expected)))) {
       return Response.json(
         {
           detail: {

@@ -291,7 +291,6 @@ class OAuthCredentialVault:
                 stop=stop,
                 credential_ref=reference,
                 publish=publish,
-                durable=True,
             )
             try:
                 self._clear_unselected(reference, stop)

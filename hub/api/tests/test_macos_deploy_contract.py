@@ -167,7 +167,10 @@ def test_deploy_stages_pinned_protected_smoke(deployment_checkout, tmp_path: Pat
     scripts = source / "deploy/macos"
     scripts.mkdir(parents=True)
     (scripts / "release-manager.py").write_text(
-        "from pathlib import Path\nprint(Path(__file__).with_name('production-smoke.sh').read_text())"
+        "from pathlib import Path\n"
+        "smoke = Path(__file__).with_name('production-smoke.sh').read_text()\n"
+        "print(smoke)\n"
+        "raise SystemExit(80 if smoke == 'candidate' else 0)\n"
     )
     python = checkout / ".venv/bin/python"
     python.parent.mkdir(parents=True)
@@ -181,6 +184,7 @@ def test_deploy_stages_pinned_protected_smoke(deployment_checkout, tmp_path: Pat
     _git("push", "origin", "main", cwd=source)
     for ref, status, message in (
         (untrusted, 65, "smoke revision must be reachable"),
+        (revisions[0], 80, "candidate"),
         (revisions[1], 0, "pinned"),
         ("", 0, "newest"),
     ):
@@ -208,6 +212,22 @@ def test_production_smoke_checks_dynamic_web_routes() -> None:
     assert '"/analytics"' in script
 
 
+def test_scheduled_smoke_finds_the_default_service_state(tmp_path: Path) -> None:
+    secrets = tmp_path / "Library/Application Support/Trading Max/secrets"
+    secrets.mkdir(parents=True)
+    (secrets / "trading_max.env").write_text("TRADING_MAX_API_TOKEN=synthetic-secret\n")
+    script = PRODUCTION_SMOKE_SCRIPT.read_text().split("fetch_json() {")[0]
+    result = subprocess.run(
+        [shutil.which("zsh") or "/bin/bash", "-c", script + '[[ -n "$probe" ]]'],
+        cwd=ROOT,
+        env={"HOME": str(tmp_path), "PATH": os.defpath},
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == 0
+    assert not result.stdout and not result.stderr
+
+
 def test_cold_dashboard_has_its_own_deadline_and_failure_is_fatal() -> None:
     script = PRODUCTION_SMOKE_SCRIPT.read_text().split('health="$(fetch_json')[0]
     calls = """
@@ -222,7 +242,9 @@ fetch_json "$API_BASE/ready"
     dashboard = next(
         line
         for line in PRODUCTION_SMOKE_SCRIPT.read_text().splitlines()
-        if line.startswith('fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary"')
+        if line.lstrip().startswith(
+            'fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary"'
+        )
     )
     result = subprocess.run(
         [
@@ -265,6 +287,8 @@ _DEFAULT = object()
 def _run_production_smoke(
     *,
     overview_responder,
+    probe_root: Path | None = None,
+    legacy_checkout: Path | None = None,
     ready_payload: object = _DEFAULT,
     health_payload: object = _DEFAULT,
     dashboard_payload: object = _DEFAULT,
@@ -279,12 +303,15 @@ def _run_production_smoke(
     if zsh is None or node is None:
         pytest.skip("zsh and node are required to run production-smoke.sh")
 
+    version = "v1" if legacy_checkout else "v2"
     api_payloads: dict[str, object] = {
         "/health": {"status": "ok", "latestRunId": "run-synthetic-1"}
         if health_payload is _DEFAULT
         else health_payload,
         "/ready": {"status": "ready"} if ready_payload is _DEFAULT else ready_payload,
-        "/v2/dashboard/lens/overview?detail=summary": _valid_empty_overview(omit_default_lists=True)
+        f"/{version}/dashboard/lens/overview?detail=summary": _valid_empty_overview(
+            omit_default_lists=True
+        )
         if dashboard_payload is _DEFAULT
         else dashboard_payload,
         "/v1/research/status": {"runId": "run-synthetic-1", "artifacts": []},
@@ -311,6 +338,18 @@ def _run_production_smoke(
             self.wfile.write(body)
 
         def do_GET(self) -> None:
+            if probe_root and self.path.startswith(("/v1/", "/v2/", "/api/backend/")):
+                from trading_max.infrastructure.read_probe import valid_probe
+
+                if self.path.startswith(("/v1/", "/v2/")):
+                    proof = self.headers.get("Authorization", "").removeprefix("Bearer ")
+                else:
+                    proof = self.headers.get("Cookie", "").removeprefix(
+                        f"tm-device-{self.server.server_port}="
+                    )
+                if not valid_probe("synthetic-secret", proof):
+                    self.send_error(401)
+                    return
             if self.path in api_payloads:
                 raw = json.dumps(api_payloads[self.path]).encode("utf-8")
                 self._send(200, "application/json", raw)
@@ -338,9 +377,10 @@ def _run_production_smoke(
         base = f"http://127.0.0.1:{server.server_address[1]}"
         return subprocess.run(
             [zsh, str(PRODUCTION_SMOKE_SCRIPT)],
-            cwd=ROOT,
+            cwd=legacy_checkout or ROOT,
             env={
                 "PATH": os.environ.get("PATH", os.defpath),
+                **({"TRADING_MAX_STATE_ROOT": str(probe_root)} if probe_root else {}),
                 "TRADING_MAX_API_BASE": base,
                 "TRADING_MAX_WEB_BASE": base,
                 "TRADING_MAX_NODE_BINARY": node,
@@ -374,9 +414,24 @@ def _valid_empty_overview(*, omit_default_lists: bool = False) -> dict[str, obje
     return payload
 
 
+def test_scheduled_smoke_on_a_restored_v1_checkout(tmp_path: Path) -> None:
+    import json
+
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "contracts/openapi.json").write_text(
+        json.dumps({"paths": {"/v1/dashboard/lens/{view}": {}}})
+    )
+    raw = json.dumps(_valid_empty_overview()).encode()
+    result = _run_production_smoke(
+        overview_responder=lambda *_: (200, None, raw), legacy_checkout=tmp_path
+    )
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("omit_default_lists", [False, True])
 def test_production_smoke_accepts_valid_empty_portfolio_across_gzip_and_br(
     omit_default_lists: bool,
+    tmp_path: Path,
 ) -> None:
     import json
 
@@ -387,7 +442,10 @@ def test_production_smoke_accepts_valid_empty_portfolio_across_gzip_and_br(
             return 200, "br", _brotli_compress(node, raw_json)
         return 200, "gzip", gzip_mod.compress(raw_json)
 
-    result = _run_production_smoke(overview_responder=responder)
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets/trading_max.env").write_text("TRADING_MAX_API_TOKEN='synthetic-secret'\n")
+    result = _run_production_smoke(overview_responder=responder, probe_root=tmp_path)
+    assert "synthetic-secret" not in result.stdout + result.stderr
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Trading Max read-only production smoke passed" in result.stdout
 
@@ -523,7 +581,10 @@ def test_production_smoke_rejects_not_ready_and_null_api_payloads() -> None:
 
 
 @pytest.mark.skipif(not Path("/bin/zsh").exists(), reason="macOS launcher requires zsh")
-def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sessions", [False, True])
+def test_web_launcher_isolates_discovery_and_server_environments(
+    tmp_path: Path, sessions: bool
+) -> None:
     app = tmp_path / "app"
     node = app / ".node-runtime/node"
     node.parent.mkdir(parents=True)
@@ -536,6 +597,7 @@ def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path)
         "T212_ISA_ENVIRONMENT=demo\n"
         "TRADING_MAX_ALLOWED_HOSTS=alias.example\n"
         "TRADING_MAX_ENV=production\n"
+        f"TRADING_MAX_WEB_SESSIONS={int(sessions)}\n"
     )
     discovery = app / "deploy/macos/resolve-tailnet-hosts.mjs"
     discovery.parent.mkdir(parents=True)
@@ -548,7 +610,11 @@ def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path)
     server.parent.mkdir(parents=True)
     server.write_text(
         "import os\n"
-        "assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
+        "assert 'TRADING_MAX_API_TOKEN' not in os.environ\n"
+        "if os.environ.get('TRADING_MAX_WEB_SESSIONS') == '1':\n"
+        "    assert 'PORTFOLIO_BACKEND_TOKEN' not in os.environ\n"
+        "else:\n"
+        "    assert os.environ['PORTFOLIO_BACKEND_TOKEN'] == 'synthetic-secret'\n"
         "assert os.environ['TRADING_MAX_TAILNET_HOSTS'] == 'host.example'\n"
         "assert os.environ['TRADING_MAX_ALLOWED_HOSTS'] == 'alias.example'\n"
         "print(*sorted(set(os.environ) - {'_', 'LC_CTYPE', '__CF_USER_TEXT_ENCODING'}))\n"
@@ -569,7 +635,7 @@ def test_web_launcher_isolates_discovery_and_server_environments(tmp_path: Path)
     assert set(result.stdout.split()) == {
         "HOSTNAME",
         "PORT",
-        "PORTFOLIO_BACKEND_TOKEN",
+        "TRADING_MAX_WEB_SESSIONS" if sessions else "PORTFOLIO_BACKEND_TOKEN",
         "PORTFOLIO_BACKEND_URL",
         "TRADING_MAX_ALLOWED_HOSTS",
         "TRADING_MAX_DEPLOYMENT_MODE",

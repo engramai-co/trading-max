@@ -21,7 +21,7 @@ from trading_max.application.errors import StageExecutionError
 from trading_max.application.nav_stages import AccountNavStage
 from trading_max.application.research_stages import TypedPublishSnapshotStage
 from trading_max.application.stages import StageContext, StageRegistry
-from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE
+from trading_max.credentials import DEFAULT_CREDENTIAL_SERVICE, CredentialReadTimeout
 from trading_max.ingestion.brokers.trading212 import (
     BrokerAccountSummary,
     BrokerSnapshot,
@@ -820,6 +820,17 @@ def test_incomplete_or_old_data_never_passes_acceptance(local_client, failure):
     )
     assert response.status_code == 409
     assert not (app.state.settings.data_root / RECEIPT).exists()
+
+
+def test_refresh_reports_credential_timeout_during_job_submission(local_client):
+    client, app, _ = local_client
+    app.state.jobs.submit.side_effect = CredentialReadTimeout("internal detail")
+    response = client.post(
+        "/v1/local-workspace/refresh", json={}, headers={"Authorization": "Bearer synthetic-token"}
+    )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "credential_store_timeout"
+    assert "internal detail" not in response.text
 
 
 def test_refresh_resumes_active_job_without_submitting_again(local_client):

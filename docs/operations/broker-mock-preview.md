@@ -34,11 +34,11 @@ uv run python tools/serve_broker_preview.py \
 # Terminal 2: build and start standalone Next.js server
 npm --prefix apps/web run build
 TRADING_MAX_BROKER_PREVIEW=1 HOSTNAME=127.0.0.1 PORT=3415 \
-  PORTFOLIO_BACKEND_URL=http://127.0.0.1:8424 PORTFOLIO_BACKEND_TOKEN= \
+  PORTFOLIO_BACKEND_URL=http://127.0.0.1:8424 \
   node apps/web/.next/standalone/server.js
 ```
 
-Open <http://127.0.0.1:3415>. Keep `--web-port`, `PORT` and `PORTFOLIO_BACKEND_URL` aligned if overriding ports. Stop each process with `Ctrl-C`.
+To exercise automatic browser registration, set `TRADING_MAX_WEB_SESSIONS=1` on the preview web server. Open <http://127.0.0.1:3415>. Keep `--web-port`, `PORT` and `PORTFOLIO_BACKEND_URL` aligned if overriding ports. Stop each process with `Ctrl-C`.
 
 ## Playwright E2E suite
 

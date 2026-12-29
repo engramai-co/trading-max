@@ -220,10 +220,14 @@ def recovered_gaps(db, *, window=None):
 def snapshot(path: Path, now: datetime, week_start: int):
     with closing(reader(path)) as db:
         last = latest(db)
+        source = (
+            "SELECT * FROM issues LEFT JOIN stale_prices USING (id) "
+            if db.execute("PRAGMA table_info(stale_prices)").fetchone()
+            else "SELECT *, NULL AS stale_price_count FROM issues "
+        )
         issues = list(
             db.execute(
-                "SELECT * FROM issues LEFT JOIN stale_prices USING (id) "
-                "WHERE ended IS NULL OR ended >= ? ORDER BY started DESC",
+                source + "WHERE ended IS NULL OR ended >= ? ORDER BY started DESC",
                 (int(now.timestamp()) - 30 * DAY,),
             )
         )
