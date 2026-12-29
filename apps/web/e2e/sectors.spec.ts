@@ -877,7 +877,7 @@ test.describe("market index layer", () => {
     await page.addInitScript(() => localStorage.setItem("mantine-color-scheme-value", "light"));
     await mockIndices(page, { fail: true });
     await page.goto("/sectors?market=us");
-    await expect(page.locator(".mx-index-strip")).toContainText(/暂时无法读取指数|Indices are unavailable/);
+    await expect(page.locator(".mx-index-strip")).toHaveText([/暂时无法读取指数|Indices are unavailable/]);
     await expect(page.getByRole("heading", { level: 2, name: /市场指数|Market indices/ })).toHaveCount(1);
     await expect(page.locator(".mx-sector-block:visible, .mx-sector-list a:visible").first()).toBeVisible();
     await page.goto("/sectors?market=us&index=sp-500&range=MAX&compare=nasdaq-100");
