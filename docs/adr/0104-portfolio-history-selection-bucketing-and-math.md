@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Portfolio charts and metrics combine daily historical rows, 10-minute intraday broker observations, persisted outage reconstructions, and separate CFD balances across multiple ranges (`1D` through `ALL`, `YTD`) and scopes (`total`, `invest`, `isa`, `household`, `cfd`). The Hub API returns intraday series for Invest + ISA (`total`, historically called `A+B`) only and carries the latest CFD balance into daily rows. Both TypeScript (`apps/web/lib/portfolio/`, `apps/web/lib/chart-domain.ts`) and Python implement these calculations and must agree exactly.
+Portfolio charts and metrics combine daily historical rows, 10-minute intraday broker observations, persisted outage reconstructions, and separate CFD balances across multiple ranges (`1D` through `ALL`, `YTD`) and scopes (`total`, `invest`, `isa`, `household`, `cfd`). The Hub API projects intraday observations for Invest and ISA separately and together, and carries the latest CFD balance into daily rows. TypeScript (`apps/web/lib/portfolio/`, `apps/web/lib/chart-domain.ts`) and Python share parity fixtures for these calculations.
 
 ## Decision
 
@@ -17,7 +17,7 @@ Portfolio charts and metrics combine daily historical rows, 10-minute intraday b
    - `cfdAnchor` reads strictly the last daily row (`dailyRows.at(-1)`). A trailing `null` invalidates earlier CFD values (for example when FX conversion evidence is missing) rather than carrying stale balances forward. For `household` intraday views, the explicit historical CFD proxy (`cfdValue` and `cfdFlowOffset`) is added on top of `total` intraday rows and exposed as `carriedCfdValue`.
    - Persisted outage reconstructions keep `valuationSource: "reconstructed"` so charts and statistics can disclose estimates. At an exact timestamp collision, a non-reconstructed broker observation always wins over a reconstruction.
    - `dailyPrefix` contains only daily rows strictly earlier than `firstIntradayDay`; older daily records stay daily and never fill missed intraday broker slots.
-   - When `requireCashFlows` is true and any observation lacks `NetContributionsGbp`, `points` truncates at the last common accounting cutoff (`cashFlowCutoffAt`) so newer market values are never paired beside older P&L during a ledger change.
+   - When `requireCashFlows` is true and any observation lacks `NetContributionsGbp`, `pendingCashFlows` is true. If any point has contributions, keep points through the last such observation (`cashFlowCutoffAt`). If none do, retain all observed values and leave the cutoff and P&L null.
    - Both adjacent row indexes around a `valuationSource` or `NetContributionsGbp` transition are retained in `timeline.anchors` so thinning preserves source transitions without inventing gaps.
 
 2. **Calendar display bucketing, gap boundaries, and source strokes** (`apps/web/lib/portfolio/nav.ts`, `apps/web/lib/portfolio/series.ts`; tested in `apps/web/workspace/timeline-axis.test.ts`, `apps/web/workspace/portfolio-value-lines.test.ts`, `apps/web/e2e/chart-tooltip.spec.ts`):
@@ -57,7 +57,8 @@ Portfolio charts and metrics combine daily historical rows, 10-minute intraday b
    - `pnlsAt` looks up the first timestamped observation in `[instant, instant + SYNC_MS]` (`SYNC_MS = 5 * 60_000` ms, one live sync) from the full unthinned series on the period figure's cash-flow-adjusted basis, returning `null` if absent or non-exact. `PreparedHistory.openings` is included only when openings were requested.
 
 7. **Cross-language parity fixtures** (`apps/web/lib/portfolio/parity/cases.ts`, `parity.test.ts`):
-   - `backend/tests/fixtures/portfolio_math/typescript.json` pins 230 accounting, source provenance, raw coverage, DST transition, and weekend-fold scenarios (no holiday calendar is used; bank holidays stay regular weekdays). Display-only stroke sampling remains in the web unit suite.
+   - `hub/backend/tests/fixtures/portfolio_math/typescript.json` pins 230 accounting, source provenance, raw coverage, DST transition, and weekend-fold scenarios (no holiday calendar is used; bank holidays stay regular weekdays). Display-only stroke sampling remains in the web unit suite.
+   - `hub/backend/tests/portfolio_math/test_typescript_parity.py` compares finite nonzero floating-point expectations with `math.isclose` (`abs_tol=1e-9`, `rel_tol=1e-12`). Integers and the sign of zero must match exactly.
    - Fixtures serialize one JSON case per line with losslessly compacted timeline geometry so Git diffs stay localized; the generator test uses a 60-second timeout for shared CI runners.
 
 ## Consequences

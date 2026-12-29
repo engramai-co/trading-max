@@ -13,10 +13,12 @@ from typing import Any
 from trading_max.analytics.cfd import (
     PARSER_VERSION,
     CfdAnalysis,
+    CfdDecimalFormatError,
     CfdLedger,
     CfdParsedFile,
     analyse_cfd_ledger,
     combine_cfd_ledgers,
+    is_cfd_decimal_correction,
     parse_cfd_csv_bytes,
 )
 from trading_max.infrastructure.durable_files import commit_bytes as _atomic_write
@@ -136,9 +138,11 @@ class CfdImportStore:
 
     def _parsed_files(
         self, manifest: dict[str, Any], incoming: CfdParsedFile | None = None
-    ) -> list[CfdParsedFile]:
+    ) -> tuple[list[CfdParsedFile], dict[str, str], set[str]]:
         parsed = []
         registered = set()
+        pending = {}
+        replaced = set()
         for raw in manifest.get("files", []):
             if not isinstance(raw, dict):
                 raise RuntimeError("CFD import manifest contains an invalid file entry")
@@ -162,40 +166,63 @@ class CfdImportStore:
                         source_name=str(raw.get("filename") or path.name),
                     )
                 )
+            except CfdDecimalFormatError as exc:
+                if manifest.get("parser_version") == PARSER_VERSION:
+                    raise RuntimeError(str(exc)) from exc
+                if incoming and is_cfd_decimal_correction(content, incoming):
+                    replaced.add(digest)
+                    parsed.append(incoming)
+                else:
+                    pending[digest] = (
+                        f"{exc}. Re-upload the same CSV with only the decimal format corrected."
+                    )
             except ValueError as exc:
                 raise RuntimeError(f"CFD original is no longer parseable for {digest}") from exc
         status = self._status(manifest)
+        checked = (raw for raw in manifest["files"] if raw["sha256"] not in pending)
         if any(
             raw.get("raw_rows") != file.raw_row_count
             or raw.get("canonical_events") != len(file.events)
-            for raw, file in zip(manifest["files"], parsed, strict=True)
+            for raw, file in zip(checked, parsed, strict=True)
         ):
             raise RuntimeError("CFD import manifest disagrees with original row counts")
-        if parsed and manifest.get("parser_version") not in {
+        if registered and manifest.get("parser_version") not in {
             "trading212-cfd-csv-v1",
             "trading212-cfd-csv-v2",
             "trading212-cfd-csv-v3",
+            "trading212-cfd-csv-v4",
             PARSER_VERSION,
         }:
             raise RuntimeError("CFD import manifest contains an unsupported parser version")
+        pending_rows = manifest.get("summary", {}).get("pending_rows", 0)
+        if pending_rows and pending_rows != sum(
+            raw["raw_rows"]
+            for raw in manifest["files"]
+            if raw["sha256"] in pending or raw["sha256"] in replaced
+        ):
+            raise RuntimeError("CFD import manifest disagrees with pending row counts")
         if (
-            manifest.get("parser_version") == "trading212-cfd-csv-v3"
+            not pending
+            and manifest.get("parser_version") == "trading212-cfd-csv-v3"
             and len({row.event_id for file in parsed for row in file.events})
-            != status["unique_events"]
+            != manifest["summary"].get("legacy_unique_events", status["unique_events"])
         ):
             raise RuntimeError("CFD original rows disagree with the previous ledger count")
         if (
-            (parsed and status["unique_events"] <= 0)
+            (registered and status["unique_events"] <= 0)
             or status["duplicate_events"] < 0
-            or status["unique_events"] + status["duplicate_events"] != status["total_raw_rows"]
+            or status["unique_events"] + status["duplicate_events"] + pending_rows
+            != status["total_raw_rows"]
         ):
             raise RuntimeError("CFD import manifest contains inconsistent event counts")
-        return parsed
+        return parsed, pending, replaced
 
     def ledger_and_status(self) -> tuple[CfdLedger | None, dict[str, Any]]:
         with self._lock:
             manifest = self._manifest()
-            parsed = self._parsed_files(manifest)
+            parsed, pending, _ = self._parsed_files(manifest)
+            if pending:
+                raise RuntimeError(next(iter(pending.values())))
             if not parsed:
                 return None, self._status(manifest)
             ledger = combine_cfd_ledgers(parsed)
@@ -208,7 +235,9 @@ class CfdImportStore:
         ledger = self.build_ledger()
         return analyse_cfd_ledger(ledger) if ledger is not None else None
 
-    def _status(self, manifest: dict[str, Any]) -> dict[str, Any]:
+    def _status(
+        self, manifest: dict[str, Any], pending: dict[str, str] | None = None
+    ) -> dict[str, Any]:
         raw_files = manifest.get("files", [])
         if any(not isinstance(item, dict) for item in raw_files):
             raise RuntimeError("CFD import manifest contains an invalid file entry")
@@ -264,14 +293,17 @@ class CfdImportStore:
             "is_stale": is_stale,
             "account_status": account_status,
             "stale_reminders_enabled": stale_reminders_enabled,
-            "warnings": [str(item) for item in summary_warnings],
+            "warnings": [*(str(item) for item in summary_warnings), *(pending or {}).values()],
         }
 
     def status(self) -> dict[str, Any]:
         with self._lock:
             manifest = self._manifest()
             if manifest["files"] and manifest.get("parser_version") != PARSER_VERSION:
-                ledger = combine_cfd_ledgers(self._parsed_files(manifest))
+                parsed, pending, _ = self._parsed_files(manifest)
+                if pending:
+                    return self._status(manifest, pending)
+                ledger = combine_cfd_ledgers(parsed)
                 manifest = self._manifest_with_summary(manifest, ledger)
             return self._status(manifest)
 
@@ -280,10 +312,11 @@ class CfdImportStore:
             raise ValueError("CFD account status must be active or retired")
         with self._lock:
             manifest = self._manifest()
-            combine_cfd_ledgers(self._parsed_files(manifest))
+            parsed, pending, _ = self._parsed_files(manifest)
+            combine_cfd_ledgers(parsed)
             candidate = {**manifest, "account_status": account_status}
             _atomic_json(self.manifest_path, candidate)
-            return self._status(candidate)
+            return self._status(candidate, pending)
 
     @staticmethod
     def _manifest_with_summary(manifest: dict[str, Any], ledger: CfdLedger) -> dict[str, Any]:
@@ -340,16 +373,11 @@ class CfdImportStore:
 
         with self._lock:
             manifest = self._manifest()
-            previous = self._parsed_files(manifest, parsed)
+            previous, pending, replaced = self._parsed_files(manifest, parsed)
+            if pending and not replaced:
+                raise CfdImportError(next(iter(pending.values())))
             imported = _as_utc(imported_at or self.clock())
-            existing = next(
-                (
-                    item
-                    for item in manifest.get("files", [])
-                    if isinstance(item, dict) and item.get("sha256") == digest
-                ),
-                None,
-            )
+            existing = next((item for item in manifest["files"] if item["sha256"] == digest), None)
             parsed_payload = parsed.to_dict()
             file_entry = {
                 "sha256": digest,
@@ -362,30 +390,56 @@ class CfdImportStore:
                 "latest_event_at": parsed_payload.get("latest_event_at"),
                 "warnings": list(parsed.warnings),
             }
-            files = [dict(item) for item in manifest.get("files", []) if isinstance(item, dict)]
+            files = [item for item in manifest["files"] if item["sha256"] not in replaced]
             if existing is None:
                 files.append(file_entry)
                 previous.append(parsed)
             candidate = {
-                "schema_version": MANIFEST_SCHEMA_VERSION,
-                "parser_version": parsed.parser_version,
-                "account_status": manifest.get("account_status", "active"),
+                **manifest,
                 "files": files,
                 "last_imported_at": imported.isoformat(),
             }
+            if replaced:
+                candidate["superseded_files"] = [
+                    *manifest.get("superseded_files", []),
+                    *(
+                        {**item, "corrected_by": digest}
+                        for item in manifest["files"]
+                        if item["sha256"] in replaced
+                    ),
+                ]
+                by_digest = {file.file_sha256: file for file in previous}
+                previous = [
+                    by_digest[item["sha256"]] for item in files if item["sha256"] not in pending
+                ]
             try:
                 ledger = combine_cfd_ledgers(previous)
             except ValueError as exc:
                 raise CfdImportError(str(exc)) from exc
-            analysis = analyse_cfd_ledger(ledger)
-            candidate = self._manifest_with_summary(candidate, ledger)
+            if pending:
+                summary = manifest["summary"]
+                candidate["summary"] = {
+                    **summary,
+                    "legacy_unique_events": summary.get(
+                        "legacy_unique_events", summary["unique_events"]
+                    ),
+                    "pending_rows": sum(
+                        item["raw_rows"] for item in files if item["sha256"] in pending
+                    ),
+                    "unique_events": len(ledger.events),
+                    "duplicate_events": ledger.duplicate_event_count,
+                }
+            else:
+                analysis = analyse_cfd_ledger(ledger)
+                candidate = self._manifest_with_summary(candidate, ledger)
             self._persist_original(digest, content)
-            self._write_rebuildable_caches(ledger, analysis)
+            if not pending:
+                self._write_rebuildable_caches(ledger, analysis)
             _atomic_json(self.manifest_path, candidate)
             return {
                 "status": "duplicate" if existing else "imported",
                 "file": existing or file_entry,
-                "ledger": self._status(candidate),
+                "ledger": self._status(candidate, pending),
             }
 
 

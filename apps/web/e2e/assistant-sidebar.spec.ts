@@ -2026,6 +2026,8 @@ test("look-through chat keeps the open drawer publication and follows later sele
   const pill = page.locator(".mx-assistant-scope");
   await expect(pill).toHaveText("持仓与穿透 · 全部投资账户");
   await composer.fill("What is my total exposure?");
+  await expect(page.locator(".mx-exposure-sheet-docked")).toHaveCount(0);
+  await expect(composer).toBeFocused();
   await expect(page.getByRole("button", {name:"发送", exact:true})).toBeEnabled();
   const closed = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/assistant/chat"));
   await composer.press("Enter");

@@ -26,10 +26,11 @@ liveness timestamps stay unique. Assertions target deterministic business data.
 
 Require both PR shards of each project to pass `@critical` on the first
 attempt. One retry is diagnostic only. A flaky result fails the job.
-Keep Linux full runs observational with two desktop and three mobile shards.
-The local full pre-release check remains necessary.
+Keep two desktop and three mobile shards. Main and default manual runs are
+observational. A browser-only manual run fails on any failed or flaky shard
+and provides the full pre-release check when local browsers are unavailable.
 
-Use a single worker for the 260- and 5,100-company batch renders, the
+Use a single worker for the 141-, 260- and 5,100-company batch renders, the
 240-holding first-paint checks and the feedback timings. With four workers
 on the shared runner the browser can still be parsing the row sizing probe
 at the first paint, or miss the deadline for adding rows across frames.

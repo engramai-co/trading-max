@@ -967,8 +967,10 @@ test.describe("market index layer", () => {
     await expect(page.getByText(/官方指数走势需要授权数据|Official index history requires a licensed source/)).toBeVisible();
     await expect(page.getByRole("link", { name: /查看富时全球 ETF 市价代理|View FTSE All-World ETF price proxy/ })).toHaveAttribute("href", /index=ftse-all-world-etf/);
     await page.goto("/sectors?market=global");
-    await expect(page.locator(".mx-global-ranking")).toContainText(/缺少带日期的 ACWI 持仓权重|Dated ACWI holdings weights are missing/);
-    await expect(page.locator(".mx-global-ranking")).toContainText(/本地行情覆盖|Local quote coverage/);
+    const ranking = page.locator(".mx-global-ranking");
+    await expect(ranking.locator('.mx-global-status[role="status"]')).toBeVisible();
+    await expect(ranking).toContainText(/缺少带日期的 ACWI 持仓权重|Dated ACWI holdings weights are missing/);
+    await expect(ranking).toContainText(/本地行情覆盖|Local quote coverage/);
     await expect(page.locator(".mx-global-panel")).toContainText(/本币涨跌|local index move/);
   });
 

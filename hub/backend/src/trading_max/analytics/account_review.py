@@ -21,6 +21,8 @@ from typing import Any, Literal
 
 import pandas as pd
 
+from trading_max.domain.transaction_actions import trade_side
+
 from .allocation import concentration
 from .ledger import (
     UNSOURCED_POSITION,
@@ -798,9 +800,10 @@ def _active_position_counts(transactions: pd.DataFrame | None) -> list[int]:
         shares = _finite(row.get("Shares")) or 0.0
         if not ticker:
             continue
-        if "buy" in action or action == "stock split open":
+        side = trade_side(action)
+        if side == "buy" or action == "stock split open":
             quantities[ticker] = quantities.get(ticker, 0.0) + shares
-        elif "sell" in action or action == "stock split close":
+        elif side == "sell" or action == "stock split close":
             quantities[ticker] = quantities.get(ticker, 0.0) - shares
         else:
             continue
@@ -876,11 +879,11 @@ def _structural_diagnostics(
         and {"Action", "TotalN"}.issubset(transactions.columns)
         and not fx_issues
     ):
-        actions = transactions["Action"].astype(str).str.lower()
-        traded = actions.str.contains("buy") | actions.str.contains("sell")
+        actions = transactions["Action"].map(trade_side)
+        traded = actions.notna()
         gross_traded = float(transactions.loc[traded, "TotalGBP"].abs().sum())
-        buy_orders = int(actions.str.contains("buy").sum())
-        sell_orders = int(actions.str.contains("sell").sum())
+        buy_orders = int(actions.eq("buy").sum())
+        sell_orders = int(actions.eq("sell").sum())
     else:
         unavailable_reasons.append(
             "dated GBP conversion is unavailable for turnover evidence"
@@ -904,7 +907,7 @@ def _structural_diagnostics(
         drawdown_days = {
             row["date"].date() for row in phase_rows if float(row["pnl_drawdown_gbp"]) < -0.01
         }
-        buying = transactions[transactions["Action"].astype(str).str.lower().str.contains("buy")]
+        buying = transactions[transactions["Action"].map(trade_side).eq("buy")]
         drawdown_buy_notional = sum(
             float(row["TotalGBP"])
             for _, row in buying.iterrows()

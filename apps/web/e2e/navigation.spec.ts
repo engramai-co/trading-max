@@ -889,14 +889,17 @@ test.describe("workspace navigation refinements", () => {
     await expect(main).toHaveCSS("padding-left", "59px");
     await expect(main).toHaveCSS("padding-right", "47px");
     await expect(dock).toHaveCSS("height", "48px");
+    await expect(page.locator("html")).toHaveCSS("--shell-measured-dock-height", "48px");
+    await expect(page.locator(".mx-overview-history [data-tm-chart-ready=true]")).toBeVisible();
     const skip = page.getByRole("link", { name: /跳到正文|Skip to content/ });
     await skip.focus();
     expect((await skip.boundingBox())!.x).toBeGreaterThanOrEqual(59);
     await skip.press("Enter");
     await expect(main).toBeFocused();
-    await page.evaluate(() => window.scrollTo(0, 250));
+    await page.evaluate(() => window.scrollTo({ top: 250, behavior: "instant" }));
     await expect.poll(async () => (await top.boundingBox())!.y).toBeLessThan(-60);
     await expect(dock).toBeInViewport();
+    expect(await page.evaluate(() => window.scrollY)).toBe(250);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(844);
   });
 

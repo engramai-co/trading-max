@@ -323,6 +323,15 @@ describe("Overview layout bootstrap", () => {
     expect(parseOverviewLayout(raw)).toEqual({ rows, reading: layout.reading });
   });
 
+  it("keeps a chartless ledger at first paint even when the measured height fails", () => {
+    const rows = { stocks: 240, funds: 0, dateTagged: 24, chart: false };
+    const raw = JSON.stringify({ rows, ledger: 500_000 });
+    expect(parseOverviewLayout(raw)).toEqual({ rows });
+    expect(runBootstrap(raw).attributes.get("data-mx-boot-ledger")).toBe("list");
+    const malformed = JSON.stringify({ rows: { ...layout.rows, chart: "false" } });
+    expect(runBootstrap(malformed).attributes.get("data-mx-boot-ledger")).toBe("rows");
+  });
+
   it.each([-1, 2.5, 21])("ignores an invalid date-badged count of %s", dateTagged => {
     const raw = JSON.stringify({ ...layout, rows: { ...layout.rows, dateTagged } });
     expect(parseOverviewLayout(raw)).toEqual(layout);

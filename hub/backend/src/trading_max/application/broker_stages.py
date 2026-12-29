@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+from contextlib import ExitStack
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 
 from trading_max.analytics.historical_nav import HistoricalNavError
 from trading_max.application.broker_sync import (
+    BrokerEnvironmentChanged,
     BrokerSyncRequest,
     Trading212BrokerSync,
 )
@@ -21,6 +23,7 @@ from trading_max.infrastructure import (
 from trading_max.ingestion.brokers.trading212 import (
     Trading212Error,
     Trading212HTTPError,
+    Trading212IdentityError,
     Trading212RateLimitError,
     Trading212ReconciliationError,
     broker_snapshot_reconciliation,
@@ -51,6 +54,21 @@ def _safe_broker_stage_message(profile: str, error_code: str, exc: Exception) ->
     if isinstance(exc, Trading212RateLimitError):
         return f"{base}; retry in {exc.retry_after_seconds} seconds"
     return base
+
+
+def _profile_failure(profile: str, exc: Exception, code: str) -> StageExecutionError:
+    if isinstance(exc, Trading212RateLimitError):
+        code = "broker.rate_limited"
+    failure = StageExecutionError(
+        code,
+        _safe_broker_stage_message(profile, code, exc),
+        retryable=exc.retryable
+        if isinstance(exc, Trading212Error)
+        else not isinstance(exc, ValueError),
+    )
+    if not isinstance(exc, (Trading212Error, TimeoutError, ConnectionError, ValueError)):
+        raise failure from exc
+    return failure
 
 
 class BrokerSyncStage:
@@ -115,8 +133,20 @@ class BrokerSyncStage:
             or len(set(profiles)) != len(profiles)
         ):
             raise StageExecutionError("broker.no_accounts", "connect an account before syncing")
-        if context.trigger == "intraday":
-            return self._run_intraday(profiles)
+        with ExitStack() as stack:
+            if context.trigger == "intraday":
+                return self._run_intraday(profiles, stack)
+            return self._run_full(profiles, stack)
+
+    def _first_reads(self, profiles, stack):
+        if not isinstance(self.sync, Trading212BrokerSync):
+            return {}
+        try:
+            return self.sync.first_reads(tuple(profiles), stack)
+        except Trading212IdentityError as exc:
+            raise StageExecutionError(exc.code, format_task_diagnostic(exc.code)) from exc
+
+    def _run_full(self, profiles, stack) -> StageResult:
         start, end = self._window()
         collect_fingerprints = self.account_fingerprints_loader is not None
         configured_fingerprints = (
@@ -129,10 +159,10 @@ class BrokerSyncStage:
         refs = []
         warnings: list[str] = []
         failures: dict[str, StageExecutionError] = {}
+        reads = self._first_reads(profiles, stack)
         for profile in profiles:
             request = BrokerSyncRequest(
                 profile=profile,
-                environment=os.environ.get("T212_ENVIRONMENT", "live"),
                 export_start=start,
                 export_end=end,
                 include_pending_orders=False,
@@ -146,41 +176,28 @@ class BrokerSyncStage:
                     os.environ.get("TRADING_MAX_BROKER_EXPORT_FLOOR", "2016-01-01")
                 ),
                 include_credential_fingerprint=collect_fingerprints,
+                selected_profiles=tuple(profiles),
             )
             try:
-                result = self.sync.sync(request)
+                result = (
+                    self.sync.sync(request, prepared=reads[profile])
+                    if reads
+                    else self.sync.sync(request)
+                )
+            except Trading212IdentityError as exc:
+                raise StageExecutionError(
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
+                ) from exc
             except WorkerShutdown:
                 raise
-            except HistoricalNavError as exc:
+            except (HistoricalNavError, BrokerEnvironmentChanged) as exc:
                 raise StageExecutionError(
                     exc.code,
                     _safe_broker_stage_message(profile, exc.code, exc),
                     retryable=False,
                 ) from exc
             except Exception as exc:
-                retryable = (
-                    exc.retryable
-                    if isinstance(exc, Trading212Error)
-                    else not isinstance(exc, ValueError)
-                )
-                stage_code = (
-                    "broker.rate_limited"
-                    if isinstance(exc, Trading212RateLimitError)
-                    else "broker.sync_failed"
-                )
-                if not isinstance(
-                    exc, (Trading212Error, TimeoutError, ConnectionError, ValueError)
-                ):
-                    raise StageExecutionError(
-                        stage_code,
-                        _safe_broker_stage_message(profile, stage_code, exc),
-                        retryable=retryable,
-                    ) from exc
-                failures[profile] = StageExecutionError(
-                    stage_code,
-                    _safe_broker_stage_message(profile, stage_code, exc),
-                    retryable=retryable,
-                )
+                failures[profile] = _profile_failure(profile, exc, "broker.sync_failed")
                 continue
             if collect_fingerprints:
                 actual_secret_fp = getattr(result, "credential_fingerprint", None)
@@ -257,7 +274,7 @@ class BrokerSyncStage:
             quality=ArtifactQuality(status="verified"),
         ).ref
 
-    def _run_intraday(self, profiles) -> StageResult:
+    def _run_intraday(self, profiles, stack) -> StageResult:
         """Publish current broker values without requesting history exports."""
 
         refs = []
@@ -266,41 +283,42 @@ class BrokerSyncStage:
             "intraday returns remain unverified"
         )
         warnings = [base_warning]
-        environment = os.environ.get("T212_ENVIRONMENT", "live")
+        reads = self._first_reads(profiles, stack)
+        errors: dict[str, str] = {}
         for profile in profiles:
             try:
                 raw_snapshot = self.sync.snapshot_only(
                     profile,
-                    environment=environment,
                     include_pending_orders=False,
                     allow_unreconciled_positions=True,
                     reconciliation_attempts=2,
                     reconciliation_retry_seconds=5.0,
+                    selected_profiles=tuple(profiles),
+                    **({"prepared": reads[profile]} if reads else {}),
                 )
                 snapshot = snapshot_from_payload(
                     profile,
-                    environment,
+                    raw_snapshot["environment"],
                     raw_snapshot,
                     require_positions_match=False,
                 )
+            except Trading212IdentityError as exc:
+                raise StageExecutionError(
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
+                ) from exc
             except WorkerShutdown:
                 raise
-            except Exception as exc:
-                retryable = (
-                    exc.retryable
-                    if isinstance(exc, Trading212Error)
-                    else not isinstance(exc, ValueError)
-                )
-                stage_code = (
-                    "broker.rate_limited"
-                    if isinstance(exc, Trading212RateLimitError)
-                    else "broker.intraday_snapshot_failed"
-                )
+            except BrokerEnvironmentChanged as exc:
                 raise StageExecutionError(
-                    stage_code,
-                    _safe_broker_stage_message(profile, stage_code, exc),
-                    retryable=retryable,
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
                 ) from exc
+            except Exception as exc:
+                failure = _profile_failure(profile, exc, "broker.intraday_snapshot_failed")
+                errors[profile] = failure.code
+                if len(errors) == len(profiles):
+                    raise failure from exc
+                warnings.append(f"{profile} failed: {failure.code}")
+                continue
             reconciliation = broker_snapshot_reconciliation(snapshot)
             profile_warnings = [base_warning]
             if not reconciliation.positions_match_investments:
@@ -330,7 +348,7 @@ class BrokerSyncStage:
                 ),
             )
             refs.append(artifact.ref)
-        refs.append(self._selection(profiles))
+        refs.append(self._selection(tuple(p for p in profiles if p not in errors), errors=errors))
         return StageResult(artifacts=tuple(refs), warnings=tuple(warnings))
 
 

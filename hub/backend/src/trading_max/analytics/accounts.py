@@ -9,7 +9,10 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
 
+from pydantic import Field
+
 from trading_max.domain import DomainModel
+from trading_max.domain.freshness import parse_utc_timestamp
 from trading_max.ingestion.brokers.trading212 import (
     BrokerPosition,
     BrokerSnapshot,
@@ -40,6 +43,7 @@ class AccountSnapshotMetrics(DomainModel):
     """Validated account-level metrics with explicit currency fields."""
 
     profile: str
+    broker_identity: tuple[str, str] | None = Field(default=None, exclude=True, repr=False)
     fetched_at: datetime
     source: str | None = None
     total_value_gbp: Decimal
@@ -67,6 +71,7 @@ class IntradayAccountValue(DomainModel):
     total_value_gbp: Decimal
     cash_gbp: Decimal
     investments_value_gbp: Decimal
+    unrealized_profit_loss_gbp: Decimal | None = None
     position_value_gbp: Decimal
     pie_cash_in_investments_gbp: Decimal
     position_delta_gbp: Decimal
@@ -74,6 +79,34 @@ class IntradayAccountValue(DomainModel):
     positions_status: Literal["verified", "unreconciled"]
     positions: list[AccountPositionMetrics] | None = None
     checks: dict[str, bool]
+
+
+def retained_balances(canonical: dict, live: dict | None) -> dict:
+    def observed_at(snapshot):
+        if snapshot.get("aligned_totals"):
+            return parse_utc_timestamp(snapshot.get("aligned_totals_as_of"))
+        return parse_utc_timestamp(snapshot.get("generated_at_utc"))
+
+    source = canonical
+    stamp = observed_at(canonical)
+    if live and (
+        live.get("aligned_totals") or live["accounts"].keys() == canonical["accounts"].keys()
+    ):
+        live_stamp = observed_at(live)
+        if live_stamp and (not stamp or live_stamp > stamp):
+            source, stamp = live, live_stamp
+    accounts = source["accounts"].values()
+    totals = source.get("aligned_totals") or {
+        field: sum(float(a[field]) for a in accounts)
+        for field in (
+            "total_value_gbp",
+            "cash_gbp",
+            "investments_value_gbp",
+            "unrealized_profit_loss_gbp",
+        )
+        if field != "unrealized_profit_loss_gbp" or all(a.get(field) is not None for a in accounts)
+    }
+    return {"aligned_totals": totals, "aligned_totals_as_of": stamp.isoformat() if stamp else None}
 
 
 def display_ticker(ticker: str) -> str:
@@ -137,7 +170,7 @@ def account_snapshot_metrics(
         if isinstance(snapshot, BrokerSnapshot)
         else snapshot_from_payload(
             profile,
-            "live",
+            snapshot.get("environment", "live"),
             snapshot,
             require_positions_match=require_positions_match,
         )
@@ -151,8 +184,10 @@ def account_snapshot_metrics(
         "cash_plus_investments_matches_total": (reconciliation.cash_plus_investments_matches_total),
     }
     pie_cash = reconciliation.pie_cash_in_investments_gbp
+    account_id = (normalized.account.account_id or "").strip()
     return AccountSnapshotMetrics(
         profile=profile,
+        broker_identity=(normalized.environment, account_id) if account_id else None,
         fetched_at=normalized.fetched_at,
         source=str(source) if source is not None else None,
         total_value_gbp=normalized.account.total_value,
@@ -181,6 +216,7 @@ def intraday_account_value(metrics: AccountSnapshotMetrics) -> IntradayAccountVa
         total_value_gbp=metrics.total_value_gbp,
         cash_gbp=metrics.cash_gbp,
         investments_value_gbp=metrics.investments_value_gbp,
+        unrealized_profit_loss_gbp=metrics.unrealized_profit_loss_gbp,
         position_value_gbp=metrics.position_value_gbp,
         pie_cash_in_investments_gbp=metrics.pie_cash_in_investments_gbp,
         position_delta_gbp=metrics.position_delta_gbp,
@@ -233,4 +269,5 @@ __all__ = [
     "intraday_account_value",
     "latest_snapshot_path",
     "metrics_from_snapshot_file",
+    "retained_balances",
 ]

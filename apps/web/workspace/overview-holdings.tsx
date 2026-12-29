@@ -25,7 +25,7 @@ import { ledgerWidthClass, observeLedgerReservation } from "@/lib/overview-ledge
 import { SecurityPeek } from "./security-peek";
 import { cn } from "@/lib/utils";
 
-type Focus = { segment: string; label: string; weight: number };
+type Focus = { segment: string; label: string; weight: number | null };
 
 const OUTER = 100;
 const INNER = 63;
@@ -43,7 +43,7 @@ const ledgerChart = cn(
   "mx-ledger-chart grid [place-items:start_center] self-stretch mr-[28px] pt-mx-sm pr-mx-xl pl-[4px] [border-right:1px_solid_var(--border)]",
   "compact-viewport:mr-[20px] compact-viewport:pr-[22px]",
   "tablet-viewport:mr-0 tablet-viewport:mb-[20px] tablet-viewport:pt-0 tablet-viewport:pr-0 tablet-viewport:pl-0 tablet-viewport:[border-right:0] phone-viewport:mb-(--mx-space-items)",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:hidden",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_&]:hidden",
 );
 const ledgerDonut = "mx-ledger-donut sticky top-[88px] aspect-square w-[224px] compact-viewport:w-[184px] tablet-viewport:relative tablet-viewport:top-auto";
 
@@ -54,7 +54,7 @@ const ledgerPending = [
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-rows:var(--mx-boot-ledger-rows)]",
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-groups:var(--mx-boot-ledger-groups)]",
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:h-[var(--mx-boot-ledger-height,auto)]",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:block",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_&]:block",
   "[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[minmax(0,1fr)]",
   "tablet-viewport:[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[auto_minmax(0,1fr)]",
 ].join(" ");
@@ -66,7 +66,7 @@ const ledgerRowsPlaceholder = [
   "phone-viewport:[--mx-ledger-placeholder-width:10rem]",
   "phone-viewport:[--mx-ledger-row-step:var(--mx-ledger-fallback-row-step,calc(2*var(--mx-space-items)+max(2.4rem,1.5*var(--mx-text-body))+var(--mx-space-tight)+1.5*var(--mx-text-body)+1px))]",
   "[:is(.mx-ledger-pending[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_.mx-ledger-pending)>&]:[min-block-size:0]",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
 ].join(" ");
 
 const ledgerTable = cn(
@@ -180,10 +180,10 @@ function figures(row: LedgerRow, t: Copy, when: EvidenceTime) {
   };
 }
 
-function LedgerColumns() {
+function LedgerColumns({ showWeights = true }: { showWeights?: boolean }) {
   return <colgroup>
     <col />
-    <col className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
+    {showWeights && <col className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />}
     <col className="mx-ledger-day-column w-[calc(var(--mx-ledger-figure-width)+var(--mx-ledger-day-extra,12px))]" />
     <col span={3} className="mx-ledger-figure-column w-(--mx-ledger-figure-width)" />
   </colgroup>;
@@ -221,6 +221,7 @@ export function OverviewHoldings({
     () => holdingsLedger({ holdings: items, technical, valuations, etfs, signals: holdingSignals({ holdings: items, technical, valuations, etfs }) }),
     [items, technical, valuations, etfs],
   );
+  const showWeights = ledger.rows.every((row) => row.weight != null);
   const state = overviewHoldingsState({
     waiting,
     hasData: holdings !== undefined,
@@ -234,7 +235,7 @@ export function OverviewHoldings({
   const groupLabel = (kind: LedgerGroup["kind"]) => kind === "funds" ? t("基金", "Funds") : t("股票", "Stocks");
   const restLabel = locale === "zh" ? `其余 ${ledger.rest.count} 只` : `${ledger.rest.count} more`;
   const countLabel = locale === "zh" ? `${ledger.count} 只` : `${ledger.count} ${ledger.count === 1 ? "holding" : "holdings"}`;
-  const segmentOf = (row: LedgerRow) => (row.colour === null ? REST : row.ticker);
+  const segmentOf = (row: LedgerRow) => (row.colour === null ? REST : row.listingKey);
   const rowFocus = (row: LedgerRow): Focus => ({ segment: segmentOf(row), label: row.ticker, weight: row.weight });
   const lit = (row: LedgerRow) => (focus?.segment === segmentOf(row) ? "" : undefined);
   const dot = (row: LedgerRow) => (
@@ -264,19 +265,19 @@ export function OverviewHoldings({
       ) : state === "empty" ? (
         <Empty title={t("还没有持仓", "No holdings yet")} />
       ) : (
-        <div className={ledgerLayout}>
-          <Donut ledger={ledger} palette={palette} focus={focus} setFocus={setFocus} restLabel={restLabel}
+        <div className={cn(ledgerLayout, !showWeights && "grid-cols-1")}>
+          {showWeights && <Donut ledger={ledger} palette={palette} focus={focus} setFocus={setFocus} restLabel={restLabel}
             countLabel={countLabel}
-            title={locale === "zh" ? countLabel : <>{ledger.count}<small className="ms-1 text-[13px] font-medium tracking-normal text-muted-foreground">{ledger.count === 1 ? "holding" : "holdings"}</small></>} />
+            title={locale === "zh" ? countLabel : <>{ledger.count}<small className="ms-1 text-[13px] font-medium tracking-normal text-muted-foreground">{ledger.count === 1 ? "holding" : "holdings"}</small></>} />}
           <Table label={t("持仓配置", "Holdings allocation")} className={ledgerTable} containerProps={{ className: "tm-table-wide" }}>
-            <LedgerColumns />
+            <LedgerColumns showWeights={showWeights} />
             {ledger.groups.map(({ kind, rows }) => {
               const groupId = ledgerId + "-" + kind;
               const columns = readingColumns(kind, t, day);
               return <TableBody key={kind} data-asset-class={kind}>
                 <TableRow className={ledgerHead}>
                   <TableHead scope="col" id={groupId}>{groupLabel(kind)}</TableHead>
-                  <TableHead scope="col" id={groupId + "-weight"}>{weightLabel}</TableHead>
+                  {showWeights && <TableHead scope="col" id={groupId + "-weight"}>{weightLabel}</TableHead>}
                   {columns.map((column) => <TableHead scope="col" key={column.key} id={groupId + "-" + column.key}>{column.label}</TableHead>)}
                 </TableRow>
                 {rows.map((row, index) => {
@@ -284,11 +285,11 @@ export function OverviewHoldings({
                   const rowId = groupId + "-row-" + index;
                   const headers = (column: string) => rowId + " " + groupId + "-" + column;
                   return (
-                    <TableRow className={ledgerRow} key={row.ticker} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
+                    <TableRow className={ledgerRow} key={row.listingKey} {...pointer(rowFocus(row))} onClick={open} data-focus={lit(row)}>
                       <TableHead scope="row" id={rowId} headers={groupId}>
                         <Link className={ledgerLink} href={row.href} {...keys(rowFocus(row))}>
                           {dot(row)}
-                          <SecurityPeek ticker={row.ticker} position={{ valueGbp: row.value, weightPct: row.weight }}
+                          <SecurityPeek ticker={row.ticker} position={{ valueGbp: row.value, weightPct: showWeights ? row.weight : null }}
                             session={{
                               label: !ledger.columnDay || (row.dayDate ?? ledger.columnDay) === today
                                 ? t("今日涨跌", "Today’s move") : dayLabel(row.dayDate ?? ledger.columnDay),
@@ -298,7 +299,7 @@ export function OverviewHoldings({
                           </SecurityPeek>
                         </Link>
                       </TableHead>
-                      <TableCell headers={headers("weight")}>{percent(row.weight)}</TableCell>
+                      {showWeights && <TableCell headers={headers("weight")}>{percent(row.weight)}</TableCell>}
                       {columns.map(({ key }) => <TableCell key={key} className={key === "day" ? "mx-ledger-day" : undefined} headers={headers(key)}>
                         {key === "day" && row.dayDate && <span className={ledgerDate}><Tag tone="warn">{dayLabel(row.dayDate)}</Tag></span>}
                         {cells[key]}
@@ -316,7 +317,7 @@ export function OverviewHoldings({
               return <section key={kind} className={ledgerPhoneGroup} aria-labelledby={headingId} data-asset-class={kind}>
                 <div className={ledgerListHeading}>
                   <h3 id={headingId}>{groupLabel(kind)}</h3>
-                  <span aria-hidden="true">{weightLabel}</span>
+                  {showWeights && <span aria-hidden="true">{weightLabel}</span>}
                 </div>
                 <div className={ledgerListHead} aria-hidden="true">
                   {columns.map((column) => <span key={column.key}>{column.short}</span>)}
@@ -325,11 +326,11 @@ export function OverviewHoldings({
                   {rows.map((row) => {
                     const cells = figures(row, t, when);
                     return (
-                      <li className={ledgerItem} key={row.ticker}>
+                      <li className={ledgerItem} key={row.listingKey}>
                           <Link className={ledgerItemHead} href={row.href} {...keys(rowFocus(row))}>
                             {dot(row)}
                             <Instrument ticker={row.ticker} name={row.name} isin={row.isin} small />
-                            <strong><span className="sr-only">{weightLabel} </span>{percent(row.weight)}</strong>
+                            {showWeights && <strong><span className="sr-only">{weightLabel} </span>{percent(row.weight)}</strong>}
                           </Link>
                           <dl className={ledgerReadings}>
                             {columns.map(({ key, label }) => <div key={key}>
@@ -376,10 +377,11 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
   const count = rows && rows.stocks + rows.funds;
   const groups = rows && Number(rows.stocks > 0) + Number(rows.funds > 0);
   if (count === 0) return <Skeleton className={ledgerRowsPlaceholder} style={{ height }} />;
-  return <div ref={placeholder} className={cn(ledgerLayout, ledgerPending)} aria-hidden="true" data-measured={height !== undefined || undefined}
+  const showChart = rows?.chart !== false;
+  return <div ref={placeholder} className={cn(ledgerLayout, ledgerPending, !showChart && "block")} aria-hidden="true" data-measured={height !== undefined || undefined}
     style={{ height, "--mx-ledger-rows": count, "--mx-ledger-groups": groups } as CSSProperties}>
-    <div className={ledgerChart}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder rounded-[50%] bg-[radial-gradient(circle_closest-side,transparent_62%,var(--mx-placeholder)_63%)]")} /></div>
-    <Skeleton className={ledgerRowsPlaceholder} />
+    {showChart && <div className={ledgerChart}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder rounded-[50%] bg-[radial-gradient(circle_closest-side,transparent_62%,var(--mx-placeholder)_63%)]")} /></div>}
+    <Skeleton className={cn(ledgerRowsPlaceholder, !showChart && "h-full")} />
     {(height === undefined || !!dateTagged) && <div ref={probe} className="mx-ledger-probe invisible pointer-events-none absolute inset-x-0 top-0 bottom-auto col-[-2/-1] row-start-1 [block-size:0] overflow-hidden">
       <LedgerSizingSample />
       <span data-ledger-probe-ready="" hidden />
@@ -443,8 +445,8 @@ function Donut({ ledger, palette, focus, setFocus, title, countLabel, restLabel 
 }) {
   const t = useCopy();
   const segments = [
-    ...ledger.rows.flatMap((row) => row.colour === null ? [] : [{ key: row.ticker, label: row.ticker, weight: row.weight, colour: palette[row.colour] }]),
-    ...(ledger.rest.weight > 0 ? [{ key: REST, label: restLabel, weight: ledger.rest.weight, colour: undefined }] : []),
+    ...ledger.rows.flatMap((row) => row.colour === null || row.weight === null ? [] : [{ key: row.listingKey, label: row.ticker, weight: row.weight, colour: palette[row.colour] }]),
+    ...(ledger.rest.weight != null && ledger.rest.weight > 0 ? [{ key: REST, label: restLabel, weight: ledger.rest.weight, colour: undefined }] : []),
   ].filter((segment) => segment.weight > 0);
   const total = segments.reduce((sum, segment) => sum + segment.weight, 0);
   let angle = 0;

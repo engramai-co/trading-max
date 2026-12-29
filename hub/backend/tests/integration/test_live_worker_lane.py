@@ -86,6 +86,7 @@ def _raw_broker_snapshot(
     position_value: str | None = None,
     quantity: str = "1",
     cost: str = "90",
+    profile: str = "invest",
 ) -> dict:
     total = str(Decimal(invested) + Decimal(cash))
     pos_val = position_value if position_value is not None else invested
@@ -93,7 +94,7 @@ def _raw_broker_snapshot(
     return {
         "fetched_at_utc": fetched_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "account_summary": {
-            "id": 1001,
+            "id": 1001 if profile == "invest" else 1002,
             "currency": "GBP",
             "totalValue": total,
             "cash": {
@@ -870,6 +871,7 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
     for profile in ("invest", "isa"):
         account_store = ManagedAccountStore(profile, data_root=tmp_path / "trading212")
         initial_raw = _raw_broker_snapshot(
+            profile=profile,
             fetched_at=t1450,
             invested="100" if profile == "invest" else "200",
             cash="0",
@@ -1029,6 +1031,7 @@ def test_twenty_minute_reconciliation_does_not_block_ten_minute_live_collection(
             else:
                 invested = inv_val if self.profile == "invest" else isa_val
             return _raw_broker_snapshot(
+                profile=self.profile,
                 fetched_at=now,
                 invested=invested,
                 cash=cash_val,

@@ -95,12 +95,9 @@ export function useSaveOverviewLayout(
   rows: LedgerRows | undefined,
   briefVisible?: boolean,
 ) {
-  const stocks = rows?.stocks;
-  const funds = rows?.funds;
-  const dateTagged = rows?.dateTagged;
   useLayoutEffect(() => {
     const root = host.current;
-    if (!ready || !root || !key || !workspace || generation === undefined || stocks === undefined || funds === undefined) return;
+    if (!ready || !root || !key || !workspace || generation === undefined || !rows) return;
     const summary = root.querySelector<HTMLElement>(".mx-overview-portfolio");
     const history = root.querySelector<HTMLElement>(".mx-overview-history");
     const details = history?.querySelector<HTMLElement>(".mx-data-body .mx-overview-history-details");
@@ -136,8 +133,8 @@ export function useSaveOverviewLayout(
             ? (prior?.briefVisible ? prior.brief : undefined)
             : brief && (!digest || digest.hasAttribute("data-waiting")) ? prior?.brief ?? digestHeight : digestHeight;
         const layout: OverviewLayout = {
-          rows: { stocks, funds, dateTagged }, ledger: ledgerHeight, reading,
-          ledgerWidth: dateTagged ? ledgerWidthClass(ledger) : undefined,
+          rows, ledger: ledgerHeight, reading,
+          ledgerWidth: rows.dateTagged ? ledgerWidthClass(ledger) : undefined,
           sectors: sectors?.classList.contains("mx-overview-sectors-pending") ? prior?.sectors : sectors?.getBoundingClientRect().height,
           brief: briefHeight,
           briefVisible: briefHeight !== undefined ? true : undefined,
@@ -156,5 +153,5 @@ export function useSaveOverviewLayout(
     [root, summary, history, plot, ledger].forEach((element) => { if (element) observer.observe(element); });
     save();
     return () => observer.disconnect();
-  }, [host, key, workspace, generation, chart, ready, stocks, funds, dateTagged, briefVisible]);
+  }, [host, key, workspace, generation, chart, ready, rows, briefVisible]);
 }

@@ -234,7 +234,7 @@ test.describe("company composition", () => {
     }
   });
 
-  test("keeps the complete paginated company table and leaves portfolio weights unchanged when filtering", async ({ page, isMobile }) => {
+  test("keeps the complete paginated company table and leaves portfolio weights unchanged when filtering", { tag: "@solo" }, async ({ page, isMobile }) => {
     await openCompanies(page, longTail);
     const details = page.getByRole("region", { name: "Selected category details" });
     const search = page.getByRole("searchbox", { name: "Search underlying holdings", exact: true });

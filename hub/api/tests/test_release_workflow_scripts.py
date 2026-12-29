@@ -280,8 +280,11 @@ def test_ci_and_security_workflows_cover_isolated_admin_and_preserve_security_jo
         assert "uv export --project admin --all-groups --no-emit-project --locked" in audit_text
         assert "pip-audit" in audit_text
 
-    assert ci_workflow["jobs"]["secret-scan"] == security_workflow["jobs"]["secret-scan"]
-    assert ci_workflow["jobs"]["dependency-audit"] == security_workflow["jobs"]["dependency-audit"]
+    for key in ("secret-scan", "dependency-audit"):
+        assert ci_workflow["jobs"][key] == {
+            **security_workflow["jobs"][key],
+            "if": "github.event_name != 'workflow_dispatch' || !inputs.e2e_only",
+        }
 
     security_triggers = security_workflow[True]
     assert set(security_triggers.keys()) == {"schedule", "workflow_dispatch"}
@@ -492,7 +495,7 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     assert (
         ci_workflow["concurrency"]["group"]
-        == "ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
+        == "ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.e2e_only || false }}"
     )
     assert ci_workflow["concurrency"]["cancel-in-progress"] == (
         "${{ github.event_name == 'pull_request' }}"
@@ -532,7 +535,14 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert gate["if"] == "always() && github.event_name == 'pull_request'"
     assert set(gate["needs"]) == jobs.keys() - {"required", "prepare-release", "publish-release"}
     e2e = jobs["e2e"]
-    assert e2e["continue-on-error"] == "${{ github.event_name != 'pull_request' }}"
+    assert (
+        e2e["continue-on-error"] == "${{ github.event_name != 'pull_request' && !inputs.e2e_only }}"
+    )
+    assert "needs" not in e2e
+    manual = ci[True]["workflow_dispatch"]["inputs"]["e2e_only"]
+    assert manual["type"] == "boolean" and manual["default"] is False
+    for root in ("changes", "frontend", "admin", "secret-scan", "dependency-audit"):
+        assert jobs[root]["if"] == "github.event_name != 'workflow_dispatch' || !inputs.e2e_only"
     assert e2e["strategy"]["fail-fast"] is False
     matrix = e2e["strategy"]["matrix"]
     assert matrix["project"] == ["desktop", "mobile"]
@@ -672,7 +682,10 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
 
     core_suite_run = core_suite_step.get("run", "")
     assert "tools/run_ci_pytest.py" in core_suite_run
-    assert '--label "Backend tests (core)"' in core_suite_run
+    assert '--label "Backend tests (core $CORE_SHARD/2)"' in core_suite_run
+    assert '--shard-index "$CORE_SHARD"' in core_suite_run
+    assert "--shard-count 2" in core_suite_run
+    assert core_suite_step["env"]["CORE_SHARD"] == "1"
     assert "--durations=25" in core_suite_run
     assert "-- hub/api/tests" in core_suite_run
     assert "--ignore=hub/api/tests/maxai_it" in core_suite_run
@@ -692,6 +705,10 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
 
     eval_job = jobs["backend-tests-eval"]
     assert eval_job["name"] == "Backend tests (eval)"
+    other_core = next(
+        step for step in eval_job["steps"] if step.get("name") == "Core API test suite"
+    )
+    assert other_core == {**core_suite_step, "env": {"CORE_SHARD": "2"}}
     eval_text = "\n".join(step.get("run", "") for step in eval_job["steps"])
     assert "tools/run_ci_pytest.py" in eval_text
     assert "--durations=25" in eval_text
@@ -734,10 +751,12 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert macos["runs-on"] == "macos-latest"
     assert macos["steps"][:-1] == expected_upgrade_setup
     assert macos["timeout-minutes"] == 60
-    assert (
-        macos["steps"][-1]["run"]
-        == "uv run pytest hub/api/tests/test_local_upgrade.py --durations=25"
-    )
+    assert macos["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4]}}
+    assert "continue-on-error" not in macos
+    mac_command = macos["steps"][-1]["run"]
+    assert "tools/run_ci_pytest.py" in mac_command
+    assert "--shard-index ${{ matrix.shard }} --shard-count 4" in mac_command
+    assert mac_command.endswith("-- hub/api/tests/test_local_upgrade.py")
 
     aggregator = jobs["backend"]
     assert aggregator["name"] == "Backend (pytest)"

@@ -41,12 +41,15 @@ if route == "/health":
     if not str_ok("latestRunId"): fail("latestRunId")
 elif route == "/ready":
     if data.get("status") != "ready": fail("status")
-elif route == "/v1/dashboard":
+elif route == "/v2/dashboard/lens/overview?detail=summary":
     if not str_ok("generatedAt"): fail("generatedAt")
+    if data.get("view") != "overview": fail("view")
+    if not str_ok("runId"): fail("runId")
     for k in ("accounts", "holdings"):
-        if not isinstance(data.get(k), list): fail(k)
-    tv = data.get("totalValueGbp")
-    if not isinstance(tv, (int, float)) or isinstance(tv, bool) or not math.isfinite(tv): fail("totalValueGbp")
+        if k in data and not isinstance(data[k], list): fail(k)
+    for k in ("totalValueGbp", "totalCashGbp", "totalInvestedGbp", "totalUnrealizedPnlGbp"):
+        value = data.get(k)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value): fail(k)
 elif route in ("/v1/research/status", "/v1/snapshots/latest"):
     if not str_ok("runId"): fail("runId")
     arts = data.get("artifacts")
@@ -59,7 +62,7 @@ else:
 health="$(fetch_json "$API_BASE/health")"
 printf '%s' "$health" | check_api_json /health
 fetch_json "$API_BASE/ready" 15 --check
-fetch_json "$API_BASE/v1/dashboard" 30 --check
+fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary" 30 --check
 fetch_json "$API_BASE/v1/research/status" 15 --check
 fetch_json "$API_BASE/v1/snapshots/latest" 15 --check
 
@@ -101,7 +104,7 @@ function fetchRaw(accept) {
     const fail = (err) => reject(err && err.smokeSafe ? err : smokeError(accept, "none", "request failed"));
     const req = transport.request(
       target,
-      { method: "GET", headers: { "Accept-Encoding": accept }, timeout: 15_000 },
+      { method: "GET", headers: { "Accept-Encoding": accept, "X-Trading-Max-Lens": "2" }, timeout: 15_000 },
       (res) => {
         const chunks = [];
         let total = 0;

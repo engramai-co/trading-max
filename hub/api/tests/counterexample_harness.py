@@ -260,6 +260,7 @@ def snapshot_payload(
     investments_gbp: str,
     positions: Sequence[Mapping[str, str]] = (),
     realized_pnl: str = "0.00",
+    account_id: int = 101,
 ) -> dict[str, Any]:
     total_gbp = str(Decimal(cash_gbp) + Decimal(investments_gbp))
     total_cost = sum(
@@ -294,7 +295,7 @@ def snapshot_payload(
         "schema_version": 1,
         "fetched_at_utc": fetched_at_utc,
         "account_summary": {
-            "id": 101,
+            "id": account_id,
             "currency": "GBP",
             "totalValue": total_gbp,
             "cash": {
@@ -685,7 +686,11 @@ def seed_baseline_invest_and_isa_for_cfd(
     )
     clients = {
         "invest": FakeSyncClient(columns=FULL_INVEST_COLUMNS, rows=rows, snapshot_payload=snap),
-        "isa": FakeSyncClient(columns=FULL_INVEST_COLUMNS, rows=rows, snapshot_payload=snap),
+        "isa": FakeSyncClient(
+            columns=FULL_INVEST_COLUMNS,
+            rows=rows,
+            snapshot_payload={**snap, "account_summary": {**snap["account_summary"], "id": 102}},
+        ),
     }
     history_loader = history_loader_from_maps(
         {

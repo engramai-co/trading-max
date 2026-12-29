@@ -10,7 +10,7 @@ from trading_max.research.listing import broker_listing
 
 from .artifacts import ArtifactStore
 from .models import SnapshotManifest
-from .projections.broker import overlay_live_broker_snapshot, positions_observed_at
+from .projections.broker import broker_balances, overlay_live_broker_snapshot, positions_observed_at
 from .projections.day_change import holding_day_changes
 from .projections.listings import HoldingListingCalendars
 from .projections.nav import intraday_nav_points, latest_daily_return, latest_twr, nav_series
@@ -171,6 +171,20 @@ def published_lookthrough(store: ArtifactStore, run_id: str) -> JsonObject:
     return lookthrough
 
 
+def positions_aligned(broker: JsonObject, status: JsonObject) -> bool:
+    return (
+        not broker.get("aligned_totals")
+        and not any(row.get("status") in {"retained", "unavailable"} for row in status.values())
+        and all(
+            (stamp := positions_observed_at(row))
+            and stamp == (row.get("fetched_at") or row.get("fetched_at_utc"))
+            and row.get("positions_status") in (None, "verified")
+            for code, row in broker["accounts"].items()
+            if code in ("A", "B")
+        )
+    )
+
+
 def published_positions(
     store: ArtifactStore,
     run_id: str,
@@ -178,7 +192,9 @@ def published_positions(
     account_codes,
     total_value: float,
     lookthrough: JsonObject,
+    status: JsonObject,
 ) -> list[JsonObject]:
+    aligned = positions_aligned(broker, status)
     fund_identities = _fund_identities(lookthrough)
     catalog = CatalogSecurityMaster.default()
     with suppress(FileNotFoundError):
@@ -265,7 +281,7 @@ def published_positions(
                     "costGbp": cost,
                     "pnlGbp": number_value(position.get("unrealized_profit_loss_gbp")),
                     "pnlPct": current / cost - 1.0 if cost else 0.0,
-                    "allocationPct": current / total_value if total_value else 0.0,
+                    "allocationPct": current / total_value if aligned and total_value else None,
                     "dayChangeGbp": day_change.gbp if day_change else None,
                     "dayChangePct": day_change.share if day_change else None,
                     "dayChangeDate": day_change.date if day_change else None,
@@ -281,6 +297,17 @@ def published_positions(
     return holdings
 
 
+def broker_totals(broker: JsonObject) -> JsonObject:
+    return {
+        "unrealized_profit_loss_gbp": sum(
+            number_value(row.get("unrealized_profit_loss_gbp"))
+            for code, row in broker["accounts"].items()
+            if code in ("A", "B")
+        ),
+        **broker_balances(broker),
+    }
+
+
 def published_broker(store: ArtifactStore, run_id: str) -> JsonObject:
     broker = store.read_json(run_id, "account/broker_snapshot_metrics.json")
     try:
@@ -288,6 +315,13 @@ def published_broker(store: ArtifactStore, run_id: str) -> JsonObject:
     except (FileNotFoundError, TypeError, ValueError):
         live_broker = None
     return overlay_live_broker_snapshot(broker, live_broker)
+
+
+def published_account_status(store: ArtifactStore, manifest: SnapshotManifest) -> JsonObject:
+    key = "account/nav/status.json"
+    if any(ref.key == key for ref in manifest.artifacts):
+        return store.read_json(manifest.run_id, key)
+    return {}
 
 
 def build_dashboard_data(
@@ -301,11 +335,7 @@ def build_dashboard_data(
         raise FileNotFoundError("no snapshot has been published")
     run_id = manifest.run_id
     broker = published_broker(store, run_id)
-    status = (
-        store.read_json(run_id, "account/nav/status.json")
-        if any(ref.key == "account/nav/status.json" for ref in manifest.artifacts)
-        else {}
-    )
+    status = published_account_status(store, manifest)
     account_codes = tuple(code for code in ("A", "B") if code in broker["accounts"])
     synthetic = store.read_json(run_id, "account/synthetic_nav_metrics.json")
     policy_raw = store.read_json(run_id, "account/policy_metrics.json")
@@ -373,27 +403,17 @@ def build_dashboard_data(
     except FileNotFoundError:
         capital_recovery = None
 
-    total_value = sum(
-        number_value(broker["accounts"][account].get("total_value_gbp"))
-        for account in account_codes
-    )
-    total_invested = sum(
-        number_value(broker["accounts"][account].get("investments_value_gbp"))
-        for account in account_codes
-    )
-    total_cash = sum(
-        number_value(broker["accounts"][account].get("cash_gbp")) for account in account_codes
-    )
-    aligned = broker.get("aligned_totals")
-    if aligned:
-        total_value = aligned["total_value_gbp"]
-        total_cash = aligned["cash_gbp"]
-        total_invested = aligned["investments_value_gbp"]
+    totals = broker_totals(broker)
+    total_value = totals["total_value_gbp"]
+    total_cash = totals["cash_gbp"]
+    total_invested = totals["investments_value_gbp"]
     try:
         lookthrough = published_lookthrough(store, run_id)
     except FileNotFoundError:
         lookthrough = _empty_lookthrough(invested_value=total_invested, cash_value=total_cash)
-    holdings = published_positions(store, run_id, broker, account_codes, total_value, lookthrough)
+    holdings = published_positions(
+        store, run_id, broker, account_codes, total_value, lookthrough, status
+    )
 
     account_names = {"A": "Invest", "B": "Stocks ISA"}
     daily_returns = {
@@ -562,9 +582,10 @@ def build_dashboard_data(
         ),
         "totalCashGbp": total_cash,
         "totalInvestedGbp": total_invested,
-        "totalUnrealizedPnlGbp": sum(account["unrealizedPnlGbp"] for account in accounts),
+        "totalUnrealizedPnlGbp": totals["unrealized_profit_loss_gbp"],
         "latestModelDayReturn": None
-        if (series and series[-1]["total"] is None)
+        if broker.get("aligned_totals")
+        or (series and series[-1]["total"] is None)
         or any(v["status"] != "current" for v in status.values())
         else latest_model_return,
         "accounts": accounts,

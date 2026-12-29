@@ -579,13 +579,12 @@ def rotate_trading212(
     )
     preferences = app_service(request, "settings_repository")
     reference = preferences.credential_reference("trading212", normalized)
-    secret = json.dumps(
-        {
-            "api_key": request_body.api_key_id,
-            "api_secret": request_body.secret_key,
-        },
-        separators=(",", ":"),
-    )
+    secret = Trading212Credentials(
+        profile=normalized,
+        api_key=request_body.api_key_id,
+        api_secret=request_body.secret_key,
+        environment=request_body.environment,
+    ).keyring_json()
     try:
         app_service(request, "credential_store").put(reference, secret)
     except CredentialStoreError as exc:

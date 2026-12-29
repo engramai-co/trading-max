@@ -437,6 +437,7 @@ def test_embedded_shutdown_interrupts_export_and_live_waits(tmp_path, monkeypatc
             return {
                 "fetched_at_utc": "2026-11-23T15:00:00Z",
                 "account_summary": {
+                    "id": 101,
                     "currency": "GBP",
                     "totalValue": "0",
                     "cash": {"availableToTrade": "0", "reservedForOrders": "0", "inPies": "0"},

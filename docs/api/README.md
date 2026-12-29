@@ -13,6 +13,7 @@ In production mode, requests with a disallowed `Origin` are rejected. `TRADING_M
 | `/health`, `/ready` | JSON health and runtime readiness (HTTP 200 alone is not readiness) |
 | `/admin/v1/state`, `/admin/v1/issues` | Read-only Hub diagnostic state snapshot and cursor-paginated issue history (OVH admin credential only; see [admin credentials](../operations/admin-credentials.md)) |
 | `/v1/dashboard` | Legacy compatibility aggregate plus `/lens/{view}` (pass `detail=summary`), `/history`, `/etfs` and `/etfs/{isin}` |
+| `/v2/dashboard/lens/{view}` | Current dashboard views with optional holding weights |
 | `/v1/research`, `/v2/research` | Instrument directory, ticker shell, lenses, prices, history, estimate history, citations, drafting, events, journal and family-aware v2 valuation preview/maintenance |
 | `/v1/indices`, `/v1/sectors`, `/v1/securities` | Market index catalog/quotes/history/context/research, global contribution/sectors, regional sector boards and security search |
 | `/v1/watchlist` | Local ticker collection, reorder and per-ticker refresh |
@@ -25,7 +26,9 @@ In production mode, requests with a disallowed `Origin` are rejected. `TRADING_M
 | `/v1/imports` | Historical Trading 212 CFD export import |
 | `/v1/profile`, `/v1/settings`, `/v1/local-workspace` | User preferences, integration credentials/tests, model route policy, assistant config and local workspace status/confirmation |
 
-Pass `detail=summary` on `/v1/dashboard/lens/{view}` unless you need embedded history (`detail=full` embeds complete NAV and intraday history and can reach ~15 MB on long-running installs). Read pinned chart history from `/v1/dashboard/history` using the lens's `runId`; see [on-demand portfolio history](../architecture/interface-and-ui.md#on-demand-portfolio-history).
+Use `/v2/dashboard/lens/{view}` to see current holdings. An absent `allocationPct` means the portfolio weight is unavailable. The v1 dashboard, overview, positions and look-through views replay the latest retained aligned snapshot when numeric weights are unavailable. Each investment account must match by profile, broker environment and account ID. They return 503 without one. A pinned v1 positions request never changes snapshots and returns 404 if the requested weights are unavailable.
+
+Pass `detail=summary` on dashboard lenses unless you need embedded history (`detail=full` embeds complete NAV and intraday history and can reach ~15 MB on long-running installs). Read pinned chart history from `/v1/dashboard/history` using the lens's `runId`; see [on-demand portfolio history](../architecture/interface-and-ui.md#on-demand-portfolio-history).
 
 `/health` and `/ready` can return HTTP 200 with `degraded` or `not_ready`. Readiness requires a published snapshot, no `bootstrapError` and a healthy worker (main and `-live` lanes). It does not prove broker totals were reconciled by the user. `trading-max doctor` checks source, bootstrap and schema offline without querying these routes.
 
@@ -35,6 +38,8 @@ Mutating routes require the server-side write token generated at setup (`product
 
 ## Data and error semantics
 
+- CFD CSV imports accept decimal points and optional thousands separators, for example `12.50` and `"1,250.00"`. Invalid grouping such as `"12,50"` returns HTTP 422 with the row and column before any file or manifest changes.
+- If an older import contains invalid separators, its status warnings identify the file, row and field. Re-upload each affected CSV in full, keeping the headers, row order and other cells unchanged. For example, replace `"12,50"` with `12.50`. Refresh after the last correction. The original files remain private and intact. Retiring the account changes reminders only.
 - Snapshot reads return the last fully published immutable run; missing required data returns a typed error, never a fabricated zero.
 - Accepted refresh and analysis requests return durable job/run IDs. A failed stage records stage, timing, return code and redacted diagnostics while keeping the previous valid snapshot.
 - Research responses include provenance and freshness; detail reads pin to the loaded context revision so quotes, statements and saved models are not mixed.

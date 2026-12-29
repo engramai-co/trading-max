@@ -584,9 +584,11 @@ def _resolve_profiles(
     if latest is not None:
         selection, _ = _read_cached_json(store, latest, refs.get(SELECTION_KEY))
         if isinstance(selection, dict) and isinstance(selection.get("profiles"), list):
-            return tuple(
-                sorted({str(p) for p in selection["profiles"] if str(p) in _CODE_BY_PROFILE})
-            )
+            profiles = {str(p) for p in selection["profiles"] if str(p) in _CODE_BY_PROFILE}
+            failures = selection.get("sync_errors")
+            if isinstance(failures, dict):
+                profiles.update(_CODE_BY_PROFILE.keys() & failures.keys())
+            return tuple(sorted(profiles))
         canonical, _ = _read_cached_json(
             store, latest, refs.get("account/broker_snapshot_metrics.json")
         )
@@ -1128,23 +1130,12 @@ def _eval_broker_reconciliation(
                 )
             )
         return evaluate_source_freshness(spec, lines, now)
-    canonical_ref = refs.get("account/broker_snapshot_metrics.json")
-    canonical_payload, canonical_bad = _read_cached_json(store, latest, canonical_ref)
-    canonical_generated = (
-        parse_utc_timestamp(canonical_ref.generated_at) if canonical_ref is not None else None
-    )
     lines = []
     for profile in profiles:
-        code = _CODE_BY_PROFILE[profile]
-        raw_full_at, raw_full_bad, raw_full_gen = _raw_broker_observed(
-            store, latest, refs, profile, intraday=False
-        )
-        observed = _newest_timestamp(
-            _account_observed(canonical_payload, code),
-            raw_full_at,
-        )
-        unreadable = canonical_bad or raw_full_bad
-        last_artifact_at = _newest_timestamp(canonical_generated, raw_full_gen)
+        ref = refs.get(broker_snapshot_key(profile, intraday=False))
+        payload, unreadable = _read_cached_json(store, latest, ref)
+        observed = broker_observed_at(payload) if ref and ref.verified and payload else None
+        last_artifact_at = parse_utc_timestamp(ref.generated_at) if ref else None
         first_due: datetime | None = None
         sched_failed_at: datetime | None = None
         sched_fail_reason: FreshnessReasonCode | None = None

@@ -10,6 +10,21 @@ const overview = {
 };
 
 describe("fetchDashboardLens", () => {
+  it.each(["overview", "holdings-positions"] as const)("requests nullable weights for %s", async (view) => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ ...overview, view }));
+    vi.stubGlobal("fetch", fetch);
+    await fetchDashboardLens(view);
+    expect(fetch.mock.calls[0][1].headers["X-Trading-Max-Lens"]).toBe("2");
+  });
+
+  it("distinguishes a missing account from an expired publication", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json({ detail: { code: "account_unavailable" } }, { status: 404 }),
+    ));
+    await expect(fetchDashboardLens("holdings-positions", "B", { detail: "summary" }, undefined, "older"))
+      .rejects.toMatchObject({ status: 404, code: "account_unavailable" });
+  });
+
   it.each([408, 504])("preserves HTTP %d on ApiError so read timeouts are recognized", async (status) => {
     vi.stubGlobal(
       "fetch",

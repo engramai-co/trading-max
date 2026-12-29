@@ -65,6 +65,35 @@ def test_explicitly_ineligible_nav_cannot_recreate_returns_or_money_pnl(reason: 
     assert latest_twr(isa) == pytest.approx(0.1)
 
 
+def test_unmapped_action_breaks_cumulative_returns_but_later_daily_returns_resume() -> None:
+    invest = (
+        "Date,SyntheticNAVGBP,ExternalFlowGBP,DailyReturn,TWRWealth,PerformanceStatus\n"
+        "2026-01-09,100,100,,,eligible\n"
+        "2026-01-12,110,0,0.10,1.10,eligible\n"
+        "2026-01-13,120,,,,unmapped_action\n"
+    )
+    assert latest_daily_return(invest) is None
+    invest += "2026-01-14,126,0,0.05,,eligible\n"
+    isa = (
+        "Date,SyntheticNAVGBP,ExternalFlowGBP,DailyReturn,TWRWealth,PerformanceStatus\n"
+        "2026-01-12,100,100,,,eligible\n"
+        "2026-01-13,110,0,0.10,1.10,eligible\n"
+        "2026-01-14,110,0,0,1.10,eligible\n"
+    )
+    series = nav_series(invest, isa, include_daily_returns=True)
+    assert series[-2]["isaDailyReturn"] == 0.10
+    assert series[-2]["isaTwr"] == pytest.approx(0.10)
+    assert series[-2].get("investDailyReturn") is None
+    assert series[-2]["totalDailyReturn"] is None
+    assert series[-1]["flowStatus"] == "daily_official"
+    assert series[-1]["investDailyReturn"] == 0.05
+    assert series[-1]["totalDailyReturn"] == pytest.approx(6 / 230)
+    assert series[-1]["totalTwr"] is None
+    assert series[-1]["totalDrawdown"] is None
+    assert latest_daily_return(invest) == 0.05
+    assert latest_twr(invest) is None
+
+
 def test_analyst_fallback_valuation_scenario_allows_missing_dcf_inputs() -> None:
     scenario = ValuationScenarioResult.model_validate(
         {
@@ -586,7 +615,7 @@ def test_dashboard_overlays_live_totals_and_only_reconciled_positions(
     app = create_app(Settings(data_root=store.data_root, embedded_worker=True))
     with TestClient(app) as client:
         for query in ({"detail": "summary", "run_id": run, "account": "B"}, {}):
-            lens = client.get("/v1/dashboard/lens/holdings-positions", params=query).json()
+            lens = client.get("/v2/dashboard/lens/holdings-positions", params=query).json()
             assert lens["positionAsOf"]["B"] == "2026-08-01T19:00:00Z"
             assert lens["brokerAsOf"] == "2026-08-01T20:10:00Z"
             isa = next(row for row in lens["holdings"] if row["account"] == "B")

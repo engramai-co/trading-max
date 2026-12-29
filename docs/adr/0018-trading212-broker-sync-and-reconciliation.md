@@ -18,7 +18,9 @@ Trading 212 is the primary broker source for Trading Max accounts. Its public AP
 
 Personal tailnet workers select only explicitly configured, enabled Trading 212 accounts. Local workstation credential discovery remains available.
 
-A malformed or incomplete Trading 212 keyring record stops credential lookup. Only a missing record or a backend failure permits fallback to other credential sources.
+Settings stores the tested environment alongside the key pair in each profile’s keyring record. Full and intraday sync resolve them together, and the credential fingerprint covers the saved environment. Only records missing the field use the process default (`T212_ENVIRONMENT`, otherwise `live`). A malformed record stops credential lookup.
+
+Before contacting the broker, both lanes reject an environment that conflicts with the retained export manifest. This also prevents a failed connection from pulling the other environment’s last snapshot into a partial refresh.
 
 ### API pacing, retry safety, and export download isolation
 
@@ -42,14 +44,38 @@ A malformed or incomplete Trading 212 keyring record stops credential lookup. On
 - **Finite retryable status sets and `429`-only `POST` retries** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py#L634) (`Trading212Client._request_json`, lines [`634`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py#L634) and [`700`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py#L700)) restricts in-client automatic retries on `POST /equity/history/exports` (the only allowlisted `POST` endpoint) strictly to HTTP `429`, where broker rejection is guaranteed; `POST` never replays on `{408, 500, 502, 503, 504}`, other server errors, or `httpx.RequestError` because the broker may already have enqueued the export. For `GET`, `_request_json` retries only the finite status set `{408, 429, 500, 502, 503, 504}` plus `httpx.RequestError`; other `5xx` statuses such as `501` and `505` fail immediately without retry (distinct from `Trading212HTTPError.retryable`, which marks any `status_code >= 500` as retryable error metadata for callers).
 - **No Basic Auth on signed export downloads** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`Trading212Client.download_export`) streams pre-signed HTTPS `downloadLink` URLs (`download_link`) with `auth=None` and `follow_redirects=True` so Trading 212 Basic Auth credentials are never sent to third-party object storage hosts outside `live.trading212.com` or `demo.trading212.com`.
 
+A transport failure opening or reading a signed download raises a retryable
+`Trading212ExportError` for that profile. Discard the partial file and let
+[the other accounts publish](0139-partial-account-publication.md).
+
 ### Export windows, yearly backfill, normalization, and deduplication
 
 - **UTC export window end date** — [`hub/backend/src/trading_max/application/broker_stages.py`](../../hub/backend/src/trading_max/application/broker_stages.py) (`BrokerSyncStage._window`) computes the export end date using `(now or datetime.now(UTC)).astimezone(UTC).date()` instead of local `date.today()`, avoiding future-date rejections around local midnight in east-of-UTC timezones (e.g. BST/CEST). Local-day UI boundaries map separately in London time.
 - **365-day backward backfill** — Reconciling open positions alone misses fully closed campaigns and old external cash flows. When `request.coverage == 'complete'` and either position reconciliation mismatches or `request.complete_history` is set, [`hub/backend/src/trading_max/application/broker_sync.py`](../../hub/backend/src/trading_max/application/broker_sync.py) (`Trading212BrokerSync.sync`) walks backwards in 365-day inclusive slices (`older_end - timedelta(days=364)`) down to `request.history_floor` (default `2016-01-01`), reusing cached immutable exports and consolidated history on later runs.
 - **Silent years** — Empty exports are retained as evidence for their interval only. Continue to the configured floor even after reconciling current positions.
 - **Empty pre-account export normalization** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`Trading212Client.download_export`) normalizes a whitespace-empty HTTP `200` export body into a header-only UTF-8 CSV containing `sorted(REQUIRED_EXPORT_COLUMNS)` before passing it to `inspect_export_csv`. Non-empty malformed files still fail strict schema validation.
-- **Empty-column stripping during deduplication** — Official cash-only exports omit unused security columns while overlapping wider reports emit them as `''`. [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`_nonempty_export_values`) drops keys whose value is `None` or `''` when comparing overlapping rows, rejecting any mismatch in populated amounts, rates, or identifiers.
-- **Mutable descriptive labels excluded on shared IDs** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`DESCRIPTIVE_EXPORT_COLUMNS`) excludes `Name`, `Merchant name`, and `Merchant category` when comparing rows that share a non-empty broker transaction `ID`, while keeping every economic/identity column, unknown column, and note strict and comparing full rows when `ID` is absent.
+- **Pending reports** — When a report returns `Failed` or `Canceled`, clear that window’s pending ID and propagate the error. The next sync requests a replacement. Keep the ID across throttling, timeouts and missing download links so the next sync resumes polling.
+- **Overlapping exports** — [`reconcile_export_rows`](../../hub/backend/src/trading_max/domain/transaction_identity.py) matches broker IDs first. It skips empty fields and ignores `Name`, `Merchant name` and `Merchant category` on identified rows.
+- **Rows without IDs** — Cash rows match on action, UTC time, total, currency and notes. Other populated fields must agree where both rows supply them. Non-cash rows include the full normalized field set in the key. See [ADR-0144](0144-transaction-identity.md) for ambiguity and repeated occurrences.
+
+### Cash history pagination
+
+[Trading 212](https://docs.trading212.com/api/historical-events/transactions)
+returns up to 50 transactions per page with a `nextPagePath` cursor. It does
+not specify where late entries appear. Incremental sync keeps new references
+through the first page containing a cached reference. This assumes any new
+movement absent from the CSV appears by that page. `complete_history` extends
+CSV coverage. It also rechecks API history for retained currency conflicts on
+cash-only accounts.
+
+In the [synthetic replay](../../hub/backend/tests/unit/test_cash_history_pagination.py),
+the CSV and page one hold 50 deposits of £2. Only page two contains an older
+£50 transfer. With £150 broker cash, an empty cache reads both pages and
+verifies 51 movements. A cache of the 50 deposits reads only page one. Positions
+reconcile, but the £50 gap leaves cash flows unverified and suppresses returns.
+Moving the transfer to page one restores verification with the same cache.
+There is no confirmed broker example of a late insertion beyond the overlap,
+so keep incremental reads.
 
 ### Balance, pie-cash, position, and FX reconciliation
 
@@ -59,6 +85,14 @@ A malformed or incomplete Trading 212 keyring record stops credential lookup. On
 - **Bounded-export negative ledger residuals** — A bounded rolling export may contain only the closing sale of a position opened before the window. [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`reconcile_positions`) skips differences where `api_quantity == 0` and `ledger_quantity < 0`, while still requiring exact tolerance-bounded matches for every positive ledger residual and every non-zero live position; overall status remains governed by `coverage`.
 - **Verified persistence order** — [`hub/backend/src/trading_max/application/broker_sync.py`](../../hub/backend/src/trading_max/application/broker_sync.py) (`Trading212BrokerSync.sync`) enforces `request.strict_reconcile` and raises `Trading212ReconciliationError` before calling `store.write_snapshot` and `store.write_cash_transactions`, so raw state advances only with a verified ledger boundary.
 - **Position FX impact decomposition** — When a broker snapshot omits `fx_impact_gbp` on a non-GBP position, [`hub/backend/src/trading_max/analytics/accounts.py`](../../hub/backend/src/trading_max/analytics/accounts.py) (`_position_metrics`) computes `local_effect = current_value_gbp * (1 - average_price_paid / current_price)` at today's FX rate and assigns the residual `(unrealized_profit_loss_gbp - local_effect)`, rounded to `0.01` GBP, as `fx_impact` (revaluation of the historical cost basis).
+
+### Account identity
+
+Full and intraday syncs bind each profile to the Trading 212 environment and non-empty account summary ID before reading cached history or writing observations. Existing exports identify their account via `latest_export.json`. A private `account_identity.json` covers new profiles during interrupted backfills and before the first export. Older snapshot-only histories use the latest private snapshot.
+
+When both profiles are new, compare their first snapshots before binding either. Reuse those same reads for the refresh. A provider failure still allows the other profile to sync.
+
+Key rotation preserves the binding. A changed or unverifiable identity stops the refresh, including partial publication. Duplicate identities among selected profiles also stop aggregation on cached rebuilds. The account ID stays out of account metrics and error messages.
 
 ### Snapshot storage, reconciled fallback, and intraday fail-soft paths
 

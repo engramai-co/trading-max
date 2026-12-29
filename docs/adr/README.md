@@ -92,7 +92,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0045](0045-openfigi-security-search-matching.md) | OpenFIGI Script and Width-Truncation Matching Rules | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0046](0046-pydantic-ai-wire-compatibility.md) | Pydantic AI 2.77.0 Provider Wire Compatibility Choices | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0047](0047-runtime-freshness-alerts-and-live-overlays.md) | Runtime Freshness, Live Alerts, Overlay Verification, and Worker Readiness | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
-| [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
+| [ADR-0048](0048-trading212-csv-and-balance-conventions.md) | Trading 212 CSV, Balance, and FX Replay Conventions | Proposed |
 | [ADR-0049](0049-valuation-model-contracts-and-decision-days.md) | Valuation Model Baseline Provenance, Data Versions, Decision Days, and Read-Only Evidence Checks | Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer) |
 | [ADR-0050](0050-assistant-citation-routing.md) | MaxAI Citation Identity, Origin Validation, and Routing | Accepted |
 | [ADR-0051](0051-assistant-consent-lifecycle.md) | MaxAI Consent Revision Pinning and Draft Suspension | Accepted |
@@ -180,6 +180,7 @@ Trade-offs, operational effects, and follow-up work.
 | [ADR-0136](0136-cfd-cash-occurrences.md) | Reconcile cash occurrences across CFD exports | Superseded by ADR-0144 |
 | [ADR-0137](0137-cash-only-first-sync.md) | Publish funded GBP accounts before their first purchase | Accepted |
 | [ADR-0138](0138-migration-window.md) | Migration checksums and rollback window | Accepted |
+| [ADR-0139](0139-partial-account-publication.md) | Partial account publication | Not recorded |
 | [ADR-0140](0140-device-sessions.md) | Shared browser and iOS device sessions | Accepted |
 | [ADR-0141](0141-historical-holding-attribution.md) | Total holding contributions beyond five days from the full ledger replay | Accepted |
 | [ADR-0143](0143-request-body-limits.md) | Limit write bodies before parsing | Accepted |

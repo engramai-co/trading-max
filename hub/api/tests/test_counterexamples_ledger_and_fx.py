@@ -15,13 +15,10 @@ import pytest
 from .counterexample_harness import (
     FULL_INVEST_COLUMNS,
     FakeSyncClient,
-    KnownDefectFailure,
     api_client,
-    assert_job_succeeded_or_known_defect,
     assert_stage_succeeded,
     bdate_series,
     close_decimal,
-    expect_defect,
     format_csv,
     history_loader_from_maps,
     invest_row,
@@ -1396,10 +1393,12 @@ def test_broker_settlement_fx_precedes_market_fx_in_pipeline(
         )
 
 
-def test_standard_dividend_label_publishes_exact_nav(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "action", ["Dividend (Dividend)", "Dividend (Dividends paid by us corporations)"]
+)
+def test_known_dividend_label_publishes_exact_nav(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str
 ) -> None:
-    """Passing control: standard Dividend (Dividend) matches independent Decimal ledger."""
     rows = [
         invest_row("Deposit", "2026-01-02 09:00:00", "400.00", rid="D1"),
         invest_row(
@@ -1415,7 +1414,7 @@ def test_standard_dividend_label_publishes_exact_nav(
             exchange_rate="1",
         ),
         invest_row(
-            "Dividend (Dividend)",
+            action,
             "2026-01-05 10:00:00",
             "2.00",
             rid="V1",
@@ -1478,8 +1477,12 @@ def test_standard_dividend_label_publishes_exact_nav(
     finally:
         manager.close()
 
+    assert_stage_succeeded(completed, "broker.sync")
+    assert_stage_succeeded(completed, "portfolio.lookthrough")
     with api_client(tmp_path) as api:
-        dash = api.get("/v1/dashboard").json()
+        response = api.get("/v1/dashboard")
+        assert response.status_code == 200, response.text
+        dash = response.json()
         acct = dash["accounts"][0]
         assert expected.cash_gbp is not None
         assert expected.nav_gbp is not None
@@ -1491,131 +1494,15 @@ def test_standard_dividend_label_publishes_exact_nav(
         assert close_decimal(hist["nav"][-1].get("investTwr"), expected.twr, tol=Decimal("1e-9"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.5: broker dividend label with share count populated causes whole-account NAV "
-        "reconstruction failure"
-    ),
+@pytest.mark.parametrize(
+    ("action", "amount", "security"),
+    [
+        ("Dividend (Synthetic unknown)", "2.00", True),
+        ("Synthetic unmapped cash credit", "50.00", False),
+    ],
 )
-def test_known_us_dividend_label_with_shares_publishes_accurately(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rows = [
-        invest_row("Deposit", "2026-01-02 09:00:00", "400.00", rid="D1"),
-        invest_row(
-            "Market buy",
-            "2026-01-03 10:00:00",
-            "400.00",
-            rid="B1",
-            isin="US0000000001",
-            ticker="AAA",
-            shares="4",
-            price="100.00",
-            price_currency="GBP",
-            exchange_rate="1",
-        ),
-        invest_row(
-            "Dividend (Dividends paid by us corporations)",
-            "2026-01-05 10:00:00",
-            "2.00",
-            rid="V1",
-            isin="US0000000001",
-            ticker="AAA",
-            shares="4",
-            price="0.50",
-            price_currency="GBP",
-        ),
-    ]
-    csv_text = format_csv(FULL_INVEST_COLUMNS, rows)
-    as_of = datetime(2026, 1, 6, 20, 0, tzinfo=UTC)
-    prices = {"isin:US0000000001": bdate_series("2025-12-20", "2026-01-07", "100.00")}
-    expected = replay_invest_or_isa_csv(
-        [csv_text],
-        as_of=as_of,
-        prices_native=prices,
-        price_currencies={"isin:US0000000001": "GBP"},
-    )
-
-    client = FakeSyncClient(
-        columns=FULL_INVEST_COLUMNS,
-        rows=rows,
-        snapshot_payload=snapshot_payload(
-            fetched_at_utc=as_of.isoformat().replace("+00:00", "Z"),
-            cash_gbp="2.00",
-            investments_gbp="400.00",
-            positions=[
-                {
-                    "ticker": "AAA",
-                    "name": "Alpha Corp",
-                    "isin": "US0000000001",
-                    "quantity": "4",
-                    "current_price": "100.00",
-                    "average_price": "100.00",
-                    "current_value_gbp": "400.00",
-                    "total_cost_gbp": "400.00",
-                    "price_currency": "GBP",
-                }
-            ],
-        ),
-    )
-    history_loader = history_loader_from_maps(
-        {
-            "GBPUSD=X": bdate_series("2025-12-15", "2026-01-07", "1.25"),
-            "AAA.L": prices["isin:US0000000001"],
-        }
-    )
-    _store, manager = wire_offline_runtime(
-        tmp_path,
-        monkeypatch,
-        history_loader=history_loader,
-        clients={"invest": client},
-        sync_window=(date(2026, 1, 1), date(2026, 1, 6)),
-        history_floor="2026-01-01",
-    )
-    try:
-        completed = run_job_via_sqlite(manager)
-    finally:
-        manager.close()
-
-    assert_stage_succeeded(completed, "broker.sync")
-    assert_stage_succeeded(completed, "portfolio.lookthrough")
-    assert_job_succeeded_or_known_defect(
-        completed,
-        defect_id="AUD-4.5",
-        expected_stage_errors={
-            "accounts.nav": (
-                "account a:",
-                "unsupported security action",
-                "dividend (dividends paid by us corporations)",
-            ),
-        },
-    )
-    with api_client(tmp_path) as api:
-        dash_resp = api.get("/v1/dashboard")
-        assert dash_resp.status_code == 200, dash_resp.text
-        acct = dash_resp.json()["accounts"][0]
-
-    with expect_defect("AUD-4.5"):
-        assert expected.cash_gbp is not None
-        assert expected.nav_gbp is not None
-        assert expected.twr is not None
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
-        assert close_decimal(acct["twr"], expected.twr, tol=Decimal("1e-9"))
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.5: unknown dividend label fails the whole account instead of isolating only the "
-        "affected interval while preserving prior clean returns"
-    ),
-)
-def test_unknown_dividend_label_isolates_interval_without_failing_account(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_unknown_action_isolates_interval_without_failing_account(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, action: str, amount: str, security: bool
 ) -> None:
     rows = [
         invest_row("Deposit", "2026-01-02 09:00:00", "400.00", rid="D1"),
@@ -1632,16 +1519,18 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
             exchange_rate="1",
         ),
         invest_row(
-            "Dividend (Synthetic unknown)",
+            action,
             "2026-01-06 10:00:00",
-            "2.00",
+            amount,
             rid="V1",
             isin="US0000000001",
             ticker="AAA",
             shares="4",
             price="0.50",
             price_currency="GBP",
-        ),
+        )
+        if security
+        else invest_row(action, "2026-01-06 10:00:00", amount, rid="U1"),
     ]
     csv_text = format_csv(FULL_INVEST_COLUMNS, rows)
     as_of = datetime(2026, 1, 7, 20, 0, tzinfo=UTC)
@@ -1659,7 +1548,7 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
         prices_native=prices,
         price_currencies={"isin:US0000000001": "GBP"},
     )
-    assert expected.unmapped_actions == ["Dividend (Synthetic unknown)"]
+    assert expected.unmapped_actions == [action]
     assert expected.daily[1].performance_eligible is True
     assert expected.daily[1].daily_return == Decimal("0.10")
     assert expected.daily[1].twr_wealth == Decimal("1.10")
@@ -1671,7 +1560,7 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
         rows=rows,
         snapshot_payload=snapshot_payload(
             fetched_at_utc=as_of.isoformat().replace("+00:00", "Z"),
-            cash_gbp="2.00",
+            cash_gbp=amount,
             investments_gbp="484.00",
             positions=[
                 {
@@ -1709,156 +1598,6 @@ def test_unknown_dividend_label_isolates_interval_without_failing_account(
 
     assert_stage_succeeded(completed, "broker.sync")
     assert_stage_succeeded(completed, "portfolio.lookthrough")
-    assert_job_succeeded_or_known_defect(
-        completed,
-        defect_id="AUD-4.5",
-        expected_stage_errors={
-            "accounts.nav": (
-                "account a:",
-                "unsupported security action",
-                "dividend (synthetic unknown)",
-            ),
-        },
-    )
-    nav_rows = read_published_nav_rows(store, "A")
-    with api_client(tmp_path) as api:
-        dash_resp = api.get("/v1/dashboard")
-        assert dash_resp.status_code == 200, dash_resp.text
-        body = dash_resp.json()
-        hist_resp = api.get("/v1/dashboard/history?range=ALL&scope=invest")
-        assert hist_resp.status_code == 200, hist_resp.text
-        hist = hist_resp.json()
-
-    jan5 = next(p for p in hist["nav"] if p["date"] == "2026-01-05")
-    jan6 = next(p for p in hist["nav"] if p["date"] == "2026-01-06")
-    jan5_csv = next(r for r in nav_rows if r["Date"] == "2026-01-05")
-    jan6_csv = next(r for r in nav_rows if r["Date"] == "2026-01-06")
-
-    with expect_defect("AUD-4.5"):
-        acct = body["accounts"][0]
-        assert expected.cash_gbp is not None
-        assert expected.market_value_gbp is not None
-        assert expected.nav_gbp is not None
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
-        assert (
-            Decimal(str(body["holdings"][0]["quantity"])) == expected.positions["isin:US0000000001"]
-        )
-        assert acct["twr"] is expected.twr
-        assert hist["nav"][-1].get("investTwr") is None
-
-        assert expected.daily[1].nav_gbp is not None
-        assert expected.daily[1].daily_return is not None
-        assert expected.daily[1].twr_wealth is not None
-        assert jan5["flowStatus"] == "daily_official"
-        assert close_decimal(jan5["invest"], expected.daily[1].nav_gbp)
-        assert close_decimal(
-            jan5.get("investTwr"), expected.daily[1].twr_wealth - Decimal("1"), tol=Decimal("1e-9")
-        )
-        assert jan5_csv["PerformanceStatus"] == "eligible"
-        assert close_decimal(
-            jan5_csv["DailyReturn"], expected.daily[1].daily_return, tol=Decimal("1e-9")
-        )
-
-        assert expected.daily[2].performance_eligible is False
-        assert expected.daily[2].daily_return is None
-        assert jan6["flowStatus"] != "daily_official"
-        assert jan6.get("investTwr") is None
-        assert jan6_csv["PerformanceStatus"] != "eligible"
-        assert jan6_csv["DailyReturn"] == ""
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.5: unknown cash action without share count is silently treated as investment "
-        "return instead of isolating only its interval"
-    ),
-)
-def test_unknown_cash_action_not_counted_as_investment_return(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    rows = [
-        invest_row("Deposit", "2026-01-02 09:00:00", "400.00", rid="D1"),
-        invest_row(
-            "Market buy",
-            "2026-01-02 10:00:00",
-            "400.00",
-            rid="B1",
-            isin="US0000000001",
-            ticker="AAA",
-            shares="4",
-            price="100.00",
-            price_currency="GBP",
-            exchange_rate="1",
-        ),
-        invest_row("Synthetic unmapped cash credit", "2026-01-06 10:00:00", "50.00", rid="U1"),
-    ]
-    csv_text = format_csv(FULL_INVEST_COLUMNS, rows)
-    as_of = datetime(2026, 1, 7, 20, 0, tzinfo=UTC)
-    prices = {
-        "isin:US0000000001": {
-            date(2026, 1, 2): Decimal("100.00"),
-            date(2026, 1, 5): Decimal("110.00"),
-            date(2026, 1, 6): Decimal("110.00"),
-            date(2026, 1, 7): Decimal("121.00"),
-        }
-    }
-    expected = replay_invest_or_isa_csv(
-        [csv_text],
-        as_of=as_of,
-        prices_native=prices,
-        price_currencies={"isin:US0000000001": "GBP"},
-    )
-    assert expected.daily[1].performance_eligible is True
-    assert expected.daily[1].daily_return == Decimal("0.10")
-    assert expected.daily[1].twr_wealth == Decimal("1.10")
-    assert expected.daily[2].performance_eligible is False
-    assert expected.twr is None
-
-    client = FakeSyncClient(
-        columns=FULL_INVEST_COLUMNS,
-        rows=rows,
-        snapshot_payload=snapshot_payload(
-            fetched_at_utc=as_of.isoformat().replace("+00:00", "Z"),
-            cash_gbp="50.00",
-            investments_gbp="484.00",
-            positions=[
-                {
-                    "ticker": "AAA",
-                    "name": "Alpha Corp",
-                    "isin": "US0000000001",
-                    "quantity": "4",
-                    "current_price": "121.00",
-                    "average_price": "100.00",
-                    "current_value_gbp": "484.00",
-                    "total_cost_gbp": "400.00",
-                    "price_currency": "GBP",
-                }
-            ],
-        ),
-    )
-    history_loader = history_loader_from_maps(
-        {
-            "GBPUSD=X": bdate_series("2025-12-15", "2026-01-08", "1.25"),
-            "AAA.L": prices["isin:US0000000001"],
-        }
-    )
-    store, manager = wire_offline_runtime(
-        tmp_path,
-        monkeypatch,
-        history_loader=history_loader,
-        clients={"invest": client},
-        sync_window=(date(2026, 1, 1), date(2026, 1, 7)),
-        history_floor="2026-01-01",
-    )
-    try:
-        completed = run_job_via_sqlite(manager)
-    finally:
-        manager.close()
-
     assert completed.status.value == "succeeded", completed.error
     nav_rows = read_published_nav_rows(store, "A")
     with api_client(tmp_path) as api:
@@ -1874,49 +1613,49 @@ def test_unknown_cash_action_not_counted_as_investment_return(
     jan5_csv = next(r for r in nav_rows if r["Date"] == "2026-01-05")
     jan6_csv = next(r for r in nav_rows if r["Date"] == "2026-01-06")
 
-    with expect_defect("AUD-4.5"):
-        acct = body["accounts"][0]
-        assert expected.cash_gbp is not None
-        assert expected.market_value_gbp is not None
-        assert expected.nav_gbp is not None
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
-        assert (
-            Decimal(str(body["holdings"][0]["quantity"])) == expected.positions["isin:US0000000001"]
-        )
-        assert acct["twr"] is expected.twr
-        assert hist["nav"][-1].get("investTwr") is None
+    acct = body["accounts"][0]
+    assert expected.cash_gbp is not None
+    assert expected.market_value_gbp is not None
+    assert expected.nav_gbp is not None
+    assert close_decimal(acct["cashGbp"], expected.cash_gbp)
+    assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
+    assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
+    assert Decimal(str(body["holdings"][0]["quantity"])) == expected.positions["isin:US0000000001"]
+    assert acct["twr"] is expected.twr
+    assert acct["netExternalFlowsGbp"] is None
+    assert acct["capitalDeltaGbp"] is None
+    assert hist["nav"][-1].get("investTwr") is None
 
-        assert expected.daily[1].nav_gbp is not None
-        assert expected.daily[1].daily_return is not None
-        assert expected.daily[1].twr_wealth is not None
-        assert jan5["flowStatus"] == "daily_official"
-        assert close_decimal(jan5["invest"], expected.daily[1].nav_gbp)
-        assert close_decimal(
-            jan5.get("investTwr"), expected.daily[1].twr_wealth - Decimal("1"), tol=Decimal("1e-9")
-        )
-        assert jan5_csv["PerformanceStatus"] == "eligible"
-        assert close_decimal(
-            jan5_csv["DailyReturn"], expected.daily[1].daily_return, tol=Decimal("1e-9")
-        )
+    assert expected.daily[1].nav_gbp is not None
+    assert expected.daily[1].daily_return is not None
+    assert expected.daily[1].twr_wealth is not None
+    assert jan5["flowStatus"] == "daily_official"
+    assert close_decimal(jan5["invest"], expected.daily[1].nav_gbp)
+    assert close_decimal(
+        jan5.get("investTwr"), expected.daily[1].twr_wealth - Decimal("1"), tol=Decimal("1e-9")
+    )
+    assert jan5_csv["PerformanceStatus"] == "eligible"
+    assert close_decimal(
+        jan5_csv["DailyReturn"], expected.daily[1].daily_return, tol=Decimal("1e-9")
+    )
 
-        assert expected.daily[2].performance_eligible is False
-        assert expected.daily[2].daily_return is None
-        assert jan6["flowStatus"] != "daily_official"
-        assert jan6.get("investTwr") is None
-        assert jan6_csv["PerformanceStatus"] != "eligible"
-        assert jan6_csv["DailyReturn"] == ""
+    assert expected.daily[2].performance_eligible is False
+    assert expected.daily[2].daily_return is None
+    assert jan6["flowStatus"] != "daily_official"
+    assert jan6.get("investTwr") is None
+    assert jan6_csv["PerformanceStatus"] != "eligible"
+    assert jan6_csv["DailyReturn"] == ""
+
+    jan7_csv = next(r for r in nav_rows if r["Date"] == "2026-01-07")
+    assert jan7_csv["PerformanceStatus"] == "eligible"
+    assert jan7_csv["TWRWealth"] == ""
+    assert expected.daily[3].daily_return is not None
+    assert close_decimal(
+        jan7_csv["DailyReturn"], expected.daily[3].daily_return, tol=Decimal("1e-9")
+    )
+    assert close_decimal(acct["dailyReturn"], expected.daily[3].daily_return, tol=Decimal("1e-9"))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownDefectFailure,
-    reason=(
-        "AUD-4.5: Dividend (Return of capital) fails NAV reconstruction instead of reducing "
-        "cost basis and separating capital returns from ordinary dividends"
-    ),
-)
 def test_return_of_capital_publishes_nav_and_conserves_cash_and_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2066,51 +1805,41 @@ def test_return_of_capital_publishes_nav_and_conserves_cash_and_cost(
 
     assert_stage_succeeded(completed, "broker.sync")
     assert_stage_succeeded(completed, "portfolio.lookthrough")
-    assert_job_succeeded_or_known_defect(
-        completed,
-        defect_id="AUD-4.5",
-        expected_stage_errors={
-            "accounts.nav": (
-                "account a:",
-                "unsupported security action",
-                "dividend (return of capital)",
-            ),
-        },
-    )
+    assert completed.status.value == "succeeded", completed.error
     with api_client(tmp_path) as api:
         dash_resp = api.get("/v1/dashboard")
         assert dash_resp.status_code == 200, dash_resp.text
         dash = dash_resp.json()
 
-    with expect_defect("AUD-4.5"):
-        acct = dash["accounts"][0]
-        assert expected.cash_gbp is not None
-        assert expected.market_value_gbp is not None
-        assert expected.nav_gbp is not None
-        assert expected.realized_net_gbp is not None
-        assert close_decimal(acct["cashGbp"], expected.cash_gbp)
-        assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
-        assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
+    acct = dash["accounts"][0]
+    assert expected.cash_gbp is not None
+    assert expected.market_value_gbp is not None
+    assert expected.nav_gbp is not None
+    assert expected.realized_net_gbp is not None
+    assert close_decimal(acct["cashGbp"], expected.cash_gbp)
+    assert close_decimal(acct["investedGbp"], expected.market_value_gbp)
+    assert close_decimal(acct["totalValueGbp"], expected.nav_gbp)
 
-        aaa_holding = next(h for h in dash["holdings"] if h["ticker"] == "AAA")
-        assert close_decimal(
-            aaa_holding["dilutedCostGbp"], expected.open_cost_basis_gbp["isin:US0000000001"]
-        )
-        cap_aaa = next(
-            row
-            for row in dash["accountReport"]["capitalRecovery"]["holdings"]
-            if row["Ticker"] == "AAA"
-        )
-        assert close_decimal(cap_aaa["DistributionsGBP"], Decimal("0.00"))
-        assert close_decimal(cap_aaa["NetSellCashInGBP"], Decimal("45.00"))
+    aaa_holding = next(h for h in dash["holdings"] if h["ticker"] == "AAA")
+    assert close_decimal(
+        aaa_holding["dilutedCostGbp"], expected.open_cost_basis_gbp["isin:US0000000001"]
+    )
+    cap_aaa = next(
+        row
+        for row in dash["accountReport"]["capitalRecovery"]["holdings"]
+        if row["Ticker"] == "AAA"
+    )
+    assert close_decimal(cap_aaa["DistributionsGBP"], Decimal("0.00"))
+    assert close_decimal(cap_aaa["NetSellCashInGBP"], Decimal("45.00"))
+    assert close_decimal(cap_aaa["CapitalReturnedGBP"], Decimal("10.00"))
 
-        policy = dash["accountReport"]["policy"]["a_campaign"]
-        assert policy["closed_campaigns"] == len(expected.closed_campaigns) == 1
-        assert close_decimal(policy["expectancy"], expected.realized_net_gbp)
-        review = dash["accountReviews"]["A"]
-        assert close_decimal(
-            review["realisedTradeQuality"]["net_result_gbp"], expected.realized_net_gbp
-        )
-        assert close_decimal(
-            review["attribution"]["realised_net_result_gbp"], expected.realized_net_gbp
-        )
+    policy = dash["accountReport"]["policy"]["a_campaign"]
+    assert policy["closed_campaigns"] == len(expected.closed_campaigns) == 1
+    assert close_decimal(policy["expectancy"], expected.realized_net_gbp)
+    review = dash["accountReviews"]["A"]
+    assert close_decimal(
+        review["realisedTradeQuality"]["net_result_gbp"], expected.realized_net_gbp
+    )
+    assert close_decimal(
+        review["attribution"]["realised_net_result_gbp"], expected.realized_net_gbp
+    )

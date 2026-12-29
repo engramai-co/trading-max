@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from trading_max.domain.broker_balance import parse_broker_decimal
+from trading_max.domain.transaction_actions import trade_side
 
 
 class TransactionConflict(ValueError):
@@ -123,6 +124,20 @@ def decimal_evidence(value: object) -> object:
         return value
 
 
+class _Fill(Occurrence[Mapping[str, object]]):
+    def can_overlap(self, other: Occurrence[Mapping[str, object]]) -> bool:
+        if not super().can_overlap(other):
+            return False
+        identified, candidate = (self, other) if self.identifier else (other, self)
+        name = candidate.evidence.get("Name")
+        if not identified.identifier or not name:
+            return True
+        names = {row["Name"] for row in identified.rows if row.get("Name")}
+        if names and name not in names:
+            raise TransactionConflict("ambiguous transaction: conflicting fill names")
+        return True
+
+
 def _export_occurrence(row: Mapping[str, object]) -> Occurrence[Mapping[str, object]]:
     identifier = str(row["ID"]) if row.get("ID") is not None else ""
     values = {}
@@ -133,6 +148,11 @@ def _export_occurrence(row: Mapping[str, object]) -> Occurrence[Mapping[str, obj
             value = decimal_evidence(value)
         values[column] = value
     key = tuple(values.get(col) for col in ("Action", "Time (UTC)", "Total", "Currency (Total)"))
+    if trade_side(row.get("Action")):
+        name = values.pop("Name", None)
+        return _Fill(
+            identifier, (*key, frozenset(values.items())), {"Name": name} if name else {}, [row]
+        )
     if str(row.get("Action") or "").strip().lower() not in CASH_ONLY_ACTIONS:
         key += (frozenset(values.items()),)
     else:

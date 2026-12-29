@@ -7,13 +7,19 @@ import os
 import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
+from trading_max.application.account_selection import ACCOUNT_PROFILES, SELECTION_KEY
+from trading_max.application.broker_stages import broker_snapshot_key
+from trading_max.infrastructure import ArtifactIntegrityError, SnapshotIntegrityError
 
+from ..artifacts import ArtifactStore
 from ..broker_runtime import connected_broker_accounts
 from ..credentials import CredentialStoreError
+from ..dashboard import published_broker
 from ..job_errors import JobConflict
 from ..models import ApiModel, JobRecord, JobStatus, ReadinessResponse, WriteModel
 from .dependencies import OPTIONAL_EMPTY_BODY, app_service, require_write_auth
@@ -114,6 +120,60 @@ def _synced_fingerprints(request: Request, full: JobRecord | None) -> dict[str, 
     return dict(sorted(raw.items()))
 
 
+def _current_balances(store: ArtifactStore, job: JobRecord, profiles: list[str]) -> bool:
+    run = job.snapshot_run_id
+    if not run:
+        return False
+    try:
+        manifest = store.load_manifest(run, require_retained=True)
+        if manifest.run_id != run or manifest.source != f"{job.trigger}:{job.job_id}":
+            return False
+        selection = store.read_json(run, SELECTION_KEY)
+        if sorted(selection["profiles"]) != profiles or selection.get("sync_errors"):
+            return False
+        nav = store.read_json(run, "account/nav/status.json")
+        broker = published_broker(store, run)
+        balances = broker["accounts"]
+        expected = {code: profile for code, profile in ACCOUNT_PROFILES if profile in profiles}
+        if (
+            broker.get("aligned_totals")
+            or not isinstance(balances, dict)
+            or len(expected) != len(profiles)
+            or balances.keys() != expected.keys()
+        ):
+            return False
+        for code, profile in expected.items():
+            if nav[code]["status"] != "current":
+                return False
+            account = store.read_json(run, f"account/{profile}.json")
+            _, info = store.artifact_path(run, broker_snapshot_key(profile, intraday=False))
+            raw = store.immutable_artifacts.get_ref(store.artifact_id(info))
+            balance = balances[code]
+            if (
+                raw.quality.status != "verified"
+                or account["source"] != f"artifact:{raw.artifact_id}"
+                or account["profile"] != profile
+                or not account["fetched_at"]
+                or nav[code]["asOf"] != account["fetched_at"]
+                or not isfinite(float(account["total_value_gbp"]))
+                or any(
+                    balance[key] != account[key]
+                    for key in ("profile", "fetched_at", "total_value_gbp")
+                )
+            ):
+                return False
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        ArtifactIntegrityError,
+        SnapshotIntegrityError,
+    ):
+        return False
+    return True
+
+
 def _receipt(root: Path) -> dict:
     path = root / RECEIPT
     if not path.is_file() or path.is_symlink() or path.stat().st_size > 8192:
@@ -154,6 +214,7 @@ def _evaluate_workspace(request: Request) -> _WorkspaceSnapshot:
         and (updated_at is None or full.started_at >= updated_at)
         and synced_fingerprints is not None
         and synced_fingerprints == fingerprints
+        and _current_balances(app_service(request, "store"), full, accounts)
     )
     receipt = _receipt(root)
     receipt_accounts = receipt.get("accounts")
@@ -261,6 +322,8 @@ def confirm_workspace(body: WorkspaceConfirmation, request: Request) -> LocalWor
     confirmed_status = _evaluate_workspace(request)
     if (
         not confirmed_status.confirmed
+        or not confirmed_status.can_confirm
+        or confirmed_status.readiness.latest_run_id != body.run_id
         or confirmed_status.binding != snapshot.binding
         or confirmed_status.fingerprints != validated_accounts
     ):

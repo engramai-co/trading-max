@@ -1791,7 +1791,7 @@ class SqliteJobQueue:
                             for code, item in evidence.items()
                         ],
                     )
-            if status == JobStatus.FAILED:
+            if status in {JobStatus.FAILED, JobStatus.SUCCEEDED}:
                 requests = connection.execute(
                     "SELECT account_code, request_attempts FROM pending_account_check "
                     "WHERE request_job_id = ?",

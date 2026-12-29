@@ -117,6 +117,7 @@ describe("Palette A neutral-ink colour tokens and WCAG contrast contract", () =>
     it(`meets ≥ 4.5:1 WCAG AA contrast for every text foreground/background token pair (${scheme})`, () => {
       const textPairs: Array<[string, string, number]> = [
         ["--foreground", "--background", 4.5],
+        ["--foreground", "--card", 4.5],
         ["--card-foreground", "--card", 4.5],
         ["--popover-foreground", "--popover", 4.5],
         ["--primary-foreground", "--primary", 4.5],

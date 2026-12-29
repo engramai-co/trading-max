@@ -766,7 +766,15 @@ def _verified_account_evidence(
                 if observed_at is not None:
                     evidence[code] = AccountEvidence(observed_at, ref.artifact_id)
     else:
+        selection = by_key.get(SELECTION_KEY)
+        errors = (
+            artifacts.get_json(selection.artifact_id).payload.get("sync_errors", {})
+            if selection
+            else {}
+        )
         for code, profile in ACCOUNT_PROFILES:
+            if profile in errors:
+                continue
             ref = by_key.get(broker_snapshot_key(profile, intraday=False))
             if ref is not None and ref.quality.status == "verified":
                 observed_at = broker_observed_at(artifacts.get_json(ref.artifact_id).payload)

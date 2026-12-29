@@ -14,7 +14,7 @@ export function HoldingsPicker({disabled, onSelect}: {disabled: boolean; onSelec
   const holdings = useDashboardLens("holdings-positions", undefined, open && !disabled);
   const rows = [...new Map(holdings.data?.holdings?.map(item => [item.ticker, item]) ?? []).values()];
   return <Popover open={open && !disabled} onOpenChange={setOpen}>
-    <PopoverTrigger render={<Button variant="ghost" size="table" tabIndex={0} className="mx-assistant-holdings" disabled={disabled} />}>
+    <PopoverTrigger render={<Button variant="ghost" size="table" tabIndex={0} className="mx-assistant-holdings motion-safe:transition-[scale] motion-reduce:transition-opacity" disabled={disabled} />}>
       <AtSign size={16} aria-hidden="true" />{t("持仓", "Holdings")}
     </PopoverTrigger>
     <PopoverContent side="top" align="start" className="mx-assistant-holdings-popover w-[min(310px,calc(100vw-32px))] max-h-[min(380px,55dvh)] overflow-auto [&_button]:w-full [&_button]:text-start [&_button]:wrap-anywhere" finalFocus={false}>

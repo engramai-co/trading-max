@@ -21,8 +21,11 @@ operations docs, so those paths restore the full backend group.
 Deployment, migration, infrastructure and associated tests, root Python
 manifest or lock changes and ci.yml select migration and deployment checks.
 Main runs all suites with one exception. Both main and PRs reserve the
-45-minute macOS upgrade for deploy/local, test_local_upgrade.py or ci.yml.
-Manual CI runs every suite.
+macOS upgrade for deploy/local, test_local_upgrade.py or ci.yml.
+Distribute the same sorted test IDs across four Mac runners and split the
+core API suite across the existing core and eval jobs. Every selected shard
+must pass. Default manual CI runs every suite. The opt-in `e2e_only` manual
+run has its own concurrency group, no release path and no PR gate.
 
 For contracts/openapi.json changes, digest-pinned oasdiff v1.46.0 compares
 the PR merge result with its first parent. Clients tolerate new optional

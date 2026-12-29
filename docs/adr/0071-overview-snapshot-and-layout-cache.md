@@ -18,4 +18,4 @@ Mid-scrub refreshes mix timestamps across panels, eager default-market fetches w
 
 ## Consequences
 
-- Initial paint avoids layout jumps without writing balances or holdings to `localStorage`.
+- The layout cache prevents jumps on initial paint and stores no balances or holdings. The separate query cache persists account snapshots in `localStorage` under [ADR-0106](0106-web-caching-prewarm-publications-and-health.md).

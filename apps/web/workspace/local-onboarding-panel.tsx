@@ -201,7 +201,7 @@ function BalanceConfirmation({
   const query = useQuery({
     queryKey: ["local-balance-check", runId],
     queryFn: async ({ signal }) => {
-      const lens = await api<DashboardLens>("/dashboard/lens/overview?detail=summary", { signal });
+      const lens = await api<DashboardLens>("/dashboard/lens/overview?detail=summary", { signal, headers: { "X-Trading-Max-Lens": "2" } });
       if (lens.runId !== runId) throw new Error("The balance snapshot does not match the completed sync.");
       return lens;
     },

@@ -85,7 +85,8 @@ def test_overview_serializes_fund_flags_after_live_positions_replace_snapshot_po
         )
     )
     with TestClient(app) as client:
-        response = client.get("/v1/dashboard/lens/overview?detail=summary")
+        assert client.get("/v1/dashboard/lens/overview?detail=summary").status_code == 503
+        response = client.get("/v2/dashboard/lens/overview?detail=summary")
 
     assert response.status_code == 200
     holdings = {holding["ticker"]: holding for holding in response.json()["holdings"]}

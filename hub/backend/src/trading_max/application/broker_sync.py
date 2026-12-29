@@ -9,9 +9,11 @@ stdout.
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Protocol
@@ -28,9 +30,12 @@ from trading_max.ingestion.brokers.trading212 import (
     Trading212Credentials,
     Trading212Error,
     Trading212ExportSchemaError,
+    Trading212ExportTerminated,
+    Trading212IdentityError,
     Trading212RateLimiter,
     Trading212RateLimitError,
     Trading212ReconciliationError,
+    account_identity,
     broker_snapshot_reconciliation,
     export_window,
     inspect_export_csv,
@@ -48,11 +53,16 @@ from .errors import WorkerShutdown
 LOGGER = logging.getLogger(__name__)
 
 
+class BrokerEnvironmentChanged(Trading212Error):
+    code = "broker.account_changed"
+    retryable = False
+
+
 class BrokerSyncRequest(DomainModel):
     """Inputs for one deterministic account sync."""
 
     profile: str
-    environment: str = "live"
+    environment: str | None = None
     export_start: date
     export_end: date
     include_pending_orders: bool = False
@@ -66,6 +76,7 @@ class BrokerSyncRequest(DomainModel):
     history_floor: date = date(2016, 1, 1)
     complete_history: bool = True
     include_credential_fingerprint: bool = False
+    selected_profiles: tuple[str, ...] = ()
 
 
 class BrokerSyncResult(DomainModel):
@@ -98,6 +109,9 @@ class _Client(Protocol):
         *,
         stop_references: frozenset[str] = frozenset(),
     ) -> list[dict]: ...
+
+
+type _Read = tuple[Trading212Credentials, str, ManagedAccountStore, _Client, dict]
 
 
 class Trading212BrokerSync:
@@ -143,6 +157,53 @@ class Trading212BrokerSync:
         return Trading212Client(
             credentials, environment=environment, sleep=self._wait, rate_limiter=limiter
         )
+
+    def _connection(
+        self, profile: str, environment: str | None
+    ) -> tuple[Trading212Credentials, str, ManagedAccountStore]:
+        credentials = self.credentials_factory(profile)
+        if credentials.environment is not None:
+            environment = credentials.environment
+        elif environment is None:
+            environment = os.environ.get("T212_ENVIRONMENT", "live")
+        store = self.store_factory(profile)
+        previous = latest_export_metadata(profile, data_root=store.data_root)
+        if previous is not None and previous.get("environment") != environment:
+            raise BrokerEnvironmentChanged("Trading 212 environment differs from retained history")
+        return credentials, environment, store
+
+    @contextmanager
+    def _read(self, profile, environment, include_pending_orders, prepared=None):
+        if isinstance(prepared, Exception):
+            raise prepared
+        if prepared is not None:
+            yield prepared
+            return
+        credentials, environment, store = self._connection(profile, environment)
+        with self.client_factory(credentials, environment) as client:
+            raw = client.snapshot(include_pending_orders=include_pending_orders)
+            yield credentials, environment, store, client, raw
+
+    def first_reads(
+        self, profiles: tuple[str, ...], stack: ExitStack
+    ) -> dict[str, _Read | Exception]:
+        if len(profiles) < 2 or any(self.store_factory(p).has_account_history() for p in profiles):
+            return {}
+        identities = set()
+        reads = {}
+        for profile in profiles:
+            try:
+                read = stack.enter_context(self._read(profile, None, False))
+            except (Trading212Error, TimeoutError, ConnectionError, ValueError) as exc:
+                reads[profile] = exc
+                continue
+            _, environment, _, _, raw = read
+            identity = account_identity(environment, raw["account_summary"].get("id"))
+            if identity in identities:
+                raise Trading212IdentityError("broker.duplicate_account")
+            identities.add(identity)
+            reads[profile] = read
+        return reads
 
     @staticmethod
     def _reconcile_exports(
@@ -268,7 +329,11 @@ class Trading212BrokerSync:
                 time_to=time_to,
                 window_end=pending_end,
             )
-        report = client.wait_for_export(report_id)
+        try:
+            report = client.wait_for_export(report_id)
+        except Trading212ExportTerminated:
+            store.clear_pending(window_end=pending_end)
+            raise
         destination = store.export_destination(
             report_id=report_id,
             start=start_date,
@@ -279,37 +344,61 @@ class Trading212BrokerSync:
         store.clear_pending(window_end=pending_end)
         return destination, report, report_id
 
-    def sync(self, request: BrokerSyncRequest) -> BrokerSyncResult:
+    def sync(
+        self, request: BrokerSyncRequest, *, prepared: _Read | Exception | None = None
+    ) -> BrokerSyncResult:
         export_window(request.export_start, request.export_end)
         if request.history_floor > request.export_start:
             raise ValueError("history floor cannot be after export start")
-        credentials = self.credentials_factory(request.profile)
-        store = self.store_factory(request.profile)
-
-        with self.client_factory(credentials, request.environment) as client:
-            raw_snapshot = client.snapshot(include_pending_orders=request.include_pending_orders)
+        with self._read(
+            request.profile, request.environment, request.include_pending_orders, prepared
+        ) as read:
+            credentials, environment, store, client, raw_snapshot = read
+            request = request.model_copy(update={"environment": environment})
             snapshot = snapshot_from_payload(
                 request.profile,
                 request.environment,
                 raw_snapshot,
             )
 
+            store.bind_account(
+                request.environment,
+                raw_snapshot["account_summary"].get("id"),
+                request.selected_profiles,
+            )
             cash_reader = getattr(client, "cash_transactions", None)
             cash_transactions: list[dict] | None = None
-            observed_cash_currencies: Mapping[str, Iterable[str]] | None = None
+            observed_cash_currencies: dict[str, list[str]] = {}
             if callable(cash_reader):
-                cached_cash_transactions = store.read_cash_transactions()
+                cached_cash_transactions, observed_cash_currencies = store.read_cash_history()
+                recheck_conflicts = (
+                    not snapshot.positions
+                    and request.complete_history
+                    and bool(observed_cash_currencies)
+                )
                 known_references = frozenset(
                     str(item.get("reference") or "")
                     for item in cached_cash_transactions
                     if item.get("reference")
                 )
                 new_cash_transactions = cash_reader(
-                    stop_references=known_references,
+                    stop_references=frozenset() if recheck_conflicts else known_references,
                 )
+                if recheck_conflicts:
+                    refreshed = {
+                        str(item.get("reference") or "").strip() for item in new_cash_transactions
+                    }
+                    cached_cash_transactions = [
+                        item
+                        for item in cached_cash_transactions
+                        if str(item.get("reference") or "").strip() not in refreshed
+                    ]
+                    for reference in refreshed:
+                        observed_cash_currencies.pop(reference, None)
                 raw_observed = getattr(client, "last_cash_transaction_currencies", None)
-                if isinstance(raw_observed, Mapping):
-                    observed_cash_currencies = raw_observed
+                if not snapshot.positions and isinstance(raw_observed, Mapping):
+                    for reference, values in raw_observed.items():
+                        observed_cash_currencies.setdefault(reference, []).extend(values)
                 cash_transactions = [*new_cash_transactions, *cached_cash_transactions]
 
             existing_path, existing_start, existing_end, component_report_ids = (
@@ -394,7 +483,7 @@ class Trading212BrokerSync:
                 if not snapshot.positions:
                     store.write_cash_transactions(
                         cash_transactions,
-                        observed_currencies=observed_cash_currencies or {},
+                        observed_currencies=observed_cash_currencies,
                     )
                 else:
                     store.write_cash_transactions(cash_transactions)
@@ -444,11 +533,13 @@ class Trading212BrokerSync:
         self,
         profile: str,
         *,
-        environment: str = "live",
+        environment: str | None = None,
         include_pending_orders: bool = False,
         allow_unreconciled_positions: bool = False,
         reconciliation_attempts: int = 1,
         reconciliation_retry_seconds: float = 5.0,
+        selected_profiles: tuple[str, ...] = (),
+        prepared: _Read | Exception | None = None,
     ) -> dict:
         """Fetch and persist the broker valuation without starting an export.
 
@@ -464,13 +555,12 @@ class Trading212BrokerSync:
         if reconciliation_retry_seconds < 0:
             raise ValueError("reconciliation_retry_seconds cannot be negative")
 
-        credentials = self.credentials_factory(profile)
-        store = self.store_factory(profile)
-        with self.client_factory(credentials, environment) as client:
+        with self._read(profile, environment, include_pending_orders, prepared) as read:
+            _, environment, store, client, raw_snapshot = read
             for attempt in range(reconciliation_attempts):
-                raw_snapshot = client.snapshot(
-                    include_pending_orders=include_pending_orders,
-                )
+                if attempt:
+                    raw_snapshot = client.snapshot(include_pending_orders=include_pending_orders)
+                raw_snapshot = {**raw_snapshot, "environment": environment}
                 snapshot = snapshot_from_payload(
                     profile,
                     environment,
@@ -485,6 +575,9 @@ class Trading212BrokerSync:
                     continue
                 if not allow_unreconciled_positions:
                     validate_broker_snapshot(snapshot)
+            store.bind_account(
+                environment, raw_snapshot["account_summary"].get("id"), selected_profiles
+            )
             store.write_snapshot(raw_snapshot, intraday=True)
             self._record_live_cash_transactions(client, store, profile)
         return raw_snapshot

@@ -1937,6 +1937,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/dashboard/lens/{view}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Dashboard Lens V2 */
+        get: operations["dashboard_lens_v2_v2_dashboard_lens__view__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/research/{ticker}/valuation-maintenance": {
         parameters: {
             query?: never;
@@ -4175,6 +4192,89 @@ export interface components {
             generatedAt: string;
             /** Holdings */
             holdings?: components["schemas"]["Holding"][];
+            /** Householdtotalvaluegbp */
+            householdTotalValueGbp?: number | null;
+            /** Intradaynav */
+            intradayNav?: components["schemas"]["NavPoint"][];
+            /** Latestmodeldayreturn */
+            latestModelDayReturn?: number | null;
+            lookthrough?: components["schemas"]["LookthroughData"] | null;
+            /** Nav */
+            nav?: components["schemas"]["NavPoint"][];
+            policy?: components["schemas"]["PolicySummary"] | null;
+            /** Positionasof */
+            positionAsOf?: {
+                [key: string]: string | null;
+            };
+            /** Researchasof */
+            researchAsOf: string;
+            /** Reviewasof */
+            reviewAsOf?: string | null;
+            reviewEvidence?: components["schemas"]["InvestmentReviewEvidence"] | null;
+            /**
+             * Reviewhabitsconsented
+             * @default false
+             */
+            reviewHabitsConsented: boolean;
+            /** Reviewsummaries */
+            reviewSummaries?: components["schemas"]["OverviewReviewSummary"][];
+            /** Risk */
+            risk?: {
+                [key: string]: components["schemas"]["RiskMetrics"];
+            };
+            /** Runid */
+            runId: string;
+            selectedAccount?: components["schemas"]["AccountSummary"] | null;
+            selectedAccountAnalysis?: components["schemas"]["AccountAnalysisMetrics"] | null;
+            selectedAccountDecisions?: components["schemas"]["AccountDecisions"] | null;
+            /** Selectedaccountreport */
+            selectedAccountReport?: {
+                [key: string]: unknown;
+            } | null;
+            selectedAccountReview?: components["schemas"]["AccountReview"] | null;
+            selectedCfdReview?: components["schemas"]["CfdAccountReview"] | null;
+            selectedRisk?: components["schemas"]["RiskMetrics"] | null;
+            /** Technical */
+            technical?: components["schemas"]["TechnicalRow"][];
+            /** Totalcashgbp */
+            totalCashGbp?: number | null;
+            /** Totalinvestedgbp */
+            totalInvestedGbp?: number | null;
+            /** Totalunrealizedpnlgbp */
+            totalUnrealizedPnlGbp?: number | null;
+            /** Totalvaluegbp */
+            totalValueGbp?: number | null;
+            /** Valuations */
+            valuations?: components["schemas"]["ValuationRow"][];
+            /**
+             * View
+             * @enum {string}
+             */
+            view: "overview" | "holdings-positions" | "holdings-lookthrough" | "analytics" | "review" | "account-analysis";
+            windowAttribution?: components["schemas"]["WindowAttribution"] | null;
+        };
+        /** DashboardLensV2 */
+        DashboardLensV2: {
+            /** Accounts */
+            accounts?: components["schemas"]["AccountSummary"][];
+            /** Benchmarkseries */
+            benchmarkSeries?: {
+                [key: string]: components["schemas"]["BenchmarkPricePoint"][];
+            };
+            /** Brokerasof */
+            brokerAsOf: string;
+            cfd?: components["schemas"]["CfdSummary"] | null;
+            cfdReview?: components["schemas"]["CfdAccountReview"] | null;
+            citedAccount?: components["schemas"]["CitedAccountBalance"] | null;
+            dayAttribution?: components["schemas"]["DayAttribution"] | null;
+            /** Decisionreviews */
+            decisionReviews?: {
+                [key: string]: components["schemas"]["AccountDecisions"];
+            };
+            /** Generatedat */
+            generatedAt: string;
+            /** Holdings */
+            holdings?: components["schemas"]["ObservedHolding"][];
             /** Householdtotalvaluegbp */
             householdTotalValueGbp?: number | null;
             /** Intradaynav */
@@ -7961,6 +8061,65 @@ export interface components {
             userCode?: string | null;
             /** Verificationurl */
             verificationUrl?: string | null;
+        };
+        /** ObservedHolding */
+        ObservedHolding: {
+            /**
+             * Account
+             * @enum {string}
+             */
+            account: "A" | "B";
+            /** Allocationpct */
+            allocationPct?: number | null;
+            /** Costgbp */
+            costGbp: number;
+            /** Currentprice */
+            currentPrice: number;
+            /** Currentvaluegbp */
+            currentValueGbp: number;
+            /**
+             * Daychangeclosedon
+             * @description Exchange-local date (YYYY-MM-DD) when no scheduled session covered this zero or missing day change.
+             */
+            dayChangeClosedOn?: string | null;
+            /** Daychangedate */
+            dayChangeDate?: string | null;
+            /** Daychangegbp */
+            dayChangeGbp?: number | null;
+            /** Daychangepct */
+            dayChangePct?: number | null;
+            /** Dilutedcostcurrency */
+            dilutedCostCurrency: string;
+            /** Dilutedcostgbp */
+            dilutedCostGbp: number | null;
+            /** Dilutedcostpersharegbp */
+            dilutedCostPerShareGbp: number | null;
+            /** Dilutedcostpersharenative */
+            dilutedCostPerShareNative: number | null;
+            /** Fundisin */
+            fundIsin?: string | null;
+            /** Fximpactgbp */
+            fxImpactGbp: number | null;
+            /** Isfund */
+            isFund: boolean;
+            /** Listingmarket */
+            listingMarket?: ("US" | "LSE") | null;
+            /** Name */
+            name: string;
+            /** Pnlgbp */
+            pnlGbp: number;
+            /** Pnlpct */
+            pnlPct: number;
+            /** Pricecurrency */
+            priceCurrency: string;
+            /** Quantity */
+            quantity: number;
+            /** Researchticker */
+            researchTicker?: string | null;
+            /** Snapshotfxratenativepergbp */
+            snapshotFxRateNativePerGbp: number | null;
+            /** Ticker */
+            ticker: string;
         };
         /** OperatingBasis */
         OperatingBasis: {
@@ -17103,6 +17262,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WatchlistMutation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dashboard_lens_v2_v2_dashboard_lens__view__get: {
+        parameters: {
+            query?: {
+                run_id?: string | null;
+                account?: ("A" | "B" | "C") | null;
+                range?: ("1D" | "1W" | "1M" | "3M" | "6M" | "YTD" | "1Y" | "ALL") | null;
+                scope?: ("invest" | "isa" | "total" | "household" | "cfd") | null;
+                projection?: "returns" | "risk";
+                /** @description summary returns the page projection without NAV and intraday history; interactive clients and agents should use it and read history from /v1/dashboard/history. full (the compatible default) also embeds the complete history, which grows with every snapshot and can reach many megabytes on a long-running installation. */
+                detail?: "full" | "summary";
+            };
+            header?: never;
+            path: {
+                view: "overview" | "holdings-positions" | "holdings-lookthrough" | "analytics" | "review" | "account-analysis";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardLensV2"];
                 };
             };
             /** @description Validation Error */
