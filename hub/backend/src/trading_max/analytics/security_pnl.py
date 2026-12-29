@@ -16,6 +16,7 @@ import pandas as pd
 from pydantic import Field
 
 from trading_max.domain import DomainModel
+from trading_max.domain.broker_balance import parse_broker_decimal
 
 if TYPE_CHECKING:
     from trading_max.analytics.historical_nav import LedgerEvent
@@ -55,6 +56,43 @@ class AccountSecurityPnl(DomainModel):
 
 def security_pnl_key(code: str) -> str:
     return f"account/nav/securities_{code.lower()}.json"
+
+
+def mark_security_pnl(
+    ledger: AccountSecurityPnl, positions: Sequence[Mapping[str, Any]], as_of: datetime
+) -> AccountSecurityPnl | None:
+    held = {p.get("isin") or p.get("broker_ticker") or p.get("ticker"): p for p in positions}
+    if not ledger.days or as_of < ledger.as_of or len(held) != len(positions):
+        return None
+    days = ledger.days.copy()
+    income = ledger.cash_income_gbp.copy()
+    if days[-1] != as_of.date():
+        days.append(as_of.date())
+        income.append(income[-1])
+    securities = []
+    for security in ledger.securities:
+        if not security.quantity:
+            securities.append(security)
+            continue
+        position = held.pop(security.key, {})
+        try:
+            quantity = parse_broker_decimal(position.get("quantity"))
+            value = round(parse_broker_decimal(position.get("current_value_gbp")), 4)
+        except ValueError:
+            return None
+        if quantity != security.quantity:
+            return None
+        total = float(Decimal(str(security.pnl_gbp[-1])) + value - security.value_gbp)
+        offset = len(days) - 1 - security.first
+        pnl = security.pnl_gbp[:offset]
+        if not pnl or pnl[-1] != total:
+            if len(pnl) < offset:
+                pnl.extend([pnl[-1]] * (offset - len(pnl)))
+            pnl.append(total)
+        securities.append(security.model_copy(update={"pnl_gbp": pnl, "value_gbp": value}))
+    if held:
+        return None
+    return AccountSecurityPnl(as_of=as_of, days=days, cash_income_gbp=income, securities=securities)
 
 
 def security_pnl(

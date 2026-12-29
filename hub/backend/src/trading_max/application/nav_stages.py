@@ -54,7 +54,11 @@ from trading_max.analytics.intraday_reconstruction import (
 )
 from trading_max.analytics.ledger import UNSOURCED_POSITION, is_buy, is_sell, load_transactions
 from trading_max.analytics.nav import append_valuation
-from trading_max.analytics.security_pnl import security_pnl_key
+from trading_max.analytics.security_pnl import (
+    AccountSecurityPnl,
+    mark_security_pnl,
+    security_pnl_key,
+)
 from trading_max.domain import ArtifactQuality
 from trading_max.domain.transaction_actions import UNMAPPED_ACTION
 from trading_max.infrastructure import (
@@ -628,6 +632,23 @@ class AccountNavStage:
                     )
                     else None
                 )
+                security_history = None
+                security_ref = previous_refs.get(security_pnl_key(code))
+                if (
+                    export_path is None
+                    and flow_coverage_current
+                    and can_extend_flows
+                    and security_ref
+                ):
+                    prior = AccountSecurityPnl.model_validate(
+                        self.artifacts.get_json(security_ref.artifact_id).payload
+                    )
+                    if prior.days and prior.days[-1].isoformat() != previous_ref.as_of:
+                        export_path = ledger_source
+                    else:
+                        security_history = mark_security_pnl(
+                            prior, account.payload.get("positions", []), fetched_at
+                        )
                 if export_path is not None:
                     in_reconstruction = True
                     kwargs: dict[str, Any] = (
@@ -643,6 +664,7 @@ class AccountNavStage:
                         **kwargs,
                     )
                     content = reconstruction.content
+                    security_history = reconstruction.securities
                 else:
                     raw_cash = account.payload.get("cash_gbp")
                     raw_invested = account.payload.get("investments_value_gbp")
@@ -752,6 +774,7 @@ class AccountNavStage:
                     "dependency_artifact_ids": dependency_artifact_ids,
                     "is_initial_baseline": is_initial_baseline,
                     "reconstruction": reconstruction,
+                    "security_history": security_history,
                     "cash_anchor_warning": cash_anchor_warning,
                     "quality_warnings": quality_warnings,
                     "price_warnings": price_warnings,
@@ -928,10 +951,10 @@ class AccountNavStage:
                 refs.append(flows.ref)
             elif item["previous_flows"] is not None:
                 refs.append(item["previous_flows"].ref)
-            if reconstruction is not None:
+            if item["security_history"] is not None:
                 securities = self.artifacts.put_json(
                     key=security_pnl_key(item["code"]),
-                    payload=reconstruction.securities.model_dump(mode="json", by_alias=False),
+                    payload=item["security_history"].model_dump(mode="json", by_alias=False),
                     kind="account_security_pnl",
                     as_of=fetched_at.isoformat(),
                     producer_version=self.version,
