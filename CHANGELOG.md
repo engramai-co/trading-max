@@ -9,6 +9,8 @@ All notable public Trading Max releases are recorded here.
 ### Fixed
 
 - The world market map, Indian sector refreshes and price alerts now recognise published 2027 equity sessions in Shanghai, Mumbai and on the National Stock Exchange of India. The Diwali special session remains unconfirmed until the exchanges publish its hours.
+- Upgrade backups now wait for the supervisor to finish recording its process before scanning files. This keeps temporary journal files out of recovery checks.
+- The review heading and account selector fit together on a 390-pixel phone screen. Opening a hidden assistant panel with a keyboard preserves input focus.
 
 ## [1.100.10] - 2026-12-25
 
