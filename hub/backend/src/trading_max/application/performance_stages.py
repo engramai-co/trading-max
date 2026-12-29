@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import csv
 import io
-from bisect import bisect_right
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from itertools import pairwise
+from math import isfinite
 from typing import Any
+
+import pandas as pd
+from exchange_calendars.errors import CalendarError
 
 from trading_max.analytics.ledger import UNSOURCED_POSITION
 from trading_max.analytics.performance import (
@@ -16,6 +19,7 @@ from trading_max.analytics.performance import (
 )
 from trading_max.domain import ArtifactQuality
 from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
+from trading_max.research.calendar import fx_rate_due, market_calendar
 
 from .account_selection import selected_accounts
 from .errors import StageExecutionError
@@ -165,30 +169,39 @@ def _benchmark_returns(
         return None
     raw_series = technical.get("benchmark_series")
     raw_points = raw_series.get(ticker) if isinstance(raw_series, dict) else None
-    if not isinstance(raw_points, list):
+    if not isinstance(raw_points, list) or len(points) < 2:
         return None
-    observations: list[tuple[datetime, float]] = []
+    days = [point.as_of.date() for point in points]
+    first, last = min(days), max(days)
+    closes: dict[date, float] = {}
     for item in raw_points:
         if not isinstance(item, dict):
             continue
         try:
-            observed = datetime.fromisoformat(str(item.get("date"))[:10]).replace(tzinfo=UTC)
+            observed = date.fromisoformat(str(item.get("date"))[:10])
             close = float(item.get("close"))
         except (TypeError, ValueError):
             continue
-        if close > 0:
-            observations.append((observed, close))
-    observations.sort(key=lambda item: item[0])
-    if not observations or len(points) < 2:
+        if first <= observed <= last and isfinite(close) and close > 0:
+            closes[observed] = close
+    if len(closes) < 2 or first not in closes:
         return None
-    dates = [item[0] for item in observations]
-    closes = [item[1] for item in observations]
-    aligned: list[float] = []
-    for point in points:
-        index = bisect_right(dates, point.as_of) - 1
-        if index < 0:
+    missing = set(days).difference(closes)
+    if missing:
+        try:
+            span = pd.date_range(first, last)
+            sessions = market_calendar("XNYS", first.year, last.year).sessions
+            due = set(span[span.isin(sessions) | fx_rate_due(span)].date)
+        except (CalendarError, ValueError):
             return None
-        aligned.append(closes[index])
+        for day in missing:
+            previous = day
+            while previous not in closes:
+                if previous in due:
+                    return None
+                previous -= timedelta(days=1)
+            closes[day] = closes[previous]
+    aligned = [closes[day] for day in days]
     return [current / previous - 1.0 for previous, current in pairwise(aligned)]
 
 
@@ -233,7 +246,7 @@ class AccountPerformanceStage:
     """Calculate TWR/risk metrics from immutable, cash-flow-aware NAV CSVs."""
 
     name = "accounts.performance"
-    version = "performance-v4"
+    version = "performance-v5"
     required_for = frozenset({"all", "accounts"})
     dependencies = ("accounts.nav",)
 
