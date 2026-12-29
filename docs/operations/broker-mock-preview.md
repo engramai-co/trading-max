@@ -72,8 +72,8 @@ Main builds can publish while the full browser suite runs.
   Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
   retry still fails the job.
 - [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC
-  or manually. Five jobs have 50 minutes each. Desktop `@mac-desktop` and
-  mobile `@solo` each run with one worker. Three two-worker shards cover
+  or manually. Five jobs have one worker and 50 minutes each. Desktop
+  `@mac-desktop` and mobile `@solo` run separately. Three shards cover
   every other mobile test, including `@mac-mobile`. Use the Mac tags only for
   the affected project after comparing both platforms. The default local
   config includes both tags.

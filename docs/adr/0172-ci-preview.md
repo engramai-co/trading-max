@@ -47,3 +47,6 @@ tests plus those desktop layouts under a loopback-only sandbox. A shared
 timeout can cancel the run before the desktop checks even start. Give the
 desktop layouts, serial mobile checks and three remaining mobile shards
 independent runners and time limits. Keep sibling jobs running on failure.
+Run one worker per Mac shard. With two workers on the same Mac, unrelated
+WebKit navigations and context teardown repeatedly stalled together for
+minutes, exhausting a shard's budget. Keep parallelism across runners.
