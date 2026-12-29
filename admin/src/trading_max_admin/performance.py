@@ -125,6 +125,13 @@ def money(cost):
     return "< $0.01" if 0 < cost < USD / 100 else f"${cost / USD:,.2f}"
 
 
+def spending(days):
+    if not days:
+        return "未知"
+    total = money(sum(days.values()))
+    return f"合计 {total}" if len(days) == 7 else f"小计 {total}（覆盖 {len(days)}/7 天）"
+
+
 def add(bins, values):
     for i, n in enumerate(values):
         bins[i] += n
@@ -135,10 +142,12 @@ class Report:
     compared: int = 0
     alerts: list = field(default_factory=list)
     api: list = field(default_factory=list)
+    api_errors: list = field(default_factory=list)
     jobs: list = field(default_factory=list)
     models: list = field(default_factory=list)
     hours: dict = field(default_factory=lambda: defaultdict(lambda: [0] * 10))
     days: dict = field(default_factory=Counter)
+    previous_days: dict = field(default_factory=Counter)
     unsettled: dict = field(default_factory=dict)
 
 
@@ -177,6 +186,8 @@ def read_performance(db, start, end):
                 dict.fromkeys(TASKS.get(part, "其他") for part in name.split("/"))
             )
             if limits == API:
+                if failures[name]:
+                    report.api_errors.append((label, failures[name], sum(bins)))
                 now, old = compare_p95(report, label, bins, prior[name], API)
                 values = (bound(percentile(bins, 50)), now, bound(percentile(bins, 99)), old)
             else:
@@ -196,17 +207,20 @@ def read_performance(db, start, end):
         if not provider and model == "unsettled":
             if start <= day < end:
                 report.unsettled[day] = requests
+        elif not provider:
+            for covered in range(max(start - WEEK, day - WEEK), min(end, day + DAY), DAY):
+                days = report.previous_days if covered < start else report.days
+                days.setdefault(covered, 0)
         elif day < start:
             previous[name] += cost
-        elif not provider:
-            for covered in range(max(start, day - WEEK), min(end, day + DAY), DAY):
-                report.days.setdefault(covered, 0)
+            report.previous_days[day] += cost
         elif day < end:
             costs[name] += cost
             report.days[day] += cost
+    complete = len(report.days) == len(report.previous_days) == 7
     for key, cost in costs.most_common():
         name = " / ".join(key)
-        before = previous[key] if previous else None
+        before = previous[key] if complete else None
         report.compared += before is not None
         if before is not None and cost - before >= USD and 4 * cost >= 5 * before:
             report.alerts.append(f"变贵 · {name} {money(before)} → {money(cost)}")

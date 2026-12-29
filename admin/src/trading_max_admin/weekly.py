@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,11 +14,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
-from .performance import money, read_performance
+from .performance import read_performance, spending
 from .storage import Storage, change, read_storage, size
 from .store import CHANGE_LABELS, reader, recovered_gaps, writer
 from .transport import credential
-from .trends import Interval, calendar_edges, intervals
+from .trends import Interval, calendar_edges, intervals, is_recovered
 
 LONDON = ZoneInfo("Europe/London")
 
@@ -92,14 +92,18 @@ def settings_summary(db, start, end):
 
 
 def summary(db, start, end):
-    active, lost, recovered = [], [], []
+    active, lost, recovered, single = [], [], [], []
     for row in db.execute(
-        """SELECT * FROM issues LEFT JOIN stale_prices USING (id)
-           WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
-        (end, end, start),
+        """SELECT i.*, CASE WHEN i.confirmed < :end THEN stale_prices.stale_price_count
+                  ELSE (SELECT stale_price_count FROM stale_price_history
+                        WHERE id=i.id AND confirmed < :end ORDER BY confirmed DESC LIMIT 1)
+                  END AS stale_price_count
+           FROM issues i LEFT JOIN stale_prices USING (id)
+           WHERE started < :end AND coalesce(ended, lost, :end) >= :start ORDER BY started, code""",
+        {"start": start, "end": end},
     ):
         if row["ended"] is not None and row["ended"] < end:
-            recovered.append(row)
+            (recovered if is_recovered(row) else single).append(row)
         elif row["lost"] is not None and row["lost"] < end:
             lost.append(row)
         else:
@@ -112,6 +116,7 @@ def summary(db, start, end):
     missing = sum(g["ended"] - max(start, g["started"]) for g in gaps)
     incomplete = bool(gaps and gaps[-1]["ended"] == end)
     guards, degraded, unknown = guard_history(db, start, end, incomplete)
+    report = read_performance(db, start, end)
     if incomplete:
         headline = "周末状态待确认"
         lead = "周末最后一段时间缺少完整的检查结果，请打开看板核对最新状态。"
@@ -131,6 +136,12 @@ def summary(db, start, end):
     elif gaps:
         headline = "上周监控有缺口"
         lead = "周末没有未恢复的记录。缺少观测时，无法判断服务是否正常。"
+    elif report.api_errors:
+        headline = "上周有请求返回 5xx"
+        lead = "周末运行防护检查已通过。请核对发生错误的接口。"
+    elif single:
+        headline = f"上周记录到 {len(single)} 次请求异常"
+        lead = "单次事件只记录当时的结果，请核对后续请求。"
     elif recovered:
         headline = f"{len(recovered)} 次异常已恢复"
         lead = "截至周末没有待处理的问题。"
@@ -162,6 +173,15 @@ def summary(db, start, end):
         sections.append(("无法确认是否恢复", lines))
     if guards:
         sections.append(("运行防护", guards))
+    if report.api_errors:
+        errors = [
+            (f"{label} · {total} 次请求中有 {failed} 次返回 5xx", "")
+            for label, failed, total in report.api_errors
+        ]
+        sections.append(("请求错误", errors))
+    if single:
+        events = Counter(guidance(r).title for r in single)
+        sections.append(("单次事件", [(name, f"{n} 次") for name, n in events.items()]))
     if recovered:
         groups = defaultdict(list)
         for row in recovered:
@@ -186,18 +206,21 @@ def summary(db, start, end):
         sections.append(
             ("监控覆盖", [(f"{len(gaps)} 段检查不完整，合计 {elapsed(missing)}", detail)])
         )
-    days = intervals(active + lost + recovered, gaps, calendar_edges(start, end, LONDON))
+    days = intervals(active + lost + recovered + single, gaps, calendar_edges(start, end, LONDON))
     new = sum(d.opened for d in days)
-    counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
+    counts = [f"新增 {new} 次"]
+    if recovered or not single:
+        counts.append(f"已恢复 {len(recovered)} 次")
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
-    report = read_performance(db, start, end)
-    lines = report.alerts or [
-        "和前 7 天相比没有明显变慢或变贵" if report.compared else "前 7 天对比未知"
-    ]
-    total = money(sum(report.days.values()))
+    lines = report.alerts or ["可比项目未触发提醒" if report.compared else "耗时样本不足，无法比较"]
     leader = "，最多为 " + " ".join(report.models[0][:2]) if report.models else ""
-    lines = [*lines, f"本周模型花费合计 {total}{leader}" if report.days else "本周花费未知"]
+    lines = [
+        *lines,
+        f"本周模型花费{spending(report.days)}{leader}" if report.days else "本周花费未知",
+    ]
+    if report.days or report.previous_days:
+        lines.append(f"前 7 天{spending(report.previous_days)}")
     return Digest(
         f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
         headline,
