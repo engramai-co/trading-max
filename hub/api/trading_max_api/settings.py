@@ -191,7 +191,7 @@ class SettingsRepository:
     ) -> AutomationPreferences:
         """Seed runtime toggles from deployment defaults exactly once."""
 
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             connection.execute(
                 """INSERT OR IGNORE INTO automation_preferences (
                        preference_id, nightly_enabled, intraday_enabled,
@@ -262,7 +262,7 @@ class SettingsRepository:
             if request.evidence_notices_enabled is not None
             else current.evidence_notices_enabled
         )
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             updated = connection.execute(
                 """UPDATE automation_preferences
                    SET nightly_enabled = ?, intraday_enabled = ?,
@@ -301,7 +301,7 @@ class SettingsRepository:
         return self.get_automation_preferences()
 
     def update_profile(self, patch: UserProfilePatch, *, actor: str = "local") -> UserProfile:
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             current = self._read_profile(connection)
             if patch.expected_revision is not None and patch.expected_revision != current.revision:
                 raise ProfileRevisionConflict(
@@ -545,7 +545,7 @@ class SettingsRepository:
         *,
         actor: str = "local",
     ) -> AssistantPreferences:
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             raw_row = connection.execute(
                 "SELECT * FROM assistant_preferences WHERE preference_id = 'local'"
             ).fetchone()
@@ -840,7 +840,7 @@ class SettingsRepository:
         actor: str = "local",
     ) -> AssistantPreferences:
         """Record a successful tool test against the exact connection it used."""
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             current = self.get_assistant_preferences()
             integration = self.get_integration(route.provider)
             if (
@@ -955,7 +955,7 @@ class SettingsRepository:
         )
         revision = current.revision + 1
         now = _now()
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             updated = connection.execute(
                 """UPDATE llm_route_policy
                    SET default_route = ?, overrides_json = ?, revision = ?, updated_at = ?,
@@ -1034,7 +1034,6 @@ class SettingsRepository:
         stop: threading.Event | None = None,
         credential_ref: str | None = None,
         publish: AbstractContextManager[None] | None = None,
-        durable: bool = False,
     ) -> IntegrationSummary:
         route = (
             parse_route(f"{provider}/{model}", workload="portfolio").route_id
@@ -1046,12 +1045,7 @@ class SettingsRepository:
         integration_id = _integration_id(provider, profile)
         now = _iso()
         tested_at = now if test_status != "untested" else None
-        transaction = (
-            self.database.durable_write(stop=stop)
-            if durable
-            else self.database.transaction(immediate=True, stop=stop)
-        )
-        with ExitStack() as completion, transaction as connection:
+        with ExitStack() as completion, self.database.durable_write(stop=stop) as connection:
             if publish is not None:
                 completion.enter_context(publish)
             previous = connection.execute(
@@ -1160,7 +1154,7 @@ class SettingsRepository:
         self, provider: str, enabled: bool, *, actor: str = "local"
     ) -> IntegrationSummary:
         integration_id = _integration_id(provider)
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             connection.execute(
                 "UPDATE integration_settings SET enabled = ?, revision = revision + 1, updated_at = ? WHERE integration_id = ?",
                 (int(enabled), _iso(), integration_id),
@@ -1193,7 +1187,7 @@ class SettingsRepository:
         actor: str = "local",
     ) -> None:
         integration_id = _integration_id(provider, profile)
-        with self.database.transaction(immediate=True) as connection:
+        with self.database.durable_write() as connection:
             row = connection.execute(
                 "SELECT revision, credential_fingerprint FROM integration_settings WHERE integration_id = ?",
                 (integration_id,),

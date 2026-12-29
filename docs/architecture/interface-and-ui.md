@@ -22,7 +22,7 @@ Summary lenses omit embedded intraday history (which exceeds ~15 MB on long-runn
 - Keeps the lens's `runId` so cards and charts never mix snapshots.
 - Attribution `opening=` queries accept at most 2 exact ISO instants (never combined with `page`), matching within the 5-minute `SYNC_MS` window. Exact detail records paginate at 20 rows (`historyPage`).
 - Pure calculation modules live in `apps/web/lib/portfolio/` (with Python parity in `hub/backend/src/trading_max/portfolio_math/`).
-- **BFF server preparation caches (`apps/web/lib/history-server.ts`):** two separate caches — `liveCache` (latest publication) and `retainedCache` (pinned older snapshots). **Each** cache holds up to **8 selections**, **32 MiB** of serialised results, a **10-minute** TTL and up to **4** concurrent in-flight computations, and revalidates cached hits via `HEAD /v1/dashboard/history?run_id=...` before returning.
+- **BFF server preparation caches (`apps/web/lib/history-server.ts`):** two separate caches — `liveCache` (latest publication) and `retainedCache` (pinned older snapshots). **Each** cache holds up to **8 selections**, **32 MiB** of serialised results, a **10-minute** TTL and up to **4** concurrent in-flight computations, and revalidates cached hits via `HEAD /v1/dashboard/history?run_id=...` before returning. With browser sessions enabled, the server scopes cached and pending work by session digest, revalidates pending hits and skips anonymous prewarming.
 
 ## Web routes and shell
 
@@ -31,7 +31,7 @@ Browser pages (`apps/web/app/`): `/` (Overview), `/holdings` (Holdings), `/analy
 - **Navigation:** desktop uses an **icon-only rail** with tooltip hints (`NavigationHint`, `aria-label`); small screens use a bottom dock plus a non-modal `DropdownMenu` (`modal={false}`). Global search (`mx-topbar-search`) sits in the top bar on both desktop and mobile viewports.
 - **MaxAI assistant:** mounted globally via `<AssistantEntry />` and `<AssistantPanel />` (`apps/web/workspace/assistant/`), covering the visual viewport and dock on phones. The entry, Ctrl/Cmd+J, the panel and every page reading appear only while **Settings → MaxAI → Show MaxAI in the interface** is on (`assistantVisible` on `/v1/profile`, off by default; [ADR-0119](../adr/0119-maxai-interface-switch.md)).
 - **Overview sector card:** defaults to US (`mx-overview-market`) and switches across Global (MSCI ACWI weighted map) and 10 regional markets (`us`, `eu`, `uk`, `hk`, `kr`, `jp`, `tw`, `in`, `ca`, `au`); weighted treemap activates on non-phone fine pointers.
-- **Settings tabs:** Accounts & data (Trading 212, manual data updates/schedules/history, optional Alpaca Market data, optional EODHD index data, CFD import), Model connections, MaxAI assistant, Update schedule (3 schedule toggles + new-evidence notices switch), Preferences.
+- **Settings tabs:** Accounts & data (Trading 212, manual data updates/schedules/history, optional Alpaca Market data, optional EODHD index data, CFD import), Model connections, MaxAI assistant, Update schedule (3 schedule toggles + new-evidence notices switch), Preferences (including registered devices when enabled).
 
 ## Visual system and CSS architecture
 

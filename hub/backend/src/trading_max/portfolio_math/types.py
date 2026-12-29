@@ -177,8 +177,7 @@ class ReturnPeriods(TypedDict):
 
 class BenchmarkPricePoint(TypedDict):
     date: str
-    close: NotRequired[NullableNumber]
-    price: NotRequired[NullableNumber]
+    close: NullableNumber
 
 
 class BenchmarkLine(TypedDict):

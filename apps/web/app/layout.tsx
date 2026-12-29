@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
 import { ColorSchemeScript } from "@/components/color-scheme-script";
 import { colorSchemeHtmlProps, DEFAULT_COLOR_SCHEME, THEME_COLOR_BY_SCHEME } from "@/lib/color-scheme";
+import { currentDevice, webSessionsEnabled } from "@/lib/device-session-server";
 import { isLocalWorkstationMode } from "@/lib/local-workstation";
 import { snapshotCacheScope } from "@/lib/snapshot-cache-server";
 
@@ -51,6 +52,7 @@ export default async function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   await connection();
   const scope = snapshotCacheScope();
+  const session = webSessionsEnabled() ? (await currentDevice() ? "existing" : "new") : undefined;
   return (
     <html
       lang="zh-CN"
@@ -66,14 +68,14 @@ export default async function RootLayout({
         <ColorSchemeScript defaultColorScheme={DEFAULT_COLOR_SCHEME} overviewScope={scope} />
       </head>
       <body className="[:where(&_[data-assistant-evidence])]:[outline:2px_solid_var(--ring)] [:where(&_[data-assistant-evidence])]:outline-offset-3 [:where(&_[data-assistant-evidence])]:[scroll-margin-top:70px]">
-        <TradingMaxProvider key={scope} scope={scope}>
-          <LocaleProvider>
-            <ManifestLink />
+        <LocaleProvider>
+          <ManifestLink />
+          <TradingMaxProvider key={scope} scope={scope} session={session}>
             <SettingsDraftProvider>
               <PresentationShell localWorkspace={isLocalWorkstationMode()}>{children}</PresentationShell>
             </SettingsDraftProvider>
-          </LocaleProvider>
-        </TradingMaxProvider>
+          </TradingMaxProvider>
+        </LocaleProvider>
       </body>
     </html>
   );

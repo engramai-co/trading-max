@@ -1,6 +1,7 @@
 import { backendUrl } from "@/lib/backend";
 import { boundedBody, JSON_MEDIA_TYPES, privateJsonResponse, proxyToBackend, validateWriteRequest } from "@/lib/backend-proxy";
 import { connectedAIActions, isConfirmationId } from "@/lib/connected-ai";
+import { webSessionsEnabled } from "@/lib/device-session-server";
 import { isLocalWorkstationMode, isLoopbackHost } from "@/lib/local-workstation";
 import { parseAuthority } from "@/lib/web-entry-policy.mjs";
 
@@ -13,7 +14,8 @@ function directManagedRequest(request: Request) {
   const { headers } = request;
   if (new URL(request.url).protocol !== "http:" || (headers.get("x-forwarded-proto") ?? "http") !== "http") return false;
   const bind = process.env.HOSTNAME ?? "";
-  if ((!isLoopbackHost(bind) && bind !== "::1") || !process.env.PORTFOLIO_BACKEND_TOKEN?.trim()) return false;
+  if (!isLoopbackHost(bind) && bind !== "::1") return false;
+  if (!webSessionsEnabled() && !process.env.PORTFOLIO_BACKEND_TOKEN?.trim()) return false;
   if (!headers.has("x-forwarded-for")) return false;
   for (const name of headers.keys()) {
     if (name.startsWith("tailscale-") || name.startsWith("x-tailscale-") || name === "x-real-ip"

@@ -4,7 +4,7 @@ Trading Max is a single-user, local-first, read-only investment workspace. All s
 
 ## Runtime layers
 
-1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.webmanifest/route.ts`). Calls the API server-side with the internal write token so secrets never reach client JavaScript. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
+1. **Web UI and BFF (`apps/web`, `127.0.0.1:3413`):** Next.js standalone server (also installable as a PWA via `manifest.webmanifest/route.ts`). Uses the server-side proxy token by default. The opt-in [device session](../adr/0140-device-sessions.md) mode uses a per-browser HttpOnly cookie instead. Prepares chart histories and paginated records (`pageSize=20`) behind dual in-memory caches ([interface & UI](interface-and-ui.md)).
 2. **FastAPI control plane (`hub/api`, `127.0.0.1:8421`):** Uvicorn calls the `trading_max_api.app:create_app` factory at startup. The API serves lens endpoints, OpenAPI schema, snapshot/artifact downloads and MaxAI chat. Writes refresh requests to `trading_max.db` and runs lightweight background schedulers and monitors: `scheduler`, `intraday_scheduler`, `performance_scheduler`, `alert_monitor` (off by default; 300 s held / 900 s watchlist), `sector_monitor` (on by default in `Settings.from_env()` via `TRADING_MAX_SECTOR_MONITOR_ENABLED`), `oauth_login` and `brief_writer`.
 3. **Durable worker (`hub/api/trading_max_api/worker_main.py` + `hub/backend/`):** Claims leased jobs in three trigger-isolated lanes (`main`, `-live`, `-analysis`), executes typed application stages and publishes immutable snapshots ([durable job runtime](durable-job-runtime.md)).
 4. **External state root:**
@@ -52,7 +52,7 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `tools/` | OpenAPI generator, hygiene/doc/release checks, simulated-broker preview, data importers, MaxAI-Bench |
 | `hub/backend/tests/`, `hub/api/tests/` | Python unit, parity, canary and deployment tests |
 
-*Planned addition: `apps/ios/` will be added beside `apps/web/` when the iOS client lands.*
+[`apps/ios/`](../../apps/ios/README.md) contains generated Swift types for the snapshot reader and shared color assets. The native UI remains planned.
 
 ## Generated contracts and version surfaces
 

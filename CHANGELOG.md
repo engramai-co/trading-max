@@ -4,6 +4,20 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.102.0] - 2026-12-29
+
+### Added
+
+- The Hub and web client can opt in to independent browser sessions. The default remains unchanged. Revoking a registered device invalidates subsequent authenticated reads. A signed-in browser checks again on resume and clears its cached data after revocation.
+- iPhone clients can validate a retained overview and its positions with the same snapshot identifier and ETag. Generated Swift response types are included for client development.
+- An offline shadow journal can replay Invest and ISA statement entries without changing live account data.
+
+### Fixed
+
+- Interrupted restores now resume a verified state swap. Upgrades check the published snapshot, saved dependencies and a compressed web overview before accepting a candidate. macOS reports automatic rollback to deployment tooling so a failed release can remain on hold.
+- Critical database writes request full durability. Local setup reports a failed first refresh, and browser stream cancellation works on older WebKit.
+- Benchmark comparisons preserve the correct closing price and historical observations sort by timestamp across offset formats.
+
 ## [1.101.0] - 2026-12-29
 
 ### Added

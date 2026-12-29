@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import logging
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -105,7 +106,7 @@ from .routes.analysis import router as analysis_router
 from .routes.assistant import AssistantChatRequest
 from .routes.assistant import router as assistant_router
 from .routes.connected_ai import router as connected_ai_router
-from .routes.device_sessions import require_product_session
+from .routes.device_sessions import require_marked_session, require_product_session
 from .routes.device_sessions import router as device_sessions_router
 from .routes.events import router as events_router
 from .routes.imports import router as imports_router
@@ -160,7 +161,6 @@ def create_app(
     oauth_login = OAuthLoginManager(
         OAuthCredentialVault(settings.data_root, credentials), preferences
     )
-    validation_secret = (settings.api_token or uuid.uuid4().hex).encode()
     watchlist = WatchlistStore(settings.data_root)
     valuation_assumptions = ValuationAssumptionsStore(settings.data_root)
     live_alerts = LiveAlertStore(settings.data_root)
@@ -904,7 +904,7 @@ def create_app(
     app.state.valuation_drafts = ValuationDraftStore(settings.data_root)
     app.state.assistant = assistant
     app.state.assistant_readings = ReadingService(assistant, assistant_database)
-    app.state.validation_secret = validation_secret
+    app.state.validation_secret = secrets.token_bytes(32)
     app.state.retained_lenses = SingleFlightCache(4)
     app.state.cached_dashboard = cached_dashboard
     app.state.cached_research = cached_research
@@ -926,8 +926,11 @@ def create_app(
     _install_request_guards(app, settings, logger)
     app.include_router(admin_router)
     app.include_router(device_sessions_router)
-    if settings.require_device_sessions:
-        app.router.dependencies.append(Depends(require_product_session))
+    app.router.dependencies.append(
+        Depends(
+            require_product_session if settings.require_device_sessions else require_marked_session
+        )
+    )
     app.include_router(system_router)
     app.include_router(settings_router)
     app.include_router(local_workspace_router)

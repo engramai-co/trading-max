@@ -2700,6 +2700,11 @@ def verify_snapshot_readonly(root_dir: Path, app_root: Path, env_values: dict[st
     """Verify latest.json, snapshot manifest, and referenced artifacts without creating .publication.lock."""
     latest_path = root_dir / "latest.json"
     if not latest_path.is_file():
+        snapshots = root_dir / "snapshots"
+        if snapshots.is_dir():
+            for run in snapshots.iterdir():
+                if (run / "manifest.json").is_file() and not (run / ".pending-publication").exists():
+                    raise SystemExit(f"missing snapshot pointer latest.json despite published snapshot {run.name}")
         return
     backend_rel = checkout_backend_rel(app_root)
     for candidate in (
@@ -2717,8 +2722,8 @@ def verify_snapshot_readonly(root_dir: Path, app_root: Path, env_values: dict[st
 
     latest_raw = latest_path.read_bytes()
     latest_ptr = json.loads(latest_raw.decode("utf-8"))
-    run_id = str(latest_ptr.get("run_id") or "")
-    if not run_id or Path(run_id).name != run_id or run_id in {".", ".."}:
+    run_id = latest_ptr.get("run_id") if isinstance(latest_ptr, dict) else None
+    if not isinstance(run_id, str) or not run_id or Path(run_id).name != run_id or run_id in {".", ".."}:
         raise SystemExit(f"invalid run_id in latest.json: {run_id!r}")
     run_dir = root_dir / "snapshots" / run_id
     if (run_dir / ".pending-publication").exists():
@@ -2728,14 +2733,18 @@ def verify_snapshot_readonly(root_dir: Path, app_root: Path, env_values: dict[st
         raise SystemExit(f"snapshot manifest missing: {manifest_path}")
     decoded_bytes = compressed_json.decode(manifest_path.read_bytes())
     manifest = SnapshotManifest.model_validate_json(decoded_bytes)
+    if manifest.run_id != run_id:
+        raise SystemExit("snapshot manifest run_id mismatch")
     canonical = json.dumps(
         manifest.model_dump(mode="json", by_alias=False),
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    exp_manifest_sha = str(latest_ptr.get("manifest_sha256") or "")
-    if exp_manifest_sha and hashlib.sha256(canonical).hexdigest() != exp_manifest_sha:
+    expected_digest = latest_ptr.get("manifest_sha256")
+    if not expected_digest:
+        raise SystemExit("snapshot pointer latest.json is missing manifest_sha256")
+    if hashlib.sha256(canonical).hexdigest() != expected_digest:
         raise SystemExit("snapshot manifest sha256 mismatch")
 
     art_mode = env_values.get("TRADING_MAX_ARTIFACT_STORAGE") or None
@@ -5579,6 +5588,58 @@ if free_bytes < total_bytes:
         f"insufficient disk space for backup: need {total_bytes} bytes, have {free_bytes} bytes"
     )
 
+def finish_pending_receipt() -> None:
+    latest = state_root / "latest.json"
+    if not latest.is_file():
+        return
+    raw = latest.read_bytes()
+    pointer = json.loads(raw)
+    run_id = pointer.get("run_id") if isinstance(pointer, dict) else None
+    if not isinstance(run_id, str) or Path(run_id).name != run_id or run_id in {"", ".", ".."}:
+        return
+    pending = state_root / "snapshots" / run_id / ".pending-publication"
+    if not pending.is_file():
+        return
+
+    sys.path.insert(0, str(app_root / tm_fp_lib.checkout_backend_rel(app_root) / "src"))
+    from trading_max.infrastructure.snapshots import SnapshotStore, _canonical_json, _snapshot_pointer
+
+    store = SnapshotStore(state_root)
+    with store.publication_lock():
+        if not pending.is_file() or latest.read_bytes() != raw:
+            return
+        failure = f"snapshot {run_id} has incomplete publication marker"
+        if pending.read_bytes() != raw or pending.with_name(".published").exists():
+            raise SystemExit(failure)
+        manifest = store.load(run_id).manifest
+        content = _canonical_json(manifest.model_dump(mode="json", by_alias=False))
+        if _canonical_json(_snapshot_pointer(manifest, content)) + b"\n" != raw:
+            raise SystemExit(failure)
+
+        database = (state_root / "trading_max.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(database, uri=True)) as connection:
+            jobs = connection.execute(
+                "SELECT j.trigger, j.job_id, j.scope FROM jobs j "
+                "LEFT JOIN job_stages s ON s.job_id = j.job_id AND s.name = 'snapshot.publish' "
+                "WHERE (j.snapshot_run_id = ? AND j.status = 'succeeded') "
+                "OR (j.job_id = ? AND j.snapshot_run_id IS NULL AND j.status = 'failed' "
+                "AND j.error_code = 'snapshot.commit_failed' "
+                "AND s.status = 'failed' AND s.error_code = j.error_code)",
+                (run_id, manifest.source.partition(":")[2]),
+            ).fetchall()
+        if len(jobs) != 1:
+            raise SystemExit(failure)
+        trigger, job_id, scope = jobs[0]
+        trigger = "intraday" if trigger == "live" else trigger
+        scope = "intraday" if scope == "live" else scope
+        if manifest.source != f"{trigger}:{job_id}" or manifest.scope != scope:
+            raise SystemExit(failure)
+        tm_fp_lib.sync_directory(state_root)
+        pending.replace(store.receipt_path)
+        tm_fp_lib.sync_directory(pending.parent, barrier=False)
+        tm_fp_lib.sync_directory(state_root)
+
+finish_pending_receipt()
 staging.mkdir(mode=0o700)
 fp_sha256 = ""
 sibling_manifest = backup_container / f".{backup_dir.name}.manifest.json"
@@ -5652,10 +5713,8 @@ try:
     if (staging / "secrets/trading_max.env").is_file():
         os.chmod(staging / "secrets/trading_max.env", 0o600)
 
-    latest_path = staging / "latest.json"
-    if latest_path.exists():
-        env_vals = _parse_env(staging / "secrets/trading_max.env")
-        tm_fp_lib.verify_snapshot_readonly(staging, app_root, env_vals)
+    env_vals = _parse_env(staging / "secrets/trading_max.env")
+    tm_fp_lib.verify_snapshot_readonly(staging, app_root, env_vals)
 
     backed_db = staging / "trading_max.db"
     if backed_db.is_file():
@@ -6612,6 +6671,53 @@ PY
   return 0
 }
 
+verify_web_overview() {
+  "$TRADING_MAX_NODE_BINARY" --input-type=module - "$WEB_PORT" <<'JS'
+import { once } from "node:events";
+import { readFileSync } from "node:fs";
+import { get } from "node:http";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
+
+const route = "/api/backend/dashboard/lens/overview?detail=summary";
+const maxOutputLength = 32 * 1024 * 1024;
+try {
+  const proof = readFileSync(3, "utf8").trim();
+  const headers = { "Accept-Encoding": "br, gzip", "X-Trading-Max-Lens": "2" };
+  if (proof) headers.Cookie = `tm-device-${process.argv[2]}=${proof}`;
+  const request = get({
+    hostname: "127.0.0.1", port: process.argv[2], path: route,
+    headers, signal: AbortSignal.timeout(15_000),
+  });
+  const [response] = await once(request, "response");
+  if (response.statusCode !== 200) throw new Error();
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response) {
+    size += chunk.length;
+    if (size > maxOutputLength) throw new Error();
+    chunks.push(chunk);
+  }
+  let body = Buffer.concat(chunks);
+  const coding = (response.headers["content-encoding"] || "identity").trim().toLowerCase();
+  if (coding === "gzip") body = gunzipSync(body, { maxOutputLength });
+  else if (coding === "br") body = brotliDecompressSync(body, { maxOutputLength });
+  else if (coding !== "identity") throw new Error();
+
+  const data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  if (data?.view !== "overview" ||
+      !["runId", "generatedAt"].every(key => typeof data[key] === "string" && data[key].trim()) ||
+      !["brokerAsOf", "researchAsOf"].every(key => typeof data[key] === "string") ||
+      !["totalValueGbp", "totalCashGbp", "totalInvestedGbp", "totalUnrealizedPnlGbp"].every(key => Number.isFinite(data[key])) ||
+      !["accounts", "holdings"].every(key => data[key] === undefined || Array.isArray(data[key]))) {
+    throw new Error();
+  }
+} catch {
+  console.error(`Web proxy did not return a readable overview at ${route}`);
+  process.exit(1);
+}
+JS
+}
+
 verify_services() {
   local wait_seconds="${1:-${TRADING_MAX_UPGRADE_WAIT_SECONDS:-60}}"
   local require_fresh="${2:-1}"
@@ -6619,6 +6725,16 @@ verify_services() {
   local expected_commit="${4:-}"
   local py
   py="$(resolve_python)"
+  local probe_file="$APP_ROOT/hub/backend/src/trading_max/infrastructure/read_probe.py"
+  local proof=""
+  if [[ -f "$probe_file" ]]; then
+    proof="$("$py" - "$probe_file" "$STATE_ROOT" <<'PY'
+import runpy, sys
+from pathlib import Path
+print(runpy.run_path(sys.argv[1])["deployment_probe"](Path(sys.argv[2])))
+PY
+)" || return 1
+  fi
   log "Waiting for /ready and worker health (timeout ${wait_seconds}s)"
   local macos_flag="0"
   if is_macos; then
@@ -6626,7 +6742,7 @@ verify_services() {
   fi
   "$py" - "$APP_ROOT" "$API_HOST" "$API_PORT" "$WEB_PORT" "$wait_seconds" "$MODE" \
     "$LAUNCHCTL" "$LABEL_PREFIX" "${STARTED_FG_PID:-}" "$require_fresh" "${VERIFY_MIN_STARTED_EPOCH:-}" \
-    "$expected_version" "$expected_commit" "$macos_flag" <<'PY' || return $?
+    "$expected_version" "$expected_commit" "$macos_flag" 3<<<"$proof" <<'PY' || return $?
 import json
 import os
 import re
@@ -6683,6 +6799,12 @@ api_url_host = f"[{api_host}]" if ":" in api_host and not api_host.startswith("[
 ready_url = f"http://{api_url_host}:{api_port}/ready"
 health_url = f"http://{api_url_host}:{api_port}/health"
 snapshot_url = f"http://{api_url_host}:{api_port}/v1/snapshots/latest"
+snapshot_request = urllib.request.Request(snapshot_url)
+with os.fdopen(3) as stream:
+    proof = stream.read().strip()
+if proof:
+    snapshot_request.add_unredirected_header("Authorization", "Bearer " + proof)
+local_http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 web_url = f"http://127.0.0.1:{web_port}/"
 
 deadline = time.monotonic() + timeout
@@ -6852,7 +6974,7 @@ while time.monotonic() < deadline:
                 continue
 
         if payload.get("latestRunId"):
-            with urllib.request.urlopen(snapshot_url, timeout=3) as snap_resp:
+            with local_http.open(snapshot_request, timeout=3) as snap_resp:
                 if snap_resp.status != 200:
                     last_reason = f"/v1/snapshots/latest returned HTTP {snap_resp.status}"
                     time.sleep(0.5)
@@ -6889,6 +7011,9 @@ while time.monotonic() < deadline:
 print(f"readiness verification timed out after {timeout:.0f}s: {last_reason}", file=sys.stderr)
 raise SystemExit(1)
 PY
+  if [[ "${5:-}" == "candidate" ]]; then
+    verify_web_overview 3<<<"$proof"
+  fi
 }
 
 check_backward_compatible_state() {
@@ -6907,6 +7032,11 @@ check_backward_compatible_state() {
   fi
   local py
   py="$(resolve_python)"
+  if [[ "$SETUP_ENTERED" -eq 0 && "$SAVED_RUNTIME_COMPLETE" -eq 1 &&
+        "$SAVED_RUNTIME_DIR" == "$GIT_DIR/upgrade-runtime-$TX_ID" &&
+        ! -L "$SAVED_RUNTIME_DIR" && -x "$SAVED_RUNTIME_DIR/.venv/bin/python" ]]; then
+    py="$SAVED_RUNTIME_DIR/.venv/bin/python"
+  fi
   local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
   _write_fingerprint_lib "$fp_lib"
   if ! "$py" - "$APP_ROOT" "$PREVIOUS_COMMIT" "$STATE_ROOT" "$QUIESCENT_FINGERPRINT_FILE" "$CANDIDATE_WRITERS_STARTED" "$TMP_WORK_DIR" "$QUIESCENT_FINGERPRINT_SHA256" <<'PY'
@@ -7057,6 +7187,8 @@ for rel_db, base_info in base_dbs.items():
             if rel_db == "diagnostics.db" and candidate_writers_started and tbl in {
                 "diagnostics_meta", "service_starts", "diagnostic_issues",
             }:
+                continue
+            if rel_db == "trading_max.db" and tbl == "device_sessions" and candidate_writers_started:
                 continue
             if rel_db == "trading_max.db" and tbl == "worker_heartbeats" and candidate_writers_started:
                 for w_ver, w_status, w_job in cur_info.get("hb_rows", []):
@@ -8378,19 +8510,7 @@ if chosen_kind in {"upgrade", "online"} and manifest_kind != chosen_kind:
         f"backup manifest kind {manifest_kind!r} does not match expected kind {chosen_kind!r}"
     )
 tm_fp_lib.verify_dir_against_fingerprint(backup_dir, expected_fp, label="backup")
-
-# Even without a manifest, reject missing latest.json when published snapshot manifests exist.
-latest_path = backup_dir / "latest.json"
-if not latest_path.is_file():
-    snaps_dir = backup_dir / "snapshots"
-    if snaps_dir.is_dir():
-        for child in sorted(snaps_dir.iterdir()):
-            if child.is_dir() and (child / "manifest.json").is_file() and not (child / ".pending-publication").exists():
-                raise SystemExit(
-                    f"backup is missing snapshot pointer latest.json despite published snapshot {child.name}"
-                )
-else:
-    tm_fp_lib.verify_snapshot_readonly(backup_dir, app_root, values)
+tm_fp_lib.verify_snapshot_readonly(backup_dir, app_root, values)
 
 print(json.dumps({
     "backup_dir": str(backup_dir),
@@ -8546,17 +8666,12 @@ def _verify_replica(target_dir: Path, source_hashes: dict[str, str] | None, *, l
                         conn.execute("SELECT version FROM schema_migrations").fetchall()
     if expected_fp is not None:
         tm_fp_lib.verify_dir_against_fingerprint(target_dir, expected_fp, label=label)
-    if (target_dir / "latest.json").is_file():
-        tm_fp_lib.verify_snapshot_readonly(target_dir, app_root, _parse_env(target_dir / "secrets/trading_max.env"))
-    elif expected_fp is not None and expected_fp.get("latest_sha256") is not None:
-        raise SystemExit(f"{label} is missing committed latest.json")
+    tm_fp_lib.verify_snapshot_readonly(target_dir, app_root, _parse_env(target_dir / "secrets/trading_max.env"))
 
 
-def _update_checkout_journal_restoring(intent: dict) -> None:
-    if checkout_journal is None:
-        return
+def _seed_restoring_journal(restore_stage: Path, intent: dict) -> dict:
     base: dict = {}
-    if checkout_journal.is_file():
+    if checkout_journal is not None and checkout_journal.is_file():
         try:
             base = json.loads(checkout_journal.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -8573,33 +8688,7 @@ def _update_checkout_journal_restoring(intent: dict) -> None:
         }
     base.update(
         {
-            "transaction_id": base.get("transaction_id") or tx_id,
-            "tx_token": tx_token,
-            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
-            "phase": "restoring",
-            "app_root": str(app_root),
-            "state_root": str(state_root),
-            "mode": base.get("mode") or mode,
-            "previous_commit": base.get("previous_commit") or prev_commit,
-            "previous_label": base.get("previous_label") or prev_label,
-            "target_tag": base.get("target_tag") or target_tag,
-            "target_commit": base.get("target_commit") or target_commit,
-            "restore_swap": intent,
-        }
-    )
-    _atomic_write_json(checkout_journal, base)
-
-
-def _build_preseeded_state_journal(intent: dict) -> dict:
-    base: dict = {}
-    if checkout_journal is not None and checkout_journal.is_file():
-        try:
-            base = json.loads(checkout_journal.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            base = {}
-    base.update(
-        {
-            "transaction_id": base.get("transaction_id") or tx_id,
+            "transaction_id": tx_id,
             "tx_token": tx_token,
             "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
             "phase": "restoring",
@@ -8611,10 +8700,11 @@ def _build_preseeded_state_journal(intent: dict) -> dict:
             "previous_label": base.get("previous_label") or prev_label,
             "target_tag": base.get("target_tag") or target_tag,
             "target_commit": base.get("target_commit") or target_commit,
-            "active_subprocesses": [],
             "restore_swap": intent,
         }
     )
+    _atomic_write_json(restore_stage / "runtime/upgrade-journal.json", {**base, "active_subprocesses": []})
+    tm_fp_lib.sync_replica(restore_stage)
     return base
 
 
@@ -8624,6 +8714,7 @@ def clear_device_sessions(intent: dict) -> None:
     with closing(sqlite3.connect(f"{db.as_uri()}?mode=rw", uri=True)) as conn:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_sessions'").fetchone():
             conn.execute("PRAGMA synchronous=FULL")
+            conn.execute("PRAGMA fullfsync=ON")
             with conn:
                 conn.execute("DELETE FROM device_sessions")
 
@@ -8654,8 +8745,7 @@ if swap_file.is_file() and not swap_file.is_symlink():
                 f"reverted {failed_copy} back to {state_root}"
             ) from exc
         # Refresh pre-seeded journal token for this retry run before completing rename 2.
-        _atomic_write_json(restore_stage / "runtime/upgrade-journal.json", _build_preseeded_state_journal(intent))
-        tm_fp_lib.sync_replica(restore_stage)
+        _seed_restoring_journal(restore_stage, intent)
         try:
             os.rename(restore_stage, state_root)
             _fsync_dir(parent)
@@ -8816,15 +8906,15 @@ try:
 
     # Pre-seed non-terminal 'restoring' journal inside restore_stage BEFORE rename 1
     # so the swapped live directory is never exposed without a blocking journal.
-    _atomic_write_json(restore_stage / "runtime/upgrade-journal.json", _build_preseeded_state_journal(intent))
-    tm_fp_lib.sync_replica(restore_stage)
+    restoring_journal = _seed_restoring_journal(restore_stage, intent)
 except BaseException:
     shutil.rmtree(restore_stage, ignore_errors=True)
     raise
 
 # Commit durable swap intent OUTSIDE state_root (and in checkout journal) BEFORE rename 1.
 _atomic_write_json(swap_file, intent)
-_update_checkout_journal_restoring(intent)
+if checkout_journal is not None:
+    _atomic_write_json(checkout_journal, restoring_journal)
 
 # Perform two-step directory swap; only catch synchronous OSError on rename 2 so hard kill remains replayable.
 os.rename(state_root, failed_copy)
@@ -8974,6 +9064,10 @@ main() {
   check_pending_restore_swap
   check_unfinished_journal "$STATE_JOURNAL_FILE"
 
+  if [[ ! -f "$STATE_ROOT/latest.json" ]]; then
+    die 64 "Missing latest.json. If a snapshot was published, follow the offline pointer repair checks. Otherwise complete the first sync on the current version before upgrading."
+  fi
+
   check_git_and_tag
   check_tools
   check_service_ports_and_inventory
@@ -9102,8 +9196,8 @@ PY
     rollback "failed to persist verifying journal" || true
     exit 1
   fi
-  if ! verify_services "${TRADING_MAX_UPGRADE_WAIT_SECONDS:-60}" 1 "$TARGET_VERSION" "$TARGET_COMMIT"; then
-    rollback "readiness or worker health check failed on $TARGET_TAG" || true
+  if ! verify_services "${TRADING_MAX_UPGRADE_WAIT_SECONDS:-60}" 1 "$TARGET_VERSION" "$TARGET_COMMIT" candidate; then
+    rollback "readiness, worker health or web overview check failed on $TARGET_TAG" || true
     exit 1
   fi
 

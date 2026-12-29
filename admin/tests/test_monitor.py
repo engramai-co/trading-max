@@ -403,6 +403,16 @@ def test_bad_runtime_safety_cannot_overwrite_last_observation(connection, bad_sa
     )
 
 
+def test_dashboard_reads_issues_before_probe_creates_stale_prices(connection, tmp_path):
+    probe.observe(connection, NOW, feed)
+    with connection:
+        connection.execute("UPDATE rounds SET visible=1")
+        connection.execute("DROP TABLE stale_prices")
+    html = dashboard.render(tmp_path / "ops.db", datetime.fromtimestamp(NOW, dashboard.ZONE))
+    assert "披露文件缓存" in html.decode()
+    assert not connection.execute("PRAGMA table_info(stale_prices)").fetchall()
+
+
 def test_legacy_admin_db_upgrades_rounds_with_unknown_safety(tmp_path):
     db_path = tmp_path / "legacy.db"
     with closing(sqlite3.connect(db_path)) as legacy:

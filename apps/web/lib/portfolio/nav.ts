@@ -13,23 +13,29 @@ export type Range =
 
 export type Scope = "total" | "invest" | "isa" | "household" | "cfd";
 
+function snapshotTime(date: string) {
+  const offsetless = /^\d{4}-\d\d-\d\d[Tt ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/;
+  return Date.parse(offsetless.test(date) ? date.replace(/[t ]/, "T") + "Z" : date);
+}
+
 export function inRange<T extends { date: string }>(
   data: T[],
   range: Range,
 ): T[] {
-  const sorted = [...data]
-    .filter((p) => Number.isFinite(Date.parse(p.date)))
-    .sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
-  if (range === "ALL" || sorted.length === 0) return sorted;
-  if (range === "1D")
-    return sorted.filter(
-      (p) =>
-        p.date.slice(0, 10) === sorted[sorted.length - 1].date.slice(0, 10),
-    );
-  const latest = Date.parse(sorted[sorted.length - 1].date);
+  const sorted = data
+    .map((point) => ({ point, time: snapshotTime(point.date) }))
+    .filter(({ time }) => Number.isFinite(time))
+    .sort((a, b) => a.time - b.time);
+  if (!sorted.length) return [];
+  if (range === "ALL") return sorted.map(({ point }) => point);
+  const { point, time: latest } = sorted[sorted.length - 1];
+  if (range === "1D") {
+    const day = point.date.slice(0, 10);
+    return sorted.filter((p) => p.point.date.slice(0, 10) === day).map((p) => p.point);
+  }
   if (range === "YTD") {
-    const year = new Date(latest).getUTCFullYear();
-    return sorted.filter((p) => Date.parse(p.date) >= Date.UTC(year, 0, 1));
+    const start = Date.UTC(new Date(latest).getUTCFullYear(), 0, 1);
+    return sorted.filter(({ time }) => time >= start).map((p) => p.point);
   }
   const days =
     range === "1W"
@@ -43,7 +49,7 @@ export function inRange<T extends { date: string }>(
             : range === "2Y"
               ? 730
               : 365;
-  return sorted.filter((p) => latest - Date.parse(p.date) <= days * 86400000);
+  return sorted.filter(({ time }) => latest - time <= days * 86400000).map((p) => p.point);
 }
 
 export function navNumber(

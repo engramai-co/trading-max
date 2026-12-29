@@ -19,8 +19,7 @@ def benchmark_comparison(
     for name in names:
         prices = {}
         for point in series.get(name, ()) if series is not None else ():
-            close = point.get("close")
-            prices[point["date"][:10]] = numeric(close if close is not None else point.get("price"))
+            prices[point["date"][:10]] = numeric(point.get("close"))
         benchmarks.append((name, prices))
 
     def priced(prices: dict[str, float | None], point: NavPoint) -> bool:

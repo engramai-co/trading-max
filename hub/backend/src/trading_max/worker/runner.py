@@ -365,6 +365,7 @@ class DurableWorker:
                 except Exception as exc:
                     if (
                         intent is not None
+                        and not isinstance(exc, StageExecutionError)
                         and publication_visible is not None
                         and publication_visible(intent)
                     ):

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Reading } from "./evidence";
 import { fetchReading } from "./reading";
+import { withTimeoutSignal } from "../abort";
 
 const sampleReading: Reading = {
   role: "earnings-brief",
@@ -176,6 +177,27 @@ it("propagates transport interruption errors before a terminal line", async () =
 
   await expect(promise).rejects.toThrow("transport_reset");
   await flushMicrotasks();
+});
+
+it("keeps a draining cached reading cancellable without AbortSignal.any", async () => {
+  const controlled = createControlledStream();
+  const caller = new AbortController();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(controlled.stream)));
+  const original = Object.getOwnPropertyDescriptor(AbortSignal, "any")!;
+  Object.defineProperty(AbortSignal, "any", { configurable: true, value: undefined });
+  try {
+    const pending = withTimeoutSignal(caller.signal, 5_000, signal =>
+      fetchReading({role: "earnings-brief", context: {}, cachedOnly: true}, signal));
+    controlled.pushText(JSON.stringify({ type: "empty" }) + "\n");
+    expect(await pending).toBeNull();
+    expect(controlled.cancelCalls()).toBe(0);
+    caller.abort();
+    await flushMicrotasks();
+    expect(controlled.cancelCalls()).toBe(1);
+  } finally {
+    Object.defineProperty(AbortSignal, "any", original);
+    if (!controlled.cancelCalls()) controlled.close();
+  }
 });
 
 it("cancels the underlying stream on explicit abort before and after a terminal line", async () => {

@@ -13,6 +13,7 @@ export async function GET(request: Request) {
       signal: request.signal,
       redirect: "error",
     });
+    if (response.status === 401) return privateJsonResponse(null, { status: 401 });
     if (response.status === 404) {
       const payload = await response.json() as { detail?: { code?: string } };
       if (payload?.detail?.code === "job_history_not_found") return missing();

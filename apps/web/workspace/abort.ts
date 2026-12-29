@@ -1,3 +1,9 @@
+const timeoutCallers = new WeakMap<AbortSignal, AbortSignal>();
+
+export function signalAfterTimeout(signal: AbortSignal) {
+  return timeoutCallers.get(signal) ?? signal;
+}
+
 export function abortReason(signal: AbortSignal) {
   return "reason" in signal && signal.reason !== undefined
     ? signal.reason
@@ -26,6 +32,7 @@ export async function withTimeoutSignal<T>(
       timer = undefined;
     }
     if (listener && caller) {
+      timeoutCallers.delete(controller.signal);
       caller.removeEventListener("abort", listener);
       listener = undefined;
     }
@@ -44,6 +51,7 @@ export async function withTimeoutSignal<T>(
     timer = setTimeout(() => controller.abort(deadlineReason), timeoutMs);
     signal = caller ? AbortSignal.any([caller, controller.signal]) : controller.signal;
   } else {
+    if (caller) timeoutCallers.set(controller.signal, caller);
     listener = () => {
       cleanup();
       if (!controller.signal.aborted && caller) controller.abort(abortReason(caller));

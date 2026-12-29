@@ -53,7 +53,7 @@ flowchart LR
   Browser -->|B1| ServeMac
   IOS -.->|B13| ServeMac
   ServeMac -->|B2| Web
-  Web -->|"B3 shared bearer"| API
+  Web -->|"B3 shared or per-browser bearer"| API
   API --- Store
   Worker --- Store
   Worker -->|B5| T212
@@ -89,20 +89,20 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
 | S | DNS rebinding or forged `Host` | Host allowlist from Tailscale discovery, checked before Next.js routing. Duplicate `Host` and `CONNECT` get 403 ([ADR-0033](../adr/0033-local-runtime-and-upgrade-invariants.md), [ADR-0034](../adr/0034-macos-host-deployment-and-release-manager.md), [ADR-0110](../adr/0110-web-security-headers-and-host-policy.md)) | The allowlist fails open when discovery is incomplete, which reopens rebinding. The web then reports `host_guard: "degraded"` and the admin dashboard shows it | M | AUD-3.1 (done) |
-| T | Cross-site writes | [`validateWriteRequest`](../../apps/web/lib/backend-proxy.ts) accepts `same-origin` or `none` fetch metadata, else an exact `Origin`, and JSON media types | Requests with neither header pass by design, so any admitted non-browser client can write | M | ARCH-4 |
-| E | An admitted device or unlocked phone uses the shared write bearer | The bearer stays server-side ([backend.ts](../../apps/web/lib/backend.ts)). Connected AI management is loopback-only ([route](../../apps/web/app/api/backend/settings/connected-ai/route.ts)) | Every other read and write is open, including Trading 212 keys, model keys and routes, ChatGPT login and conversation deletion. A route or login set by an intruder outlives removal of the device. The owner kept Settings writable from every address in AUD-3.1. MaxAI stays hidden (MX-24) | H | SEC-6, ARCH-4, N4 |
-| I | Cached portfolio data on a lost phone | `localStorage` snapshot cache with 32 entries, 768 KB and a 24-hour age checked on read ([snapshot-cache.ts](../../apps/web/lib/snapshot-cache.ts)). No service worker. Settings secrets stay out of client caches ([ADR-0089](../adr/0089-settings-credential-isolation.md)) | Data stays on the device until the next visit. Accepted in Q45 | M | SEC-6 clears it on revocation |
+| T | Cross-site writes | [`validateWriteRequest`](../../apps/web/lib/backend-proxy.ts) rejects cross-site fetch metadata. In session mode browser writes require same-origin evidence and enrollment requires a valid Origin. Private HTTPS rewrites follow host policy | An admitted non-browser client can present these headers and enroll | M | ARCH-4 |
+| E | An admitted device or unlocked phone has full product rights | Opt-in browser sessions are HttpOnly and individually revocable ([backend.ts](../../apps/web/lib/backend.ts)). Connected AI management is loopback-only ([route](../../apps/web/app/api/backend/settings/connected-ai/route.ts)) | Admitted devices can change Trading 212 keys, model keys and routes, ChatGPT login and conversations. They can re-enroll until removed from the network. A route or login set by an intruder outlives removal of the device. The owner kept Settings writable from every address in AUD-3.1. MaxAI stays hidden (MX-24) | H | SEC-6, ARCH-4, N4 |
+| I | Cached portfolio data on a lost phone | `localStorage` snapshot cache with 32 entries, 768 KB and a 24-hour age checked on read ([snapshot-cache.ts](../../apps/web/lib/snapshot-cache.ts)). No service worker. Settings secrets stay out of client caches ([ADR-0089](../adr/0089-settings-credential-isolation.md)) | With sessions enabled, active pages clear cached data on a failed session check (401). Offline or suspended devices retain local copies until they reconnect | M | SEC-6 |
 | I | Script injection | CSP limits `connect-src`, `img-src` and framing to the same origin. The logo proxy accepts raster images from allowlisted origins ([ADR-0110](../adr/0110-web-security-headers-and-host-policy.md), [ADR-0101](../adr/0101-company-logo-proxy-resolution-and-safety.md)) | `script-src` keeps `'unsafe-inline'` because Next.js bootstrap scripts carry no nonce | L | none |
-| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | `run-web.sh` limits exports, but the server retains the backend write token and runs as the same OS user | H | ARCH-4, DEP-1 (parked) |
+| E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | The default web service holds the shared write token. With sessions enabled, `run-web.sh` withholds both tokens. Node still runs as the same OS user and handles active sessions | H | ARCH-4, DEP-1 (parked) |
 | D | Oversized bodies | 1,000,000-byte write ceiling and 512 bytes for browser events, counted before parsing ([ADR-0143](../adr/0143-request-body-limits.md)) | None known | L | AUD-3.8 (done) |
-| R | Unattributed changes | The API request log records route template, status and `caller` ([app.py](../../hub/api/trading_max_api/app.py)) | No device identity until device sessions are enforced | M | SEC-6, N4 |
+| R | Unattributed changes | The API request log records route template, status and `caller` ([app.py](../../hub/api/trading_max_api/app.py)) | Multiple people can use one browser session | M | SEC-6, N4 |
 
 ## B3 · Next.js web to Hub API
 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
-| S | A local process calls the API | Loopback bind ([config.py](../../hub/api/trading_max_api/config.py)). In production the API accepts loopback `Host`, allowed origins and same-site fetch metadata ([app.py](../../hub/api/trading_max_api/app.py)). Writes need the shared bearer, compared in constant time ([dependencies.py](../../hub/api/trading_max_api/routes/dependencies.py)) | Product reads need no credential, so any local process or user can read portfolio, research and conversations | H | ARCH-4, AUD-3.7 |
-| E | One bearer for every client | Device session table and routes exist ([ADR-0140](../adr/0140-device-sessions.md)). `require_device_sessions` is false and has no setting yet | Rotating the bearer affects every browser | M | SEC-6 |
+| S | A local process calls the API | Loopback bind ([config.py](../../hub/api/trading_max_api/config.py)). In production the API accepts loopback `Host`, allowed origins and same-site fetch metadata ([app.py](../../hub/api/trading_max_api/app.py)). Session-mode browser requests require a valid session. Legacy writes need the shared bearer until Hub-wide cutover ([dependencies.py](../../hub/api/trading_max_api/routes/dependencies.py)) | Direct loopback reads remain open until cutover. A local process can enroll | H | ARCH-4, AUD-3.7 |
+| E | Legacy access during rollout | [Device sessions](../adr/0140-device-sessions.md) are opt-in with `TRADING_MAX_WEB_SESSIONS=1`. A five-minute deployment proof authorizes four fixed GET requests | Direct product clients keep legacy access until `TRADING_MAX_REQUIRE_DEVICE_SESSIONS=true` | M | SEC-6 |
 | I | Product credentials reach admin data | `/admin/v1/*` rejects product tokens, browser headers and methods other than GET. The web has no route to it ([admin.py](../../hub/api/trading_max_api/routes/admin.py), [ADR-0115](../adr/0115-hub-diagnostics-and-admin-api.md)) | None known | L | none |
 | D | Request floods and model cost | Body limits in both tiers. 30 writes a minute per client and path on profile, integration, LLM provider and CFD routes. Model spend reserved before dispatch with $3 a day and $30 a month by default, two concurrent turns and six a minute ([ADR-0145](../adr/0145-model-spending-limits.md)) | The write limiter keys on the client address, which is always the web proxy | L | AUD-3.8 |
 | R | Logs leak or lose evidence | JSONL logs in mode 0600 with a field allow-list and redaction ([ADR-0011](../adr/0011-log-redaction-boundaries.md), [ADR-0042](../adr/0042-log-redaction-caller-and-dependency-contracts.md), [log redaction](../operations/logging-redaction.md)) | Logs rotate at 16 MiB × 5 files | L | none |
@@ -198,11 +198,12 @@ Tailscale sharing is the only admission control for the product (owner decision 
 
 ## B13 · iOS App (planned)
 
-No code exists yet. [ADR-0140](../adr/0140-device-sessions.md) plans a device-only Keychain and the
-private HTTPS entry point. IOS-1 adds 5-minute access tokens, rotating refresh with DPoP and
-revocation within 60 seconds. IOS-2 limits the offline cache to 10 MiB and 24 hours behind Face ID.
-IOS-1 still describes QR pairing with an owner check, while ADR-0140 and Q55 choose silent
-enrollment, so one of them needs updating before IOS-1 starts.
+The [iPhone reader contract](../../apps/ios/README.md) uses silent enrollment,
+device-only Keychain storage and a separate bearer per device
+([ADR-0140](../adr/0140-device-sessions.md)). Each device has full product rights.
+The Hub checks marked requests before cache validation. Native app and
+private HTTPS ingress are planned. IOS-2 limits the planned offline cache
+to 10 MiB and 24 hours behind Face ID.
 
 ## High risks
 
@@ -210,9 +211,9 @@ enrollment, so one of them needs updating before IOS-1 starts.
 |---|---|---|
 | A merge reaches production through an administrator account with Keychain access | B4, B12 | AUD-3.7, CI-4, N5 |
 | Any admitted device reads and writes everything, including credential, model-route and login changes that outlive its removal | B1, B2, B7 | SEC-6, ARCH-4, N4 |
-| Product reads on loopback need no credential | B3, B4 | ARCH-4, AUD-3.7 |
+| Direct product reads on loopback need no credential before cutover | B3, B4 | ARCH-4, AUD-3.7 |
 | Production ingress lacks isolation | B1, B10 | SEC-7 |
-| The web process retains the backend write token | B2, B7 | ARCH-4 |
+| The web process shares the Hub OS account and holds the write token by default | B2, B7 | ARCH-4 |
 | No backups | B4 | BAK-RB (parked) |
 
 ## Suggested new items

@@ -113,6 +113,7 @@ class Settings:
             .strip()
             .lower(),
             api_token=os.environ.get("TRADING_MAX_API_TOKEN") or None,
+            require_device_sessions=_bool_from_env("TRADING_MAX_REQUIRE_DEVICE_SESSIONS", False),
             api_host=os.environ.get("TRADING_MAX_API_HOST", "127.0.0.1").strip(),
             api_port=int(os.environ.get("TRADING_MAX_API_PORT", "8421")),
             allowed_origins=origins or DEFAULT_ALLOWED_ORIGINS,
