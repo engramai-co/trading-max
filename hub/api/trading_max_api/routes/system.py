@@ -40,6 +40,8 @@ from ..assistant_settings import ASSISTANT_CONSENT_REVISION
 from ..broker_runtime import broker_profiles_loader
 from ..dashboard import (
     benchmark_series,
+    broker_totals,
+    published_account_status,
     published_broker,
     published_lookthrough,
     published_positions,
@@ -294,8 +296,11 @@ def _retained_holdings(store, manifest, view, account):
     broker = published_broker(store, run)
     accounts = broker["accounts"]
     investable = [code for code in ("A", "B") if code in accounts]
-    selected = [code for code in investable if account is None or code == account]
-    total = sum(number_value(accounts[code].get("total_value_gbp")) for code in investable)
+    if account and account not in investable:
+        raise HTTPException(404, {"code": "account_unavailable"})
+    selected = [account] if account else investable
+    totals = broker_totals(broker)
+    status = published_account_status(store, manifest)
     return DashboardLensSnapshot(
         **base,
         broker_as_of=(
@@ -306,10 +311,12 @@ def _retained_holdings(store, manifest, view, account):
         if account
         else broker.get("generated_at_utc") or "",
         position_as_of={code: positions_observed_at(accounts[code]) for code in selected},
-        holdings=published_positions(store, run, broker, selected, total, lookthrough),
-        total_invested_gbp=sum(
-            number_value(accounts[c].get("investments_value_gbp")) for c in selected
+        holdings=published_positions(
+            store, run, broker, selected, totals["total_value_gbp"], lookthrough, status
         ),
+        total_invested_gbp=number_value(accounts[account].get("investments_value_gbp"))
+        if account
+        else totals["investments_value_gbp"],
         total_unrealized_pnl_gbp=sum(
             number_value(accounts[c].get("unrealized_profit_loss_gbp")) for c in selected
         ),

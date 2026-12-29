@@ -10,7 +10,7 @@ import {
 } from "@/lib/dashboard-query";
 import { isOverviewSnapshot } from "@/lib/overview-snapshot";
 import type { AccountCode, DashboardLens, DashboardLensName } from "@/lib/types";
-import { ApiError } from "@/workspace/data";
+import { api } from "@/workspace/data";
 
 export async function fetchDashboardLens(
   view: DashboardLensName,
@@ -24,13 +24,7 @@ export async function fetchDashboardLens(
   if (account) params.set("account", account);
   for (const [key, value] of Object.entries(selection ?? {})) if (value) params.set(key, value);
   const query = params.size ? `?${params}` : "";
-  const response = await fetch(`/api/backend/dashboard/lens/${view}${query}`, {
-    cache: "no-store", signal,
-  });
-  if (!response.ok) {
-    throw new ApiError(`dashboard lens returned ${response.status}`, response.status);
-  }
-  const lens = await response.json() as DashboardLens;
+  const lens = await api<DashboardLens>(`/dashboard/lens/${view}${query}`, { signal });
   if (runId && lens?.runId !== runId) throw new Error("Cited publication unavailable");
   if (view === "overview" && !isOverviewSnapshot(lens)) throw new Error("Invalid Overview snapshot");
   return lens;

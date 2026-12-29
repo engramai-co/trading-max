@@ -10,6 +10,14 @@ const overview = {
 };
 
 describe("fetchDashboardLens", () => {
+  it("distinguishes a missing account from an expired publication", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(
+      Response.json({ detail: { code: "account_unavailable" } }, { status: 404 }),
+    ));
+    await expect(fetchDashboardLens("holdings-positions", "B", { detail: "summary" }, undefined, "older"))
+      .rejects.toMatchObject({ status: 404, code: "account_unavailable" });
+  });
+
   it.each([408, 504])("preserves HTTP %d on ApiError so read timeouts are recognized", async (status) => {
     vi.stubGlobal(
       "fetch",

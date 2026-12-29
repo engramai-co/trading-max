@@ -6384,7 +6384,7 @@ export interface components {
              */
             account: "A" | "B";
             /** Allocationpct */
-            allocationPct: number;
+            allocationPct?: number | null;
             /** Costgbp */
             costGbp: number;
             /** Currentprice */

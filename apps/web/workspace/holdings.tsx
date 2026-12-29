@@ -22,7 +22,7 @@ import { formatCalendarDate, formatDateTime } from "@/ui/formatters";
 import { compareHoldings, dayChangeColumn, holdingSort, holdingSortDirection, type HoldingSort } from "./holdings-data";
 import { ClosedMarket } from "./closed-market";
 import { useCurrentDay } from "./current-day";
-import { currency, number, percent, tone } from "@/workspace/data";
+import { ApiError, currency, number, percent, tone } from "@/workspace/data";
 import { signedPounds } from "./day-drivers";
 import {
   Empty,
@@ -30,6 +30,7 @@ import {
   Instrument,
   Metric,
   metricNoteClass,
+  Notice,
   Page,
   Panel,
   Pending,
@@ -118,7 +119,9 @@ function Positions() {
     [positionData, account],
   );
   const hasDay = scoped.some((h) => h.dayChangeGbp != null || h.dayChangeClosedOn);
-  const sort = requestedSort === "day" && !hasDay ? "value" : requestedSort;
+  const hasWeights = scoped.some((h) => h.allocationPct != null);
+  const sort = (requestedSort === "day" && !hasDay) || (requestedSort === "allocation" && !hasWeights)
+    ? "value" : requestedSort;
   const direction = holdingSortDirection(sort, params.get("direction"));
   const ascending = direction === "asc";
   const matching = search.toLowerCase().trim();
@@ -156,11 +159,14 @@ function Positions() {
     setSelected({ holding, positionAsOf, runId: positionData?.runId, scope: account });
   }
   const summary = account === "all" ? null : query.data?.accounts?.find((item) => item.code === account);
+  const missingAccount = account !== "all" && (cited
+    ? query.error instanceof ApiError && query.error.code === "account_unavailable"
+    : !!positionData && !summary && scoped.length === 0);
   const invested = ((cited || account === "all") ? query.data?.totalInvestedGbp : summary?.investedGbp)
     ?? scoped.reduce((sum, h) => sum + h.currentValueGbp, 0);
   const pnl = ((cited || account === "all") ? query.data?.totalUnrealizedPnlGbp : summary?.unrealizedPnlGbp)
     ?? scoped.reduce((sum, h) => sum + h.pnlGbp, 0);
-  const largestAllocation = Math.max(0, ...scoped.map((h) => h.allocationPct));
+  const largestAllocation = Math.max(0, ...scoped.map((h) => h.allocationPct ?? 0));
   const dayLabel = (date?: string | null) =>
     !date || date === today ? t("今日", "Today") : formatCalendarDate(date, locale, now);
   const { latest: columnDay, earlier } = dayChangeColumn(scoped);
@@ -181,7 +187,7 @@ function Positions() {
     allocation: [t("权重从大到小", "Largest weight"), t("权重从小到大", "Smallest weight")],
     ticker: [t("代码 Z–A", "Ticker Z–A"), t("代码 A–Z", "Ticker A–Z")],
   };
-  const phoneSortChoices = (["value", ...(hasDay ? ["day"] : []), "pnl", "allocation", "ticker"] as HoldingSort[])
+  const phoneSortChoices = (["value", ...(hasDay ? ["day"] : []), "pnl", ...(hasWeights ? ["allocation"] : []), "ticker"] as HoldingSort[])
     .flatMap((key) => {
       const [descendingLabel, ascendingLabel] = sortChoices[key];
       const descendingOption = { value: key + ":desc", label: descendingLabel };
@@ -210,7 +216,7 @@ function Positions() {
         : control}
     </TableHead>;
   }
-  if (cited && query.isError) return <Empty title={t("引用的数据版本暂不可用","Cited publication unavailable")} />;
+  if (cited && query.isError && !missingAccount) return <Empty title={t("引用的数据版本暂不可用","Cited publication unavailable")} />;
   return (
     <>
           <Card as="div" className="mx-holdings-summary phone-viewport:border-transparent phone-viewport:bg-transparent">
@@ -233,7 +239,8 @@ function Positions() {
                 ]}
               />
             </div>
-            {!query.data ? <Pending shape="summary" height={68} quiet />
+            {missingAccount ? <Notice>{t("这份快照还没有该账户的数据。", "This snapshot has no data for this account.")}</Notice>
+              : !query.data ? <Pending shape="summary" height={68} quiet />
               : <div className={[
                 metricGridClass + " mx-metric-lead phone-viewport:flex phone-viewport:flex-wrap phone-viewport:gap-(--mx-space-group)",
                 "phone-viewport:[&>.mx-metric]:flex-[1_1_0] phone-viewport:[&>.mx-metric]:[max-inline-size:100%]",
@@ -255,9 +262,9 @@ function Positions() {
               />
             </div>}
           </Card>
-          <Panel className={"mx-holdings-list " + tableVariantsClass}>
+          {!missingAccount && <Panel className={"mx-holdings-list " + tableVariantsClass}>
             <span className={tableModeProbeClass} ref={setRecordProbe} aria-hidden="true" />
-            <span className="sr-only" id={weightBasisId}>{weightBasis}</span>
+            {hasWeights && <span className="sr-only" id={weightBasisId}>{weightBasis}</span>}
             <div className={toolbarClass + " mb-[22px] phone-viewport:mb-(--mx-space-heading)"}>
               <SearchInput
                 className="mx-search-input w-[260px] max-w-full phone-viewport:w-full"
@@ -303,7 +310,7 @@ function Positions() {
                     changeSort(holdingSort(key), order === "asc" ? "asc" : "desc");
                   }}
                 />
-                {compactRecords && <Help label={t("占比", "Weight")}>
+                {compactRecords && hasWeights && <Help label={t("占比", "Weight")}>
                   <p>{weightBasis}</p>
                 </Help>}
               </div>
@@ -351,7 +358,7 @@ function Positions() {
                       {sortHeading("value", true)}
                       {hasDay && sortHeading("day", true)}
                       {sortHeading("pnl", true)}
-                      {sortHeading("allocation", true)}
+                      {hasWeights && sortHeading("allocation", true)}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -440,8 +447,8 @@ function Positions() {
                             </span>
                           </small>
                         </TableCell>
-                        <TableCell className="mx-align-right">
-                          <div className="flex flex-wrap items-center justify-end gap-mx-sm">
+                        {hasWeights && <TableCell className="mx-align-right">
+                          {h.allocationPct == null ? "—" : <div className="flex flex-wrap items-center justify-end gap-mx-sm">
                             <div className="mx-mini-bar h-[4px] w-[76px] rounded-[3px] bg-muted overflow-clip [&>i]:block [&>i]:h-full [&>i]:rounded-[inherit]" aria-hidden="true">
                               <i
                                 style={{
@@ -455,8 +462,8 @@ function Positions() {
                               />
                             </div>
                             {percent(h.allocationPct)}
-                          </div>
-                        </TableCell>
+                          </div>}
+                        </TableCell>}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -496,13 +503,13 @@ function Positions() {
                           {accountName(profile, h.account)} ·{" "}
                           {quantityLabel(h)}
                         </span>
-                        <span className="inline-flex items-center gap-[8px] tabular-nums text-(--mx-ink)">
+                        {h.allocationPct != null && <span className="inline-flex items-center gap-[8px] tabular-nums text-(--mx-ink)">
                           <span className="mx-mini-bar h-[4px] w-[48px] rounded-[3px] bg-muted overflow-clip [&>i]:block [&>i]:h-full [&>i]:rounded-[inherit]" aria-hidden="true">
                             <i style={{ width: `${largestAllocation > 0 ? (h.allocationPct / largestAllocation) * 100 : 0}%`, backgroundColor: barColour }} />
                           </span>
                           <span className="sr-only">{t("占比", "Weight")} </span>
                           {percent(h.allocationPct)}
-                        </span>
+                        </span>}
                       </footer>
                       {detailed && (
                         <footer>
@@ -553,7 +560,7 @@ function Positions() {
                 }
               />
             )}
-          </Panel>
+          </Panel>}
       <WorkspaceSheet
         open={selected !== null && selected.scope === account}
         onClose={() => setSelected(null)}

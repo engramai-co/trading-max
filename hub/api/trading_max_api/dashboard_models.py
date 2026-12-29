@@ -680,7 +680,7 @@ class Holding(ApiModel):
     cost_gbp: float
     pnl_gbp: float
     pnl_pct: float
-    allocation_pct: float
+    allocation_pct: float | None = None
     day_change_gbp: float | None = None
     day_change_pct: float | None = None
     day_change_date: str | None = None

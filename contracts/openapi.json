@@ -14286,8 +14286,15 @@
             "type": "string"
           },
           "allocationPct": {
-            "title": "Allocationpct",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allocationpct"
           },
           "costGbp": {
             "title": "Costgbp",
@@ -14488,7 +14495,6 @@
           "costGbp",
           "pnlGbp",
           "pnlPct",
-          "allocationPct",
           "isFund"
         ],
         "title": "Holding",
