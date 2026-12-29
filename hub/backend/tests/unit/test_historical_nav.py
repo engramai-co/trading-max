@@ -1143,7 +1143,10 @@ def test_post_sale_split_preserves_daily_nav_returns_and_drawdown(
     assert requested_ends == [days[-1].date()] * 2
 
 
-def test_split_while_held_restores_pre_split_prices_only(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("close", "split_gain"), [(6.0, 10.0), (0.0, 0.0), (None, 0.0)])
+def test_split_while_held_restores_pre_split_prices_only(
+    tmp_path: Path, close: float | None, split_gain: float
+) -> None:
     path = _export(tmp_path / "held-split.csv")
     ledger = pd.read_csv(path).to_dict("records")
     for leg, shares in [("close", 10.0), ("open", 20.0)]:
@@ -1163,18 +1166,25 @@ def test_split_while_held_restores_pre_split_prices_only(tmp_path: Path) -> None
     def history(symbol, start, end):
         frame = _history(symbol, start, end)
         if symbol == "AAA":
-            frame["Close"] /= 2
+            frame["Close"] = [5.0, close]
             frame["Stock Splits"] = [0.0, 2.0]
         return frame
 
+    account = {**_account(quantity=20.0), "fetched_at": "2026-01-07T20:00:00Z"}
+    account["positions"][0]["current_value_gbp"] = 60.0
     result = reconstruct_historical_nav(
         export_path=path,
-        account={**_account(quantity=20.0), "fetched_at": "2026-01-07T20:00:00Z"},
+        account=account,
         history_loader=history,
     )
     rows = list(csv.DictReader(io.StringIO(result.content.decode())))
-    assert [float(row["SyntheticNAVGBP"]) for row in rows] == [100.0, 100.0, 110.0, 110.0]
-    assert [float(row["DailyReturn"]) for row in rows[1:]] == [0.0, 0.1, 0.0]
+    assert [float(row["SyntheticNAVGBP"]) for row in rows] == [100, 100, 100 + split_gain, 110]
+    assert [float(row["DailyReturn"]) for row in rows[1:]] == [
+        0,
+        split_gain / 100,
+        (10 - split_gain) / 100,
+    ]
+    assert [result.securities.securities[0].at(i) for i in range(4)] == [0, 0, split_gain, 10]
 
 
 def test_reconstructs_cash_flow_adjusted_history_and_broker_native_terminal_point(

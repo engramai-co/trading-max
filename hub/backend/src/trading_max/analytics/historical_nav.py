@@ -959,19 +959,28 @@ def _position_identity(position: Mapping[str, Any]) -> str | None:
 
 
 def _nominal_close(frame: pd.DataFrame) -> pd.Series:
-    close = pd.to_numeric(frame.get("Close"), errors="coerce").dropna()
-    if close.empty:
-        return close
+    return _nominal_marks(frame)[0]
+
+
+def _nominal_marks(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    close = pd.to_numeric(frame["Close"], errors="coerce")
+    close = close.where(np.isfinite(close) & (close > 0))
     splits = pd.to_numeric(
         frame.get("Stock Splits", pd.Series(0.0, index=frame.index)),
         errors="coerce",
     ).fillna(0.0)
     factors = splits.where(splits != 0, 1.0)
     future = factors.shift(-1, fill_value=1.0).iloc[::-1].cumprod().iloc[::-1]
-    close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
-    future.index = pd.to_datetime(future.index).tz_localize(None).normalize()
-    nominal = close * future.reindex(close.index, fill_value=1.0)
-    return nominal[np.isfinite(nominal) & (nominal > 0)]
+    nominal = close * future
+    nominal.index = pd.to_datetime(frame.index).tz_localize(None).normalize()
+    observed = nominal[np.isfinite(nominal) & (nominal > 0)]
+    missing_split = close.isna() & splits.gt(0)
+    if not missing_split.any():
+        return observed, observed
+    carried = (close.ffill() * future).where(missing_split)
+    carried.index = nominal.index
+    carried = carried[np.isfinite(carried) & (carried > 0)]
+    return observed, pd.concat([observed, carried]).sort_index()
 
 
 def _trade_columns(transactions: pd.DataFrame) -> pd.DataFrame:
@@ -1426,21 +1435,22 @@ def _resolve_price_series(
 
     def evaluate(symbol: str) -> tuple[float, str, pd.Series, bool] | None:
         try:
-            nominal = _nominal_close(history_loader(symbol, start, end))
+            observed_closes, nominal = _nominal_marks(history_loader(symbol, start, end))
             if price_end_day is not None:
+                observed_closes = observed_closes.loc[:price_end_day]
                 nominal = nominal.loc[:price_end_day]
         except Exception as exc:
             if _is_control_or_queue_error(exc):
                 raise
             failures.append(f"{symbol}: {type(exc).__name__}")
             return None
-        if required_close is not None and required_close not in nominal.index:
+        if required_close is not None and required_close not in observed_closes.index:
             failures.append(f"{symbol}: no close on {required_close.date()}")
             return None
-        if nominal.empty:
+        if observed_closes.empty:
             failures.append(f"{symbol}: empty")
             return None
-        available = nominal.index[nominal.index <= pd.Timestamp(end)]
+        available = observed_closes.index[observed_closes.index <= pd.Timestamp(end)]
         if not available.empty:
             last_closes[symbol] = available.max().date()
         quote_modes = {"GBP": nominal, "GBX": nominal / 100.0}
@@ -1467,7 +1477,7 @@ def _resolve_price_series(
                 score = float(np.median(np.abs(np.log(left[valid] / right[valid]))))
                 confirmed = (
                     valid.sum() == comparable.sum()
-                    and nominal.index.max() >= trades.loc[valid, "BusinessDate"].max()
+                    and observed_closes.index.max() >= trades.loc[valid, "BusinessDate"].max()
                     and score <= math.log(1.10)
                 )
             if native and confirmed:

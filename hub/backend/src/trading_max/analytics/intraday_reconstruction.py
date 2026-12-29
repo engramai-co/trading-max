@@ -98,7 +98,7 @@ class CachedIntradayPriceLoader:
         memo = (symbol, start.isoformat(), end.isoformat(), interval)
         if memo in self.memory:
             return self.memory[memo]
-        key = hashlib.sha256(f"{symbol}:{interval}:extended-v2".encode()).hexdigest()[:24]
+        key = hashlib.sha256(f"{symbol}:{interval}:extended-v3".encode()).hexdigest()[:24]
         path = self.root / f"{key}.json"
         cached: dict[str, Any] = {}
         with suppress(FileNotFoundError, ValueError):

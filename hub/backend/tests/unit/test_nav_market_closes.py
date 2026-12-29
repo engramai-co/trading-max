@@ -1,4 +1,6 @@
+import hashlib
 import io
+import json
 
 import pandas as pd
 import pytest
@@ -85,6 +87,18 @@ def test_daily_split_survives_an_invalid_close(invalid):
 def test_intraday_cache_keeps_a_split_without_a_usable_close(tmp_path, monkeypatch, invalid):
     times = pd.date_range("2026-01-05T10:00Z", periods=3, freq="1h")
     bars = pd.DataFrame({"Close": [5, invalid, 6], "Stock Splits": [0, 2, 0]}, index=times)
+    end = times[-1] + pd.Timedelta(hours=1)
+    legacy = {
+        "currency": "GBP",
+        "start": times[0].isoformat(),
+        "end": end.isoformat(),
+        "bars": [
+            {"timestamp": times[i].isoformat(), "Close": price, "Stock Splits": 0}
+            for i, price in [(0, 5), (2, 6)]
+        ],
+    }
+    key = hashlib.sha256(b"TEST:1h:extended-v2").hexdigest()[:24]
+    (tmp_path / f"{key}.json").write_text(json.dumps(legacy))
     calls = []
 
     class Ticker:
@@ -98,6 +112,6 @@ def test_intraday_cache_keeps_a_split_without_a_usable_close(tmp_path, monkeypat
     monkeypatch.setattr(intraday_reconstruction.yf, "Ticker", lambda symbol: Ticker())
     for _ in range(2):
         load = intraday_reconstruction.CachedIntradayPriceLoader(tmp_path)
-        prices = load("TEST", times[0], times[-1] + pd.Timedelta(hours=1), "1h")
+        prices = load("TEST", times[0], end, "1h")
         assert prices.close.tolist() == [10, 6]
     assert len(calls) == 1
