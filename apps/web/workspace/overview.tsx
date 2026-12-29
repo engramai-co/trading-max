@@ -213,7 +213,7 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
   const savedReading = layout?.reading;
   const savedRows = layout?.rows;
   const matchingRows = !counts || savedRows && counts.stocks === savedRows.stocks && counts.funds === savedRows.funds &&
-    counts.dateTagged === savedRows.dateTagged;
+    counts.dateTagged === savedRows.dateTagged && counts.chart === savedRows.chart;
   const reservedLayout = initialWaiting && savedReading?.range === range ? savedReading : undefined;
   const px = (value?: number) => value === undefined ? undefined : value + "px";
   const sectorsHeight = layout?.sectors;

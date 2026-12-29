@@ -110,13 +110,17 @@ function latestLedgerDay(moves: Iterable<ReturnType<typeof dayMove>>) {
   return latest;
 }
 
+function hasWeights(holdings: Holding[]) {
+  return holdings.every((holding) => finite(holding.allocationPct) != null);
+}
+
 export function overviewLedgerRows(holdings: Holding[]): LedgerRows {
   const groups = [...groupHoldings(holdings).values()];
   const funds = groups.filter(isFundHolding).length;
   const moves = groups.map(dayMove);
   const latest = latestLedgerDay(moves);
   const dateTagged = moves.filter(({ date }) => date && date !== latest).length;
-  return { stocks: groups.length - funds, funds, ...(dateTagged ? { dateTagged } : {}) };
+  return { stocks: groups.length - funds, funds, ...(dateTagged ? { dateTagged } : {}), ...(!hasWeights(holdings) && { chart: false }) };
 }
 
 export function holdingsLedger({ holdings, technical, valuations, etfs, signals }: {
@@ -136,7 +140,7 @@ export function holdingsLedger({ holdings, technical, valuations, etfs, signals 
     value: positions.reduce((sum, h) => sum + (finite(h.currentValueGbp) ?? 0), 0),
   })).sort((a, b) => b.value - a.value || a.ticker.localeCompare(b.ticker));
   const total = securities.reduce((sum, security) => sum + security.value, 0);
-  const aligned = holdings.every((h) => finite(h.allocationPct) != null);
+  const aligned = hasWeights(holdings);
   const share = (value: number) => !aligned ? null : total > 0 ? value / total : 0;
   const columnDay = latestLedgerDay(securities.map(({ move }) => move));
   const flagged = new Map(signals.map((signal) => [signal.listingKey, signal]));

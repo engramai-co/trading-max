@@ -9,6 +9,7 @@ import { fetchDashboardLens } from "@/lib/dashboard-lenses";
 import type { Holding } from "@/lib/types";
 import { ApiError } from "./data";
 import { OverviewHoldings } from "./overview-holdings";
+import { overviewLedgerRows } from "./overview-holdings-data";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -23,6 +24,16 @@ function render(child: ReactNode) {
 }
 
 describe("OverviewHoldings failure and empty rendering", () => {
+  it("reserves the donut only when every position has a weight", () => {
+    const first = { account: "A", ticker: "AAA", allocationPct: 0.6 } as Holding;
+    const other = { account: "B", ticker: "BBB", allocationPct: null } as Holding;
+    const pending = (items: Holding[]) => render(el(OverviewHoldings, {
+      account: "total", pendingRows: overviewLedgerRows(items), waiting: true,
+    }));
+    expect(pending([first, other])).not.toContain("mx-ledger-donut-placeholder");
+    expect(pending([first, { ...other, allocationPct: 0.4 }])).toContain("mx-ledger-donut-placeholder");
+  });
+
   it("keeps positions without recomputing cross-account weights from mixed valuations", () => {
     const holdings = [
       { account: "A", ticker: "AAA", name: "Alpha", currentValueGbp: 125 },

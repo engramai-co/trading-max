@@ -43,7 +43,7 @@ const ledgerChart = cn(
   "mx-ledger-chart grid [place-items:start_center] self-stretch mr-[28px] pt-mx-sm pr-mx-xl pl-[4px] [border-right:1px_solid_var(--border)]",
   "compact-viewport:mr-[20px] compact-viewport:pr-[22px]",
   "tablet-viewport:mr-0 tablet-viewport:mb-[20px] tablet-viewport:pt-0 tablet-viewport:pr-0 tablet-viewport:pl-0 tablet-viewport:[border-right:0] phone-viewport:mb-(--mx-space-items)",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:hidden",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_&]:hidden",
 );
 const ledgerDonut = "mx-ledger-donut sticky top-[88px] aspect-square w-[224px] compact-viewport:w-[184px] tablet-viewport:relative tablet-viewport:top-auto";
 
@@ -54,7 +54,7 @@ const ledgerPending = [
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-rows:var(--mx-boot-ledger-rows)]",
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:[--mx-ledger-groups:var(--mx-boot-ledger-groups)]",
   "[html[data-mx-boot-ledger]_[data-layout-bootstrap]_&]:h-[var(--mx-boot-ledger-height,auto)]",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_&]:block",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_&]:block",
   "[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[minmax(0,1fr)]",
   "tablet-viewport:[:is(&[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_&)]:grid-rows-[auto_minmax(0,1fr)]",
 ].join(" ");
@@ -66,7 +66,7 @@ const ledgerRowsPlaceholder = [
   "phone-viewport:[--mx-ledger-placeholder-width:10rem]",
   "phone-viewport:[--mx-ledger-row-step:var(--mx-ledger-fallback-row-step,calc(2*var(--mx-space-items)+max(2.4rem,1.5*var(--mx-text-body))+var(--mx-space-tight)+1.5*var(--mx-text-body)+1px))]",
   "[:is(.mx-ledger-pending[data-measured],html[data-mx-boot-ledger-measured]_[data-layout-bootstrap]_.mx-ledger-pending)>&]:[min-block-size:0]",
-  "[html[data-mx-boot-ledger=empty]_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
+  "[html[data-mx-boot-ledger]:not([data-mx-boot-ledger=rows])_[data-layout-bootstrap]_.mx-ledger-pending_&]:h-full",
 ].join(" ");
 
 const ledgerTable = cn(
@@ -377,10 +377,11 @@ function LedgerPlaceholder({ rows, savedHeight, savedWidth }: { rows?: LedgerRow
   const count = rows && rows.stocks + rows.funds;
   const groups = rows && Number(rows.stocks > 0) + Number(rows.funds > 0);
   if (count === 0) return <Skeleton className={ledgerRowsPlaceholder} style={{ height }} />;
-  return <div ref={placeholder} className={cn(ledgerLayout, ledgerPending)} aria-hidden="true" data-measured={height !== undefined || undefined}
+  const showChart = rows?.chart !== false;
+  return <div ref={placeholder} className={cn(ledgerLayout, ledgerPending, !showChart && "block")} aria-hidden="true" data-measured={height !== undefined || undefined}
     style={{ height, "--mx-ledger-rows": count, "--mx-ledger-groups": groups } as CSSProperties}>
-    <div className={ledgerChart}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder rounded-[50%] bg-[radial-gradient(circle_closest-side,transparent_62%,var(--mx-placeholder)_63%)]")} /></div>
-    <Skeleton className={ledgerRowsPlaceholder} />
+    {showChart && <div className={ledgerChart}><Skeleton className={cn(ledgerDonut, "mx-ledger-donut-placeholder rounded-[50%] bg-[radial-gradient(circle_closest-side,transparent_62%,var(--mx-placeholder)_63%)]")} /></div>}
+    <Skeleton className={cn(ledgerRowsPlaceholder, !showChart && "h-full")} />
     {(height === undefined || !!dateTagged) && <div ref={probe} className="mx-ledger-probe invisible pointer-events-none absolute inset-x-0 top-0 bottom-auto col-[-2/-1] row-start-1 [block-size:0] overflow-hidden">
       <LedgerSizingSample />
       <span data-ledger-probe-ready="" hidden />

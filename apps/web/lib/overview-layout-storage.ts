@@ -16,7 +16,7 @@ export const OVERVIEW_LAYOUT_MEDIA = {
   compact: MEDIA_QUERIES.compactDesktop,
 } as const;
 
-export type LedgerRows = { stocks: number; funds: number; dateTagged?: number };
+export type LedgerRows = { stocks: number; funds: number; dateTagged?: number; chart?: false };
 export type ReadingLayout = {
   range: Range;
   summary: number;
@@ -51,6 +51,7 @@ function validateLayout(raw: string | null | undefined, bounds: typeof layoutBou
     const size = (value: number, max: number) => Number.isFinite(value) && value > 0 && value <= max;
     const maxLedger = Math.min(bounds.ledgerCeiling, bounds.ledgerBase + bounds.ledgerPerRow * count);
     const valid: OverviewLayout = { rows: { stocks, funds } };
+    if (count && layout.rows.chart === false) valid.rows.chart = false;
     if (dateTagged !== undefined && Number.isSafeInteger(dateTagged) && dateTagged > 0 && dateTagged <= count) {
       valid.rows.dateTagged = dateTagged;
     }
@@ -269,7 +270,7 @@ export function overviewLayoutInitScript(scope: string) {
     var stocks = entry.rows.stocks, funds = entry.rows.funds, count = stocks + funds;
     root.style.setProperty("--mx-boot-ledger-rows", String(count));
     root.style.setProperty("--mx-boot-ledger-groups", String(Number(stocks > 0) + Number(funds > 0)));
-    root.setAttribute("data-mx-boot-ledger", count ? "rows" : "empty");
+    root.setAttribute("data-mx-boot-ledger", !count ? "empty" : entry.rows.chart === false ? "list" : "rows");
     if (entry.ledger !== undefined && !entry.rows.dateTagged) applyMeasuredHeight(entry.ledger);
     else if (count) reserveRows(entry.rows, entry);
     var reading = entry.reading;
