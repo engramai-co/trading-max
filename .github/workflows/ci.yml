@@ -6,9 +6,14 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
+    inputs:
+      e2e_only:
+        description: Run only the five offline browser shards
+        type: boolean
+        default: false
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.e2e_only || false }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -21,6 +26,7 @@ jobs:
     uses: ./.github/workflows/release-contract.yml
 
   changes:
+    if: github.event_name != 'workflow_dispatch' || !inputs.e2e_only
     name: Detect operational changes
     runs-on: ubuntu-latest
     outputs:
@@ -224,9 +230,13 @@ jobs:
         run: uv sync --all-packages --group dev --frozen
 
       - name: Core API test suite
-        run: >-
+        env:
+          CORE_SHARD: "1"
+        run: &core-suite >-
           uv run python tools/run_ci_pytest.py
-          --label "Backend tests (core)"
+          --label "Backend tests (core $CORE_SHARD/2)"
+          --shard-index "$CORE_SHARD"
+          --shard-count 2
           --durations=25
           -- hub/api/tests
           --ignore=hub/api/tests/maxai_it
@@ -260,6 +270,11 @@ jobs:
 
       - name: Sync dependencies
         run: uv sync --all-packages --group dev --frozen
+
+      - name: Core API test suite
+        env:
+          CORE_SHARD: "2"
+        run: *core-suite
 
       - name: Assistant eval gate test suite
         run: >-
@@ -391,7 +406,11 @@ jobs:
           -- hub/api/tests/test_local_upgrade.py
 
   local-upgrade-macos:
-    name: Local upgrade (macOS)
+    name: Local upgrade (macOS ${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     needs: changes
     if: needs.changes.outputs.local_upgrade == 'true'
     runs-on: macos-latest
@@ -405,7 +424,13 @@ jobs:
       - *upgrade-tag
 
       - name: Local upgrade test suite
-        run: uv run pytest hub/api/tests/test_local_upgrade.py --durations=25
+        run: >-
+          uv run python tools/run_ci_pytest.py
+          --label "Local upgrade (macOS ${{ matrix.shard }}/4)"
+          --durations=25
+          --shard-index ${{ matrix.shard }}
+          --shard-count 4
+          -- hub/api/tests/test_local_upgrade.py
 
   backend:
     name: Backend (pytest)
@@ -457,6 +482,7 @@ jobs:
           exit "${failed}"
 
   frontend:
+    if: github.event_name != 'workflow_dispatch' || !inputs.e2e_only
     name: Frontend (lint, types, tests, build)
     runs-on: ubuntu-latest
     defaults:
@@ -498,7 +524,7 @@ jobs:
     name: E2E ${{ github.event_name == 'pull_request' && 'critical' || 'observation' }} (${{ matrix.project }} ${{ matrix.shard }}/${{ github.event_name != 'pull_request' && matrix.project == 'mobile' && 3 || 2 }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    continue-on-error: ${{ github.event_name != 'pull_request' && !inputs.e2e_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -533,6 +559,7 @@ jobs:
             bash tools/run_ci_preview.sh "${{ matrix.project }}" "${{ matrix.shard }}" "${{ github.event_name }}"
 
   admin:
+    if: github.event_name != 'workflow_dispatch' || !inputs.e2e_only
     name: Admin (isolated)
     runs-on: ubuntu-latest
     steps:
@@ -674,6 +701,7 @@ jobs:
           hub/api/tests/test_macos_release_manager.py
 
   secret-scan:
+    if: github.event_name != 'workflow_dispatch' || !inputs.e2e_only
     name: Secret and artifact scan
     runs-on: ubuntu-latest
     steps:
@@ -695,6 +723,7 @@ jobs:
         run: python3 tools/check_repository_hygiene.py
 
   dependency-audit:
+    if: github.event_name != 'workflow_dispatch' || !inputs.e2e_only
     name: Dependency audit
     runs-on: ubuntu-latest
     outputs:
