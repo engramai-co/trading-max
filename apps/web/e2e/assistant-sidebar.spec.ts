@@ -2636,6 +2636,7 @@ test("phone handoff keeps touch focus on Close and keyboard focus on the compose
   const dismiss = panel.locator("[data-assistant-dismiss]");
   await expect(dismiss).toBeFocused();
   await dismiss.tap();
+  await expect(panel).toBeHidden();
   await handoff.press("Enter");
   await expect(panel.getByRole("textbox", {name:"消息"})).toBeFocused();
 });

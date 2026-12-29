@@ -24,7 +24,8 @@ polling. Set the Playwright clock for date-sensitive readings and allow tests
 with their own timelines to advance them independently. Generated run IDs and
 liveness timestamps stay unique. Assertions target deterministic business data.
 
-Require both PR shards of each project to pass `@critical` without retries.
+Require both PR shards of each project to pass `@critical` on the first
+attempt. One retry is diagnostic only. A flaky result fails the job.
 Keep Linux full runs observational with two desktop and three mobile shards.
 The local full pre-release check remains necessary.
 
@@ -42,4 +43,7 @@ screenshots. The font stack resolves differently on Ubuntu. This changes
 line breaks in the Money and Review controls, narrow balances and valuation
 readouts, sector label tiers, settings panel heights and the rasterized
 scenario endpoints. Tag only affected combinations. Nightly runs all mobile
-tests plus those desktop layouts under a loopback-only sandbox.
+tests plus those desktop layouts under a loopback-only sandbox. A shared
+timeout can cancel the run before the desktop checks even start. Give the
+desktop layouts, serial mobile checks and three remaining mobile shards
+independent runners and time limits. Keep sibling jobs running on failure.

@@ -4,14 +4,29 @@ on:
   schedule:
     - cron: "41 2 * * *"
   workflow_dispatch:
+    inputs:
+      repeat_mobile:
+        description: Repeat the market error and MaxAI focus checks ten times each
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   nightly:
+    name: macOS (${{ matrix.project }} ${{ matrix.batch }})
     runs-on: macos-latest
     timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {project: desktop, batch: "@mac-desktop"}
+          - {project: mobile, batch: "@solo"}
+          - {project: mobile, batch: 1/3}
+          - {project: mobile, batch: 2/3}
+          - {project: mobile, batch: 3/3}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -28,5 +43,11 @@ jobs:
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
           apps/web/node_modules/.bin/playwright install chromium webkit
           brew install poppler
-      - name: Run mobile and desktop platform checks with only loopback networking
-        run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly
+      - name: Build with only loopback networking
+        id: build
+        run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly build
+      - name: Seed preview and test ${{ matrix.project }} ${{ matrix.batch }}
+        run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly "${{ matrix.project }}" "${{ matrix.batch }}"
+      - name: Repeat mobile market and focus checks
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && inputs.repeat_mobile && matrix.batch == '@solo' }}
+        run: caffeinate -dimsu sandbox-exec -f tools/ci_preview.sb bash tools/run_ci_preview.sh nightly mobile repeat
