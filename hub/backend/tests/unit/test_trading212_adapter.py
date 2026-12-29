@@ -246,6 +246,8 @@ def test_snapshot_reconciliation_allows_summary_only_intraday_value() -> None:
     assert snapshot.account.total_value == Decimal("110.00")
     assert reconciliation.positions_match_investments is False
     assert reconciliation.cash_plus_investments_matches_total is True
+    with pytest.raises(Trading212Error, match=r"position_delta_gbp=-4\.00"):
+        account_snapshot_metrics("invest", snapshot)
 
 
 def test_snapshot_reconciliation_never_allows_invalid_account_total() -> None:

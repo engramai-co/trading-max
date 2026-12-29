@@ -53,6 +53,7 @@ jobs:
           mkdir -p "$work/hub/backend/tests/unit"
           cp -R hub/backend/src "$work/src"
           cp -R hub/backend/migrations "$work/hub/backend/"
+          cp hub/backend/tests/legacy_packs.py "$work/hub/backend/tests/"
           cp hub/backend/tests/unit/test_{account_policy_stage,account_stages,fx,gbp_ledger,ledger}.py \
              hub/backend/tests/unit/test_{historical_nav,intraday_reconstruction,live_cash_flows,nav,nav_stage}.py \
              hub/backend/tests/unit/test_{trading212_adapter,transaction_identity,broker_recovery,money_boundaries}.py \
@@ -87,6 +88,10 @@ jobs:
           killed, total = stats["killed"], stats["total"]
           if not total:
               raise SystemExit("No mutations generated")
+          if not killed and not stats["survived"]:
+              raise SystemExit("No mutations killed or survived")
+          if sum(count for status, count in stats.items() if status != "total") != total:
+              raise SystemExit("Incomplete mutation results")
           stats.update(module=module, score_percent=round(100 * killed / total, 2))
           path.write_text(json.dumps(stats, indent=2) + "\n")
           summary = f"{module} killed {killed}/{total} ({killed / total:.2%})"

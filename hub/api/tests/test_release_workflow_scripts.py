@@ -30,21 +30,51 @@ def step_script(workflow: str, name: str) -> str:
     return "\n".join(line[10:] for line in lines[run:end])
 
 
+def test_weekly_mutation_workspace_collects_money_tests(tmp_path):
+    script = step_script("weekly-money-mutations.yml", "Mutate one money module")
+    prepare, run, _ = script.partition("mutmut run")
+    assert run
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "-ec",
+            prepare + "python -I -m pytest --collect-only -q hub/backend/tests/unit",
+        ],
+        cwd=ROOT,
+        env={**os.environ, "RUNNER_TEMP": str(tmp_path), "MODULE": "domain/broker_balance"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    collected = {line.split("::")[0] for line in result.stdout.splitlines() if "::" in line}
+    assert "hub/backend/tests/unit/test_nav_stage.py" in collected
+    assert len(collected) >= 14
+
+
 @pytest.mark.parametrize(
-    ("module", "killed", "total", "tool_exit", "expected_exit"),
+    ("module", "counts", "tool_exit", "expected_exit"),
     [
-        ("analytics/diluted_cost", 79, 100, 0, 1),
-        ("domain/broker_balance", 79, 100, 0, 1),
-        ("domain/broker_balance", 80, 100, 0, 0),
-        ("analytics/historical_nav", 74, 96, 0, 0),
-        ("analytics/ledger", 0, 0, 0, 1),
-        ("analytics/ledger", 0, 10, 2, 2),
+        ("analytics/diluted_cost", {"killed": 79, "survived": 21, "total": 100}, 0, 1),
+        ("analytics/diluted_cost", {"killed": 80, "survived": 20, "total": 100}, 0, 0),
+        ("domain/broker_balance", {"killed": 79, "survived": 21, "total": 100}, 0, 1),
+        ("domain/broker_balance", {"killed": 80, "survived": 20, "total": 100}, 0, 0),
+        (
+            "analytics/historical_nav",
+            {"killed": 74, "survived": 21, "no_tests": 1, "total": 96},
+            0,
+            0,
+        ),
+        ("analytics/ledger", {"killed": 0, "survived": 0, "total": 0}, 0, 1),
+        ("analytics/ledger", {"killed": 0, "survived": 0, "no_tests": 10, "total": 10}, 0, 1),
+        ("analytics/ledger", {"killed": 1, "survived": 0, "total": 10}, 0, 1),
+        ("analytics/ledger", {"killed": 0, "survived": 10, "total": 10}, 0, 0),
+        ("analytics/ledger", {"killed": 0, "survived": 10, "total": 10}, 2, 2),
     ],
 )
-def test_weekly_mutation_score_gate(tmp_path, module, killed, total, tool_exit, expected_exit):
+def test_weekly_mutation_score_gate(tmp_path, module, counts, tool_exit, expected_exit):
     stats = tmp_path / "money/mutants/mutmut-cicd-stats.json"
     stats.parent.mkdir(parents=True)
-    stats.write_text(json.dumps({"killed": killed, "total": total}))
+    stats.write_text(json.dumps(counts))
     summary = tmp_path / "summary"
     script = step_script("weekly-money-mutations.yml", "Mutate one money module")
     result = subprocess.run(
@@ -61,9 +91,12 @@ def test_weekly_mutation_score_gate(tmp_path, module, killed, total, tool_exit, 
         check=False,
     )
     assert result.returncode == expected_exit, result.stderr
-    if total and not tool_exit:
+    if expected_exit == 0 or module in {"analytics/diluted_cost", "domain/broker_balance"}:
+        killed, total = counts["killed"], counts["total"]
         assert f"{module} killed {killed}/{total} ({killed / total:.2%})" in summary.read_text()
         assert json.loads(stats.read_text())["score_percent"] == round(100 * killed / total, 2)
+    else:
+        assert not summary.exists()
 
 
 @pytest.mark.parametrize(
