@@ -58,6 +58,25 @@ A transport failure opening or reading a signed download raises a retryable
 - **Overlapping exports** — [`reconcile_export_rows`](../../hub/backend/src/trading_max/domain/transaction_identity.py) matches broker IDs first. It skips empty fields and ignores `Name`, `Merchant name` and `Merchant category` on identified rows.
 - **Rows without IDs** — Cash rows match on action, UTC time, total, currency and notes. Other populated fields must agree where both rows supply them. Non-cash rows include the full normalized field set in the key. See [ADR-0144](0144-transaction-identity.md) for ambiguity and repeated occurrences.
 
+### Cash history pagination
+
+[Trading 212](https://docs.trading212.com/api/historical-events/transactions)
+returns up to 50 transactions per page with a `nextPagePath` cursor. It does
+not specify where late entries appear. Incremental sync keeps new references
+through the first page containing a cached reference. This assumes any new
+movement absent from the CSV appears by that page. `complete_history` extends
+CSV coverage. It also rechecks API history for retained currency conflicts on
+cash-only accounts.
+
+In the [synthetic replay](../../hub/backend/tests/unit/test_cash_history_pagination.py),
+the CSV and page one hold 50 deposits of £2. Only page two contains an older
+£50 transfer. With £150 broker cash, an empty cache reads both pages and
+verifies 51 movements. A cache of the 50 deposits reads only page one. Positions
+reconcile, but the £50 gap leaves cash flows unverified and suppresses returns.
+Moving the transfer to page one restores verification with the same cache.
+There is no confirmed broker example of a late insertion beyond the overlap,
+so keep incremental reads.
+
 ### Balance, pie-cash, position, and FX reconciliation
 
 - **Summary cash and pending orders** — [`hub/backend/src/trading_max/ingestion/brokers/trading212.py`](../../hub/backend/src/trading_max/ingestion/brokers/trading212.py) (`BrokerAccountSummary`) models `cash_reserved_for_orders` and `cash_in_pies` as separate `Decimal` fields. `cash_total` always sums `cash_available + cash_reserved_for_orders` and includes `cash_in_pies` only when adding it brings `cash + investments_value` strictly closer to `total_value`.
