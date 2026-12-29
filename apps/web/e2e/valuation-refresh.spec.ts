@@ -2093,6 +2093,7 @@ for (const locale of ["en", "zh"] as const) {
     await page.goto("/research?ticker=SYNT&view=ledger&notebook=models");
     const table = page.getByRole("region", { name: locale === "en" ? "Saved model comparison" : "冻结模型对比" });
     const cells = table.getByRole("row").filter({ hasText: locale === "en" ? "Base value" : "中性估值" }).getByRole("cell");
+    await expect(cells).toHaveCount(models.length);
     const note = locale === "en" ? "Negative equity value floored at zero" : "股权估值为负，按零计";
     await expect.soft(cells.first()).toContainText(note, { timeout: 1500 });
     await expect(cells.nth(1)).toHaveText("US$0.00");
