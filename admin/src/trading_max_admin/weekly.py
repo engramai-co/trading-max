@@ -14,7 +14,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
-from .performance import money, read_performance
+from .performance import read_performance, spending
 from .storage import Storage, change, read_storage, size
 from .store import CHANGE_LABELS, reader, recovered_gaps, writer
 from .transport import credential
@@ -112,6 +112,7 @@ def summary(db, start, end):
     missing = sum(g["ended"] - max(start, g["started"]) for g in gaps)
     incomplete = bool(gaps and gaps[-1]["ended"] == end)
     guards, degraded, unknown = guard_history(db, start, end, incomplete)
+    report = read_performance(db, start, end)
     if incomplete:
         headline = "周末状态待确认"
         lead = "周末最后一段时间缺少完整的检查结果，请打开看板核对最新状态。"
@@ -131,6 +132,9 @@ def summary(db, start, end):
     elif gaps:
         headline = "上周监控有缺口"
         lead = "周末没有未恢复的记录。缺少观测时，无法判断服务是否正常。"
+    elif report.api_errors:
+        headline = "上周有请求返回 5xx"
+        lead = "周末运行防护检查已通过。请核对发生错误的接口。"
     elif recovered:
         headline = f"{len(recovered)} 次异常已恢复"
         lead = "截至周末没有待处理的问题。"
@@ -162,6 +166,12 @@ def summary(db, start, end):
         sections.append(("无法确认是否恢复", lines))
     if guards:
         sections.append(("运行防护", guards))
+    if report.api_errors:
+        errors = [
+            (f"{label} · {total} 次请求中有 {failed} 次返回 5xx", "")
+            for label, failed, total in report.api_errors
+        ]
+        sections.append(("请求错误", errors))
     if recovered:
         groups = defaultdict(list)
         for row in recovered:
@@ -191,13 +201,14 @@ def summary(db, start, end):
     counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
-    report = read_performance(db, start, end)
-    lines = report.alerts or [
-        "和前 7 天相比没有明显变慢或变贵" if report.compared else "前 7 天对比未知"
-    ]
-    total = money(sum(report.days.values()))
+    lines = report.alerts or ["可比项目未触发提醒" if report.compared else "耗时样本不足，无法比较"]
     leader = "，最多为 " + " ".join(report.models[0][:2]) if report.models else ""
-    lines = [*lines, f"本周模型花费合计 {total}{leader}" if report.days else "本周花费未知"]
+    lines = [
+        *lines,
+        f"本周模型花费{spending(report.days)}{leader}" if report.days else "本周花费未知",
+    ]
+    if report.days or report.previous_days:
+        lines.append(f"前 7 天{spending(report.previous_days)}")
     return Digest(
         f"{london(start):%m/%d} – {london(end - 1):%m/%d} · 伦敦时间",
         headline,

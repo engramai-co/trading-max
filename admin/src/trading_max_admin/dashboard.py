@@ -16,7 +16,7 @@ from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from .briefing import FAULTS, SAFETY_CHECKS, elapsed, guidance, priority
-from .performance import bars, bound, percentile
+from .performance import bars, bound, percentile, spending
 from .storage import GB, INVENTORY_FRESH, change, size
 from .store import CHANGE_LABELS, DAY, FRESH, latest, reader, snapshot
 from .transport import credential
@@ -380,6 +380,10 @@ def latency(hours, current, count):
 
 def performance_section(report, current):
     alerts = "".join(f'<p class="increase">{escape(line)}</p>' for line in report.alerts)
+    models = performance_table(("模型", "已知花费", "前 7 天基准"), report.models)
+    if report.days or report.previous_days:
+        totals = f"近 7 天{spending(report.days)} · 前 7 天{spending(report.previous_days)}"
+        models = f"<p>模型花费 · {escape(totals)}</p>" + (models if report.models else "")
     return f"""<section class="performance"><h2>性能和花费 <span>近 7 天</span></h2>
     {alerts}
     <div class="trend"><h2>API p95</h2>
@@ -389,7 +393,7 @@ def performance_section(report, current):
     <div class="days">{latency(report.hours, current, 168)}</div></div>
     {performance_table(("API", "p50", "p95", "p99", "前 7 天 p95", "5xx"), report.api)}
     {performance_table(("Worker", "运行 p95", "排队 p95", "前 7 天运行 p95", "失败"), report.jobs)}
-    {performance_table(("模型", "花费", "前 7 天"), report.models)}
+    {models}
     <h2>每日花费 <span>UTC</span></h2>{bars(report, current + 1)}</section>"""
 
 

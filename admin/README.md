@@ -23,10 +23,14 @@ response start. Compare p95 for API responses, time in the Worker queue and
 Worker runtime separately. A higher bucket triggers an alert with at least
 20 API or 3 Worker samples per group in each week. Daily spending shows
 unsettled request counts separately when available. Settled costs flag
-increases of at least 25% and $1 per provider/model. Empty UTC days in a
-successful eight-day ledger read count as zero. Missing history stays unknown.
+increases of at least 25% and $1 per provider/model only when both weeks
+cover all seven UTC dates. Empty dates in a successful eight-day ledger
+read count as zero. Partial weeks show a subtotal and the number of covered
+dates. Missing history stays unknown.
 The digest uses London weeks for latency and corresponding
-Monday–Sunday UTC dates for spending. See [ADR-0151](../docs/adr/0151-performance.md).
+Monday–Sunday UTC dates for spending. It lists 5xx counts and observed request
+totals for each affected API group, even when latency is unchanged. Any 5xx
+rules out a quiet-week summary. See [ADR-0151](../docs/adr/0151-performance.md).
 
 The disk chart shows sampled free space on the Hub data volume for seven
 Taipei dates. Gaps over six minutes break the line. Expand to see observed

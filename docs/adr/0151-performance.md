@@ -31,6 +31,10 @@ Replace per instance, hour and group, summing instances on read. A restart
 loses only increments since the last successful probe (normally two minutes).
 Do not persist API samples in the Hub.
 
+The weekly digest reports 5xx responses and total requests for each affected
+group regardless of the latency sample threshold. A 5xx rules out an all-clear
+summary. These counts establish neither downtime nor an incident duration.
+
 Read completed jobs over the same hours by scope/trigger and finish hour.
 Count interrupted jobs separately from failures by including them only in
 the total. Missing starts supply no timings. Rows begin with hours ago,
@@ -46,6 +50,11 @@ record zero cost. The admin stores the UTC report date with blank provider and
 model to distinguish a successful eight-day read from unavailable history.
 The admin date marker relies on the Hub withholding the entire performance
 object unless both the jobs and ledger reads succeed.
+
+Expand each marker across its eight UTC dates in both seven-day windows.
+Count each covered date once, including dates with zero settlements. Show
+subtotals and coverage for partial weeks. Compare model costs only when both
+windows cover seven dates, so a fully observed zero baseline is valid.
 
 Compare queue and runtime p95 independently. Flag a higher bucket only with
 at least three timed jobs in each seven-day window. The optional `unsettled`
