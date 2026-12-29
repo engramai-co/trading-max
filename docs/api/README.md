@@ -36,6 +36,7 @@ Mutating routes require the server-side write token generated at setup (`product
 ## Data and error semantics
 
 - CFD CSV imports accept decimal points and optional thousands separators, for example `12.50` and `"1,250.00"`. Invalid grouping such as `"12,50"` returns HTTP 422 with the row and column before any file or manifest changes.
+- If an older import contains invalid separators, its status warnings identify the file, row and field. Re-upload each affected CSV in full, keeping the headers, row order and other cells unchanged. For example, replace `"12,50"` with `12.50`. Refresh after the last correction. The original files remain private and intact. Retiring the account changes reminders only.
 - Snapshot reads return the last fully published immutable run; missing required data returns a typed error, never a fabricated zero.
 - Accepted refresh and analysis requests return durable job/run IDs. A failed stage records stage, timing, return code and redacted diagnostics while keeping the previous valid snapshot.
 - Research responses include provenance and freshness; detail reads pin to the loaded context revision so quotes, statements and saved models are not mixed.

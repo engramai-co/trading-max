@@ -8,6 +8,12 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from trading_max.analytics import cfd
+from trading_max.application.cfd_stages import CfdAccountStage
+from trading_max.application.errors import StageExecutionError
+from trading_max.application.stages import StageContext
+from trading_max.infrastructure import ContentAddressedArtifactStore, SnapshotStore
+from trading_max.ingestion import cfd_imports
 from trading_max.ingestion.cfd_imports import CfdImportError, CfdImportStore
 
 TRANSACTION_HEADERS = [
@@ -234,6 +240,93 @@ def test_legacy_status_replays_verified_originals_without_writes(tmp_path):
     store.manifest_path.write_text(json.dumps(old))
     with pytest.raises(RuntimeError, match="previous ledger count"):
         store.build_ledger()
+
+
+def _legacy_import(store, monkeypatch, filename, rows, *, bom=b""):
+    decimal = cfd._decimal
+    with monkeypatch.context() as legacy:
+        for module in (cfd, cfd_imports):
+            legacy.setattr(module, "PARSER_VERSION", "trading212-cfd-csv-v4")
+        legacy.setattr(cfd, "_decimal", lambda value, **kw: decimal(value.replace(",", ""), **kw))
+        store.import_bytes(filename, bom + _transaction_csv(rows))
+
+
+def test_legacy_decimal_correction_keeps_the_original_and_rebuilds_all_scopes(
+    tmp_path, monkeypatch
+):
+    store = CfdImportStore(tmp_path)
+    stamp = "2026-01-01T00:00:00Z"
+    valid = ("keep", "Deposit", "25", stamp)
+    ambiguous = ("deposit", "Deposit", "12,50", stamp)
+    corrected = ("deposit", "Deposit", "12.50", stamp)
+    _legacy_import(store, monkeypatch, "old.csv", [valid, ambiguous])
+    original = next(store.originals_root.glob("*.csv"))
+    assert json.loads(store.analysis_path.read_bytes())["cash_flows"]["account_cash_flow"] == "1275"
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    refs = [
+        artifacts.put_bytes(
+            key=f"account/nav/daily_nav_{code}.csv",
+            content=b"Date,ExternalFlowGBP\n2026-01-01,0\n",
+            kind="nav_series",
+            media_type="text/csv",
+        ).ref
+        for code in "ab"
+    ]
+    SnapshotStore(tmp_path).publish(scope="accounts", source="fixture", artifacts=refs)
+    contexts = [
+        StageContext(
+            job_id=scope, scope=scope, upstream_artifact_ids=tuple(r.artifact_id for r in refs)
+        )
+        for scope in ("accounts", "all", "cfd")
+    ]
+    stage = CfdAccountStage(tmp_path, artifacts)
+    for context in contexts:
+        with pytest.raises(StageExecutionError, match=r"old\.csv row 3"):
+            stage.run(context)
+    assert "old.csv row 3" in " ".join(store.status()["warnings"])
+    assert store.set_account_status("retired")["account_status"] == "retired"
+    before = store.manifest_path.read_bytes()
+    for rows in (
+        [corrected],
+        [("keep", "Deposit", "26", stamp), corrected],
+        [valid, ("deposit", "Deposit", "1250", stamp)],
+    ):
+        with pytest.raises(CfdImportError, match=r"old\.csv row 3"):
+            store.import_bytes("unrelated.csv", _transaction_csv(rows))
+        assert store.manifest_path.read_bytes() == before
+        assert list(store.originals_root.glob("*.csv")) == [original]
+    fixed = _transaction_csv([valid, corrected])
+    result = store.import_bytes("corrected.csv", fixed)
+    assert result["ledger"]["account_status"] == "retired"
+    assert result["ledger"]["unique_events"] == 2
+    assert original.read_bytes() == _transaction_csv([valid, ambiguous])
+    assert store.import_bytes("again.csv", fixed)["status"] == "duplicate"
+    store.analysis_path.unlink()
+    store.ledger_path.unlink()
+    for context in contexts:
+        result = CfdAccountStage(tmp_path, artifacts).run(context)
+        metrics = next(r for r in result.artifacts if r.key == "account/cfd_metrics.json")
+        payload = artifacts.get_json(metrics.artifact_id).payload
+        assert Decimal(payload["ending_nav_gbp"]) == Decimal("37.50")
+
+
+def test_legacy_decimal_corrections_can_be_uploaded_one_original_at_a_time(tmp_path, monkeypatch):
+    store = CfdImportStore(tmp_path)
+    stamp = "2026-01-01T00:00:00Z"
+    for name in ("first", "second"):
+        _legacy_import(store, monkeypatch, f"{name}.csv", [(name, "Deposit", "12,50", stamp)])
+    _legacy_import(
+        store,
+        monkeypatch,
+        "overlap.csv",
+        [("first", "Deposit", "12,50", stamp)],
+        bom=b"\xef\xbb\xbf",
+    )
+    store.import_bytes("first.csv", _transaction_csv([("first", "Deposit", "12.50", stamp)]))
+    with pytest.raises(RuntimeError, match=r"second\.csv row 2"):
+        store.build_ledger()
+    store.import_bytes("second.csv", _transaction_csv([("second", "Deposit", "12.50", stamp)]))
+    assert CfdImportStore(tmp_path).build_analysis().cash_flows.account_cash_flow == 25
 
 
 @pytest.mark.parametrize("damage", ["duplicate", "tampered", "count", "absent_original"])

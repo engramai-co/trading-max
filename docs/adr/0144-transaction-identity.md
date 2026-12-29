@@ -26,3 +26,12 @@ order changes realised drawdown. Replay and writes validate registered originals
 by digest and count, including the old unique count for v3. Ignore unregistered
 files left by interrupted uploads. Settings reads the current manifest summary
 until the next import. The CFD stage derives status from the replayed ledger.
+
+CFD parser v5 rejects malformed thousands separators. Older parsers removed
+every comma, so a previously accepted value could be off by a factor of 100.
+Suspend publication until each affected export has an explicit correction.
+Accept a replacement only when the same rows and columns preserve every
+other cell and only the invalid numeric separators change. Keep the original
+bytes and link the superseded manifest entry to the replacement digest.
+During a partial correction the summary counts checked events separately
+from pending rows. Rebuild the caches only after the final correction.

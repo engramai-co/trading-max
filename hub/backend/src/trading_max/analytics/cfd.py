@@ -30,7 +30,7 @@ from trading_max.domain.transaction_identity import (
 
 from .fx import FxQuote, FxResolver, normalized_currency, resolve_fx
 
-PARSER_VERSION = "trading212-cfd-csv-v4"
+PARSER_VERSION = "trading212-cfd-csv-v5"
 CALCULATION_VERSION = "cfd-realised-analysis-v3"
 GBP_QUANTUM = Decimal("0.00000001")
 
@@ -100,6 +100,15 @@ class CfdCsvError(ValueError):
 
 class CfdSchemaError(CfdCsvError):
     """Raised when required columns or values are missing or malformed."""
+
+
+class CfdDecimalFormatError(CfdSchemaError):
+    def __init__(self, context: str, field: str) -> None:
+        self.field = field
+        super().__init__(
+            f"{context} contains invalid decimal {field!r}: "
+            "use a decimal point and commas only for thousands"
+        )
 
 
 class CfdRecordTypeError(CfdCsvError):
@@ -524,10 +533,7 @@ def _decimal(value: str, *, field: str, context: str, required: bool = False) ->
         normalized = f"-{normalized[1:-1]}"
     if "," in normalized:
         if not re.fullmatch(r"[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?(?:[eE][+-]?\d+)?", normalized):
-            raise CfdSchemaError(
-                f"{context} contains invalid decimal {field!r}: "
-                "use a decimal point and commas only for thousands"
-            )
+            raise CfdDecimalFormatError(context, field)
         normalized = normalized.replace(",", "")
     try:
         parsed = Decimal(normalized)
@@ -852,6 +858,42 @@ def _parse_event(
     )
     event_id = _event_identity(record_type, values)
     return CfdEvent(event_id=event_id, provenance=(provenance,), **values), tuple(warnings)
+
+
+def is_cfd_decimal_correction(content: bytes, replacement: CfdParsedFile) -> bool:
+    reader = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""))
+    if tuple(key.strip() for key in reader.fieldnames or ()) != replacement.schema_columns:
+        return False
+    lookup = _header_lookup(replacement.schema_columns)
+    rows = [row for row in reader if any((value or "").strip() for value in row.values())]
+    if len(rows) != replacement.raw_row_count:
+        return False
+    for row, event in zip(rows, replacement.events, strict=True):
+        old = {key.strip(): value or "" for key, value in row.items()}
+        new = dict(event.provenance[0].raw_columns)
+        while old != new:
+            try:
+                _parse_event(
+                    old,
+                    lookup,
+                    source_name=replacement.source_name,
+                    row_number=event.provenance[0].row_number,
+                )
+            except CfdDecimalFormatError as exc:
+                key = lookup[exc.field.casefold()]
+                before, after = old[key], new[key]
+                if before == after or re.sub(r"[.,]", "", before) != re.sub(r"[.,]", "", after):
+                    return False
+                if (
+                    before.count(",") == 1
+                    and "." not in before
+                    and after != before.replace(",", ".")
+                ):
+                    return False
+                old[key] = after
+            else:
+                return False
+    return True
 
 
 def parse_cfd_csv_bytes(content: bytes, source_name: str) -> CfdParsedFile:
