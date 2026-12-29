@@ -28,7 +28,7 @@ Require both PR shards of each project to pass `@critical` without retries.
 Keep Linux full runs observational with two desktop and three mobile shards.
 The local full pre-release check remains necessary.
 
-Use a single worker for the 260- and 5,100-company batch renders, the
+Use a single worker for the 141-, 260- and 5,100-company batch renders, the
 240-holding first-paint checks and the feedback timings. With four workers
 on the shared runner the browser can still be parsing the row sizing probe
 at the first paint, or miss the deadline for adding rows across frames.
