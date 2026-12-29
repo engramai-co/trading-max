@@ -154,10 +154,10 @@ def overlay_live_broker_snapshot(
         for code, row in canonical_accounts.items()
         if code in ("A", "B")
     )
-    if live.get("aligned_totals") or (mixed and canonical.get("aligned_totals")):
+    if live.get("aligned_totals") and len(canonical_accounts) == 1:
+        merged["aligned_totals"] = broker_balances({"accounts": merged_accounts})
+    elif mixed or live.get("aligned_totals"):
         merged.update(retained_balances(canonical, live))
-    elif mixed:
-        merged["aligned_totals"] = broker_balances(canonical)
     else:
         merged.pop("aligned_totals", None)
         merged.pop("aligned_totals_as_of", None)

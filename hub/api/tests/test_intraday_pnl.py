@@ -46,8 +46,9 @@ def _metrics(value, fetched_at):
 
 
 @pytest.mark.parametrize(("legacy", "isa_pnl"), [(False, 0), (True, -7)])
+@pytest.mark.parametrize("complete", [False, True])
 def test_intraday_profit_reaches_dashboard_and_pinned_citations(
-    research_root, tmp_path, typed_fixture, legacy, isa_pnl
+    research_root, tmp_path, typed_fixture, legacy, isa_pnl, complete
 ):
     store = ArtifactStore(tmp_path / "runtime")
     path = next(research_root.rglob("broker_snapshot_metrics.json"))
@@ -64,9 +65,13 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
     if legacy:
         del account[PNL]
         account["fetched_at_utc"] = account.pop("fetched_at")
+    accounts = {"A": account}
+    if complete:
+        accounts["B"] = {**isa, "fetched_at_utc": LIVE}
+    total_pnl = (20 if complete else -10) + isa_pnl
     live = store.immutable_artifacts.put_json(
         key="account/intraday/broker_values.json",
-        payload={"generated_at_utc": LIVE, "accounts": {"A": account}},
+        payload={"generated_at_utc": LIVE, "accounts": accounts},
         kind="account_intraday_value",
         producer_version="test",
     )
@@ -89,7 +94,8 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
             assert data["runId"] == manifest.run_id
             row = next(h for h in data["holdings"] if h["account"] == "A")
             assert (row["currentValueGbp"], row["pnlGbp"]) == (120, 20)
-            assert data["totalUnrealizedPnlGbp"] == 20 + isa_pnl
+            assert data["totalValueGbp"] == (920 if complete else 890)
+            assert data["totalUnrealizedPnlGbp"] == total_pnl
             by_code = {a["code"]: a["unrealizedPnlGbp"] for a in data["accounts"]}
             assert by_code == {"A": 20, "B": isa_pnl}
         pinned = lens("holdings-positions", run_id=manifest.run_id, account="A")
@@ -97,7 +103,7 @@ def test_intraday_profit_reaches_dashboard_and_pinned_citations(
         total = lens("overview", run_id=manifest.run_id, scope="total")
         assert total["citedAccount"]["totalValueGbp"] == data["totalValueGbp"]
         assert total["citedAccount"]["investedGbp"] == data["totalInvestedGbp"]
-        assert total["citedAccount"]["unrealizedPnlGbp"] == 20 + isa_pnl
+        assert total["citedAccount"]["unrealizedPnlGbp"] == total_pnl
         for run, expected in ((manifest.run_id, 20), (original.run_id, -10)):
             assert (
                 lens("overview", run_id=run, scope="invest")["citedAccount"]["unrealizedPnlGbp"]

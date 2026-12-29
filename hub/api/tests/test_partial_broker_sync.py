@@ -44,16 +44,17 @@ class Broker:
         payload = _snapshot_payload()
         payload["environment"] = "live" if profile == "invest" else "demo"
         payload["account_summary"]["id"] = 101 if profile == "invest" else 102
-        payload["fetched_at_utc"] = f"2026-08-07T12:{self.minute:02}:00Z"
-        cash = 11 if live and self.minute == 0 else 10 + self.minute
+        minute = self.minute[profile] if isinstance(self.minute, dict) else self.minute
+        payload["fetched_at_utc"] = f"2026-08-07T12:{minute:02}:00Z"
+        cash = 11 if live and minute == 0 else 10 + minute
         payload["account_summary"]["cash"]["availableToTrade"] = str(cash)
         payload["account_summary"]["totalValue"] = str(100 + cash)
         for values in (
             payload["account_summary"]["investments"],
             payload["positions"][0]["walletImpact"],
         ):
-            values["unrealizedProfitLoss"] = str(10 + self.minute)
-            values["totalCost"] = str(90 - self.minute)
+            values["unrealizedProfitLoss"] = str(10 + minute)
+            values["totalCost"] = str(90 - minute)
         return payload
 
     def sync(self, request):
@@ -209,6 +210,47 @@ def test_partial_live_update_uses_more_recent_reconciled_balance(portfolio):
     assert dashboard["totalValueGbp"] == 260
     assert dashboard["totalUnrealizedPnlGbp"] == 60
     assert dashboard["latestModelDayReturn"] is None
+
+
+@pytest.mark.parametrize("live_finishes_last", [False, True])
+def test_interleaved_reads_keep_profit_with_the_latest_complete_balance(
+    portfolio, live_finishes_last
+):
+    store, _, refresh = portfolio
+    assert refresh(0).status == "succeeded"
+    assert refresh(10, live=not live_finishes_last).status == "succeeded"
+    assert refresh({"invest": 5, "isa": 11}, live=live_finishes_last).status == "succeeded"
+    dashboard = build_dashboard_data(store)
+    assert dashboard["totalValueGbp"] == 236
+    assert dashboard["totalUnrealizedPnlGbp"] == 36
+    assert [row["unrealizedPnlGbp"] for row in dashboard["accounts"]] == [20, 21]
+    cited = _retained_holdings(store, store.latest_manifest(), "holdings-positions", None)
+    assert cited.total_unrealized_pnl_gbp == 36
+    deps = AssistantDeps(store.latest_manifest(), ALL_ACCOUNT_SCOPES, store)
+    overview = read_portfolio_overview(deps, Scoped(scope="broker_total"))
+    assert overview["data"]["total_value_gbp"] == 236
+    assert overview["data"]["unrealized_pnl_gbp"] == 36
+
+
+@pytest.mark.parametrize(("missing", "visible"), [("isa", "A"), ("invest", "B")])
+def test_live_totals_follow_only_accounts_with_a_verified_baseline(portfolio, missing, visible):
+    store, _, refresh = portfolio
+    assert refresh(0, missing).status == "succeeded"
+    healthy = "invest" if visible == "A" else "isa"
+    for minute, failed, value in ((10, (), 120), (20, (missing,), 130), (30, (healthy,), 130)):
+        assert refresh(minute, *failed, live=True).status == "succeeded"
+        dashboard = build_dashboard_data(store)
+        assert [row["code"] for row in dashboard["accounts"]] == [visible]
+        assert dashboard["accounts"][0]["totalValueGbp"] == value
+        assert dashboard["totalValueGbp"] == value
+        assert dashboard["totalUnrealizedPnlGbp"] == value - 100
+        assert dashboard["latestModelDayReturn"] is None
+        assert all(row.get("allocationPct") is None for row in dashboard["holdings"])
+        deps = AssistantDeps(store.latest_manifest(), ALL_ACCOUNT_SCOPES, store)
+        overview = read_portfolio_overview(deps, Scoped(scope="broker_total"))
+        assert overview["data"]["total_value_gbp"] == value
+    assert refresh(40).status == "succeeded"
+    assert build_dashboard_data(store)["totalValueGbp"] == 300
 
 
 def test_partial_reconciliation_keeps_more_recent_complete_live_balance(portfolio):
