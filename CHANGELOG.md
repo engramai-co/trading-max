@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.100.11] - 2026-12-29
+
+### Fixed
+
+- The world market map, Indian sector refreshes and price alerts now recognise published 2027 equity sessions in Shanghai, Mumbai and on the National Stock Exchange of India. The Diwali special session remains unconfirmed until the exchanges publish its hours.
+
 ## [1.100.10] - 2026-12-25
 
 ### Changed
