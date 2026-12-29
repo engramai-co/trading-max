@@ -23,6 +23,16 @@ Modules: `hub/backend/src/trading_max/ingestion/brokers/trading212.py`, `applica
 
 Account and full refreshes check transfers against daily NAV for the accounts in the current selection. A CFD-only refresh uses the selection and NAV from the same published snapshot. A missing selected ledger blocks the refresh. Transfers involving an unselected account remain unverified even when an older ledger is available.
 
+## Offline Invest and ISA journal
+
+[`analytics.shadow_ledger`](../../hub/backend/src/trading_max/analytics/shadow_ledger.py) accepts [synthetic statements](../../hub/backend/tests/unit/test_shadow_ledger.py). It has no broker connection or publication step.
+
+- Pass `Statement("invest", csv_bytes)` or `Statement("isa", csv_bytes)` to `replay(statements, as_of=aware_datetime)`. Omit the cutoff for each account's latest entry. `ledger.snapshots[account]` holds Decimal `cash` by currency and `shares` by `isin:` or fallback `ticker:`. Check `unsourced` for the first negative balance per unit. Cash is checked after simultaneous events and shares after each movement.
+- `ledger.entries` links each event and its postings to `ledger.originals` by account, SHA-256 digest and one-based CSV data record. Postings sum to zero separately for each currency and security. A signed `Transfer` records only its own account's leg. No pairing is inferred from a shared timestamp.
+- The UTF-8 CSV uses `Action`, `Time (UTC)`, decimal `Total` and `Currency (Total)` for cash. An explicit offset overrides UTC. Use one `Opening cash` row per starting currency, including an explicit zero for an empty account, and `Opening shares` rows at the same instant for existing holdings. The opening covers everything through that instant. Share movements use `ISIN` or `Ticker` and positive `No. of shares`. Opening shares and split legs carry zero total.
+- Buy and sell totals are positive net settlement magnitudes. Fees and withholding use their own currency columns and never move cash twice. The synthetic `Currency conversion` action requires a negative total and a positive `Converted total` with `Currency (Converted total)`. These opening and conversion fields are fixture conventions.
+- The highest explicit integer `Revision` per account and `ID` wins, starting at zero. Conflicts at the same revision fail. Anonymous overlaps retain within-file multiplicity. `import_batch(directory, statements)` atomically checkpoints the originals after replay. Use one writer and a private directory outside Git. Resume with new statements or an empty list.
+
 ## Unified intraday valuation history
 
 Stage `accounts.intraday_nav` (`valuation-history-v7`), schema v2 (`IntradayAnchorSeries`), artifact `account/nav/valuation_history.json` (legacy `account/nav/intraday_anchors.json` remains readable). Default retention: `210` days (`TRADING_MAX_INTRADAY_RETENTION_DAYS`).

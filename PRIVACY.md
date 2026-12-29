@@ -14,8 +14,15 @@ The selected external state root may contain:
 - job state, health state, and application logs;
 - a local SQLite database.
 
-Credentials are stored separately by the operating-system credential manager.
-They are not returned to the browser.
+Provider credentials are stored separately by the operating-system credential
+manager. They are not returned to the browser.
+
+With browser sessions enabled, each browser receives a 90-day HttpOnly
+session cookie. The Hub
+stores a token digest, session ID, client type, display label and timestamps.
+Selected portfolio and research snapshots can remain in browser storage
+for 24 hours. An active page clears those copies and local research drafts
+when it detects revocation. Offline devices cannot receive that signal.
 
 ## Data sent to providers
 
@@ -82,9 +89,20 @@ root until the user removes them. Scheduled backups were removed in 1.97.16;
 `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`) and does not delete them
 automatically.
 
-To delete all local product data, stop every Trading Max process, preserve any
-copy you need, and inspect every location that may hold account data before
-deleting the state root or checkout:
+1. [Export](docs/installation/local-installation.md#export-and-removal) anything
+   you need. Record saved research indices first. They live only in site storage.
+2. If Max Connect is linked, choose **Settings → Connected AI → Disconnect**
+   on the Hub machine while online. If revocation is pending, keep the workspace
+   and credentials intact and retry **Disconnect** when online. Wait for
+   **Not connected**. Offline erasure cannot revoke the gateway link.
+3. Stop all Trading Max processes and uninstall login services. Close all
+   Trading Max tabs and installed web apps on every device.
+4. Clear site data in every browser profile for each address used, including
+   `127.0.0.1`, `localhost`, private HTTPS hosts and different ports. Check and
+   clear each Home Screen or Dock app’s storage separately. Cached portfolio
+   snapshots must be younger than 24 hours to be read. No timer deletes them.
+5. Follow the [workspace erase procedure](deploy/local/README.md#erase-a-workspace).
+   Before deleting the state root or checkout, inspect these locations:
 
 - the active external state root;
 - any backup root configured via `TRADING_MAX_BACKUP_ROOT` as well as the

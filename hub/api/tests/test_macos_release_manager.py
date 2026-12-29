@@ -262,6 +262,33 @@ def test_failed_upgrade_restores_complete_runtime_without_rebuilding(tmp_path: P
         assert "compatible migration" in (host.state / "trading_max.db").read_text()
 
 
+@pytest.mark.parametrize("failure", ["build", "health", "smoke", "rollback"])
+def test_deploy_exit_distinguishes_completed_automatic_rollback(tmp_path, monkeypatch, failure):
+    host = SimulatedHost(tmp_path, failure)
+    monkeypatch.setattr(manager, "Deployment", lambda *_: host)
+    monkeypatch.setenv("TRADING_MAX_SERVICE_ROOT", str(host.service))
+    monkeypatch.setenv("TRADING_MAX_APP_ROOT", str(host.app))
+    monkeypatch.setenv("TRADING_MAX_STATE_ROOT", str(host.state))
+    monkeypatch.setattr(sys, "argv", ["release-manager.py", host.target])
+
+    def smoke():
+        if failure == "rollback" or host.phase == "checking":
+            raise subprocess.CalledProcessError(42, "smoke")
+
+    if failure in {"rollback", "smoke"}:
+        monkeypatch.setattr(host, "smoke", smoke)
+    if failure == "rollback":
+        with pytest.raises(RuntimeError, match="rollback failed"):
+            manager.main()
+    elif failure == "build":
+        with pytest.raises(RuntimeError, match="simulated build"):
+            manager.main()
+    else:
+        assert manager.main() == 80
+        assert host.running and host.app.resolve() == host.previous
+        assert json.loads(host.record.read_text())["phase"] == "rolled-back"
+
+
 def test_final_protected_main_smoke_fails_inside_cutover(tmp_path: Path, monkeypatch):
     host = SimulatedHost(tmp_path)
     monkeypatch.setattr(manager, "__file__", str(tmp_path / "release-manager.py"))

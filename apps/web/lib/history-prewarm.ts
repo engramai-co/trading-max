@@ -1,5 +1,6 @@
 import "server-only";
 import { backendFetch, backendUrl } from "./backend";
+import { webSessionsEnabled } from "./device-session-server";
 import { readPreparedHistory } from "./history-server";
 import type { HistorySelection } from "./portfolio/prepared";
 
@@ -11,7 +12,7 @@ const DEFAULTS: Array<Omit<HistorySelection, "runId">> = [
 let started = false;
 
 export function startHistoryPrewarm(intervalMs = 5_000) {
-  if (started || !backendUrl()) return;
+  if (started || webSessionsEnabled() || !backendUrl()) return;
   started = true;
   let warmed: string | null = null;
   let busy = false;

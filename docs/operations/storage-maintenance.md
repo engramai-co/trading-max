@@ -74,3 +74,48 @@ To share an existing retained release manually (not directly executable):
 ```
 
 Unreferenced pool blobs are not auto-pruned.
+
+## Synthetic write load
+
+Run [the write probe](../../tools/critical_writes.py) on an isolated machine
+using the target Python and SQLite build. It creates and removes its own
+temporary state, uses the Hub migrations and calls the storage paths directly.
+It needs no server, account or broker connection.
+
+```bash
+uv run --frozen python tools/critical_writes.py --peak 1 --history 50000 --seconds 1800
+```
+
+`--peak` is the baseline in batches per second. The example assumes one and
+offers three. Set it from measured peak traffic when available. Each batch
+runs five operations concurrently against a history of synthetic completed
+jobs. It changes the profile, enrolls and revokes a session, queues and cancels
+a job, publishes a Trading 212 CSV and replaces alert state. These make five
+SQLite transactions and two file publications. Timing covers each operation
+and each SQLite `BEGIN IMMEDIATE` call, excluding HTTP and provider latency.
+
+The JSON report includes the slowest operation, lock waits, error counts and
+the first failing sample. A run fails on any write error, a missed load target,
+p99 lock wait of 100 ms or more, missing durable commits or a mismatch after
+reopening. The probe pins a reader for the last minute, checks for outstanding
+frames, releases it and requires an explicit truncating checkpoint to drain
+the WAL within two minutes. This measures assisted recovery on an idle writer.
+Keep the report outside Git.
+
+Replay the reported sample on fresh synthetic state with the same history
+size. Add `--hold-writer` to reproduce lock timeouts and a nonzero exit.
+Replay repeats the inputs. Thread scheduling and device latency can differ.
+
+```bash
+uv run --frozen python tools/critical_writes.py --peak 1 --replay 7
+uv run --frozen python tools/critical_writes.py --peak 1 --replay 7 --hold-writer
+```
+
+On 29 December 2026 the example completed 5,400 batches on macOS with SQLite
+3.53.0. All 27,000 operations succeeded and the reopened data reconciled.
+The 27,000 lock waits had a p99 of 64.08 ms and a maximum of 389.42 ms.
+The slowest operation was the profile update in sample 1617 at 411.37 ms.
+Releasing the reader and checkpointing cleared 3,048 pinned frames and
+reduced the WAL from 14,242,872 bytes to zero in 3.17 ms. These figures
+describe one synthetic workload. Production peak and physical power loss
+remain unmeasured.

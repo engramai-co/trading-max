@@ -44,6 +44,7 @@ SERVICES = ("api", "web", "worker")
 LOGGER = logging.getLogger(__name__)
 LLM_PROVIDERS = ("deepseek", "opencode", "openai", "openai-codex", "anthropic", "google")
 DEPLOYMENT_LOCK_TIMEOUT = 30
+EXIT_ROLLED_BACK = 80
 KNOWN_LAUNCHD_LOGS = (
     "api.log",
     "api.error.log",
@@ -3234,7 +3235,10 @@ def main() -> int:
             deployment = Deployment(args.target, service, app, state)
             try:
                 deployment.execute()
-            except RuntimeError as error:
+            except (Exception, KeyboardInterrupt) as error:
+                if deployment.phase == "rolled-back":
+                    LOGGER.error("automatic rollback completed after %s", _error_code(error))
+                    return EXIT_ROLLED_BACK
                 if type(error).__name__ in {"SqliteGateError", "SqliteProbeError"}:
                     LOGGER.error("%s", error)
                     return 1

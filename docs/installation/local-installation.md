@@ -23,7 +23,11 @@ uv run --package trading-max-backend trading-max onboard
 
 `onboard` requires a clean checkout, installs locked Python/Node dependencies, builds the web app, creates an external state directory outside the checkout (default on macOS: `~/Library/Application Support/Trading Max`; Linux: `${XDG_DATA_HOME:-~/.local/share}/trading-max`; override with `TRADING_MAX_STATE_ROOT`), creates `secrets/trading_max.env` (mode `0600`), and leaves scheduled collection disabled initially.
 
-**Treat `secrets/trading_max.env` as sensitive:** it holds the internal Bearer write tokens `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN` (and older hosts may retain unmigrated provider credentials). Broker and model credentials entered via onboarding or Settings go to the OS credential manager, which is the only place the Hub reads them. If you previously used environment variables for Trading 212 or model keys, or shared Keychain entries for Trading 212 or DeepSeek, reconnect in **Settings** before upgrading and remove obsolete keys after verification. When troubleshooting, check only the file's path, permissions and needed non-sensitive fields — never print the whole file. Keep state, logs and credentials outside Git.
+**Treat `secrets/trading_max.env` as sensitive:** it retains `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN` for the Hub, web proxy, setup and rollback (and older hosts may retain unmigrated provider credentials). Broker and model credentials entered via onboarding or Settings go to the OS credential manager, which is the only place the Hub reads them. If you previously used environment variables for Trading 212 or model keys, or shared Keychain entries for Trading 212 or DeepSeek, reconnect in **Settings** before upgrading and remove obsolete keys after verification. When troubleshooting, check only the file's path, permissions and needed non-sensitive fields — never print the whole file. Keep state, logs and credentials outside Git.
+
+## Browser sessions
+
+Browser sessions are off by default. When enabled, each browser registers automatically and keeps the same access on phone and desktop. To revoke a session, choose **Settings → Preferences → Registered devices → End session**. An active online page clears its cached portfolio and research data on the next session check. For a lost device, also remove it from Tailscale. A device that still has access can register again.
 
 ## Run
 
@@ -85,6 +89,7 @@ The web app manifest follows the selected interface language (`apps/web/app/mani
 Open **Settings** (`/settings`) — never paste API keys into chat, flags, files or logs; secrets are saved in the OS credential manager:
 
 - **Accounts & data:**
+  - If the first refresh returns 503 because the Hub cannot read account credentials, unlock the credential manager and check for an active refresh before retrying.
   - **Trading 212:** enter read-only API credentials for Invest and/or Stocks ISA, run **Test connection** and save. *(Note: the connection test does not run the strict balance reconciliation check, so it can pass even if the first sync reports a balance mismatch.)*
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
@@ -129,9 +134,11 @@ The latest published snapshot supplies one `portfolio.json` and separate CSV fil
 
 Disconnecting DeepSeek or Trading 212 in Settings also removes the matching old Keychain entries on the default installation.
 
-If Max Connect is linked, choose **Settings → Connected AI → Disconnect** and wait for revocation before stopping the Hub. Offline erase removes the local device credential if it can read the reference from the workspace database. Only an online disconnect can revoke the gateway link. Then follow the [stopped-service removal procedure](../../deploy/local/README.md#erase-a-workspace).
+If Max Connect is linked, choose **Settings → Connected AI → Disconnect** while online. If revocation is pending, keep the workspace and credentials and retry **Disconnect** when online. Wait for **Not connected** before stopping the Hub. Offline erase removes the local device credential if it can read the reference from the workspace database. Only an online disconnect can revoke the gateway link. Follow the [workspace erase procedure](../../deploy/local/README.md#erase-a-workspace) to stop services, clear browser and installed web app site data on every device and erase the workspace.
 
 ## Upgrades, rollback and uninstall
+
+Wait for the first sync to publish a snapshot before upgrading. The upgrade script checks that the new web server can deliver a readable Overview summary before marking the upgrade complete.
 
 Use the [target tag script](../../deploy/local/README.md) when moving from Pi login to native Python login or migrating an older bootstrap file or LaunchAgent from `TRADING_MAX_DATA_ROOT` to `TRADING_MAX_STATE_ROOT`. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
 

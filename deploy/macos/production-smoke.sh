@@ -5,6 +5,26 @@ API_BASE="${TRADING_MAX_API_BASE:-http://127.0.0.1:8421}"
 WEB_BASE="${TRADING_MAX_WEB_BASE:-http://127.0.0.1:3413}"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
 
+probe=""
+state_root="${TRADING_MAX_STATE_ROOT:-}"
+if [[ -z "$state_root" && -n "${HOME:-}" && -z "${TRADING_MAX_API_BASE:-}${TRADING_MAX_WEB_BASE:-}" ]]; then
+  state_root="$HOME/Library/Application Support/Trading Max"
+fi
+if [[ -n "$state_root" && -f hub/backend/src/trading_max/infrastructure/read_probe.py ]]; then
+  probe="$(TRADING_MAX_STATE_ROOT="$state_root" /usr/bin/python3 - "$API_BASE" "$WEB_BASE" <<'PY'
+import os, runpy, sys
+from pathlib import Path
+from urllib.parse import urlsplit
+for base in sys.argv[1:]:
+    url = urlsplit(base)
+    if url.scheme != "http" or url.hostname not in {"127.0.0.1", "localhost", "::1"} or url.username is not None:
+        raise SystemExit("Deployment smoke requires loopback")
+make = runpy.run_path("hub/backend/src/trading_max/infrastructure/read_probe.py")["deployment_probe"]
+print(make(Path(os.environ["TRADING_MAX_STATE_ROOT"])))
+PY
+)"
+fi
+
 fetch_json() {
   local timeout_seconds="${2:-15}"
   if [[ "${3:-}" == "--check" ]]; then
@@ -17,7 +37,11 @@ fetch_json() {
     if (( curl_status != 0 )); then return "$curl_status"; fi
     return "$check_status"
   fi
-  curl --fail --silent --show-error --max-time "$timeout_seconds" "$1" || {
+  local auth=""
+  if [[ -n "$probe" && ( "$1" == "$API_BASE"/v1/* || "$1" == "$API_BASE/v2/dashboard/lens/overview?detail=summary" ) ]]; then
+    auth="Authorization: Bearer $probe"
+  fi
+  curl --noproxy '*' --fail --silent --show-error --header @- --max-time "$timeout_seconds" "$1" <<<"$auth" || {
     local curl_status=$?
     printf 'Smoke failed on %s (curl %s, limit %ss)\n' "${1#"$API_BASE"}" "$curl_status" "$timeout_seconds" >&2
     return "$curl_status"
@@ -41,7 +65,7 @@ if route == "/health":
     if not str_ok("latestRunId"): fail("latestRunId")
 elif route == "/ready":
     if data.get("status") != "ready": fail("status")
-elif route == "/v2/dashboard/lens/overview?detail=summary":
+elif route in ("/v1/dashboard/lens/overview?detail=summary", "/v2/dashboard/lens/overview?detail=summary"):
     if not str_ok("generatedAt"): fail("generatedAt")
     if data.get("view") != "overview": fail("view")
     if not str_ok("runId"): fail("runId")
@@ -62,7 +86,13 @@ else:
 health="$(fetch_json "$API_BASE/health")"
 printf '%s' "$health" | check_api_json /health
 fetch_json "$API_BASE/ready" 15 --check
-fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary" 30 --check
+if [[ -f contracts/openapi.json ]] &&
+   grep -Fq '"/v1/dashboard/lens/{view}"' contracts/openapi.json &&
+   ! grep -Fq '"/v2/dashboard/lens/{view}"' contracts/openapi.json; then
+  fetch_json "$API_BASE/v1/dashboard/lens/overview?detail=summary" 30 --check
+else
+  fetch_json "$API_BASE/v2/dashboard/lens/overview?detail=summary" 30 --check
+fi
 fetch_json "$API_BASE/v1/research/status" 15 --check
 fetch_json "$API_BASE/v1/snapshots/latest" 15 --check
 
@@ -83,7 +113,7 @@ if [[ -z "$NODE_BIN" ]]; then
   exit 1
 fi
 
-"$NODE_BIN" - "$WEB_BASE" <<'JS'
+"$NODE_BIN" - "$WEB_BASE" 3<<<"$probe" <<'JS'
 const http = require("node:http");
 const https = require("node:https");
 const zlib = require("node:zlib");
@@ -91,6 +121,8 @@ const zlib = require("node:zlib");
 const MAX_BYTES = 32 * 1024 * 1024;
 const ROUTE = "/api/backend/dashboard/lens/overview?detail=summary";
 const target = new URL(ROUTE, process.argv[2]);
+const probe = require("node:fs").readFileSync(3, "utf8").trim();
+const session = probe ? { Cookie: `tm-device-${target.port || "80"}=${probe}` } : {};
 const transport = target.protocol === "https:" ? https : http;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const decoders = new Map([["gzip", zlib.gunzipSync], ["br", zlib.brotliDecompressSync], ["deflate", zlib.inflateSync]]);
@@ -104,7 +136,7 @@ function fetchRaw(accept) {
     const fail = (err) => reject(err && err.smokeSafe ? err : smokeError(accept, "none", "request failed"));
     const req = transport.request(
       target,
-      { method: "GET", headers: { "Accept-Encoding": accept, "X-Trading-Max-Lens": "2" }, timeout: 15_000 },
+      { method: "GET", headers: { "Accept-Encoding": accept, "X-Trading-Max-Lens": "2", ...session }, timeout: 15_000 },
       (res) => {
         const chunks = [];
         let total = 0;

@@ -601,13 +601,15 @@ def test_published_job_retries_completion_without_republishing(
     real_transaction = queue.database.transaction
 
     @contextmanager
-    def contend_before_completion_commit(*, immediate=False):
-        with real_transaction(immediate=immediate) as connection:
+    def contend_before_completion_commit(**kwargs):
+        with real_transaction(**kwargs) as connection:
             yield connection
             row = connection.execute(
                 "SELECT status, snapshot_run_id FROM jobs WHERE job_id = ?", (job.job_id,)
             ).fetchone()
             if row["status"] == "succeeded" and len(completion_attempts) < busy_attempts:
+                assert connection.execute("PRAGMA synchronous").fetchone()[0] == 2
+                assert connection.execute("PRAGMA fullfsync").fetchone()[0] == 1
                 completion_attempts.append(row["snapshot_run_id"])
                 assert snapshots.latest().manifest.run_id == row["snapshot_run_id"]
                 assert (
