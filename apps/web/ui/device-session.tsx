@@ -76,12 +76,12 @@ export function DeviceSession({ enroll, children }: { enroll: boolean; children:
     return () => window.removeEventListener("pageshow", resume);
   }, [client, ended, refetch]);
   if (ended || (enroll && !data)) {
-    const en = locale === "en";
+    const zh = locale === "zh";
     return <main className="grid min-h-dvh place-content-center justify-items-center gap-4">
-      {ended && <p role="alert">{en ? "This session has ended." : "此设备的会话已结束。"}</p>}
+      {ended && <p role="alert">{zh ? "此设备的会话已结束。" : "This session has ended."}</p>}
       {ended || isError
-        ? <Button onClick={() => window.location.reload()}>{en ? "Reload" : "重新打开"}</Button>
-        : <progress aria-label={en ? "Opening" : "正在打开"} />}
+        ? <Button onClick={() => window.location.reload()}>{zh ? "重新打开" : "Reload"}</Button>
+        : <progress aria-label={zh ? "正在打开" : "Opening"} />}
     </main>;
   }
   return <Sessions.Provider value={data}>{children}</Sessions.Provider>;
