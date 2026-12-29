@@ -26,6 +26,7 @@ from trading_max.ingestion.brokers.trading212 import (
 from trading_max.llm_defaults import LEGACY_GPT_5_6_MODELS, OPENAI_MIGRATABLE_PROVIDERS
 
 from ..agent.probe import check_assistant_connection
+from ..agent.tracing import model_run
 from ..assistant_settings import (
     ASSISTANT_CONSENT_REVISION,
     AssistantSettingsError,
@@ -892,7 +893,10 @@ async def test_assistant_provider(
                 base_url=candidate.base_url or spec.base_url,
                 api_key=candidate.api_key,
             )
-        await check_assistant_connection(model_connection)
+        with model_run(
+            app_service(request, "assistant").instrumentation, "probe", model_connection.model
+        ):
+            await check_assistant_connection(model_connection)
     except Exception as exc:
         raise _safe_integration_error(exc) from None
     return IntegrationTestResult(
@@ -941,7 +945,10 @@ async def register_assistant_model(
             register_at_revision=body.expected_revision,
             stop=app_service(request, "shutdown_event"),
         )
-        await check_assistant_connection(connection.to_model_connection())
+        with model_run(
+            app_service(request, "assistant").instrumentation, "probe", connection.model
+        ):
+            await check_assistant_connection(connection.to_model_connection())
         await run_in_threadpool(connection.before_request)
         preferences = await run_in_threadpool(
             repository.register_assistant_model,

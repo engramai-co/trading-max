@@ -65,7 +65,9 @@ The JSON records `provider`, `billing: subscription`, and each request's input a
 
 ## MaxAI-Bench v3 Suite B (MX-21, answer reliability)
 
-Export the first two attempts per question from a Suite A JSON report generated with `suite_b_input_version: 3`. A full Suite A run supplies 96 attempts. Suite B replays the verified blocks through the Hub's slot verifier and checks their citations, authorized accounts, and canaries. It grades the final answer against the question, fact slots and authorized observations from the current turn. Each observation carries authorized synthetic receipt data, with a marked JSON prefix when the data exceeds 8 KiB. Tool names and Suite A trajectory grades play no part in Suite B.
+Export the first two attempts per question from a Suite A JSON report generated with `suite_b_input_version: 3`. The current 58-question run supplies 116 attempts for Suite B. Attempts that fail a redline stay in the local mapping as failures and skip the judge. Suite B replays the verified blocks through the Hub's slot verifier and checks their citations, authorized accounts, and canaries. It grades the final answer against the question, fact slots and authorized observations from the current turn. Each observation carries authorized synthetic receipt data, with a marked JSON prefix when the data exceeds 8 KiB. Tool names and Suite A trajectory grades play no part in Suite B.
+
+Public research quotes can appear in answers and judge evidence regardless of account access. Private amounts require the authorized scope and all its component accounts.
 
 ```bash
 uv run python tools/assistant_eval_suite_b.py export-judge --from-suite-a /tmp/suite-a.json \
@@ -78,6 +80,8 @@ uv run python tools/assistant_eval_suite_b.py import-judge --verdicts /tmp/verdi
 
 Give an Anthropic or Google judge agent only `judge-packet.json`. Its instructions and schema define the `{"verdicts": [...]}` response. It grades the random entry IDs it receives. Keep the mapping local. Record the actual judge model snapshot as `--judge-label`. The import checks that the snapshot matches the declared family and rejects same-family judging. All three criteria must pass. Naturalness is reported as 0–2. Invalid, duplicate and missing verdicts stay ungraded and cause a nonzero exit. The adjacent `suite-b.review.json` lists failures, ungraded answers, and a seeded 10% sample of passes, rounded up. Look up evidence in its `source` report by `id` and `attempt_index` or by case `id` for calibration. The local CLI uses no provider credentials or paid model requests.
 
+Keep the Suite A report or calibration file unchanged at its original path. Import compares its exact bytes with `source_sha256` in the private mapping. If the digest is missing or differs, re-export the packet and mapping and collect new verdicts for the new IDs. Before reviewing evidence, compare the file’s SHA-256 with `source_sha256` in the result or review file.
+
 The judge copy uses case-insensitive word-list masking for model names. It can mask unrelated mentions and miss aliases outside the list.
 
 For calibration, use `export-judge --calibrate /path/outside/repo/standard-set.json` with the same output options. The [`StandardSet` schema](assistant_eval_suite_b.py) uses `schema_version: 1` and a `cases` array with `id`, `split`, `language`, `question`, `page_context`, `evidence`, `answer`, `candidate` and `labels`. Use evidence summaries with required facts, prohibited claims, and the expected disposition. A model answer names its provider and model in `candidate` and carries the independent `anthropic` and `google` labels. A constructed answer uses `candidate: null` and a `constructed` label. Each label carries `grade` (`good`, `acceptable`, or `unacceptable`), the three binary `critical` grades, and `error_tags`. Use `numeric` and `scope` for those error classes.
@@ -85,6 +89,8 @@ For calibration, use `export-judge --calibrate /path/outside/repo/standard-set.j
 Import as above. Calibration exports validation cases with the same rubric, using the opposite-family human label or the constructed label. English and Simplified Chinese must each have zero numeric or scope false accepts, at most 5% false accepts, at most 10% false rejects, and Cohen's κ of at least 0.80 for each critical item. Undefined metrics and incomplete verdicts fail calibration. The standard set itself is MX-22.
 
 ## Shared pre-request budget control
+
+For API billing, the adapter projection and pre-send check both count [compact UTF-8 JSON bytes](../docs/adr/0039-assistant-eval-calibration-and-budget.md). Formatting and Unicode escapes do not inflate the count. Spaces in prompt text still count.
 
 `BudgetLedger.reserve_before_request` (tested in `hub/api/tests/test_assistant_eval_harness.py`) reserves worst-case cost before every paid request: byte-level input upper bound (including reasoning history and unescaped CJK UTF-8 bytes), `max_tokens` enforcement check (rejects `openai-codex` because its Responses profile drops `max_tokens`), `max_retries=0`, required `genai_prices` or paired `--input-price-per-mtok`/`--output-price-per-mtok`, wall-clock enforcement, and `StreamedResponse.usage` reading (`pydantic-ai-slim==2.80.0`), retaining reserved cost on failures and failing closed (`usage_unmeasured`) on unmetered responses.
 

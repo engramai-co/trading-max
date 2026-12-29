@@ -824,12 +824,20 @@ class AssistantPreferences(ApiModel):
     share_valuation_assumptions: bool
     accepted_consent_revision: int | None
     accepted_destination: str | None
+    chat_destinations: dict[str, str] = Field(default_factory=dict)
     accepted_at: datetime | None
     revision: int
     updated_at: datetime
 
 
+class AssistantChatConsent(WriteModel):
+    route: str = Field(max_length=_MAX_ASSISTANT_ROUTE_LENGTH)
+    expected_destination: str = Field(min_length=1, max_length=2_000)
+    accepted_consent_revision: int | None = Field(ge=1, strict=True)
+
+
 class AssistantPreferencesUpdate(WriteModel):
+    chat_consent: AssistantChatConsent | None = None
     enabled: bool | None = None
     visible: bool | None = None
     route: str | None = Field(default=None, max_length=_MAX_ASSISTANT_ROUTE_LENGTH)

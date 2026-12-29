@@ -691,7 +691,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
                       yAxis: {
                         type: "value",
                         name: `${cc} / 1%`,
-                        axisLabel: { formatter: (v: number) => minus(compactTick(v, locale)) },
+                        axisLabel: { formatter: (v: number) => compactTick(v, locale) },
                       },
                       series: gammaSeries(c, gammaLines),
                     })}
@@ -1123,7 +1123,7 @@ function Payoff({
               yAxis: {
                 type: "value",
                 name: `P/L · ${currencyCode}`,
-                axisLabel: { formatter: (v: number) => minus(compactTick(v, locale)) },
+                axisLabel: { formatter: (v: number) => compactTick(v, locale) },
               },
               series: payoffSeries(c, t("到期损益", "Expiry P/L"), points.map((p) => [p, pnl(p)] as const)),
             })}

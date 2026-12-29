@@ -7,11 +7,13 @@ import json
 import logging
 from collections import Counter
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from trading_max.infrastructure import SqliteDatabase
+from trading_max.infrastructure.durable_files import exclusive_lock
 
 from ..models import JobRecord
 from .overview_roles import full_publication
@@ -127,6 +129,15 @@ class BriefWriter:
             return False
         if not self.permitted():
             return False
+        path = self.readings.database.path
+        with ExitStack() as stack:
+            try:
+                stack.enter_context(exclusive_lock(path.with_name(path.name + ".briefs.lock")))
+            except RuntimeError:
+                return True
+            return await self._write(job, role, target)
+
+    async def _write(self, job: JobRecord, role: PageRole, target: BriefTarget) -> bool:
         key = role.id, role.object_key(target.context), target.slot
         if self._failures[key] >= _MAX_FAILURES or self.readings.attempted(
             role, target.context, target.slot
@@ -144,13 +155,13 @@ class BriefWriter:
             replace(deps, manifest=manifest),
             scheduled=True,
             permitted=self.permitted,
+            slot=target.slot,
             reserve=lambda: self.readings.reserve(
                 self.clock().astimezone(LONDON).date().isoformat(),
                 role,
                 target.context,
                 target.slot,
             ),
-            unreserve=lambda: self.readings.unreserve(role, target.context, target.slot),
         ):
             if event.code in _LIMITS:
                 stop = True

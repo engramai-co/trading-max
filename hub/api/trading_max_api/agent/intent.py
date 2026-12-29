@@ -26,6 +26,7 @@ from .tools import (
 
 _JSON_OBJECT = TypeAdapter(dict[str, Any]).validator
 SELECTED_CARD = "read_selected_card"
+_ANTHROPIC_STRICT_INTENTS = {"read_portfolio", "read_performance"}
 
 
 @dataclass(frozen=True)
@@ -247,8 +248,9 @@ class IntentTool(ToolsetTool[AssistantDeps]):
     branches: dict[str, PreparedBranch]
 
 
+_RETURN_OPERATIONS = ("daily_returns", "compare_benchmarks")
 _CROSS_FIELDS = {
-    "daily_returns": ("start", "end"),
+    **dict.fromkeys(_RETURN_OPERATIONS, ("start", "end")),
     "decision_timing_and_habits": ("scope", "ticker", "decision_date", "side", "ordinal"),
     "price_key_moments": ("start", "end", "date"),
     "research_headline": ("date", "start", "end", "published_series_id", "index_id"),
@@ -397,7 +399,7 @@ class _IntentValidator:
                             invalid=["habit"],
                             allowed={"habit": [*_schema_choices(branch.properties["habit"]), None]},
                         )
-                if operation == "daily_returns" and not (
+                if operation in _RETURN_OPERATIONS and not (
                     "range" in supplied or {"start", "end"} <= supplied.keys()
                 ):
                     raise _arg_retry(
@@ -411,6 +413,11 @@ class _IntentValidator:
                         invalid=["benchmark"],
                         allowed={"benchmark": _schema_choices(branch.properties["benchmark"])},
                     )
+            if operation in _RETURN_OPERATIONS:
+                if supplied.keys() & {"start", "end", "range"}:
+                    defaults.update(start=None, end=None, range="ALL")
+                elif "start" in defaults:
+                    defaults.setdefault("range", "ALL")
             if operation == "recent_decisions" and "decision_date" in supplied:
                 defaults.pop("range", None)
             supplied, _ = bind_page_defaults(
@@ -458,7 +465,7 @@ class _IntentValidator:
                 }
                 if operation == "decision_timing_and_habits":
                     allowed["scope"] = ["invest", "isa"]
-                if operation == "daily_returns":
+                if operation in _RETURN_OPERATIONS:
                     raise _arg_retry(
                         "Provide both dates in order or omit both to use the preset range.",
                         invalid=list(fields),
@@ -501,7 +508,7 @@ _PAGE_DEFAULT_FIELDS = {
 
 
 def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
-    bindings = ctx.deps.role_bindings
+    bindings = ctx.deps.role_bindings if ctx.deps is not None else None
     seen_read = followup = False
     for message in getattr(ctx, "messages", ()):
         for part in message.parts:
@@ -557,7 +564,7 @@ def intent_tools(ctx: Context, registry, tools) -> dict[str, IntentTool]:
         definition = ToolDefinition(
             name=name,
             description=spec.description,
-            strict=True,
+            strict=ctx.model.system != "anthropic" or name in _ANTHROPIC_STRICT_INTENTS,
             parameters_json_schema={
                 "type": "object",
                 "additionalProperties": False,

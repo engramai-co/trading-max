@@ -25,3 +25,19 @@ hour and at about 1 MiB. Keep the latest 168 hourly buckets and at most
 160 MiB, deleting oldest segments first after export, at startup and hourly.
 Batch on the SDK worker thread and flush at shutdown. A full queue, process
 crash or disk failure can lose traces. Answers never wait for disk export.
+
+Each generated reading, valuation draft, connection probe, manual diagnostic
+and direct synthesis completion uses its own terminal span. Cached readings
+and configuration checks do not start model runs. Preset chat blocks share the
+owning run. The Hub records partial tool failures and matching recoveries
+separately from the final outcome.
+
+The SDK tool span ID links the operation deadline (`tool_timeout`) to
+`worker_finished`. Both measure from dispatch. The latter can arrive after
+the terminal span. It includes exclusive thread queue, artifact read and
+decode, listing, calendar and event timings where applicable. Evidence
+assembly and verified block serialization (`presentation`) are Hub timings.
+Browser paint is measured separately under [ADR-0112](0112-assistant-motion-and-progress.md).
+
+Use the [local viewer](../operations/logging-redaction.md#maxai-run-diagnostics)
+to inspect recent failures, including those after HTTP headers were sent.

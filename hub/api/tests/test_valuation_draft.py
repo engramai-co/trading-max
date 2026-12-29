@@ -1171,3 +1171,28 @@ def test_draft_preparation_succeeds_when_only_assistant_slice_is_corrupted(desk,
     _, body = inputs(client)
     events = post(client, body)
     assert events[-1]["phase"] == "complete", events
+
+
+def test_valuation_trace_ends_after_delivery_or_error(desk, tmp_path):
+    from trading_max_api.agent.tracing import chat_tracing
+
+    from .test_assistant_tracing import _rows
+
+    client, state, _, _ = desk
+    _, body = inputs(client)
+
+    async def scenario():
+        async with chat_tracing(tmp_path) as instrumentation:
+            state.assistant.instrumentation = instrumentation
+            assert post(client, body)[-1]["phase"] == "complete"
+            assert post(client, {**body, "previewId": "older"})[-1]["phase"] == "error"
+
+    asyncio.run(scenario())
+    rows = _rows(tmp_path)
+    terminals = [row for row in rows if row["stage"] == "terminal"]
+    assert [row["outcome"] for row in terminals] == ["answered", "failed"]
+    assert all(row["run"] == "valuation" for row in terminals)
+    assert terminals[-1]["error_code"] == "valuation-draft-review-required"
+    assert {"save", "chat", "execute_tool", "validation"} <= {
+        row["stage"] for row in rows if row["trace_id"] == terminals[0]["trace_id"]
+    }

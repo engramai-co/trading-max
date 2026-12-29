@@ -1828,6 +1828,7 @@ test("handoff scope pill and past user turns keep their resolved context", async
 });
 
 type HeldChatPage = typeof window & {
+  chatRequests: number;
   pushHeldChat: (chunks: unknown[], finish: boolean) => void;
 };
 
@@ -1836,11 +1837,12 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
     const originalFetch = window.fetch.bind(window);
     const encoder = new TextEncoder();
     const pending: Uint8Array[] = [];
-    let intercepted = false;
+    const chat = window as HeldChatPage;
+    chat.chatRequests = 0;
     let finished = false;
     let cancelled = false;
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-    (window as HeldChatPage).pushHeldChat = (chunks, finish) => {
+    chat.pushHeldChat = (chunks, finish) => {
       if (cancelled) return;
       const data = chunks.map(chunk => "data: " + JSON.stringify(chunk) + "\n\n").join("")
         + (finish ? "data: [DONE]\n\n" : "");
@@ -1855,8 +1857,9 @@ async function holdNextChatStream(page: Page, snapshotId?: string) {
     };
     window.fetch = (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      if (intercepted || !url.pathname.endsWith("/assistant/chat")) return originalFetch(input, init);
-      intercepted = true;
+      if (!url.pathname.endsWith("/assistant/chat")) return originalFetch(input, init);
+      chat.chatRequests++;
+      if (chat.chatRequests > 1) return originalFetch(input, init);
       const stream = new ReadableStream<Uint8Array>({
         start(sink) {
           controller = sink;
@@ -2164,6 +2167,46 @@ test("current-data recovery keeps expired observations on the original turn", as
   expect(retryIds[0]).not.toBe(retryIds[1]);
   expect(retryIds[1]).toBe(retryIds[2]);
 });
+
+for (const action of ["click", "Enter"]) {
+  test(`releasing Stop after completion keeps the draft until a separate ${action}`, { tag: "@critical" }, async ({page}) => {
+    await fixtures(page);
+    const push = await holdNextChatStream(page);
+    const requests = () => page.evaluate(() => (window as HeldChatPage).chatRequests);
+    await page.goto("/analytics?scope=isa&range=3M");
+    await page.locator("[data-assistant-trigger]").click();
+    const input = page.locator(".mx-assistant-composer textarea");
+    await input.fill("查看三个月净盈亏");
+    await input.press("Enter");
+    await push([
+      {type:"start", messageId:"held"}, {type:"start-step"},
+      {type:"tool-input-available", toolCallId:"p", toolName:"period_performance", input:{}},
+      {type:"tool-output-available", toolCallId:"p", output:{evidence_id:"ev_period", status:"ok", scope:"isa",
+        data:{period_pnl_gbp:21.5, window_start:"2026-11-12", window_end:"2026-11-13"}}},
+      {type:"text-start", id:"t"},
+      {type:"text-delta", id:"t", delta:"{{/data/period_pnl_gbp}} [ev_period]\n{{cash-flows}} [inference]"},
+    ]);
+    const draft = "保留下一条草稿";
+    await input.fill(draft);
+    await page.getByRole("button", {name:"停止", exact:true}).hover();
+    await page.mouse.down();
+    await push([{type:"text-end", id:"t"}, {type:"finish-step"}, {type:"finish", finishReason:"stop"}], true);
+    const send = page.getByRole("button", {name:"发送", exact:true});
+    await expect(page.locator(".mx-turn-assistant")).toHaveAttribute("data-turn-status", "completed");
+    await expect(send).toBeEnabled();
+    await send.evaluate(button => button.addEventListener("click", () => button.setAttribute("data-released", ""), {once:true}));
+    await page.mouse.up();
+    await expect(input).toHaveValue(draft);
+    expect(await requests()).toBe(1);
+    await expect(send).toHaveAttribute("data-released", "");
+
+    if (action === "click") await send.click();
+    else await input.press("Enter");
+    await expect(input).toHaveValue("");
+    await expect.poll(requests).toBe(2);
+    await expect(page.locator(".mx-assistant-user-bubble").last()).toHaveText(draft);
+  });
+}
 
 test("stop keeps a typed draft, preserves verified content, ignores late events and supports Retry", async ({page}) => {
   await fixtures(page);

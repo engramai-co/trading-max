@@ -2,7 +2,9 @@
 
 ## Status
 
-Partially superseded (Q49): the MX-13 evaluation gate (`test_assistant_chat_eval_gate.py`, `evaluate_assistant.py --bench`) is retired after the MX-16 verified `data-maxai-block` migration and replaced by MaxAI-Bench v3 Suite A ([`tools/assistant_eval_suite_a.py`](../../tools/assistant_eval_suite_a.py)) and upcoming Suite B (MX-21). Shared budget, `pass^k`, output-cap, retry-suppression, and wire-token guards remain enforced in [`hub/api/tests/test_assistant_eval_harness.py`](../../hub/api/tests/test_assistant_eval_harness.py).
+Partially superseded (Q49). The MX-13 gate (`evaluate_assistant.py --bench`) and its baseline rules are retired. Suite A scores tool trajectories under [ADR-0125](0125-suite-a-subscription-budget.md) billing rules. Suite B judges answers and calibrates judges under [ADR-0124](0124-maxai-suite-b-agent-judging.md).
+
+The [shared harness tests](../../hub/api/tests/test_assistant_eval_harness.py) still cover `pass^k`, budget limits, retry suppression and wire input accounting. API billing requires an output cap. Subscription billing uses a request cap and metered usage.
 
 ## Context
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compact, compactTick, currency, percent, safeUrl, signedCurrency } from "@/workspace/data";
+import { compact, compactTick, currency, percent, rawCompactTick, safeUrl, signedCurrency } from "@/workspace/data";
 import { chartNumber } from "@/workspace/research-chart-format";
 import { difference, inRange, periodReturn } from "@/lib/portfolio/nav";
 import { numeric } from "@/lib/numeric";
@@ -105,8 +105,11 @@ describe("research figures in the reader's units", () => {
     for (const v of [0, 999, 1234.5, 12_000, 518_300_000, 3_812_345_678, -42_500, 1.2e12]) {
       expect(compact(v, "en")).toBe(before(v));
       expect(compact(v)).toBe(before(v));
-      expect(compactTick(v, "en")).toBe(before(v));
+      expect(rawCompactTick(v, "en")).toBe(before(v));
     }
+  });
+  it("uses a mathematical minus on negative compact chart labels in both locales", () => {
+    expect([compactTick(-42_500, "en"), compactTick(-42_500, "zh")]).toEqual(["−42.5k", "−4.25万"]);
   });
   it("keeps close Chinese axis ticks distinct where four digits would merge them", () => {
     const sequences = [

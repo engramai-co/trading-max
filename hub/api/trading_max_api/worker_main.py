@@ -15,6 +15,7 @@ from trading_max.diagnostics import DiagnosticsStore, worker_start_instance_key
 from trading_max.infrastructure import get_runtime_build_info, get_sqlite_runtime_info
 from trading_max.infrastructure.durable_files import storage_lock
 
+from .agent.tracing import ChatExporter, local_tracing, model_run
 from .artifacts import ArtifactStore
 from .broker_runtime import broker_account_fingerprints_loader, broker_profiles_loader
 from .config import Settings
@@ -97,10 +98,16 @@ def _run_typed_worker(settings: Settings) -> None:
     """Run the production stage registry without subprocess imports."""
 
     with storage_lock(settings.data_root):
-        _serve_worker(settings)
+        provider, instrumentation = local_tracing(
+            ChatExporter(settings.data_root), WORKER_SERVICE_NAME
+        )
+        try:
+            _serve_worker(settings, instrumentation)
+        finally:
+            provider.shutdown()
 
 
-def _serve_worker(settings: Settings) -> None:
+def _serve_worker(settings: Settings, instrumentation) -> None:
     sqlite_info = get_sqlite_runtime_info()
     sqlite_log = LOGGER.info if sqlite_info.allowed else LOGGER.warning
     sqlite_log(
@@ -142,7 +149,12 @@ def _serve_worker(settings: Settings) -> None:
         model=settings.llm_model,
         openai_base_url=settings.openai_base_url,
         deepseek_base_url=settings.deepseek_base_url,
-        provider_factory=make_provider_factory(settings, preferences, credentials),
+        provider_factory=make_provider_factory(
+            settings,
+            preferences,
+            credentials,
+            trace_request=lambda model: model_run(instrumentation, "synthesis", model),
+        ),
         enabled=settings.llm_analysis_enabled,
     )
 

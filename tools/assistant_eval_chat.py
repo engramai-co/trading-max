@@ -879,6 +879,7 @@ def _wire_json_utf8_bytes(value: Any, *, _stack: set[int] | None = None) -> int:
     try:
         if isinstance(value, Mapping):
             total = 2
+            fields = 0
             for k, v in value.items():
                 if type(v).__name__ in _OMIT_TYPE_NAMES:
                     continue
@@ -886,14 +887,16 @@ def _wire_json_utf8_bytes(value: Any, *, _stack: set[int] | None = None) -> int:
                     raise TypeError(
                         f"non-string mapping key in adapter payload: {type(k).__name__}"
                     )
+                fields += 1
                 total += (
                     len(json.dumps(k, ensure_ascii=False).encode("utf-8"))
                     + _wire_json_utf8_bytes(v, _stack=active)
-                    + 2
+                    + 1
                 )
-            return total
+            return total + max(0, fields - 1)
         if isinstance(value, list | tuple):
-            return 2 + sum(_wire_json_utf8_bytes(v, _stack=active) + 1 for v in value)
+            total = 2 + sum(_wire_json_utf8_bytes(v, _stack=active) for v in value)
+            return total + max(0, len(value) - 1)
         if isinstance(value, BaseModel):
             return _wire_json_utf8_bytes(value.model_dump(mode="python"), _stack=active)
         if dataclasses.is_dataclass(value) and not isinstance(value, type):
@@ -995,13 +998,12 @@ async def _wire_input_budget_request_hook(request: Any) -> None:
         return
     max_input_tokens, budget, trace = active
     body = await request.aread()
-    measured_bytes = len(body)
     try:
         parsed = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        parsed = None
-    if parsed is not None:
-        measured_bytes = len(json.dumps(parsed, ensure_ascii=False).encode("utf-8"))
+        measured_bytes = len(body)
+    else:
+        measured_bytes = _wire_json_utf8_bytes(parsed)
     if measured_bytes > max_input_tokens:
         reason = f"{budget.role}_wire_input_exceeds_reservation"
         trace["budget_exceeded_reason"] = reason

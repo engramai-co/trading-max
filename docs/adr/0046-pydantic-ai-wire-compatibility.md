@@ -2,11 +2,11 @@
 
 ## Status
 
-Proposed (draft extracted from `services/api/tests/` comment cleanup; pending numbering by maintainer)
+Proposed
 
 ## Context
 
-[hub/backend/pyproject.toml](../../hub/backend/pyproject.toml) pins `pydantic-ai-slim[anthropic,google,openai]==2.77.0`. Instead of silently regenerating the recorded `2.68.0` golden request fixtures on each SDK upgrade, [test_pydantic_ai_upgrade_baseline.py](../../hub/api/tests/test_pydantic_ai_upgrade_baseline.py) compares live wire payloads against the `2.68.0` baseline and documents only the deliberate compatibility choices Trading Max adopts when crossing from `2.68.0` to `2.77.0`.
+At the time of this upgrade, [hub/backend/pyproject.toml](../../hub/backend/pyproject.toml) pinned `pydantic-ai-slim[anthropic,google,openai]==2.77.0`. [test_pydantic_ai_upgrade_baseline.py](../../hub/api/tests/test_pydantic_ai_upgrade_baseline.py) compares outbound requests against the frozen `2.68.0` baseline and records the changes accepted in the move to `2.77.0`.
 
 ## Decision
 

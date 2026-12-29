@@ -95,6 +95,9 @@ def test_chat_span_chain_is_allowlisted_and_isolated(tmp_path):
             "chat",
             "execute_tool",
             "validation",
+            "presentation",
+            "partial_failure",
+            "recovered",
             "save",
             "terminal",
         }

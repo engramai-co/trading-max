@@ -195,6 +195,7 @@ def test_invalid_restatement_is_not_shown_or_saved(tmp_path, answer):
     publish, service, calls = workspace(tmp_path, answer, SUMMARY)
     deps = publish()
     assert read(service, deps)[-1].code == "provider_invalid_output"
+    assert len(calls) == 1
     assert read(service, deps)[-1].reading.lines[1].zh == RESTATED[1]
     assert len(calls) == 2
 

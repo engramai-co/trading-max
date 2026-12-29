@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import Any
 
 from pydantic_ai.messages import (
@@ -16,6 +17,7 @@ from pydantic_ai.messages import (
     UserPromptPart,
 )
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.instrumented import InstrumentedModel
 from pydantic_ai.tools import ToolDefinition
 
 from ..llm_defaults import is_gpt_6_2_model
@@ -330,15 +332,28 @@ async def request_completion(
     """Use the selected provider's native SSE transport for a single bounded completion."""
 
     tools = tools or []
-    async with request_errors(connection.provider, timeout_s):
+    async with AsyncExitStack() as stack:
+        tracing = (
+            stack.enter_context(connection.trace_request(connection.model))
+            if connection.trace_request
+            else None
+        )
+        await stack.enter_async_context(request_errors(connection.provider, timeout_s))
         settings, parameters = _options(
             connection, tools, tool_choice, json_output, schema, max_tokens, temperature
         )
         history = _history(connection.provider, messages, system)
         model = build_model(connection, timeout_s=timeout_s, max_retries=max_retries)
+        mark = None
+        if tracing is not None:
+            instrumentation, mark = tracing
+            model = InstrumentedModel(model, instrumentation)
+            mark("request")
         async with model, model.request_stream(history, settings, parameters) as stream:
             async for _ in stream:
-                pass
+                if mark:
+                    mark("first_event")
+                    mark = None
             response = stream.get()
         return _completion(response, connection, tools, tool_choice)
 

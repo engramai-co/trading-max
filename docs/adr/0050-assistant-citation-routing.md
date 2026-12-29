@@ -10,9 +10,10 @@ Unchecked citation URLs risk off-origin navigation, mutable views (`/sectors`) c
 
 ## Decision
 
-- Restrict citation URL parsing to the reading origin ([evidence.ts](../../apps/web/workspace/assistant/evidence.ts), [citation.tsx](../../apps/web/workspace/assistant/citation.tsx)).
+- Build internal paths from known [evidence destinations](../../apps/web/workspace/assistant/evidence.ts). [Publisher links](../../apps/web/workspace/assistant/citation.tsx) can open externally in a new tab with `noreferrer`. Accept only HTTP(S) URLs without credentials. A saved `research_headline` with a snapshot opens its internal record.
 - Require immutable citation identity in `canReopen` (excluding `/sectors`), and pass previews on a private `[verifiedCitation]` symbol ([cards.tsx](../../apps/web/workspace/assistant/cards.tsx)).
-- Normalize numeric citation args via JSON round-trip, serialize `ticker` before `analystView`, route row/decision events to `/research`, and reopen saved `research_headline` citations internally.
+- The [Hub](../../hub/api/trading_max_api/agent/tools.py) serializes bound argument values as strings. For completed tools, the browser overlays `bound_arguments` on the input and keeps string values. It drops unbound numbers except for numeric `cursor` and `limit` inputs on `upcoming_events` and `news_and_events`, which it converts to strings.
+- Serialize `ticker` before `analystView` and route row and decision event links to `/research`.
 - Merge consecutive assistant messages only within turn boundaries; keep chart date segments in canonical order ([figures.ts](../../apps/web/workspace/assistant/figures.ts)).
 - Separate exact timestamps from all-day/window precision, preserve published day on historical `/date` links, and group `/review` trade IDs by UTC ledger weekday.
 

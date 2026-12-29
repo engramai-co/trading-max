@@ -13,7 +13,8 @@ from time import perf_counter
 class StageClock:
     """Exclusive time per stage: an inner stage pauses the stage around it."""
 
-    def __init__(self) -> None:
+    def __init__(self, on_finish: Callable[[dict[str, float]], None] | None = None) -> None:
+        self.on_finish = on_finish
         self.seconds: dict[str, float] = {}
         self._open: list[list] = []
         self.worker_started = False
@@ -31,6 +32,8 @@ class StageClock:
             finally:
                 self.worker_finished_at = perf_counter()
                 self.worker_finished.set()
+                if self.on_finish is not None:
+                    self.on_finish(self.seconds)
 
         return timed
 
@@ -88,8 +91,10 @@ def staged[**P, R](name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
 
 
 @contextmanager
-def measure_stages() -> Iterator[StageClock]:
-    clock = StageClock()
+def measure_stages(
+    on_finish: Callable[[dict[str, float]], None] | None = None,
+) -> Iterator[StageClock]:
+    clock = StageClock(on_finish)
     token = _active.set(clock)
     try:
         yield clock

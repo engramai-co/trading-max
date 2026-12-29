@@ -193,6 +193,8 @@ def validate_judge(family: JudgeFamily, candidates: Sequence[Route]) -> None:
 
 
 def _slot_scope_allowed(scope: str, allowed: frozenset[fx.AccountScope]) -> bool:
+    if scope == "public_research":
+        return True
     return scope in allowed and chat._is_scope_allowed(scope, allowed)
 
 
@@ -551,24 +553,36 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.calibrate
                 else export_suite_b(SuiteAReport.model_validate_json(raw))
             )
-            _write_json(args.mapping, {**mapping, "source": str(source.resolve())})
+            mapping.update(source=str(source.resolve()), source_sha256=sha256(raw).hexdigest())
+            _write_json(args.mapping, mapping)
             _write_json(args.json, packet)
             return 0
         review_path = args.json.with_suffix(".review.json")
         mapping = json.loads(args.mapping.read_bytes())
-        paths = (args.mapping, args.verdicts, args.json, review_path, Path(mapping["source"]))
+        source = Path(mapping["source"])
+        paths = (args.mapping, args.verdicts, args.json, review_path, source)
         if len(set(map(Path.resolve, paths))) != len(paths):
             raise ValueError("mapping, verdicts, report and review file must use different paths")
+        digest = sha256(source.read_bytes()).hexdigest()
+        if digest != mapping.get("source_sha256"):
+            raise ValueError(
+                "source digest missing or changed. Please re-export the judge package and mapping"
+            )
         report, queue = import_judge(
             mapping,
             json.loads(args.verdicts.read_bytes()),
             judge_label=args.judge_label,
             judge_family=args.judge_family,
         )
-        _write_json(args.json, report)
+        _write_json(args.json, {**report, "source_sha256": digest})
         _write_json(
             review_path,
-            {"source": mapping["source"], "sample_seed": REVIEW_SEED, "attempts": queue},
+            {
+                "source": mapping["source"],
+                "source_sha256": digest,
+                "sample_seed": REVIEW_SEED,
+                "attempts": queue,
+            },
         )
         for row in queue:
             if row["status"] == "ungraded":

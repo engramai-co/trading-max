@@ -35,6 +35,12 @@ keep their existing selection path. Background generation writes no
 [MaxAI chat traces](0169-maxai-tracing.md).
 
 Only completed scheduled readings consume the London-day brief quota.
+A nonblocking file lock admits one background writer per Hub database.
+The writer keeps the slot and London day in memory during generation, then
+commits the reading and its quota entry in one SQLite transaction. If the
+process exits early, the OS releases the lock and the next sweep can retry
+while the publication is eligible. Earlier quota entries are preserved.
+
 Exhaustion skips publication scans. Model limits stop the current sweep
 without counting a failure. Other errors stop retries for that target after
 three failures in the same process and London day. Only the third is logged.

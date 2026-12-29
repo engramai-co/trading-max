@@ -735,7 +735,8 @@ def test_hiding_after_deleting_model_connection_succeeds_and_audits(assistant_cl
 
     assert client.delete(_provider_path("ollama"), headers=_AUTH).status_code == 204
     current = client.get(_PREFERENCES).json()
-    assert current["visible"] is True and current["enabled"] is True
+    assert current["visible"] is True and current["enabled"] is False
+    assert current["acceptedDestination"] is None
 
     stale = client.put(
         _PREFERENCES,
@@ -751,7 +752,7 @@ def test_hiding_after_deleting_model_connection_succeeds_and_audits(assistant_cl
     )
     hidden.raise_for_status()
     payload = hidden.json()
-    assert payload["visible"] is False and payload["enabled"] is True
+    assert payload["visible"] is False and payload["enabled"] is False
     assert payload["revision"] == current["revision"] + 1
     assert client.get("/v1/profile").json()["assistantVisible"] is False
     assert background.cancellation_token.cancelled
@@ -778,7 +779,7 @@ def test_hiding_after_deleting_model_connection_succeeds_and_audits(assistant_cl
         json={"visible": False, "enabled": True, "expectedRevision": payload["revision"]},
     )
     assert with_access.status_code == 422
-    assert with_access.json()["detail"]["code"] == "provider_not_configured"
+    assert with_access.json()["detail"]["code"] == "assistant_consent_required"
 
 
 def test_showing_after_deleting_model_connection_succeeds_and_keeps_access_checks(
@@ -792,7 +793,8 @@ def test_showing_after_deleting_model_connection_succeeds_and_keeps_access_check
 
     assert client.delete(_provider_path("ollama"), headers=_AUTH).status_code == 204
     current = client.get(_PREFERENCES).json()
-    assert current["visible"] is False and current["enabled"] is True
+    assert current["visible"] is False and current["enabled"] is False
+    assert current["acceptedConsentRevision"] is None
 
     shown = client.put(
         _PREFERENCES,
@@ -801,7 +803,7 @@ def test_showing_after_deleting_model_connection_succeeds_and_keeps_access_check
     )
     shown.raise_for_status()
     payload = shown.json()
-    assert payload["visible"] is True and payload["enabled"] is True
+    assert payload["visible"] is True and payload["enabled"] is False
     assert payload["revision"] == current["revision"] + 1
     assert client.get("/v1/profile").json()["assistantVisible"] is True
 
@@ -819,6 +821,9 @@ def test_showing_after_deleting_model_connection_succeeds_and_keeps_access_check
         json={
             "visible": True,
             "route": "ollama/local-model",
+            "enabled": True,
+            "acceptedConsentRevision": _CONSENT,
+            "expectedConsentDestination": provider_spec("ollama").base_url,
             "expectedRevision": payload["revision"],
         },
     )
@@ -1047,6 +1052,8 @@ def test_recreating_the_selected_integration_cannot_reuse_an_old_turn(assistant_
         writer.remove_integration(provider="ollama", profile=None)
         _register(writer, "ollama", "local-model", key=False)
         assert writer.get_integration("ollama").revision == bound.provider_revision
+        assert writer.get_assistant_preferences().accepted_destination is None
+        _enable(writer, "ollama/local-model")
         with pytest.raises(ProviderRuntimeError, match="assistant_settings_changed"):
             bound.before_request()
     finally:

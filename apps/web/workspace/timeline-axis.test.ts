@@ -59,6 +59,15 @@ describe("short-range timestamps", () => {
     const labels = repeatedHour.ticks(30).map(repeatedHour.label);
     expect(labels.filter((label) => label === "01:00")).toHaveLength(1);
   });
+  it("skips the missing London hour when interpolating across spring forward", () => {
+    const plan = timelineLabels([
+      "2026-03-29T00:00:00Z", "2026-03-29T00:55:00Z",
+      "2026-03-29T01:05:00Z", "2026-03-29T02:00:00Z",
+    ], display);
+    const ticks = plan.ticks(8);
+    expect(ticks).toEqual([0, 1.5, 3]);
+    expect(ticks.map(plan.label)).toEqual(["00:00", "02:00", "03:00"]);
+  });
   it("supports quarter-hour timezone offsets without inventing source observations", () => {
     const categories = Array.from({ length: 144 }, (_, i) => new Date(Date.UTC(2026, 9, 9, 0, i * 10)).toISOString());
     const before = [...categories];

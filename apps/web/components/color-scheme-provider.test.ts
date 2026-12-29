@@ -19,6 +19,31 @@ import {
   useComputedColorScheme,
 } from "./color-scheme-provider";
 import { ColorSchemeScript } from "./color-scheme-script";
+import { LocaleProvider } from "./locale-provider";
+import { WorkspaceShell } from "@/workspace/shell";
+
+vi.mock("next/navigation", () => ({
+  usePathname: () => window.location.pathname,
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({}),
+}));
+vi.mock("@tanstack/react-query", async (original) => ({
+  ...await original<typeof import("@tanstack/react-query")>(),
+  useQuery: () => ({}),
+}));
+vi.mock("@/workspace/assistant/context", () => ({ useAssistant: () => ({ visible: false }) }));
+vi.mock("@/workspace/assistant/shell", () => ({}));
+vi.mock("@/workspace/command-palette", () => ({ CommandPalette: () => null }));
+vi.mock("@/workspace/link", () => ({ default: "a" }));
+vi.mock("@/components/ui/button", () => ({ Button: () => null, buttonVariants: () => "" }));
+vi.mock("@/components/ui/dropdown-menu", async (original) => ({
+  ...await original<typeof import("@/components/ui/dropdown-menu")>(),
+  DropdownMenu: () => null,
+}));
+vi.mock("@/workspace/foundation", async (original) => ({
+  ...await original<typeof import("@/workspace/foundation")>(),
+  Tip: ({ children }: { children: React.ReactNode }) => children,
+}));
 
 function createFakeBrowser({
   stored = null as string | null,
@@ -51,9 +76,9 @@ function createFakeBrowser({
     },
   };
 
-  const matchMedia = () => ({
+  const matchMedia = (query: string) => ({
     get matches() {
-      return dark;
+      return query === "(prefers-color-scheme: dark)" && dark;
     },
     addEventListener: (_type: string, listener: () => void) => {
       mqlListeners.add(listener);
@@ -71,10 +96,13 @@ function createFakeBrowser({
     childNodes: FakeDomNode[];
     parentNode: FakeDomNode | null;
     style: Record<string, string>;
+    dataset: Record<string, string>;
+    querySelector: () => null;
+    toggleAttribute: () => void;
     textContent: string | null;
     getAttribute: (name: string) => string | null;
     setAttribute: (name: string, value: string) => void;
-    removeAttribute: () => void;
+    removeAttribute: (name: string) => void;
     addEventListener: () => void;
     removeEventListener: () => void;
     appendChild: (child: FakeDomNode) => FakeDomNode;
@@ -83,6 +111,7 @@ function createFakeBrowser({
   };
 
   const makeDomNode = (nodeType: number, nodeName: string): FakeDomNode => {
+    const attributes = nodeName === "HTML" ? attrs : new Map<string, string>();
     const node: FakeDomNode = {
       nodeType,
       nodeName,
@@ -91,12 +120,13 @@ function createFakeBrowser({
       childNodes: [],
       parentNode: null,
       style: {},
+      dataset: {},
+      querySelector: () => null,
+      toggleAttribute: () => {},
       textContent: null,
-      getAttribute: (name: string) => (nodeName === "HTML" ? (attrs.get(name) ?? null) : null),
-      setAttribute: (name: string, value: string) => {
-        if (nodeName === "HTML") attrs.set(name, value);
-      },
-      removeAttribute: () => {},
+      getAttribute: (name) => attributes.get(name) ?? null,
+      setAttribute: (name, value) => attributes.set(name, value),
+      removeAttribute: (name) => attributes.delete(name),
       addEventListener: () => {},
       removeEventListener: () => {},
       appendChild: (child) => {
@@ -138,6 +168,7 @@ function createFakeBrowser({
 
   const fakeWindow: Record<string, unknown> = {
     location: { pathname },
+    navigator: { userAgent: "test" },
     matchMedia,
     HTMLIFrameElement: function HTMLIFrameElement() {},
     setTimeout: vi.fn(() => 1),
@@ -172,6 +203,8 @@ function createFakeBrowser({
     documentElement,
     head,
     body,
+    getElementById: () => null,
+    createElementNS: (_ns: string, tag: string) => fakeDocument.createElement(tag),
     querySelector: (selector: string) => metaNodes[selector] ?? null,
     querySelectorAll: () => [],
     addEventListener: () => {},
@@ -329,6 +362,47 @@ describe("color-scheme script and provider", () => {
     expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe("light");
     expect(env.metaContents.get("color-scheme")).toBe("light");
     expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME.light);
+    act(() => root.unmount());
+  });
+
+  it("keeps the scheme, metadata, localized title and navigation in sync across page changes", () => {
+    const env = createFakeBrowser({ stored: "auto" });
+    const container = env.fakeDocument.createElement("div");
+    const root = createRoot(container as unknown as Element);
+    let onHeadChange: () => void;
+    vi.stubGlobal("MutationObserver", class {
+      constructor(callback: () => void) { onHeadChange = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("cancelAnimationFrame", vi.fn());
+    Object.assign(env.fakeDocument.documentElement.style, { setProperty: vi.fn(), removeProperty: vi.fn() });
+    new Function(colorSchemeInitScript())();
+
+    function selected(node: typeof container): Array<string | null> {
+      return node.getAttribute("aria-current") === "page" ? [node.getAttribute("href")] : node.childNodes.flatMap(selected);
+    }
+    function visit(path: string, label: string, scheme: "light" | "dark") {
+      window.location.pathname = path;
+      const page = el(WorkspaceShell, { children: el("h1", { key: path }, label) });
+      act(() => root.render(el(ColorSchemeProvider, { children: el(LocaleProvider, { children: page }) })));
+      expect(document.title).toBe(label + " · Trading Max");
+      expect(selected(container)).toEqual([path, path]);
+      document.title = "Trading Max";
+      onHeadChange();
+      expect(document.title).toBe(label + " · Trading Max");
+      expect(env.attrs.get(COLOR_SCHEME_ATTRIBUTE)).toBe(scheme);
+      expect(env.metaContents.get("color-scheme")).toBe(scheme);
+      expect(env.metaContents.get("theme-color")).toBe(THEME_COLOR_BY_SCHEME[scheme]);
+    }
+    visit("/", "组合总览", "light");
+    visit("/holdings", "持仓与穿透", "light");
+    act(() => env.setPrefersDark(true));
+    visit("/", "组合总览", "dark");
+    visit("/analytics", "收益与风险", "dark");
+    act(() => env.dispatchStorage("light"));
+    visit("/", "组合总览", "light");
     act(() => root.unmount());
   });
 

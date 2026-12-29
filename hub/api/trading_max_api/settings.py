@@ -43,6 +43,7 @@ from .llm_routing import (
     parse_route,
 )
 from .models import (
+    AssistantChatConsent,
     AssistantPreferences,
     AssistantPreferencesUpdate,
     AutomationSettingsUpdate,
@@ -115,6 +116,28 @@ class SettingsRepository:
         )
         self._dispatch_lock = threading.Lock()
         self.change_sink: Callable[[SettingsChangeCode], None] | None = None
+        self._expire_legacy_chat_confirmations()
+
+    def _expire_legacy_chat_confirmations(self) -> None:
+        with self.database.read() as connection:
+            stale = connection.execute(
+                """SELECT p.revision FROM assistant_preferences p
+                   WHERE p.accepted_consent_revision IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM settings_audit a WHERE a.action = 'integration.deleted'
+                       AND a.integration_id IN (SELECT value FROM json_each(?))
+                       AND rtrim(a.created_at, 'Z') > rtrim(p.updated_at, 'Z')
+                   )""",
+                (json.dumps([_integration_id(name) for name in PROVIDER_REGISTRY]),),
+            ).fetchone()
+        if stale:
+            with self.database.durable_write() as connection:
+                row = connection.execute(
+                    """UPDATE assistant_preferences SET revision = revision + 1, updated_at = ?
+                       WHERE revision = ? RETURNING revision, accepted_consent_revision""",
+                    (_iso(), stale["revision"]),
+                ).fetchone()
+                if row:
+                    self._advance_chat_consents(connection, *row)
 
     def record_change(self, code: SettingsChangeCode) -> None:
         try:
@@ -454,8 +477,35 @@ class SettingsRepository:
             ).fetchone()
         return self._summary(row) if row is not None else None
 
+    @staticmethod
+    def _assistant_row(connection: sqlite3.Connection) -> sqlite3.Row:
+        return connection.execute(
+            """SELECT p.*, (
+                   SELECT json_group_object(i.provider, c.destination)
+                   FROM assistant_chat_consents c JOIN integration_settings i USING (integration_id)
+                   WHERE c.preferences_revision = p.revision AND c.integration_revision = i.revision
+               ) AS chat_destinations, (
+                   SELECT created_at FROM settings_audit
+                   WHERE action = 'integration.deleted'
+                     AND integration_id = substr(p.route, 1, instr(p.route, '/') - 1) || ':default'
+                   ORDER BY audit_id DESC LIMIT 1
+               ) AS connection_deleted_at
+               FROM assistant_preferences p WHERE preference_id = 'local'"""
+        ).fetchone()
+
     @classmethod
     def _assistant_preferences(cls, row: Any) -> AssistantPreferences:
+        row = dict(row)
+        accepted_at = _parse_datetime(row["accepted_at"])
+        deleted_at = _parse_datetime(row.get("connection_deleted_at"))
+        if accepted_at and deleted_at and deleted_at >= accepted_at:
+            row.update(
+                enabled=0,
+                accepted_destination=None,
+                accepted_consent_revision=None,
+                chat_destinations="{}",
+            )
+            accepted_at = None
         route = (
             normalize_openai_route(row["route"]) if isinstance(row["route"], str) else row["route"]
         )
@@ -480,17 +530,16 @@ class SettingsRepository:
             background_briefs_enabled=background_briefs_enabled,
             share_valuation_assumptions=bool(row["share_valuation_assumptions"]),
             accepted_consent_revision=row["accepted_consent_revision"],
-            accepted_at=_parse_datetime(row["accepted_at"]),
+            accepted_at=accepted_at,
             accepted_destination=row["accepted_destination"],
+            chat_destinations=json.loads(row.get("chat_destinations", "{}")),
             revision=int(row["revision"]),
             updated_at=_parse_datetime(row["updated_at"]) or _now(),
         )
 
     def get_assistant_preferences(self) -> AssistantPreferences:
         with self.database.read() as connection:
-            row = connection.execute(
-                "SELECT * FROM assistant_preferences WHERE preference_id = 'local'"
-            ).fetchone()
+            row = self._assistant_row(connection)
         return self._assistant_preferences(row)
 
     def assistant_connection_snapshot(
@@ -516,6 +565,10 @@ class SettingsRepository:
                 """SELECT p.enabled, p.accepted_consent_revision, p.revision, i.revision,
                           p.background_briefs_enabled AND p.visible
                    FROM assistant_preferences p LEFT JOIN integration_settings i ON i.integration_id = ?
+                       AND (p.route LIKE i.provider || '/%' OR EXISTS (
+                           SELECT 1 FROM assistant_chat_consents c WHERE c.integration_id = i.integration_id
+                           AND c.preferences_revision = p.revision AND c.integration_revision = i.revision
+                       ))
                    WHERE p.preference_id = 'local'""",
                 (integration_id,),
             ).fetchone()
@@ -529,15 +582,75 @@ class SettingsRepository:
         previous, self._assistant_access = self._assistant_access, CancellationToken()
         previous.cancel()
 
-    def _assistant_integration_changed(self, connection: sqlite3.Connection, provider: str) -> None:
-        if (
-            provider in PROVIDER_REGISTRY
-            and connection.execute(
-                "UPDATE assistant_preferences SET revision = revision + 1, updated_at = ? WHERE route LIKE ?",
-                (_iso(), provider + "/%"),
-            ).rowcount
-        ):
+    @staticmethod
+    def _advance_chat_consents(connection: sqlite3.Connection, revision: int, consent: int | None):
+        if consent != ASSISTANT_CONSENT_REVISION:
+            connection.execute("DELETE FROM assistant_chat_consents")
+            return
+        connection.execute(
+            "UPDATE assistant_chat_consents SET preferences_revision = ? WHERE preferences_revision = ?",
+            (revision, revision - 1),
+        )
+
+    def _assistant_integration_changed(
+        self, connection: sqlite3.Connection, provider: str, *, invalidate_pending: bool = False
+    ) -> None:
+        if provider not in PROVIDER_REGISTRY:
+            return
+        revoked = connection.execute(
+            "DELETE FROM assistant_chat_consents WHERE integration_id = ?",
+            (_integration_id(provider),),
+        ).rowcount
+        row = connection.execute(
+            """UPDATE assistant_preferences SET revision = revision + 1, updated_at = ?
+               WHERE route LIKE ? OR ? RETURNING revision, accepted_consent_revision""",
+            (_iso(), provider + "/%", invalidate_pending or revoked),
+        ).fetchone()
+        if row:
+            self._advance_chat_consents(connection, *row)
             self._cancel_assistant_access()
+
+    def _save_chat_consent(
+        self,
+        connection: sqlite3.Connection,
+        current: AssistantPreferences,
+        change: AssistantChatConsent,
+    ) -> None:
+        route = parse_assistant_route(change.route)
+        if route.provider == (current.route or "").partition("/")[0]:
+            raise AssistantSettingsError(
+                "provider_route_invalid", "use the default provider settings"
+            )
+        if change.accepted_consent_revision is None:
+            if current.chat_destinations.get(route.provider) != change.expected_destination:
+                raise AssistantSettingsError(
+                    "assistant_preferences_conflict", "review the current destination"
+                )
+            connection.execute(
+                "DELETE FROM assistant_chat_consents WHERE integration_id = ?",
+                (_integration_id(route.provider),),
+            )
+            return
+        if (
+            current.accepted_consent_revision != ASSISTANT_CONSENT_REVISION
+            or change.accepted_consent_revision != ASSISTANT_CONSENT_REVISION
+        ):
+            raise AssistantSettingsError(
+                "assistant_consent_required", "review the current disclosure"
+            )
+        integration, destination = validate_assistant_integration(
+            route, self.get_integration(route.provider), restrict_to_eligible=True
+        )
+        if destination != change.expected_destination:
+            raise AssistantSettingsError(
+                "assistant_preferences_conflict", "review the current destination"
+            )
+        connection.execute(
+            """INSERT OR REPLACE INTO assistant_chat_consents
+               (integration_id, destination, integration_revision, preferences_revision)
+               VALUES (?, ?, ?, ?)""",
+            (integration.integration_id, destination, integration.revision, current.revision),
+        )
 
     def save_assistant_preferences(
         self,
@@ -546,9 +659,7 @@ class SettingsRepository:
         actor: str = "local",
     ) -> AssistantPreferences:
         with self.database.durable_write() as connection:
-            raw_row = connection.execute(
-                "SELECT * FROM assistant_preferences WHERE preference_id = 'local'"
-            ).fetchone()
+            raw_row = self._assistant_row(connection)
             previous = self._assistant_preferences(raw_row)
             if (
                 update.expected_revision is not None
@@ -560,9 +671,22 @@ class SettingsRepository:
             changes = update.model_dump(by_alias=False, exclude_unset=True)
             enabled = previous.enabled if update.enabled is None else update.enabled
             visible = previous.visible if update.visible is None else update.visible
-            if "visible" in changes and changes.keys() <= {"visible", "expected_revision"}:
-                if visible == previous.visible and bool(raw_row["visible"]) == visible:
-                    return previous
+            visibility_only = "visible" in changes and changes.keys() <= {
+                "visible",
+                "expected_revision",
+            }
+            if update.chat_consent is not None:
+                if update.expected_revision is None or changes.keys() != {
+                    "chat_consent",
+                    "expected_revision",
+                }:
+                    raise AssistantSettingsError(
+                        "assistant_preferences_conflict", "review this connection separately"
+                    )
+                self._save_chat_consent(connection, previous, update.chat_consent)
+            elif visibility_only and visible == previous.visible:
+                return previous
+            if update.chat_consent is not None or visibility_only:
                 return self._commit_assistant_preferences(
                     connection,
                     actor=actor,
@@ -575,10 +699,10 @@ class SettingsRepository:
                     assumptions=previous.share_valuation_assumptions,
                     consent=previous.accepted_consent_revision,
                     accepted_destination=previous.accepted_destination,
-                    accepted_at_iso=raw_row["accepted_at"],
+                    accepted_at_iso=raw_row["accepted_at"] if previous.accepted_at else None,
                     updated_at_iso=_iso(),
                     revision=previous.revision + 1,
-                    access_changed=False,
+                    access_changed=update.chat_consent is not None,
                 )
             route_explicit = "route" in changes
             complex_route_explicit = "complex_route" in changes
@@ -752,6 +876,8 @@ class SettingsRepository:
                 else now
             )
             revision = previous.revision + 1
+            if provider_changed and previous.chat_destinations:
+                connection.execute("DELETE FROM assistant_chat_consents")
             saved = self._commit_assistant_preferences(
                 connection,
                 actor=actor,
@@ -793,11 +919,11 @@ class SettingsRepository:
         revision: int,
         access_changed: bool,
     ) -> AssistantPreferences:
-        row = connection.execute(
+        connection.execute(
             """UPDATE assistant_preferences SET enabled = ?, visible = ?, route = ?, complex_route = ?, reasoning = ?,
                background_briefs_enabled = ?, share_valuation_assumptions = ?,
                accepted_consent_revision = ?, accepted_destination = ?, accepted_at = ?, revision = ?, updated_at = ?
-               WHERE preference_id = 'local' RETURNING *""",
+               WHERE preference_id = 'local'""",
             (
                 int(enabled),
                 int(visible),
@@ -812,7 +938,8 @@ class SettingsRepository:
                 revision,
                 updated_at_iso,
             ),
-        ).fetchone()
+        )
+        self._advance_chat_consents(connection, revision, consent)
         self._audit(
             connection,
             actor=actor,
@@ -829,7 +956,7 @@ class SettingsRepository:
             self._cancel_assistant_access()
         else:
             self._cancel_background_access()
-        return self._assistant_preferences(row)
+        return self.get_assistant_preferences()
 
     def register_assistant_model(
         self,
@@ -1054,17 +1181,20 @@ class SettingsRepository:
             ).fetchone()
             revision = int(previous["revision"]) + 1 if previous else 1
             spec = PROVIDER_REGISTRY.get(provider)
+            same_connection = (
+                previous is not None
+                and previous["base_url"] == base_url
+                and previous["credential_ref"] == (credential_ref or integration_id)
+                and previous["credential_fingerprint"] == credential_fingerprint
+            )
             previous_models = None
             if (
                 spec is not None
                 and spec.freeform_models
                 and model
                 and test_status == "succeeded"
-                and previous is not None
+                and same_connection
                 and previous["last_test_status"] == "succeeded"
-                and previous["base_url"] == base_url
-                and previous["credential_ref"] == (credential_ref or integration_id)
-                and previous["credential_fingerprint"] == credential_fingerprint
             ):
                 previous_models = json.dumps(
                     [saved for saved in self._summary(previous).assistant_models if saved != model]
@@ -1099,15 +1229,28 @@ class SettingsRepository:
                     previous_models,
                 ),
             )
-            if spec is not None and spec.local:
+            recreated = (
+                previous is None
+                and spec is not None
+                and connection.execute(
+                    "SELECT 1 FROM settings_audit WHERE integration_id = ? AND action = 'integration.deleted' LIMIT 1",
+                    (integration_id,),
+                ).fetchone()
+                is not None
+            )
+            if spec is not None and (spec.local or recreated):
                 connection.execute(
                     """UPDATE assistant_preferences SET enabled = 0, accepted_consent_revision = NULL,
                        accepted_destination = NULL, accepted_at = NULL
                        WHERE route LIKE ? AND accepted_consent_revision IS NOT NULL
-                       AND accepted_destination IS NOT ?""",
-                    (provider + "/%", base_url or spec.base_url),
+                       AND (accepted_destination IS NOT ? OR ?)""",
+                    (provider + "/%", base_url or spec.base_url, recreated),
                 )
-            self._assistant_integration_changed(connection, provider)
+            self._assistant_integration_changed(
+                connection,
+                provider,
+                invalidate_pending=recreated or (previous is not None and not same_connection),
+            )
             self._audit(
                 connection,
                 actor=actor,
@@ -1194,10 +1337,14 @@ class SettingsRepository:
             ).fetchone()
             revision = int(row["revision"]) + 1 if row else 1
             connection.execute(
+                """UPDATE assistant_preferences SET enabled = 0, accepted_consent_revision = NULL,
+                   accepted_destination = NULL, accepted_at = NULL WHERE route LIKE ?""",
+                (provider + "/%",),
+            )
+            connection.execute(
                 "DELETE FROM integration_settings WHERE integration_id = ?",
                 (integration_id,),
             )
-            self._assistant_integration_changed(connection, provider)
             self._audit(
                 connection,
                 actor=actor,
@@ -1206,6 +1353,7 @@ class SettingsRepository:
                 revision=revision,
                 metadata={"provider": provider, "profile": profile},
             )
+            self._assistant_integration_changed(connection, provider, invalidate_pending=True)
 
         if row and row["credential_fingerprint"]:
             if provider == "openai-codex":
