@@ -8,6 +8,12 @@ remain separate. Identified Invest and ISA rows may receive new display labels.
 For the same CFD ID, compare shared economic fields and allow revised descriptions
 and newly populated optional fields.
 
+Compare buy and sell fills across files without the ID or instrument name
+in the key. When either ID is missing, compare names if both sides have one.
+An anonymous fill can match any name observed for the same ID. This counts
+otherwise identical named fills with and without an ID once. Whether the
+broker adds IDs to earlier fills remains unconfirmed.
+
 Compare remaining cash rows across files by kind, time, currency and exact
 Decimal amounts. Match dividends gross to gross or net to net. A shared ID
 can link complementary evidence. Preserve distinct rates, ex-dates and other
