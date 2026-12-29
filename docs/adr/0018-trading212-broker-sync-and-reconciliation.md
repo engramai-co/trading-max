@@ -18,7 +18,9 @@ Trading 212 is the primary broker source for Trading Max accounts. Its public AP
 
 Personal tailnet workers select only explicitly configured, enabled Trading 212 accounts. Local workstation credential discovery remains available.
 
-A malformed or incomplete Trading 212 keyring record stops credential lookup. Only a missing record or a backend failure permits fallback to other credential sources.
+Settings stores the tested environment alongside the key pair in each profile’s keyring record. Full and intraday sync resolve them together, and the credential fingerprint covers the saved environment. Only records missing the field use the process default (`T212_ENVIRONMENT`, otherwise `live`). A malformed record stops credential lookup.
+
+Before contacting the broker, both lanes reject an environment that conflicts with the retained export manifest. This also prevents a failed connection from pulling the other environment’s last snapshot into a partial refresh.
 
 ### API pacing, retry safety, and export download isolation
 

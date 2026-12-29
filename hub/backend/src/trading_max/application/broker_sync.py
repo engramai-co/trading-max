@@ -52,11 +52,16 @@ from .errors import WorkerShutdown
 LOGGER = logging.getLogger(__name__)
 
 
+class BrokerEnvironmentChanged(Trading212Error):
+    code = "broker.account_changed"
+    retryable = False
+
+
 class BrokerSyncRequest(DomainModel):
     """Inputs for one deterministic account sync."""
 
     profile: str
-    environment: str = "live"
+    environment: str | None = None
     export_start: date
     export_end: date
     include_pending_orders: bool = False
@@ -152,12 +157,19 @@ class Trading212BrokerSync:
             credentials, environment=environment, sleep=self._wait, rate_limiter=limiter
         )
 
-    def _connection(self, profile: str, environment: str | None):
-        return (
-            self.credentials_factory(profile),
-            environment if environment is not None else os.environ.get("T212_ENVIRONMENT", "live"),
-            self.store_factory(profile),
-        )
+    def _connection(
+        self, profile: str, environment: str | None
+    ) -> tuple[Trading212Credentials, str, ManagedAccountStore]:
+        credentials = self.credentials_factory(profile)
+        if credentials.environment is not None:
+            environment = credentials.environment
+        elif environment is None:
+            environment = os.environ.get("T212_ENVIRONMENT", "live")
+        store = self.store_factory(profile)
+        previous = latest_export_metadata(profile, data_root=store.data_root)
+        if previous is not None and previous.get("environment") != environment:
+            raise BrokerEnvironmentChanged("Trading 212 environment differs from retained history")
+        return credentials, environment, store
 
     @contextmanager
     def _read(self, profile, environment, include_pending_orders, prepared=None):
@@ -499,7 +511,7 @@ class Trading212BrokerSync:
         self,
         profile: str,
         *,
-        environment: str = "live",
+        environment: str | None = None,
         include_pending_orders: bool = False,
         allow_unreconciled_positions: bool = False,
         reconciliation_attempts: int = 1,

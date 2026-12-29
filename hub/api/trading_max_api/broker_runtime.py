@@ -24,11 +24,10 @@ def broker_secret_fingerprint(secret: str) -> str:
         api_key = str(payload.get("api_key", "")).strip()
         api_secret = str(payload.get("api_secret", "")).strip()
         if api_key and api_secret:
-            canonical = json.dumps(
-                {"api_key": api_key, "api_secret": api_secret},
-                separators=(",", ":"),
-            )
-            return secret_fingerprint(canonical)
+            fields = {"api_key": api_key, "api_secret": api_secret}
+            if "environment" in payload:
+                fields["environment"] = payload["environment"]
+            return secret_fingerprint(json.dumps(fields, separators=(",", ":")))
     return secret_fingerprint(secret)
 
 

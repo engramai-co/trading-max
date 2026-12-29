@@ -10,6 +10,7 @@ from threading import Event
 
 from trading_max.analytics.historical_nav import HistoricalNavError
 from trading_max.application.broker_sync import (
+    BrokerEnvironmentChanged,
     BrokerSyncRequest,
     Trading212BrokerSync,
 )
@@ -147,7 +148,6 @@ class BrokerSyncStage:
         for profile in profiles:
             request = BrokerSyncRequest(
                 profile=profile,
-                environment=os.environ.get("T212_ENVIRONMENT", "live"),
                 export_start=start,
                 export_end=end,
                 include_pending_orders=False,
@@ -175,7 +175,7 @@ class BrokerSyncStage:
                 ) from exc
             except WorkerShutdown:
                 raise
-            except HistoricalNavError as exc:
+            except (HistoricalNavError, BrokerEnvironmentChanged) as exc:
                 raise StageExecutionError(
                     exc.code,
                     _safe_broker_stage_message(profile, exc.code, exc),
@@ -291,12 +291,10 @@ class BrokerSyncStage:
         )
         warnings = [base_warning]
         reads = self._first_reads(profiles, stack)
-        environment = os.environ.get("T212_ENVIRONMENT", "live")
         for profile in profiles:
             try:
                 raw_snapshot = self.sync.snapshot_only(
                     profile,
-                    environment=environment,
                     include_pending_orders=False,
                     allow_unreconciled_positions=True,
                     reconciliation_attempts=2,
@@ -306,7 +304,7 @@ class BrokerSyncStage:
                 )
                 snapshot = snapshot_from_payload(
                     profile,
-                    environment,
+                    raw_snapshot["environment"],
                     raw_snapshot,
                     require_positions_match=False,
                 )
@@ -316,6 +314,10 @@ class BrokerSyncStage:
                 ) from exc
             except WorkerShutdown:
                 raise
+            except BrokerEnvironmentChanged as exc:
+                raise StageExecutionError(
+                    exc.code, _safe_broker_stage_message(profile, exc.code, exc)
+                ) from exc
             except Exception as exc:
                 retryable = (
                     exc.retryable

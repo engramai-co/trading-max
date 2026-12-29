@@ -976,8 +976,8 @@ def test_keychain_credentials_are_loaded(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("T212_INVEST_API_KEY", "")
     monkeypatch.setenv("T212_INVEST_API_SECRET", "")
     with patch(
-        "trading_max.ingestion.brokers.trading212._keychain_credentials",
-        return_value=("keychain-key", "keychain-secret"),
+        "keyring.get_password",
+        return_value=json.dumps({"api_key": "keychain-key", "api_secret": "keychain-secret"}),
     ):
         credentials = Trading212Credentials.from_sources("invest")
     assert credentials.api_key == "keychain-key"

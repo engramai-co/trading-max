@@ -175,7 +175,7 @@ def _profile_token(profile: str) -> str:
     return clean
 
 
-def _keychain_credentials(profile: str) -> tuple[str, str] | None:
+def _keychain_credentials(profile: str) -> Trading212Credentials | None:
     """Read one JSON credential pair without ever printing the secret."""
 
     import keyring
@@ -195,7 +195,7 @@ def _keychain_credentials(profile: str) -> tuple[str, str] | None:
     return _decode_credentials(profile, payload) if payload is not None else None
 
 
-def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
+def _decode_credentials(profile: str, text: str) -> Trading212Credentials:
     try:
         payload = json.loads(text)
     except json.JSONDecodeError:
@@ -209,20 +209,32 @@ def _decode_credentials(profile: str, text: str) -> tuple[str, str]:
         raise Trading212CredentialsError(
             f"incomplete Trading 212 credentials in Keychain profile {profile!r}"
         )
-    return payload["api_key"].strip(), payload["api_secret"].strip()
+    if "environment" in payload and payload["environment"] not in ("live", "demo"):
+        raise Trading212CredentialsError(
+            f"invalid Trading 212 environment in Keychain profile {profile!r}"
+        )
+    return Trading212Credentials(
+        profile=profile,
+        api_key=payload["api_key"].strip(),
+        api_secret=payload["api_secret"].strip(),
+        environment=payload.get("environment"),
+    )
 
 
 class Trading212Credentials(DomainModel):
     profile: str = Field(min_length=1)
     api_key: str = Field(min_length=1)
     api_secret: str = Field(min_length=1)
+    environment: Literal["live", "demo"] | None = None
 
-    def fingerprint(self) -> str:
-        canonical = json.dumps(
-            {"api_key": self.api_key, "api_secret": self.api_secret},
+    def keyring_json(self) -> str:
+        return json.dumps(
+            self.model_dump(by_alias=False, exclude={"profile"}, exclude_none=True),
             separators=(",", ":"),
         )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+    def fingerprint(self) -> str:
+        return hashlib.sha256(self.keyring_json().encode("utf-8")).hexdigest()[:12]
 
     @classmethod
     def from_sources(cls, profile: str) -> Self:
@@ -234,8 +246,7 @@ class Trading212Credentials(DomainModel):
                 f"missing credentials for profile {normalized!r}; configure Keychain "
                 f"service {service!r}, account {f'trading212:{normalized}'!r}"
             )
-        key, secret = keychain
-        return cls(profile=normalized, api_key=key, api_secret=secret)
+        return keychain
 
 
 def default_data_root() -> Path:
