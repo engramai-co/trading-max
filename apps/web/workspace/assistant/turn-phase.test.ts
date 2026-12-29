@@ -732,7 +732,9 @@ function installSyntheticDom() {
     removeChild: <T extends FakeNode>(child: T) => T;
     insertBefore: <T extends FakeNode>(child: T, ref: FakeNode | null) => T;
     matches: (selector: string) => boolean;
+    contains: (target: FakeNode) => boolean;
     closest: (selector: string) => FakeNode | null;
+    querySelector: (selector: string) => FakeNode | null;
     querySelectorAll: (selector: string) => FakeNode[];
     getClientRects: () => Array<{ width: number; height: number }>;
     getBoundingClientRect: () => FakeRect;
@@ -887,6 +889,9 @@ function installSyntheticDom() {
         notifyMutation(node);
         return child;
       },
+      contains(target: FakeNode): boolean {
+        return node === target || node.childNodes.some(child => child.contains(target));
+      },
       matches(selector: string) {
         if (selector === ":disabled") return node.disabled;
         const attrMatch = /^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/.exec(selector);
@@ -909,6 +914,9 @@ function installSyntheticDom() {
           cur = cur.parentNode;
         }
         return null;
+      },
+      querySelector(selector: string) {
+        return node.querySelectorAll(selector)[0] ?? null;
       },
       querySelectorAll(selector: string) {
         const found: FakeNode[] = [];
@@ -1362,6 +1370,45 @@ describe("live region phase announcer", () => {
       doc.body.removeChild(host);
     }
   });
+});
+
+it("keeps keyboard handoff focus on the composer when a touch sheet reopens hidden", async () => {
+  const { doc, fakeWindow } = installSyntheticDom();
+  Object.assign(fakeWindow, { matchMedia: () => ({ matches: true }), addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const frame = vi.fn<(callback: FrameRequestCallback) => number>(() => 1);
+  vi.stubGlobal("requestAnimationFrame", frame);
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const assistant = { open: true, chatReady: true, handoff: { sequence: 1, touch: true } };
+  vi.doMock("./context", () => ({ useAssistant: () => assistant }));
+  vi.doMock("../foundation", () => ({ useCopy: () => zh, StatusMessage: () => null }));
+  vi.doMock("../overlay", () => ({ WorkspacePersistentSheet: ({ children }: { children: React.ReactNode }) => el("div", null, children) }));
+  vi.doMock("next/dynamic", () => ({ default: () => ({ composerRef }: { composerRef: React.Ref<HTMLTextAreaElement> }) =>
+    el("div", null, el("button", { "data-assistant-dismiss": "" }), el("textarea", { ref: composerRef })) }));
+  const { AssistantPanel } = await import("./shell");
+  const host = doc.body.appendChild(doc.createElement("div"));
+  const root = createRoot(host as unknown as Element);
+  const render = () => act(() => root.render(el(AssistantPanel, { overlay: true, searchOpen: false, page: "overview", scopeLabel: "" })));
+  try {
+    await render();
+    expect(doc.activeElement?.nodeName).toBe("BUTTON");
+    assistant.open = false;
+    await render();
+    const sheet = host.childNodes[0];
+    sheet.hidden = true;
+    doc.body.focus();
+    assistant.open = true;
+    assistant.handoff = { sequence: 2, touch: false };
+    await render();
+    sheet.hidden = false;
+    frame.mock.calls.at(-1)![0](0);
+    expect(doc.activeElement?.nodeName).toBe("TEXTAREA");
+  } finally {
+    await act(() => root.unmount());
+    vi.doUnmock("next/dynamic");
+    vi.doUnmock("../overlay");
+    vi.doUnmock("../foundation");
+    vi.doUnmock("./context");
+  }
 });
 
 describe("retry focus handoff and reading anchor", () => {
