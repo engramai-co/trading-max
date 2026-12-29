@@ -70,6 +70,7 @@ class IntradayAccountValue(DomainModel):
     total_value_gbp: Decimal
     cash_gbp: Decimal
     investments_value_gbp: Decimal
+    unrealized_profit_loss_gbp: Decimal | None = None
     position_value_gbp: Decimal
     pie_cash_in_investments_gbp: Decimal
     position_delta_gbp: Decimal
@@ -186,6 +187,7 @@ def intraday_account_value(metrics: AccountSnapshotMetrics) -> IntradayAccountVa
         total_value_gbp=metrics.total_value_gbp,
         cash_gbp=metrics.cash_gbp,
         investments_value_gbp=metrics.investments_value_gbp,
+        unrealized_profit_loss_gbp=metrics.unrealized_profit_loss_gbp,
         position_value_gbp=metrics.position_value_gbp,
         pie_cash_in_investments_gbp=metrics.pie_cash_in_investments_gbp,
         position_delta_gbp=metrics.position_delta_gbp,

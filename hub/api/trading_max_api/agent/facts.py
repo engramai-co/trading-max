@@ -210,6 +210,10 @@ def _dates(start: Any, end: Any) -> tuple[str, str] | None:
 
 
 def _overview_time(component: dict, name: str) -> str | None:
+    if name == "unrealized_pnl_gbp" and (
+        observed := _iso_date(component.get("unrealized_pnl_as_of"))
+    ):
+        return observed
     return (_iso_date(component.get("pnl_as_of")) if "pnl" in name else None) or _iso_date(
         component.get("values_as_of")
     )

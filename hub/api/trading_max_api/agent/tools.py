@@ -1189,6 +1189,8 @@ def read_portfolio_overview(deps: AssistantDeps, args: Scoped) -> Json:
                 "basis": "broker_snapshot",
                 "values_as_of": _account_time(raw),
                 "pnl_as_of": _account_time(baseline),
+                "unrealized_pnl_as_of": _iso(raw.get("unrealized_pnl_as_of"))
+                or _account_time(baseline),
                 **_account_headline(raw),
             }
         )
