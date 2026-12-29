@@ -26,7 +26,7 @@ In production mode, requests with a disallowed `Origin` are rejected. `TRADING_M
 | `/v1/imports` | Historical Trading 212 CFD export import |
 | `/v1/profile`, `/v1/settings`, `/v1/local-workspace` | User preferences, integration credentials/tests, model route policy, assistant config and local workspace status/confirmation |
 
-Use `/v2/dashboard/lens/{view}` to see current holdings. An absent `allocationPct` means the portfolio weight is unavailable. The v1 dashboard, overview and positions views require numeric weights and replay the latest retained aligned snapshot for the same investment accounts when needed. They return 503 without one. A pinned v1 positions request never changes snapshots and returns 404 if the requested weights are unavailable.
+Use `/v2/dashboard/lens/{view}` to see current holdings. An absent `allocationPct` means the portfolio weight is unavailable. The v1 dashboard, overview, positions and look-through views replay the latest retained aligned snapshot when numeric weights are unavailable. Each investment account must match by profile, broker environment and account ID. They return 503 without one. A pinned v1 positions request never changes snapshots and returns 404 if the requested weights are unavailable.
 
 Pass `detail=summary` on dashboard lenses unless you need embedded history (`detail=full` embeds complete NAV and intraday history and can reach ~15 MB on long-running installs). Read pinned chart history from `/v1/dashboard/history` using the lens's `runId`; see [on-demand portfolio history](../architecture/interface-and-ui.md#on-demand-portfolio-history).
 

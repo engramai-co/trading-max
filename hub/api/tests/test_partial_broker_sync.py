@@ -4,7 +4,10 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 from trading_max.application import AccountSnapshotStage, BrokerSyncStage, StageRegistry
+from trading_max.application.account_selection import SELECTION_KEY
+from trading_max.application.broker_stages import broker_snapshot_key
 from trading_max.application.nav_stages import (
     AccountDayAttributionStage,
     AccountIntradayNavStage,
@@ -16,7 +19,9 @@ from trading_max.ingestion.brokers import trading212
 from trading_max.worker import LIVE_LANE_TRIGGERS, DurableWorker
 from trading_max_api.agent.deps import ALL_ACCOUNT_SCOPES, AssistantDeps
 from trading_max_api.agent.tools import Scoped, read_portfolio_overview
+from trading_max_api.app import create_app
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import Settings
 from trading_max_api.dashboard import build_dashboard_data, published_broker
 from trading_max_api.routes.system import _retained_holdings
 from trading_max_api.typed_jobs import _verified_account_evidence
@@ -381,3 +386,85 @@ def test_partial_reconciliation_retries_only_uncovered_evidence(
         assert queue.pending_account_checks() == {}
     finally:
         queue.database.close()
+
+
+@pytest.mark.parametrize(
+    ("profile", "environment", "account_id", "live", "compatible"),
+    [
+        ("invest", "demo", 100, False, False),
+        ("invest", "demo", 101, False, False),
+        ("isa", "demo", 103, False, False),
+        ("invest", "demo", 100, True, False),
+        ("invest", "live", 101, True, True),
+        ("isa", "demo", 102, False, True),
+    ],
+)
+def test_legacy_replay_checks_each_broker_identity(
+    portfolio, monkeypatch, profile, environment, account_id, live, compatible
+):
+    store, _, refresh = portfolio
+    original = Broker.snapshot_only
+
+    def changed(self, requested, **kwargs):
+        payload = original(self, requested, **kwargs)
+        if requested == profile:
+            payload["environment"] = environment
+            payload["account_summary"]["id"] = account_id
+        return payload
+
+    if live:
+        prior = refresh(0)
+    else:
+        with monkeypatch.context() as old:
+            old.setattr(Broker, "snapshot_only", changed)
+            prior = refresh(0)
+    assert prior.status == "succeeded"
+    if live and compatible:
+        prior = refresh(10, live=True)
+    if live:
+        monkeypatch.setattr(Broker, "snapshot_only", changed)
+    current = refresh(20, "isa" if profile == "invest" else "invest", live=live)
+    assert current.status == "succeeded"
+    with TestClient(
+        create_app(Settings(data_root=store.data_root, embedded_worker=False))
+    ) as client:
+        for suffix in (
+            "",
+            "/lens/overview",
+            "/lens/holdings-positions",
+            "/lens/holdings-lookthrough",
+        ):
+            result = client.get("/v1/dashboard" + suffix)
+            assert result.status_code == (200 if compatible else 503)
+            if compatible:
+                if suffix:
+                    assert result.json()["runId"] == prior.snapshot_run_id
+                if suffix == "/lens/holdings-lookthrough":
+                    continue
+                assert result.json()["totalValueGbp"] == (240 if live else 220)
+                assert all(row["allocationPct"] is not None for row in result.json()["holdings"])
+        latest = client.get("/v2/dashboard/lens/holdings-positions").json()
+        assert latest["runId"] == current.snapshot_run_id
+        assert all("allocationPct" not in row for row in latest["holdings"])
+
+
+@pytest.mark.parametrize("missing_raw", [True, False])
+def test_legacy_replay_requires_the_published_scope_and_source(portfolio, missing_raw):
+    store, _, refresh = portfolio
+    assert refresh(0).status == "succeeded"
+    assert refresh(10, "isa").status == "succeeded"
+    snapshots = store.immutable_snapshots
+    refs = {ref.key: ref for ref in snapshots.latest().manifest.artifacts}
+    if missing_raw:
+        del refs[broker_snapshot_key("isa", intraday=False)]
+    else:
+        refs[SELECTION_KEY] = store.immutable_artifacts.put_json(
+            key=SELECTION_KEY, payload={"profiles": ["invest"]}
+        ).ref
+    current = snapshots.publish(scope="accounts", source="test", artifacts=list(refs.values()))
+    with TestClient(
+        create_app(Settings(data_root=store.data_root, embedded_worker=False))
+    ) as client:
+        assert client.get("/v1/dashboard/lens/holdings-positions").status_code == 503
+        latest = client.get("/v2/dashboard/lens/overview").json()
+        assert latest["runId"] == current.manifest.run_id

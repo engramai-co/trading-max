@@ -85,9 +85,7 @@ def test_overview_serializes_fund_flags_after_live_positions_replace_snapshot_po
         )
     )
     with TestClient(app) as client:
-        legacy = client.get("/v1/dashboard/lens/overview?detail=summary").json()
-        assert legacy["runId"] == previous.manifest.run_id
-        assert {row["ticker"] for row in legacy["holdings"]} == {"BE", "XUSE"}
+        assert client.get("/v1/dashboard/lens/overview?detail=summary").status_code == 503
         response = client.get("/v2/dashboard/lens/overview?detail=summary")
 
     assert response.status_code == 200

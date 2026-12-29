@@ -32,7 +32,10 @@ unavailable data. A verified empty account can show zero.
 The v2 dashboard lens omits unknown weights. The web client opts into v2
 and rejects cached v1 query data. For v1 responses that require numeric
 weights, replay one complete aligned publication with the same investment
-accounts, including its identifiers, balances and holdings. A pinned
+accounts, including its identifiers, balances and holdings. Require matching
+account selections and verify each profile’s environment and account ID
+against the raw broker artifacts that supplied its balances. Missing proof
+disables replay. The legacy look-through lens follows the same run. A pinned
 citation can only use its own publication.
 
 Isolate export download failures and live broker errors per account. A partial

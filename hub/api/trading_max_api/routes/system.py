@@ -23,6 +23,8 @@ from trading_max.analytics.review_evidence import (
     InvestmentReviewEvidence,
     ReviewRules,
 )
+from trading_max.application.account_selection import ACCOUNT_PROFILES, SELECTION_KEY
+from trading_max.application.broker_stages import broker_snapshot_key
 from trading_max.application.decision_stages import REVIEW_EVIDENCE_KEY
 from trading_max.infrastructure import (
     ArtifactIntegrityError,
@@ -30,6 +32,7 @@ from trading_max.infrastructure import (
     get_runtime_build_info,
     get_sqlite_runtime_info,
 )
+from trading_max.ingestion.brokers.trading212 import Trading212IdentityError, account_identity
 from trading_max.research.calendars.refresh import MACRO_KEY, MACRO_STATUS_KEY
 from trading_max.research.news import NEWS_KEY, NEWS_STATUS_KEY
 
@@ -76,7 +79,7 @@ from ..models import (
     SnapshotManifest,
     SqliteRuntimeStatus,
 )
-from ..projections.broker import positions_observed_at
+from ..projections.broker import broker_observed_at, positions_observed_at
 from ..projections.day_change import within_trading_days
 from ..projections.range_attribution import range_attribution
 from ..projections.values import number_value
@@ -614,9 +617,74 @@ def readiness(request: Request) -> ReadinessResponse:
     )
 
 
+def _published_identities(store: ArtifactStore, run: str, accounts: dict, status: dict):
+    try:
+        selection = store.read_json(run, SELECTION_KEY)
+        selected = set(selection["profiles"]).union(selection.get("sync_errors", {}))
+        profiles = {code: profile for code, profile in ACCOUNT_PROFILES if profile in selected}
+        canonical = store.read_json(run, "account/broker_snapshot_metrics.json")["accounts"]
+        if (
+            not profiles
+            or set(profiles.values()) != selected
+            or profiles.keys() != accounts.keys()
+            or canonical.keys() != accounts.keys()
+            or (status and status.keys() != accounts.keys())
+        ):
+            return None
+        identities = {}
+        for code, profile in profiles.items():
+            key = broker_snapshot_key(profile, intraday=False)
+            _, ref = store.artifact_path(run, key)
+            raw = store.read_json(run, key)
+            source = f"artifact:{store.artifact_id(ref)}"
+            if (
+                not ref.verified
+                or raw["profile"] != profile
+                or canonical[code]["profile"] != profile
+                or canonical[code]["source"] != source
+                or accounts[code]["profile"] != profile
+            ):
+                return None
+            identity = account_identity(raw["environment"], raw["account"]["account_id"])
+            if accounts[code]["source"] != source:
+                live_key = broker_snapshot_key(profile, intraday=True)
+                _, live_ref = store.artifact_path(run, live_key)
+                live = store.read_json(run, live_key)
+                if (
+                    accounts[code]["source"] != f"artifact:{store.artifact_id(live_ref)}"
+                    or account_identity(live["environment"], live["account_summary"]["id"])
+                    != identity
+                ):
+                    return None
+                raw = live
+            stamp = broker_observed_at(raw)
+            if (
+                not stamp
+                or stamp != broker_observed_at(accounts[code])
+                or identity in identities.values()
+            ):
+                return None
+            identities[code] = identity
+        return identities
+    except (
+        OSError,
+        KeyError,
+        TypeError,
+        ValueError,
+        Trading212IdentityError,
+        ArtifactIntegrityError,
+        SnapshotIntegrityError,
+    ):
+        return None
+
+
 def _previous_aligned_run(
-    store: ArtifactStore, manifest: SnapshotManifest, codes: set[str]
+    store: ArtifactStore, manifest: SnapshotManifest, status: dict
 ) -> str | None:
+    current = published_broker(store, manifest.run_id)
+    identities = _published_identities(store, manifest.run_id, current["accounts"], status)
+    if not identities:
+        return None
     for candidate in store.iter_manifests():
         if candidate.created_at >= manifest.created_at:
             continue
@@ -624,12 +692,14 @@ def _previous_aligned_run(
             broker = published_broker(store, candidate.run_id)
             status = published_account_status(store, candidate)
             if (
-                broker["accounts"].keys() == codes
+                broker["accounts"].keys() == identities.keys()
                 and positions_aligned(broker, status)
                 and (
                     broker_totals(broker)["total_value_gbp"]
                     or not any(row.get("positions") for row in broker["accounts"].values())
                 )
+                and _published_identities(store, candidate.run_id, broker["accounts"], status)
+                == identities
             ):
                 return candidate.run_id
         except (FileNotFoundError, ArtifactIntegrityError, SnapshotIntegrityError):
@@ -648,10 +718,8 @@ def _legacy_dashboard(
     status = published_account_status(store, manifest)
     if not data.holdings and positions_aligned(published_broker(store, manifest.run_id), status):
         return manifest, data
-    codes = {row.code for row in data.accounts if row.is_investable}
-    codes.update(status)
     run = state.retained_lenses.get_or_compute(
-        ("aligned", manifest.run_id), lambda: _previous_aligned_run(store, manifest, codes)
+        ("aligned", manifest.run_id), lambda: _previous_aligned_run(store, manifest, status)
     )
     if not run:
         raise HTTPException(503, "Aligned holdings unavailable")
@@ -869,7 +937,7 @@ def dashboard_lens(
             research_as_of="",
             cited_account=CitedAccountBalance(scope=account_scope, as_of=as_of, **record),
         )
-    if legacy and view in {"overview", "holdings-positions"}:
+    if legacy and view in {"overview", "holdings-positions", "holdings-lookthrough"}:
         manifest, dashboard_data = _legacy_dashboard(request, manifest, detail != "summary")
     else:
         dashboard_data = request.app.state.cached_dashboard(

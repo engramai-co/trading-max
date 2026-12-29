@@ -48,7 +48,6 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
     app = create_app(Settings(data_root=store.data_root, embedded_worker=False))
     with TestClient(app) as client:
         baseline = client.get(LEGACY).json()
-        aggregate = client.get("/v1/dashboard").json()
         assert baseline["runId"] == base_run
         for day, value, retained in [(2, 125, True), (3, 100, True), (4, 110, False)]:
             status = {
@@ -63,15 +62,15 @@ def test_partial_holdings_keep_last_aligned_balance_until_recovery(
             pin = {"run_id": run, "detail": "summary"}
             live = client.get(PATH).json()
             cited = client.get(PATH, params=pin).json()
-            legacy = client.get(LEGACY).json()
+            legacy = client.get(LEGACY)
             if retained:
-                assert legacy == baseline
-                assert client.get("/v1/dashboard/lens/overview").json()["runId"] == base_run
-                assert client.get("/v1/dashboard").json() == aggregate
+                assert legacy.status_code == 503
+                assert client.get("/v1/dashboard/lens/overview").status_code == 503
+                assert client.get("/v1/dashboard").status_code == 503
                 assert client.get(LEGACY, params=pin).status_code == 404
                 assert client.get(PATH, params=pin).json() == cited
             else:
-                assert legacy == live
+                assert legacy.json() == live
                 assert client.get(LEGACY, params=pin).json() == cited
             selected = client.get(PATH, params={**pin, "account": "A"}).json()
             overview = client.get("/v1/dashboard/lens/overview", params=pin).json()
