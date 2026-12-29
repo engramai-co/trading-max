@@ -1146,8 +1146,12 @@ class ManagedAccountStore:
     def read_cash_transactions(self) -> list[dict[str, Any]]:
         """Read the cached official cash-movement feed for this profile."""
 
+        items, _ = self.read_cash_history()
+        return items
+
+    def read_cash_history(self) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
         if not self.cash_transactions_path.is_file():
-            return []
+            return [], {}
         try:
             payload = json.loads(self.cash_transactions_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
@@ -1155,7 +1159,13 @@ class ManagedAccountStore:
         items = payload.get("items") if isinstance(payload, dict) else None
         if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
             raise Trading212ExportError("cached cash transaction history has invalid items")
-        return items
+        currencies = payload.get("reference_currencies", {})
+        if not isinstance(currencies, dict) or not all(
+            isinstance(values, list) and all(isinstance(value, str) for value in values)
+            for values in currencies.values()
+        ):
+            raise Trading212ExportError("cached cash transaction history has invalid currencies")
+        return items, currencies
 
     def write_cash_transactions(
         self,

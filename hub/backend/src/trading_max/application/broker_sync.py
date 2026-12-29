@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -363,20 +363,37 @@ class Trading212BrokerSync:
             )
             cash_reader = getattr(client, "cash_transactions", None)
             cash_transactions: list[dict] | None = None
-            observed_cash_currencies: Mapping[str, Iterable[str]] | None = None
+            observed_cash_currencies: dict[str, list[str]] = {}
             if callable(cash_reader):
-                cached_cash_transactions = store.read_cash_transactions()
+                cached_cash_transactions, observed_cash_currencies = store.read_cash_history()
+                recheck_conflicts = (
+                    not snapshot.positions
+                    and request.complete_history
+                    and bool(observed_cash_currencies)
+                )
                 known_references = frozenset(
                     str(item.get("reference") or "")
                     for item in cached_cash_transactions
                     if item.get("reference")
                 )
                 new_cash_transactions = cash_reader(
-                    stop_references=known_references,
+                    stop_references=frozenset() if recheck_conflicts else known_references,
                 )
+                if recheck_conflicts:
+                    refreshed = {
+                        str(item.get("reference") or "").strip() for item in new_cash_transactions
+                    }
+                    cached_cash_transactions = [
+                        item
+                        for item in cached_cash_transactions
+                        if str(item.get("reference") or "").strip() not in refreshed
+                    ]
+                    for reference in refreshed:
+                        observed_cash_currencies.pop(reference, None)
                 raw_observed = getattr(client, "last_cash_transaction_currencies", None)
-                if isinstance(raw_observed, Mapping):
-                    observed_cash_currencies = raw_observed
+                if not snapshot.positions and isinstance(raw_observed, Mapping):
+                    for reference, values in raw_observed.items():
+                        observed_cash_currencies.setdefault(reference, []).extend(values)
                 cash_transactions = [*new_cash_transactions, *cached_cash_transactions]
 
             existing_path, existing_start, existing_end, component_report_ids = (
@@ -461,7 +478,7 @@ class Trading212BrokerSync:
                 if not snapshot.positions:
                     store.write_cash_transactions(
                         cash_transactions,
-                        observed_currencies=observed_cash_currencies or {},
+                        observed_currencies=observed_cash_currencies,
                     )
                 else:
                     store.write_cash_transactions(cash_transactions)
