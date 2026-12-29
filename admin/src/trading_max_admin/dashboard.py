@@ -20,7 +20,7 @@ from .performance import bars, bound, percentile, spending
 from .storage import GB, INVENTORY_FRESH, change, size
 from .store import CHANGE_LABELS, DAY, FRESH, latest, reader, snapshot
 from .transport import credential
-from .trends import calendar_edges, intervals
+from .trends import SINGLE_EVENTS, calendar_edges, intervals, is_recovered
 
 ZONE = ZoneInfo("Asia/Taipei")
 STYLE = Path(__file__).with_name("styles.css").read_text()
@@ -42,7 +42,7 @@ def fmt(value, pattern="%m/%d %H:%M"):
     return datetime.fromtimestamp(value, ZONE).strftime(pattern) if value else "尚无记录"
 
 
-def headline(fault, checks, active, lost, evaluated):
+def headline(fault, checks, active, lost, evaluated, today_events):
     if fault and fault != "partial":
         title, action = FAULTS[fault]
         if not evaluated and fault == "silent":
@@ -77,6 +77,13 @@ def headline(fault, checks, active, lost, evaluated):
             "unknown",
             "有旧记录无法确认是否恢复",
             "重新同步后没有收到这些问题的结果，请核对下方的记录。",
+        )
+    if today_events:
+        return (
+            "当前检查通过",
+            "good",
+            "当前检查通过",
+            f"今天记录到 {today_events} 次请求异常，请核对后续请求。",
         )
     return "运行正常", "good", "运行正常", "当前没有待处理的问题。"
 
@@ -135,9 +142,10 @@ def history(title, rows, *, gap=False):
                 if gap
                 else f"<code>最后确认 {fmt(row['confirmed'])} · {escape(row['id'])}</code>"
             )
-            records.append(
-                f"""<li>{fmt(row["started"])} 至 {fmt(row["ended"])} · {elapsed(row["ended"] - row["started"])}{meta}</li>"""
-            )
+            timing = fmt(row["started"])
+            if gap or is_recovered(row):
+                timing += f" 至 {fmt(row['ended'])} · {elapsed(row['ended'] - row['started'])}"
+            records.append(f"<li>{timing}{meta}</li>")
         label = f"{title}-{len(entries)}"
         entries.append(f"""<li><details><summary><strong id="{label}">{name}</strong>
         <span class="when">{len(occurrences)} 次 · 最近 {fmt(recent["ended"])}</span></summary>
@@ -414,22 +422,32 @@ def render(path, now):
         fault = "stale"
     blind = fault not in (None, "partial")
     active = sorted((r for r in issues if r["ended"] is None and not r["lost"]), key=priority)
+    pending = []
+    if fault == "partial":
+        pending = [r for r in active if r["confirmed"] < evaluated]
+        active = [r for r in active if r["confirmed"] >= evaluated]
+        if pending:
+            active.sort(key=lambda r: r["code"] != "diagnostics_rule_failed")
     lost = [row for row in issues if row["lost"]]
     checks = [
         (title, "unknown" if blind or last[column] not in SAFETY_LABELS else last[column])
         for column, title in SAFETY_CHECKS
     ]
-    status, tone, title, action = headline(fault, checks, active, lost, evaluated)
+    single = [r for r in issues if r["ended"] is not None and r["code"] in SINGLE_EVENTS]
+    status, tone, title, action = headline(
+        fault, checks, active, lost, evaluated, sum(r["started"] >= boundary for r in single)
+    )
     notice = ""
-    if not blind and (active or any(state == "degraded" for _, state in checks)):
+    if not blind and not pending and (active or any(state == "degraded" for _, state in checks)):
         if fault == "partial":
             notice = "<p class='unknown'>本轮有检查未完成，以下只列出已确认的问题。</p>"
         elif any(state == "unknown" for _, state in checks):
             notice = "<p class='unknown'>部分运行防护状态未知。</p>"
-    closed = sorted((r for r in issues if r["ended"]), key=lambda r: r["ended"], reverse=True)
+    closed = sorted((r for r in issues if is_recovered(r)), key=lambda r: r["ended"], reverse=True)
     today = [r for r in closed if r["ended"] >= boundary]
     older = closed[len(today) :]
-    past = history("今天已恢复", today) + history("此前已恢复", older)
+    past = history("单次事件", single)
+    past += history("今天已恢复", today) + history("此前已恢复", older)
     past += history("监控恢复", gaps[::-1], gap=True)
     return f"""<!doctype html><html lang="zh-Hans"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -441,14 +459,15 @@ def render(path, now):
     <div class="columns"><div>
     {trends(issues, coverage, current, week_start) if last else ""}
     {incidents("上次检查时未恢复" if blind else "当前问题", active, current, blind)}
+    {incidents("本轮待确认", pending, current, True)}
     {incidents("无法确认是否恢复", lost, current, blind)}
     {performance_section(perf, current)}
     </div>
     <aside>{disk_section(storage, current, blind) if last else ""}
     {recurring(issues, week_start, current)}{safety_section(checks)}
     {settings_section(changes)}</aside>
-    <section><h2>恢复记录 <span>近 30 天</span></h2>
-    {past or '<p class="muted">暂无恢复记录</p>'}</section>
+    <section><h2>事件记录 <span>近 30 天</span></h2>
+    {past or '<p class="muted">暂无事件记录</p>'}</section>
     </div></main></body></html>""".encode()
 
 

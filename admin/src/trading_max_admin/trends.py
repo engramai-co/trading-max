@@ -5,6 +5,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from itertools import pairwise
 
+SINGLE_EVENTS = {"model_spend_limit", "assistant_turn_failed", "assistant_tool_partial_failure"}
+
+
+def is_recovered(row):
+    return row["ended"] is not None and row["code"] not in SINGLE_EVENTS
+
 
 @dataclass(frozen=True)
 class Interval:
@@ -32,7 +38,7 @@ def calendar_edges(start, end, zone):
 
 def intervals(issues, gaps, edges):
     starts = sorted(r["started"] for r in issues)
-    ends = sorted(r["ended"] for r in issues if r["ended"] is not None)
+    ends = sorted(r["ended"] for r in issues if is_recovered(r))
     return [
         Interval(
             start,

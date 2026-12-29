@@ -102,9 +102,13 @@ def record(db, now, *, batch=None, fault=None, resync=False):
     previous = latest(db)
     with db:
         if batch:
-            for key, *fields, count, end in batch.updates.values():
+            for key, row in batch.updates.items():
+                if row is None:
+                    db.execute("DELETE FROM issues WHERE id=?", (key,))
+                    continue
+                *fields, count, end = row
                 db.execute(
-                    "INSERT OR REPLACE INTO issues VALUES (?,?,?,?,?,?,?,NULL)", (key, *fields, end)
+                    "INSERT OR REPLACE INTO issues VALUES (?,?,?,?,?,?,?,NULL)", (*fields, end)
                 )
                 if count is None:
                     db.execute("DELETE FROM stale_prices WHERE id=?", (key,))
@@ -163,6 +167,8 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 batch is not None and batch.changes is not None,
             ),
         ).lastrowid
+        if resync:
+            db.execute("PRAGMA user_version=1")
         db.execute("DELETE FROM rounds WHERE observed < ? AND id != ?", (now - 30 * DAY, seq))
     return seq
 

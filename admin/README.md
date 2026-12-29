@@ -9,7 +9,14 @@ failures and price alerts come before research data. Expand a row to see its
 diagnostic key and timestamps in Taipei time. The trend shows the last 24 hours
 or seven Taipei dates including today. Bars count incident starts. Expand for
 recoveries and probe gaps per interval. Stripes mark incomplete checks, not
-service downtime. The 30-day history separates service and monitoring recoveries.
+service downtime. During partial checks the dashboard separates older alerts
+from issues confirmed in this round and shows each pending alert's last confirmation.
+
+The dashboard and weekly email count budget refusals, failed turns and
+unrecovered tool failures as single events. Only a successful retry counts
+as a MaxAI recovery. Refusals are deduplicated per budget period. The probe
+removes superseded restart IDs and replays retained Hub history once on upgrade.
+An interrupted replay keeps the old cursor and retries from the beginning.
 
 The dashboard lists the eight most recent sensitive Settings changes in 30
 days. The weekly email counts each change type in the previous London week.

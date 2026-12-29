@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,7 +18,7 @@ from .performance import read_performance, spending
 from .storage import Storage, change, read_storage, size
 from .store import CHANGE_LABELS, reader, recovered_gaps, writer
 from .transport import credential
-from .trends import Interval, calendar_edges, intervals
+from .trends import Interval, calendar_edges, intervals, is_recovered
 
 LONDON = ZoneInfo("Europe/London")
 
@@ -92,14 +92,14 @@ def settings_summary(db, start, end):
 
 
 def summary(db, start, end):
-    active, lost, recovered = [], [], []
+    active, lost, recovered, single = [], [], [], []
     for row in db.execute(
         """SELECT * FROM issues LEFT JOIN stale_prices USING (id)
            WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
         (end, end, start),
     ):
         if row["ended"] is not None and row["ended"] < end:
-            recovered.append(row)
+            (recovered if is_recovered(row) else single).append(row)
         elif row["lost"] is not None and row["lost"] < end:
             lost.append(row)
         else:
@@ -135,6 +135,9 @@ def summary(db, start, end):
     elif report.api_errors:
         headline = "上周有请求返回 5xx"
         lead = "周末运行防护检查已通过。请核对发生错误的接口。"
+    elif single:
+        headline = f"上周记录到 {len(single)} 次请求异常"
+        lead = "单次事件只记录当时的结果，请核对后续请求。"
     elif recovered:
         headline = f"{len(recovered)} 次异常已恢复"
         lead = "截至周末没有待处理的问题。"
@@ -172,6 +175,9 @@ def summary(db, start, end):
             for label, failed, total in report.api_errors
         ]
         sections.append(("请求错误", errors))
+    if single:
+        events = Counter(guidance(r).title for r in single)
+        sections.append(("单次事件", [(name, f"{n} 次") for name, n in events.items()]))
     if recovered:
         groups = defaultdict(list)
         for row in recovered:
@@ -196,9 +202,11 @@ def summary(db, start, end):
         sections.append(
             ("监控覆盖", [(f"{len(gaps)} 段检查不完整，合计 {elapsed(missing)}", detail)])
         )
-    days = intervals(active + lost + recovered, gaps, calendar_edges(start, end, LONDON))
+    days = intervals(active + lost + recovered + single, gaps, calendar_edges(start, end, LONDON))
     new = sum(d.opened for d in days)
-    counts = [f"新增 {new} 次", f"已恢复 {len(recovered)} 次"]
+    counts = [f"新增 {new} 次"]
+    if recovered or not single:
+        counts.append(f"已恢复 {len(recovered)} 次")
     if lost:
         counts.append(f"待核实 {len(lost)} 项")
     lines = report.alerts or ["可比项目未触发提醒" if report.compared else "耗时样本不足，无法比较"]
