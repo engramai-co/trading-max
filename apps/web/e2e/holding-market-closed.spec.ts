@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { prepareHistory } from "../lib/portfolio/prepared";
-import type { Holding } from "../lib/types";
+import type { AccountSummary, Holding } from "../lib/types";
 
 const day = "2026-11-26";
 const brokerAsOf = day + "T17:30:00Z";
@@ -480,11 +480,28 @@ test("WebKit landscape confines direct holdings to their own scroll region", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(845);
 });
 
+test("an absent ISA shows missing data without reporting zero or empty holdings", async ({ page }) => {
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await syntheticHoldings(page);
+  await page.goto("/holdings?account=B");
+  const summary = page.locator(".mx-holdings-summary");
+  await expect(summary).toContainText("This snapshot has no data for this account.");
+  await expect(summary).not.toContainText("£0.00");
+  await expect(page.getByRole("heading", { name: "No holdings in this account" })).toHaveCount(0);
+});
+
 test("direct filters announce results and restore the search focus when cleared", async ({ page, isMobile }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
-  await syntheticHoldings(page);
+  const emptyIsa = {
+    code: "B", name: "Stocks ISA", profile: "isa", accountType: "investable", isInvestable: true,
+    asOf: brokerAsOf, navQuality: "synthetic_market_nav", totalValueGbp: 0, cashGbp: 0, investedGbp: 0,
+    totalCostGbp: 0, realizedPnlGbp: 0, unrealizedPnlGbp: 0, netExternalFlowsGbp: 0, capitalDeltaGbp: 0,
+    dailyReturn: null, twr: null,
+  } satisfies AccountSummary;
+  await syntheticHoldings(page, { ...lens, accounts: [...lens.accounts, emptyIsa] });
   await page.goto("/holdings");
 
   const search = page.getByRole("searchbox", { name: "Filter holdings" });
@@ -540,6 +557,7 @@ test("direct filters announce results and restore the search focus when cleared"
   await expect(invested).toHaveText("£0.00");
   await expect(invested).toHaveCSS("animation-name", "mx-fade");
   await expect(invested).toHaveCSS("animation-duration", "0.16s");
+  await expect(page.getByRole("heading", { name: "No holdings in this account" })).toBeVisible();
 });
 
 test("the earnings date exposes its research snapshot from a holding detail", async ({ page }) => {
