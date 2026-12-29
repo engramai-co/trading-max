@@ -22,7 +22,7 @@ Owner decision decouples operational monitoring from the product UI: the Hub eva
    - Research and dashboard cache warmers wait for the initial evaluation to finish, up to one round budget. With default timings, cold artifact verification can take 38 seconds under contention. Only the first scheduled round uses the existing 45-second ceiling. Subsequent rounds return to 24 seconds, with no overlapping catch-up scans. HTTP requests and scheduled checks start immediately.
    - A failing, timed-out, or unobservable rule records `diagnostics_rule_failed` on `rule:<rule_name>`, preserves that rule's previously confirmed active issues instead of falsely resolving them, and never affects other rules or product routes.
    - Impact is a fixed three-value enum (`outage`, `degraded`, `minor`), and subjects match `^[a-z0-9]+:[a-z0-9_.-]+$` with zero financial or user-private data.
-   - For partial `source:performance` coverage caused solely by stale closes, the Hub counts distinct affected tickers across accounts. Outages and mixed failures keep their original guidance. Admin stores counts separately so the previous probe can still write eight-column issue rows. Only the optional positive `stalePriceCount` leaves the Hub. Tickers and close dates stay local. The dashboard and weekly email show the count and seven-day threshold when present and keep the usual guidance otherwise. A [nullable column](../../hub/backend/src/trading_max/diagnostics/migrations/0004_stale_price_count.sql) preserves the issue identity and lets older readers ignore the count.
+   - For partial `source:performance` coverage caused solely by stale closes, the Hub counts distinct affected tickers across accounts. Outages and mixed failures keep their original guidance. Admin stores counts separately so the previous probe can still write eight-column issue rows. Only the optional positive `stalePriceCount` leaves the Hub. Tickers and close dates stay local. Admin retains prior counts and missing readings by incident ID and confirmation time for 30 days. The dashboard uses the current count. The weekly email uses the last confirmation before London's Monday cutoff and omits the count if unavailable. A [nullable column](../../hub/backend/src/trading_max/diagnostics/migrations/0004_stale_price_count.sql) preserves the issue identity and lets older readers ignore the count.
    - Fixed `DiagnosticIssueCode` catalog exported in [`contracts/openapi.json`](../../contracts/openapi.json):
      - `data_source_stale` — enabled MON-4 source in `stale` or `never_succeeded`, using lock-free read-only views over snapshots, watchlist, alerts, sector boards, schedulers, non-secret `integration_settings`, and `get_profile().assistant_enabled`.
      - `data_source_partial` — enabled MON-4 source in `partial` coverage.
@@ -63,8 +63,9 @@ Owner decision decouples operational monitoring from the product UI: the Hub eva
    local calendar week. Only weeks without incidents, degraded or unknown
    runtime checks, or visibility gaps qualify for 上周未发现异常.
    With no prior sample, a first sample over six minutes late
-   leaves the entire prefix unobserved. Otherwise silence beyond the probe's
-   six-minute freshness limit counts as a gap, including at week end. Failed,
+   leaves the entire prefix unobserved. Coverage ends six minutes after the
+   earlier of probe observation and Hub evaluation. Reading an unchanged
+   evaluation cannot extend coverage through the week boundary. Failed,
    partial or unconfirmed rounds count until a good read or the cutoff.
    Before each Resend call SQLite reserves one of two attempts per ISO week.
    This bounds duplicates even if writing the successful receipt fails, at

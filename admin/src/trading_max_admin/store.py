@@ -76,6 +76,10 @@ def writer(path: Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS stale_prices (
             id TEXT PRIMARY KEY, stale_price_count INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS stale_price_history (
+            id TEXT NOT NULL, confirmed INTEGER NOT NULL, stale_price_count INTEGER,
+            PRIMARY KEY(id, confirmed)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, code TEXT NOT NULL, subject TEXT NOT NULL,
             impact TEXT NOT NULL, started INTEGER NOT NULL, confirmed INTEGER NOT NULL,
@@ -107,6 +111,13 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                     db.execute("DELETE FROM issues WHERE id=?", (key,))
                     continue
                 *fields, count, end = row
+                if fields[2] == "source:performance":
+                    db.execute(
+                        """INSERT OR REPLACE INTO stale_price_history
+                           SELECT id, confirmed, stale_price_count
+                           FROM issues LEFT JOIN stale_prices USING (id) WHERE id=?""",
+                        (key,),
+                    )
                 db.execute(
                     "INSERT OR REPLACE INTO issues VALUES (?,?,?,?,?,?,?,NULL)", (*fields, end)
                 )
@@ -145,6 +156,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
         db.execute("DELETE FROM installation_sizes WHERE measured < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM settings_changes WHERE at < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM issues WHERE coalesce(ended,lost) < ?", (now - 30 * DAY,))
+        db.execute("DELETE FROM stale_price_history WHERE confirmed < ?", (now - 30 * DAY,))
         db.execute("DELETE FROM stale_prices WHERE id NOT IN (SELECT id FROM issues)")
         prev_map = dict(previous) if previous else {}
         host_guard, api_sqlite, worker_sqlite = (
@@ -176,20 +188,22 @@ def record(db, now, *, batch=None, fault=None, resync=False):
 def recovered_gaps(db, *, window=None):
     recovered = []
     gap = None
-    previous = None
-    query = "SELECT observed, fault, visible FROM rounds"
+    expires = None
+    reason = "silent"
+    query = "SELECT observed, coalesce(evaluated, observed), fault, visible FROM rounds"
     if window:
         start, end = window
         rows = db.execute(query + " WHERE observed < ? ORDER BY id", (end,))
-        rounds = chain(rows, [(end, None, True)])
+        rounds = chain(rows, [(end, end, None, True)])
     else:
         rounds = db.execute(query + " ORDER BY id")
-    for observed, fault, visible in rounds:
-        if window and previous is None and observed > start + FRESH:
+    for observed, evaluated, fault, visible in rounds:
+        if window and expires is None and observed > start + FRESH:
             gap = {"started": start, "fault": "silent"}
-        if gap is None and previous is not None and observed - previous > FRESH:
-            gap = {"started": previous + FRESH, "fault": "silent"}
-        previous = observed
+        if gap is None and expires is not None and observed > expires:
+            gap = {"started": expires, "fault": reason}
+        expires = min(observed, evaluated) + FRESH
+        reason = "stale" if evaluated < observed else "silent"
         if fault == "partial" and not window:
             fault = None
         if not visible and not fault:

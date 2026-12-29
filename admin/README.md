@@ -99,6 +99,10 @@ Activation enables a persistent Monday 09:00 Europe/London timer. Without
 the encrypted credential the service skips delivery. The report covers the
 previous London Monday through Sunday. The subject describes the week at
 close. HTML and plain text share the same daily counts and private link.
+Stale price counts use the last confirmation before the London cutoff.
+The dashboard shows the latest count. If the earlier count is unavailable,
+the email omits it. Coverage expires six minutes after the earlier of the
+probe read and Hub evaluation, even when the probe keeps reading the same round.
 Disk figures compare the first and last readings within that London week.
 They include the lowest observed free space and the largest directory increase.
 In both views, `*` marks counts from incomplete observations and `—` means

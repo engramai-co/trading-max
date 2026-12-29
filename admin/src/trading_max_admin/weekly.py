@@ -94,9 +94,13 @@ def settings_summary(db, start, end):
 def summary(db, start, end):
     active, lost, recovered, single = [], [], [], []
     for row in db.execute(
-        """SELECT * FROM issues LEFT JOIN stale_prices USING (id)
-           WHERE started < ? AND coalesce(ended, lost, ?) >= ? ORDER BY started, code""",
-        (end, end, start),
+        """SELECT i.*, CASE WHEN i.confirmed < :end THEN stale_prices.stale_price_count
+                  ELSE (SELECT stale_price_count FROM stale_price_history
+                        WHERE id=i.id AND confirmed < :end ORDER BY confirmed DESC LIMIT 1)
+                  END AS stale_price_count
+           FROM issues i LEFT JOIN stale_prices USING (id)
+           WHERE started < :end AND coalesce(ended, lost, :end) >= :start ORDER BY started, code""",
+        {"start": start, "end": end},
     ):
         if row["ended"] is not None and row["ended"] < end:
             (recovered if is_recovered(row) else single).append(row)
