@@ -12,13 +12,12 @@ from datetime import date, datetime, timedelta
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-import exchange_calendars as xcals
 import pandas as pd
 from exchange_calendars.exchange_calendar_xshg import XSHGExchangeCalendar
 from trading_max.infrastructure.sector_prices import SparkSeries
 from trading_max.research.calendar import market_calendar
 
-from .india_sessions import INDIA_END, INDIA_START, INDIAN_EXCHANGES, india_sessions
+from .india_sessions import INDIAN_EXCHANGES, india_calendar_known, india_sessions
 from .sector_models import SectorMarketCode, SectorSessionWindow
 
 
@@ -74,15 +73,48 @@ def sessions_between(
     return exchange_sessions(MARKETS[market].calendar, start, end)
 
 
-XSHG_START = XSHGExchangeCalendar.bound_min().date()
-XSHG_END = XSHGExchangeCalendar.bound_max().date()
+class _ShanghaiCalendar(XSHGExchangeCalendar):
+    @classmethod
+    def precomputed_holidays(cls) -> pd.DatetimeIndex:
+        closures = pd.to_datetime(
+            [
+                "2027-01-01",
+                "2027-02-05",
+                "2027-02-08",
+                "2027-02-09",
+                "2027-02-10",
+                "2027-02-11",
+                "2027-02-12",
+                "2027-04-05",
+                "2027-05-03",
+                "2027-05-04",
+                "2027-05-05",
+                "2027-06-09",
+                "2027-09-15",
+                "2027-10-01",
+                "2027-10-04",
+                "2027-10-05",
+                "2027-10-06",
+                "2027-10-07",
+            ]
+        )
+        return super().precomputed_holidays().union(closures)
+
+
+XSHG_START = _ShanghaiCalendar.bound_min().date()
+XSHG_END = _ShanghaiCalendar.bound_max().date()
+
+
+@lru_cache(maxsize=1)
+def _shanghai_calendar() -> _ShanghaiCalendar:
+    return _ShanghaiCalendar(start=XSHG_START, end=XSHG_END)
 
 
 def calendar_known(name: str, timezone: str, now: datetime) -> bool:
     if name == "XSHG":
         return XSHG_START <= now.astimezone(ZoneInfo(timezone)).date() <= XSHG_END
     if name in INDIAN_EXCHANGES:
-        return INDIA_START <= now.astimezone(ZoneInfo(timezone)).date() <= INDIA_END
+        return india_calendar_known(name, now)
     return True
 
 
@@ -97,7 +129,7 @@ def exchange_sessions(
         return india_sessions(name, start, end)
     name = "XTAI" if name == "ROCO" else name
     if name == "XSHG":
-        calendar = xcals.get_calendar(name, start=XSHG_START, end=XSHG_END)
+        calendar = _shanghai_calendar()
     else:
         calendar = market_calendar(name, start.year, end.year, buffer_years=buffer_years)
     schedule = calendar.schedule.loc[pd.Timestamp(start) : pd.Timestamp(end)]

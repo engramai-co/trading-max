@@ -137,7 +137,7 @@ def test_new_sector_routes_and_exchange_clocks(tmp_path, market, exchange, opene
         session = next(row for row in status["sessions"] if row["date"] == "2026-11-13")
         assert (session["open"], session["close"]) == (opened, closed)
         if market == "in":
-            monitor._now = lambda: datetime(2027, 1, 1, 6, tzinfo=UTC)
+            monitor._now = lambda: datetime(2028, 1, 3, 6, tzinfo=UTC)
             payload = client.get("/v1/sectors?market=in").json()
             status = next(row for row in payload["markets"] if row["market"] == "in")
             assert status["calendarKnown"] is False

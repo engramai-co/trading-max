@@ -373,6 +373,23 @@ def _close(today: dict[str, float], symbol: str) -> dict[str, float]:
     return {"close": today[symbol]} if symbol in today else {}
 
 
+def test_india_refresh_after_new_year(tmp_path: Path) -> None:
+    opened = datetime(2027, 1, 4, 3, 45, tzinfo=UTC)
+    now = datetime(2027, 1, 4, 5, tzinfo=UTC)
+    symbols = ("ONE.NS", "TWO.BO")
+    members = [constituent(symbol, 0.5) for symbol in symbols]
+    prices = FakePrices(
+        intraday={symbol: series(symbol, 100, [(70, 101)], opened=opened) for symbol in symbols},
+        daily={symbol: daily_series(symbol, {"2027-01-01": 100}) for symbol in symbols},
+    )
+    universes = FakeUniverses(**{"in": universe("in", *members)})
+    sectors = monitor(tmp_path, universes, prices, {"now": now})
+    assert sectors.refresh("in", now).published
+    board = sectors.boards.load("in")
+    assert board.session_date == "2027-01-04"
+    assert board.priced_count == 2
+
+
 def test_refresh_publishes_a_board_of_the_session(tmp_path: Path, seed_watchlist) -> None:
     universes, prices = us_board_inputs()
     clock = {"now": datetime(2026, 11, 6, 16, 0, tzinfo=UTC)}

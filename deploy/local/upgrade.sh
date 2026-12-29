@@ -1960,7 +1960,8 @@ signal.signal(signal.SIGINT, _on_sig)
 
 try:
     child_started_epoch = time.time()
-    proc = subprocess.Popen(cmd, cwd=work_cwd, preexec_fn=os.setpgrp)
+    backup_gate = subprocess.PIPE if role.startswith("backup-") else None
+    proc = subprocess.Popen(cmd, cwd=work_cwd, preexec_fn=os.setpgrp, stdin=backup_gate)
     child_pgid = proc.pid
     child_entry = {
         "pid": proc.pid,
@@ -1971,6 +1972,9 @@ try:
     }
     try:
         _update_active(prepend=[child_entry, my_entry], strict=True)
+        if proc.stdin is not None:
+            with proc.stdin:
+                proc.stdin.write(b"ready\n")
     except Exception as exc:
         child_cleared = _reap_child_group(proc, child_pgid, child_started_epoch)
         print(f"failed to record child process group for {role}: {exc}", file=sys.stderr)
@@ -5374,6 +5378,9 @@ fp_out = sys.argv[7]
 result_file = Path(sys.argv[8])
 backup_kind = sys.argv[10]
 tx_id = sys.argv[11]
+
+if sys.stdin.buffer.readline() != b"ready\n":
+    raise SystemExit("backup supervisor exited before recording the child in the upgrade journals")
 
 raw_backup_root = Path(os.path.abspath(backup_root_input))
 

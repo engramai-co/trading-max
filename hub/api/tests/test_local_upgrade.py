@@ -8696,6 +8696,23 @@ def test_bridge_journal_tmp_backup_restore_and_failed_upgrade_scope(upgrade_env:
     numeric_dir_keep.write_text("preexisting-numeric-dir-keep\n", encoding="utf-8")
     control_file.write_text("control-value\n", encoding="utf-8")
 
+    site = next((checkout / ".venv/lib").glob("python*/site-packages/sitecustomize.py"))
+    with site.open("a", encoding="utf-8") as stream:
+        stream.write(
+            "if sys.argv[1:2] in (['backup-online'], ['backup-upgrade']):\n"
+            "    import json, time\n"
+            "    from pathlib import Path\n"
+            "    replace = os.replace\n"
+            "    def delay_child_journal(src, dst):\n"
+            "        if dst.name == 'upgrade-journal.json':\n"
+            "            active = json.loads(src.read_text())['active_subprocesses']\n"
+            "            if any(entry['role'] == sys.argv[1] for entry in active):\n"
+            f"                (Path({str(tmp_path)!r}) / sys.argv[1]).write_text(src.name)\n"
+            "                time.sleep(0.5)\n"
+            "        replace(src, dst)\n"
+            "    os.replace = delay_child_journal\n"
+        )
+
     up_res = subprocess.run(
         ["/bin/bash", upgrade, "--trust-local-tag", "v1.97.17"],
         cwd=checkout,
@@ -8711,6 +8728,9 @@ def test_bridge_journal_tmp_backup_restore_and_failed_upgrade_scope(upgrade_env:
     )
     assert j_ok["phase"] == "completed"
     backup_dir = Path(j_ok["backup_dir"])
+    for kind, directory in (("online", Path(j_ok["online_backup_dir"])), ("upgrade", backup_dir)):
+        journal_tmp = (tmp_path / f"backup-{kind}").read_text()
+        assert not (directory / "runtime" / journal_tmp).exists()
     assert (backup_dir / "runtime/.upgrade-journal.json.12345.tmp").read_text(
         encoding="utf-8"
     ) == "preexisting-pid-tmp\n"
