@@ -1411,6 +1411,7 @@ def _resolve_price_series(
     cash_fx: pd.DataFrame,
     history_loader: HistoryLoader,
     allow_trade_only: bool,
+    price_end_day: pd.Timestamp | None = None,
     required_close: pd.Timestamp | None = None,
     listing_cache: HistoricalListingCache | None = None,
 ) -> tuple[str, pd.Series, date | None]:
@@ -1426,6 +1427,8 @@ def _resolve_price_series(
     def evaluate(symbol: str) -> tuple[float, str, pd.Series, bool] | None:
         try:
             nominal = _nominal_close(history_loader(symbol, start, end))
+            if price_end_day is not None:
+                nominal = nominal.loc[:price_end_day]
         except Exception as exc:
             if _is_control_or_queue_error(exc):
                 raise
@@ -1669,7 +1672,7 @@ def reconstruct_historical_nav(
         rows = transactions[transactions["SecurityIdentity"].eq(identity)]
         position = current_positions.get(identity, {})
         held_days = quantities.index[quantities[identity].abs() > 1e-7]
-        price_end_day = end_day
+        price_end_day = None
         if identity not in current_positions:
             trade_days = rows.loc[
                 rows["Action"].astype(str).str.contains("buy|sell", case=False, regex=True),
@@ -1697,7 +1700,8 @@ def reconstruct_historical_nav(
             isin=identity.removeprefix("isin:") if identity.startswith("isin:") else None,
             rows=rows,
             start=(start_day - pd.Timedelta(days=14)).date(),
-            end=price_end_day.date(),
+            end=end_day.date(),
+            price_end_day=price_end_day,
             gbpusd=gbpusd,
             cash_fx=cash_fx,
             history_loader=history_loader,
@@ -1705,26 +1709,6 @@ def reconstruct_historical_nav(
             required_close=end_day if single_valuation and not held_days.empty else None,
             listing_cache=None if single_valuation else listing_cache,
         )
-        if (
-            identity not in current_positions
-            and price_end_day < end_day
-            and symbol.startswith("broker-trades:")
-        ):
-            full_symbol, full_series, _ = _resolve_price_series(
-                ticker=ticker,
-                currency=currency,
-                isin=identity.removeprefix("isin:") if identity.startswith("isin:") else None,
-                rows=rows,
-                start=(start_day - pd.Timedelta(days=14)).date(),
-                end=end_day.date(),
-                gbpusd=gbpusd,
-                cash_fx=cash_fx,
-                history_loader=history_loader,
-                allow_trade_only=True,
-                listing_cache=listing_cache,
-            )
-            if not full_symbol.startswith("broker-trades:"):
-                symbol, series = full_symbol, full_series
         if symbol.startswith("broker-trades:"):
             trade_observations = pd.DatetimeIndex(series.dropna().index).normalize()
             unpriced_held_days = held_days.difference(trade_observations)
