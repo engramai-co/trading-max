@@ -231,7 +231,7 @@ export function ReviewWorkspace() {
     ? unavailableTitle : undefined;
   return (
     <Page
-      className="mx-review-page [&_.mx-page-title>.mx-segments]:flex-wrap
+      className="mx-review-page phone-viewport:[&_.mx-page-title]:gap-x-(--mx-space-heading) [&_.mx-page-title>.mx-segments]:flex-wrap
         pointer-coarse:[&_.mx-page-title>.mx-segments>button]:flex-[1_0_auto] pointer-coarse:[&_.mx-page-title>.mx-segments>button]:min-inline-[44px]"
       title={t("投资复盘", "Investment review")}
       nav={<ScopeSwitch value={scope} onChange={(value) => update({ account: value === "all" ? null : value, decision: null, reviewOrdinal: null, snapshotId: null, habit:null, reviewWindow:null })} />}

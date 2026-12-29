@@ -1345,6 +1345,17 @@ test.describe("review audit follow-up", () => {
     expect(scopeBox.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
     expect(Math.abs(titleBox.y + titleBox.height / 2 - scopeBox.y - scopeBox.height / 2)).toBeLessThan(2);
     await expect(scope.getByRole("button", { name: "全部", exact: true })).toHaveAttribute("aria-pressed", "true");
+
+    await page.setViewportSize({ width: 320, height: 720 });
+    await page.addStyleTag({ content: ":root { font-size: 200% !important }" });
+    const labels = scope.locator(".mx-segment-label");
+    await expect(labels).toHaveCount(4);
+    await expect.poll(() => labels.evaluateAll((items) => items.every((label) => {
+      const box = label.getBoundingClientRect();
+      const button = label.closest("button")!.getBoundingClientRect();
+      return label.scrollWidth <= label.clientWidth && box.left >= button.left && box.right <= button.right
+        && button.left >= 0 && button.right <= document.documentElement.clientWidth;
+    }))).toBe(true);
   });
 
   test("closed phase evidence stays searchable", async ({ page, browserName }) => {
