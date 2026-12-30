@@ -92,8 +92,9 @@ manual results separately.
 
 ## Browser checks in CI
 
-Keep the full local pre-release run above. Only the PR subset gates merging.
-Main builds can publish while the full browser suite runs.
+Run release E2E on GitHub using the [two manual workflows](../../CONTRIBUTING.md#checks)
+on the same commit. Only the critical PR subset gates merging. Main can
+publish while the full browser suite runs.
 
 - PRs run `@critical` on two shards per project. All four must pass for
   `CI required`, including on the first attempt of each test. Each checks readiness and

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tools import run_ci_pytest, verify_release_ci
+from tools import ci_reuse, ci_scope, run_ci_pytest, verify_release_ci
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -283,7 +283,7 @@ def test_ci_and_security_workflows_cover_isolated_admin_and_preserve_security_jo
     for key in ("secret-scan", "dependency-audit"):
         assert ci_workflow["jobs"][key] == {
             **security_workflow["jobs"][key],
-            "if": "github.event_name != 'workflow_dispatch' || !inputs.e2e_only",
+            "if": ci_workflow["jobs"]["changes"]["if"],
         }
 
     security_triggers = security_workflow[True]
@@ -493,9 +493,23 @@ def test_security_admin_audit_step_enforces_lockfile_and_audits_dev_dependencies
 
 def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     ci_workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    group = ci_workflow["concurrency"]["group"]
+    assert group.startswith("ci-${{ github.event_name }}-${{ github.event_name == 'pull_request'")
+    assert group.endswith("&& github.ref || github.sha }}-${{ inputs.e2e_only || false }}")
+    jobs = ci_workflow["jobs"]
+    labels = """fromJSON('["hotfix:no-release","release:documentation","api-break-approved","ci:full"]')"""
+    assert f"(!github.event.label.name || contains({labels}, github.event.label.name))" in group
     assert (
-        ci_workflow["concurrency"]["group"]
-        == "ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}-${{ inputs.e2e_only || false }}"
+        f"(!github.event.label.name || contains({labels}, github.event.label.name))"
+        in jobs["changes"]["if"]
+    )
+    assert (
+        f"github.event.label.name && !contains({labels}, github.event.label.name) && 'Ignored label' || 'CI required'"
+        in jobs["required"]["name"]
+    )
+    assert (
+        f"(!github.event.label.name || contains({labels}, github.event.label.name))"
+        in jobs["required"]["if"]
     )
     assert ci_workflow["concurrency"]["cancel-in-progress"] == (
         "${{ github.event_name == 'pull_request' }}"
@@ -531,23 +545,40 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     jobs = ci["jobs"]
     gate = jobs["required"]
-    assert gate["name"] == "CI required"
-    assert gate["if"] == "always() && github.event_name == 'pull_request'"
-    assert set(gate["needs"]) == jobs.keys() - {"required", "prepare-release", "publish-release"}
+    assert gate["name"].endswith("|| 'CI required' }}")
+    assert gate["if"].startswith("always() && github.event_name != 'workflow_dispatch'")
+    assert set(gate["needs"]) == jobs.keys() - {
+        "required",
+        "prepare-release",
+        "publish-release",
+        "e2e-observation",
+    }
     e2e = jobs["e2e"]
-    assert (
-        e2e["continue-on-error"] == "${{ github.event_name != 'pull_request' && !inputs.e2e_only }}"
-    )
-    assert "needs" not in e2e
+    assert e2e["needs"] == "changes"
+    assert e2e["if"] == "github.event_name == 'pull_request'"
+    assert "continue-on-error" not in e2e
     manual = ci[True]["workflow_dispatch"]["inputs"]["e2e_only"]
     assert manual["type"] == "boolean" and manual["default"] is False
-    for root in ("changes", "frontend", "admin", "secret-scan", "dependency-audit"):
-        assert jobs[root]["if"] == "github.event_name != 'workflow_dispatch' || !inputs.e2e_only"
-    assert e2e["strategy"]["fail-fast"] is False
-    matrix = e2e["strategy"]["matrix"]
-    assert matrix["project"] == ["desktop", "mobile"]
-    assert "github.event_name == 'pull_request' && '[1,2]' || '[1,2,3]'" in matrix["shard"]
-    assert matrix["exclude"] == [{"project": "desktop", "shard": 3}]
+    for root in ("admin", "secret-scan", "dependency-audit"):
+        assert jobs[root]["if"] == jobs["changes"]["if"]
+    assert "github.event_name != 'workflow_dispatch' || !inputs.e2e_only" in jobs["changes"]["if"]
+    assert e2e["strategy"] == {
+        "fail-fast": False,
+        "matrix": {"project": ["desktop", "mobile"], "shard": [1, 2]},
+    }
+    observation = jobs["e2e-observation"]
+    assert observation["if"] == "github.event_name != 'pull_request'"
+    assert observation["continue-on-error"] == "${{ !inputs.e2e_only }}"
+    assert observation["steps"] == e2e["steps"]
+    assert "needs" not in observation
+    assert observation["strategy"] == {
+        "fail-fast": False,
+        "matrix": {
+            "project": ["desktop", "mobile"],
+            "shard": [1, 2, 3],
+            "exclude": [{"project": "desktop", "shard": 3}],
+        },
+    }
     nightly = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
     assert set(nightly[True]) == {"schedule", "workflow_dispatch"}
     assert nightly["jobs"]["nightly"]["runs-on"] == "macos-latest"
@@ -561,17 +592,11 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     assert action["with"]["jobs"] == "${{ toJSON(needs) }}"
     assert "allowed-failures" not in action["with"]
     skips = action["with"]["allowed-skips"]
-    for job_id in gate["needs"]:
-        if job_id in {
-            "release-contract",
-            "e2e",
-            "changes",
-            "backend-checks",
-            "secret-scan",
-            "frontend",
-            "admin",
-            "dependency-audit",
-        }:
+    assert "github.event_name == 'push' && 'release-contract,e2e'" in skips
+    assert jobs["release-contract"]["needs"] == "changes"
+    assert jobs["release-contract"]["if"] == "github.event_name == 'pull_request'"
+    for job_id in set(gate["needs"]) - {"release-contract", "e2e"}:
+        if job_id in {"changes", "backend-checks", "secret-scan", "admin", "dependency-audit"}:
             assert job_id not in skips.replace("needs.changes.outputs.", "")
             continue
         condition = jobs[job_id]["if"].removeprefix("always() && ")
@@ -579,16 +604,22 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         assert condition == f"needs.changes.outputs.{key} == 'true'"
         group = skips.split(f"needs.changes.outputs.{key} == 'false' && '")[1].split("'")[0]
         assert job_id in group.split(",")
-        if key in {"backend", "operations"}:
+        if key in {"backend", "frontend", "operations"}:
             assert jobs["changes"]["outputs"][key] == (
-                f"${{{{ github.event_name != 'pull_request' || steps.filter.outputs.{key} == 'true' }}}}"
+                f"${{{{ github.event_name != 'pull_request' || steps.filter.outputs.{key} != 'false' }}}}"
             )
-    filters = yaml.safe_load(jobs["changes"]["steps"][-1]["with"]["filters"])
-    assert "admin/{pyproject.toml,uv.lock}" in filters["backend"]
-    assert [path for path in filters["backend"] if path.startswith("apps/web/tests/")] == [
-        "apps/web/tests/fixtures/listing-prices-unavailable.json"
-    ]
-    assert filters["openapi"] == ["contracts/openapi.json"]
+    changes = jobs["changes"]
+    assert changes["permissions"] == {
+        "contents": "read",
+        "pull-requests": "read",
+        "actions": "read",
+    }
+    assert changes["steps"][0]["with"] == {"fetch-depth": 2, "persist-credentials": False}
+    assert changes["steps"][-1]["run"] == "python3 -m tools.ci_scope"
+    assert (
+        changes["steps"][-1]["env"]["GH_TOKEN"]
+        == "${{ github.event_name == 'push' && github.token || '' }}"
+    )
     script = step_script("ci.yml", "Reject breaking changes")
     assert "git show HEAD^1:contracts/openapi.json" in script
     assert "tufin/oasdiff@sha256:" in script
@@ -688,6 +719,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert '--label "Backend tests (core $CORE_SHARD/2)"' in core_suite_run
     assert '--shard-index "$CORE_SHARD"' in core_suite_run
     assert "--shard-count 2" in core_suite_run
+    assert "--parallel-pair" in core_suite_run
     assert core_suite_step["env"]["CORE_SHARD"] == "1"
     assert "--durations=25" in core_suite_run
     assert "-- hub/api/tests" in core_suite_run
@@ -736,23 +768,23 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         assert "--durations=25" in upgrade_text
         assert f"--shard-index {shard}" in upgrade_text
         assert "--shard-count 3" in upgrade_text
+        assert "--parallel-pair" in upgrade_text
         assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
     changes = jobs["changes"]
-    assert changes["outputs"]["local_upgrade"] == (
-        "${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.local_upgrade == 'true' }}"
+    assert (
+        changes["outputs"]["local_upgrade"]
+        == "${{ steps.filter.outputs.local_upgrade != 'false' }}"
     )
-    filters = yaml.safe_load(changes["steps"][-1]["with"]["filters"])
-    assert set(filters["local_upgrade"]) == {
-        ".github/workflows/ci.yml",
-        "deploy/local/**",
-        "hub/api/tests/test_local_upgrade.py",
-    }
+    assert (
+        changes["outputs"]["openapi"]
+        == "${{ github.event_name == 'pull_request' && steps.filter.outputs.openapi != 'false' }}"
+    )
     macos = jobs["local-upgrade-macos"]
     assert macos["needs"] == "changes"
     assert macos["if"] == "needs.changes.outputs.local_upgrade == 'true'"
     assert macos["runs-on"] == "macos-latest"
-    assert macos["steps"][:-1] == expected_upgrade_setup
+    assert macos["steps"][:-1] == expected_upgrade_setup[:-1]
     assert macos["timeout-minutes"] == 60
     assert macos["strategy"] == {"fail-fast": False, "matrix": {"shard": [1, 2, 3, 4]}}
     assert "continue-on-error" not in macos
@@ -898,6 +930,9 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     combined = [nodeid for items in shard_lists for nodeid in items]
     assert len(combined) == len(all_ids)
     assert set(combined) == set(all_ids)
+    for idx, expected in enumerate(shard_lists, start=1):
+        pair = collect_nodeids("--shard-index", str(idx), "--shard-count", "3", "--parallel-pair")
+        assert Counter(pair) == Counter(expected)
     assert shard_lists == [
         collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
     ]
@@ -965,6 +1000,44 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "test_boom" in fail_summary_text
 
 
+@pytest.mark.parametrize("failure", [-1, 0, 2])
+def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path, failure):
+    sample = tmp_path / "test_pair.py"
+    sample.write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('n', range(8))\n"
+        "def test_lane(n, tmp_path):\n"
+        "    assert n % 2 == 0\n"
+        f"    assert n != {failure}\n"
+    )
+    summary = tmp_path / "pair.md"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/run_ci_pytest.py"),
+            "--parallel-pair",
+            "--shard-index",
+            "1",
+            "--shard-count",
+            "2",
+            "--summary-file",
+            str(summary),
+            "--",
+            str(sample),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    assert result.returncode == int(failure >= 0), result.stdout + result.stderr
+    body = summary.read_text()
+    assert "Shard 1/4 (2/8 tests)" in body
+    assert "Shard 3/4 (2/8 tests)" in body
+    assert body.count("exit 1") == int(failure >= 0)
+
+
 @pytest.mark.parametrize("count", [3, 4])
 def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
     prefix = "hub/api/tests/test_local_upgrade.py::"
@@ -976,6 +1049,13 @@ def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
         for shard in range(1, count + 1):
             positions = run_ci_pytest.select_shard_positions(nodeids, shard, count)
             assert positions == sorted(positions)
+            if count == 3:
+                pair = [
+                    pos
+                    for index in (shard, shard + count)
+                    for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * 2)
+                ]
+                assert sorted(pair) == positions
             shards.append([nodeids[i] for i in positions])
         assert Counter(case for shard in shards for case in shard) == Counter(nodeids)
         return shards
@@ -1111,14 +1191,7 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     assert operations_if == "needs.changes.outputs.operations == 'true'"
 
     prepare_job = ci_workflow["jobs"]["prepare-release"]
-    assert prepare_job["needs"] == [
-        "backend",
-        "frontend",
-        "admin",
-        "operations",
-        "secret-scan",
-        "dependency-audit",
-    ]
+    assert prepare_job["needs"] == ["required"]
     assert prepare_job["permissions"] == {"contents": "write"}
     assert prepare_job["outputs"] == {
         "should_publish": "${{ steps.release.outputs.should_publish }}",
@@ -1339,14 +1412,18 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
         assert ".github/workflows/publish-release.yml" in doc_text
         assert "CI-6b" in doc_text
 
+    jobs = ci_workflow["jobs"]
     expected_ci_job_names = {
-        ci_workflow["jobs"][job_id]["name"]
-        for job_id in (
-            *ci_workflow["jobs"]["backend"]["needs"],
-            *ci_workflow["jobs"]["prepare-release"]["needs"],
-        )
-    }
-    expected_ci_job_names.remove(ci_workflow["jobs"]["local-upgrade-macos"]["name"])
+        jobs[job_id]["name"]
+        for job_id in set(jobs["required"]["needs"])
+        - {
+            "local-upgrade-macos",
+            "openapi",
+            "e2e",
+            "release-contract",
+        }
+    } | {"CI required"}
+    assert len(expected_ci_job_names) == 14
     assert set(verify_release_ci.REQUIRED_CI_JOB_NAMES) == expected_ci_job_names
 
 
@@ -1401,6 +1478,282 @@ def _write_version_surfaces(
         target = repo / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
+
+
+@pytest.fixture
+def ci_base(tmp_path):
+    _git_cmd(tmp_path, "init", "--quiet", "-b", "main")
+    _git_cmd(tmp_path, "config", "user.name", "Test")
+    _git_cmd(tmp_path, "config", "user.email", "test@example.org")
+    _write_version_surfaces(tmp_path, "1.0.0", changelog_sections=[])
+    _git_cmd(tmp_path, "add", ".")
+    _git_cmd(tmp_path, "commit", "--quiet", "-m", "baseline")
+    return _git_cmd(tmp_path, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize(
+    ("path", "tier"),
+    [
+        ("docs/adr/example.md", "no-release"),
+        ("apps/web/app/globals.css", "fast"),
+        ("apps/web/components/ui/button.tsx", "regular"),
+        ("docs/operations/upgrade.md", "regular"),
+        ("apps/web/workspace/financial-values.ts", "full"),
+        ("apps/web/lib/device-session-server.ts", "full"),
+        ("apps/web/tests/fixtures/listing-prices-unavailable.json", "full"),
+        ("hub/backend/migrations/002.sql", "full"),
+        ("hub/backend/src/trading_max/analytics/historical_nav.py", "full"),
+        ("hub/api/trading_max_api/credentials.py", "full"),
+        ("deploy/macos/production-smoke.sh", "full"),
+        ("deploy/local/upgrade.sh", "full"),
+        (".github/workflows/ci.yml", "full"),
+        ("admin/uv.lock", "full"),
+        ("unclassified", "full"),
+    ],
+)
+def test_plan_requires_a_known_diff_and_never_downgrades_sensitive_paths(
+    tmp_path, ci_base, path, tier
+):
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("change")
+    (tmp_path / "README.md").write_text("docs")
+    _git_cmd(tmp_path, "add", ".")
+    _git_cmd(tmp_path, "commit", "--quiet", "-m", "change")
+    selected = ci_scope.plan(ci_base, cwd=tmp_path)
+    assert selected.tier == tier
+    assert selected.backend == (tier in {"regular", "full"})
+    assert selected.operations == (tier == "full")
+    assert selected.frontend == (tier != "no-release")
+    assert selected.reuse_upgrades == path.endswith("analytics/historical_nav.py")
+    if path in {"deploy/local/upgrade.sh", ".github/workflows/ci.yml", "unclassified"}:
+        assert selected.local_upgrade
+    assert ci_scope.plan("0" * 40, cwd=tmp_path) == ci_scope.Plan()
+
+
+def test_plan_ignores_only_the_aligned_product_version(tmp_path, ci_base):
+    _write_version_surfaces(tmp_path, "1.0.1", changelog_sections=[])
+    _git_cmd(tmp_path, "commit", "--quiet", "-am", "version")
+    assert ci_scope.plan(ci_base, cwd=tmp_path).tier == "fast"
+    with (tmp_path / "uv.lock").open("a") as f:
+        f.write('[[package]]\nname = "another"\nversion = "1.0.1"\n')
+    _git_cmd(tmp_path, "commit", "--amend", "--quiet", "-am", "lock")
+    assert ci_scope.plan(ci_base, cwd=tmp_path).tier == "full"
+    (tmp_path / "README.md").write_text("docs")
+    _git_cmd(tmp_path, "add", ".")
+    _git_cmd(tmp_path, "commit", "--quiet", "-m", "docs")
+    assert ci_scope.plan(ci_base, cwd=tmp_path) == ci_scope.Plan()
+
+
+def test_scope_verifies_main_exclusions_and_falls_back_when_proof_is_missing(
+    tmp_path, ci_base, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "README.md").write_text("docs")
+    _git_cmd(tmp_path, "add", ".")
+    _git_cmd(tmp_path, "commit", "--quiet", "-m", "docs")
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    monkeypatch.setenv("BASE_SHA", ci_base)
+    monkeypatch.setenv("FORCE_FULL", "false")
+    monkeypatch.setattr(ci_reuse, "matching_run", lambda *_: None)
+    ci_scope.main()
+    assert "tier=full" in output.read_text()
+    output.unlink()
+    monkeypatch.setattr(ci_reuse, "matching_run", lambda *_: "{}")
+    ci_scope.main()
+    assert "tier=no-release" in output.read_text()
+    monkeypatch.setenv("GITHUB_JOB", "frontend")
+    monkeypatch.setenv("TIER", "no-release")
+    monkeypatch.setattr(sys, "argv", ["ci_scope.py", "--verify-exclusion"])
+    ci_scope.main()
+    monkeypatch.setenv("BASE_SHA", "0" * 40)
+    with pytest.raises(SystemExit, match="does not exclude"):
+        ci_scope.main()
+
+
+def test_reuse_requires_the_latest_complete_attempt_and_exact_tested_merge(monkeypatch):
+    from datetime import UTC, datetime
+
+    base, head, sha, merge, tree = (char * 40 for char in "abcde")
+    for key, value in (
+        ("GITHUB_SHA", sha),
+        ("GITHUB_REF", "refs/heads/main"),
+        ("GITHUB_EVENT_NAME", "push"),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("GITHUB_REPOSITORY", ci_reuse.REPO),
+    ):
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(ci_reuse, "git", lambda _, rev: {"HEAD": sha, "HEAD^{tree}": tree}[rev])
+    now = datetime.now(UTC).isoformat()
+    repo = {"full_name": ci_reuse.REPO}
+    pr = {
+        "number": 42,
+        "merged_at": now,
+        "merge_commit_sha": sha,
+        "labels": [],
+        "base": {"ref": "main", "repo": repo, "sha": base},
+        "head": {"sha": head, "repo": repo},
+    }
+    source = {
+        "ref": "refs/pull/42/merge",
+        "path": f"{ci_reuse.REPO}/.github/workflows/release-contract.yml@{merge}",
+        "sha": merge,
+    }
+    passed = {"status": "completed", "conclusion": "success"}
+    run = {
+        **passed,
+        "id": 11,
+        "run_attempt": 1,
+        "event": "pull_request",
+        "created_at": now,
+        "updated_at": now,
+        "path": ".github/workflows/ci.yml",
+        "head_sha": head,
+        "repository": repo,
+        "head_repository": repo,
+        "pull_requests": [],
+        "referenced_workflows": [
+            source,
+            {**source, "path": source["path"].replace("release-contract", "publish-release")},
+        ],
+    }
+    commit = {"sha": merge, "parents": [{"sha": base}, {"sha": head}], "tree": {"sha": tree}}
+    runtime = {job: str(i) * 24 for i, job in enumerate(ci_reuse.REUSABLE)}
+    marker = {**passed, "name": "Verify regular " + " ".join(runtime.values())}
+    jobs = [
+        {
+            **passed,
+            "name": name,
+            "run_id": 11,
+            "run_attempt": 1,
+            "head_sha": head,
+            "labels": ["ubuntu-latest"],
+            "steps": [{**passed, "name": "Test"}],
+        }
+        for name in (
+            "CI required",
+            "Detect operational changes",
+            "release-contract / Release contract",
+            *ci_reuse.REUSABLE.values(),
+        )
+    ]
+    jobs[0]["steps"] = [marker]
+    page = {"total_count": len(jobs), "jobs": jobs}
+    runs = {"workflow_runs": [run]}
+    responses = {
+        f"commits/{sha}/pulls": [pr],
+        f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=5": runs,
+        "actions/runs/11/attempts/1/jobs?per_page=100": page,
+        f"git/commits/{merge}": commit,
+    }
+    monkeypatch.setattr(ci_reuse, "api", responses.__getitem__)
+    assert json.loads(ci_reuse.matching_run(base, "regular")) == runtime
+    assert ci_reuse.matching_run(base, "fast") is None
+    with monkeypatch.context() as patch:
+        ignored = {**run, "id": 12}
+        label = {"name": "Ignored label", "status": "completed", "conclusion": "skipped"}
+        patch.setitem(runs, "workflow_runs", [ignored, run])
+        responses["actions/runs/12/attempts/1/jobs?per_page=100"] = {
+            "total_count": 1,
+            "jobs": [label],
+        }
+        assert json.loads(ci_reuse.matching_run(base, "regular")) == runtime
+        label["name"] = "CI required"
+        assert ci_reuse.matching_run(base, "regular") is None
+        ignored["conclusion"] = "failure"
+        assert ci_reuse.matching_run(base, "regular") is None
+    for tier, keys in (
+        ("full", [key for key in runtime if key.startswith("backend-tests-upgrade-")]),
+        ("fast", ["frontend"]),
+        ("no-release", []),
+    ):
+        with monkeypatch.context() as patch:
+            values = [runtime[key] if key in keys else "-" for key in runtime]
+            patch.setitem(marker, "name", f"Verify {tier} " + " ".join(values))
+            assert json.loads(ci_reuse.matching_run(base, tier)) == {
+                key: runtime[key] for key in keys
+            }
+    for obj, key, value in (
+        (responses, f"commits/{sha}/pulls", [pr, pr]),
+        (pr["head"], "repo", {"full_name": "fork/project"}),
+        (pr, "merge_commit_sha", merge),
+        (pr, "labels", [{"name": "ci:full"}]),
+        (run, "head_repository", None),
+        (run, "event", "workflow_dispatch"),
+        (run, "conclusion", "failure"),
+        (run, "path", ".github/workflows/alternate.yml"),
+        (run, "created_at", "2000-01-01T00:00:00Z"),
+        (run, "run_attempt", 2),
+        (source, "ref", "refs/pull/41/merge"),
+        (source, "path", "other"),
+        (commit, "parents", [{"sha": sha}, {"sha": head}]),
+        (commit, "parents", [{"sha": base}, {"sha": sha}]),
+        (commit["tree"], "sha", sha),
+        (jobs[0], "conclusion", "skipped"),
+        (jobs[2], "run_attempt", 2),
+        (jobs[3], "labels", ["self-hosted"]),
+        (jobs[4]["steps"][0], "conclusion", "skipped"),
+        (jobs[-1], "conclusion", "cancelled"),
+        (page, "jobs", jobs[:-1]),
+        (page, "jobs", [*jobs, jobs[0]]),
+        (marker, "name", "Verify regular incomplete"),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(obj, key, value)
+            assert ci_reuse.matching_run(base, "regular") is None, (key, value)
+
+
+def test_reuse_compares_local_runtime_and_defaults_to_running_tests(tmp_path):
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    runtime_step = next(step for step in jobs["frontend"]["steps"] if step.get("id") == "checked")
+    for job_id, name in ci_reuse.REUSABLE.items():
+        job = jobs[job_id]
+        assert job["name"] == name
+        assert job["outputs"]["runtime"] == "${{ steps.checked.outputs.runtime }}"
+        steps = job["steps"]
+        index = next(i for i, step in enumerate(steps) if step.get("id") == "checked")
+        assert steps[index]["working-directory"] == "."
+        assert steps[index] == runtime_step
+        assert steps[index + 1 :]
+        assert all(
+            step["if"] == "steps.checked.outputs.verified != 'true'" for step in steps[index + 1 :]
+        )
+
+    def verify(**extra):
+        output = tmp_path / "output"
+        output.write_text("")
+        env = {
+            **os.environ,
+            "GITHUB_OUTPUT": str(output),
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_JOB": "frontend",
+            "GITHUB_RUN_ATTEMPT": "1",
+            "RUNNER_OS": "Linux",
+            "RUNNER_ARCH": "X64",
+            "ImageOS": "ubuntu24",
+            "ImageVersion": "1",
+            "HOST": "github-hosted",
+            "TIER": "regular",
+            "EXPECTED": "",
+            **extra,
+        }
+        subprocess.run(["/bin/bash", "-c", runtime_step["run"]], env=env, check=True)
+        return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+    actual = verify(GITHUB_EVENT_NAME="pull_request")
+    assert set(actual) == {"runtime"}
+    expected = actual["runtime"]
+    assert verify(EXPECTED=expected)["verified"] == "true"
+    for override in (
+        {"GITHUB_EVENT_NAME": "pull_request"},
+        {"ImageVersion": "2"},
+        {"HOST": "self-hosted"},
+        {"GITHUB_RUN_ATTEMPT": "2"},
+        {"TIER": "full", "REUSE_UPGRADES": "true"},
+    ):
+        assert "verified" not in verify(EXPECTED=expected, **override)
 
 
 def _commit_and_push_main(repo: Path, message: str) -> str:
@@ -3352,6 +3705,7 @@ def test_release_verify_main_ci_checks_accepts_paginated_latest_attempt_even_if_
 @pytest.mark.parametrize(
     ("mutated_job", "mutated_status", "mutated_conclusion"),
     [
+        ("CI required", "completed", "skipped"),
         ("Backend checks", "completed", "failure"),
         ("Backend tests (core)", "completed", "cancelled"),
         ("Backend tests (eval)", "completed", "skipped"),

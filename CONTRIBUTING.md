@@ -65,7 +65,9 @@ Documentation, screenshots, repository metadata, CI tooling, test-only changes a
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
 
-On pushes to `main` in `engramai-co/trading-max`, `.github/workflows/ci.yml` runs all required checks (Backend checks/tests, Frontend, Admin, macOS migration/deployment contracts, secret scan and dependency audit), then runs `tools/prepare_release.py` and calls `.github/workflows/publish-release.yml` in the same workflow run:
+`CI required` gates both merging and tagging. [ADR-0154](docs/adr/0154-ci-required.md) lists the checks for each scope. Apply `ci:full` to require all suites. Only that label and the existing release and API policy labels restart PR checks.
+
+On pushes to `main` in `engramai-co/trading-max`, [CI](.github/workflows/ci.yml) verifies eligible PR results against the tested merge tree, base, workflow and runner environment. Missing proof or high-risk changes require full checks. For listed analytics changes, only the independent Linux upgrade shards can use PR results. After the gate passes, CI runs `tools/prepare_release.py` and calls `.github/workflows/publish-release.yml` in the same run.
 
 - **Normal release path:** Only the `main` commit that introduced the current `VERSION` may create and push the annotated `vMAJOR.MINOR.PATCH` tag from `CHANGELOG.md`; follow-up pushes where the tag is a strict ancestor skip quickly, while a rerun at the exact tagged commit enters `.github/workflows/publish-release.yml` in read-only `verify` mode if already published (zero writes; succeeds only when the release remains formally published with all three assets intact, failing if withdrawn to draft, turned into a prerelease, deleted, or modified). `.github/workflows/publish-release.yml` uses the repository-level job concurrency group `publish-release` (`cancel-in-progress: false`, `queue: max`) so multiple versions serialize without cancelling pending runs. With uv/npm caches and SBOM workflow artifact upload disabled, it installs dependencies, runs `apps/web` `npm run build` (without tests) for SBOM parity, builds the source archive, checksum and local SPDX SBOM, exits with zero writes when a published release already matches all three assets, and otherwise (in `publish` mode) re-checks the highest published SemVer inside the concurrency group, creates or resumes a draft (clearing `starter` placeholders by asset ID), uploads and verifies all three assets, and publishes only as the final step. Do not create release tags by hand.
 - **Recovering a failed publication:** If checks passed on `main` and publication failed, rerun only the failed jobs on the same `CI` run with `gh run rerun <run-id> --failed`. Reruns never overwrite an already-published release: an intact published release exits cleanly with no writes, a missing/mismatched published release or published prerelease fails, and a draft release resumes uploading (cleaning up any `starter` placeholders by asset ID) and verifying before publishing.
@@ -108,7 +110,7 @@ uv run python tools/check_version_consistency.py
 uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < VERSION)"
 ```
 
-To keep unrelated releases fast, the macOS local upgrade suite is an exception to the full CI run on `main`. Both pushes and pull requests run it only when `deploy/local/**`, `hub/api/tests/test_local_upgrade.py` or `.github/workflows/ci.yml` changes. Default manual CI also runs all four macOS upgrade shards. Ubuntu runs the cross-platform cases. To reproduce the full suite locally, run `uv run pytest hub/api/tests/test_local_upgrade.py` on macOS.
+CI runs the four macOS upgrade shards when the local installer, upgrade tests, sharding or GitHub configuration changes, when the scope is uncertain, or on a full manual run. Ubuntu covers cross-platform cases.
 
 For a release, verify both workflows on the same candidate commit. These runs cover the five Linux browser shards and both Mac-specific layout groups without repeating backend checks or macOS upgrades. Neither can publish. A failed or flaky test fails its shard.
 
@@ -117,7 +119,7 @@ gh workflow run ci.yml --ref <branch> -f e2e_only=true
 gh workflow run browser-nightly.yml --ref <branch> -f layouts_only=true
 ```
 
-Alternatively run the Playwright E2E suite from the repository root against the seeded synthetic broker preview ([docs/operations/broker-mock-preview.md](docs/operations/broker-mock-preview.md)) with `caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 npm --prefix apps/web run test:e2e`. Keep the macOS screen unlocked (the WebKit `mobile` project cannot run while locked), and run the opt-in real-machine performance threshold group separately on a low-load unlocked machine with `TRADING_MAX_RUN_PERF_E2E=1` (`npm --prefix apps/web run test:e2e -- --project=desktop --grep @perf --workers=1`).
+Run release E2E only on GitHub. See [browser checks](docs/operations/broker-mock-preview.md#browser-checks-in-ci) for shard selection.
 
 Public release maintainers also run:
 

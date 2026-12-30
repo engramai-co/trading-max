@@ -26,6 +26,7 @@
 ## Contribute and operate
 
 - [Contributing](../CONTRIBUTING.md) · [UI components](../apps/web/components/ui/README.md) · [Portfolio math parity](../apps/web/lib/portfolio/parity/README.md) · [Brand assets](../apps/web/public/brand/README.md) · [MaxAI-Bench](../tools/assistant_eval_README.md)
+- [CI verification](operations/ci-validation.md) · [Selection rules](adr/0154-ci-required.md)
 - [Deployment profiles](../deploy/README.md) · [Advanced macOS service deployment](../deploy/macos/README.md)
 - [Log redaction and allow-lists](operations/logging-redaction.md) — structured log allow-lists, exception reduction, canary tests and `0600` log permissions.
 - [Admin read-only credentials](operations/admin-credentials.md) — issuing, listing and revoking per-Hub OVH monitoring credentials for `/admin/v1/*`.
