@@ -280,6 +280,7 @@ jobs:
           --label "Backend tests (core $CORE_SHARD/2)"
           --shard-index "$CORE_SHARD"
           --shard-count 2
+          --parallel-pair
           --durations=25
           -- hub/api/tests
           --ignore=hub/api/tests/maxai_it
@@ -382,6 +383,7 @@ jobs:
           --durations=25
           --shard-index 1
           --shard-count 3
+          --parallel-pair
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-2:
@@ -407,6 +409,7 @@ jobs:
           --durations=25
           --shard-index 2
           --shard-count 3
+          --parallel-pair
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-3:
@@ -432,6 +435,7 @@ jobs:
           --durations=25
           --shard-index 3
           --shard-count 3
+          --parallel-pair
           -- hub/api/tests/test_local_upgrade.py
 
   local-upgrade-macos:

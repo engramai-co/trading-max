@@ -36,6 +36,23 @@ def passed(item: dict) -> bool:
     return item["status"] == "completed" and item["conclusion"] == "success"
 
 
+def latest_check(head: str) -> tuple[dict, dict]:
+    runs = api(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=5")
+    for run in runs["workflow_runs"]:
+        if not passed(run) or run["run_attempt"] != 1 or run["head_sha"] != head:
+            break
+        page = api(f"actions/runs/{int(run['id'])}/attempts/1/jobs?per_page=100")
+        jobs = page["jobs"]
+        if len(jobs) != page["total_count"]:
+            break
+        if any(job["name"] == "Ignored label" for job in jobs) and all(
+            job["status"] == "completed" and job["conclusion"] == "skipped" for job in jobs
+        ):
+            continue
+        return run, page
+    raise ValueError("No complete PR check")
+
+
 def verified_jobs(base: str, tier: str) -> dict[str, str] | None:
     sha = os.environ["GITHUB_SHA"]
     if (
@@ -59,8 +76,7 @@ def verified_jobs(base: str, tier: str) -> dict[str, str] | None:
         or any(label["name"].lower() == "ci:full" for label in pr["labels"])
     ):
         return None
-    runs = api(f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1")
-    (run,) = runs["workflow_runs"]
+    run, response = latest_check(head)
     ref = f"refs/pull/{pr['number']}/merge"
     (merge,) = {item["sha"] for item in run["referenced_workflows"]}
     expected = {
@@ -72,24 +88,20 @@ def verified_jobs(base: str, tier: str) -> dict[str, str] | None:
     updated = datetime.fromisoformat(run["updated_at"])
     merged = datetime.fromisoformat(pr["merged_at"])
     if (
-        not passed(run)
-        or run["event"] != "pull_request"
+        run["event"] != "pull_request"
         or run["path"] != ".github/workflows/ci.yml"
         or run["repository"]["full_name"] != REPO
         or run["head_repository"]["full_name"] != REPO
-        or run["head_sha"] != head
         or len(run["referenced_workflows"]) != len(expected)
         or {item["path"] for item in run["referenced_workflows"]} != expected
         or any(item["ref"] != ref for item in run["referenced_workflows"])
         or not SHA.fullmatch(merge)
-        or run["run_attempt"] != 1
         or not now - timedelta(hours=12) <= created <= updated <= merged <= now
     ):
         return None
     run_id = int(run["id"])
-    response = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
     jobs = {job["name"]: job for job in response["jobs"]}
-    if len(jobs) != response["total_count"] or len(jobs) != len(response["jobs"]):
+    if len(jobs) != len(response["jobs"]):
         return None
 
     def passed_job(name: str) -> bool:

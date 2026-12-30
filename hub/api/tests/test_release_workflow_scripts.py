@@ -719,6 +719,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert '--label "Backend tests (core $CORE_SHARD/2)"' in core_suite_run
     assert '--shard-index "$CORE_SHARD"' in core_suite_run
     assert "--shard-count 2" in core_suite_run
+    assert "--parallel-pair" in core_suite_run
     assert core_suite_step["env"]["CORE_SHARD"] == "1"
     assert "--durations=25" in core_suite_run
     assert "-- hub/api/tests" in core_suite_run
@@ -767,6 +768,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         assert "--durations=25" in upgrade_text
         assert f"--shard-index {shard}" in upgrade_text
         assert "--shard-count 3" in upgrade_text
+        assert "--parallel-pair" in upgrade_text
         assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
     changes = jobs["changes"]
@@ -928,6 +930,9 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     combined = [nodeid for items in shard_lists for nodeid in items]
     assert len(combined) == len(all_ids)
     assert set(combined) == set(all_ids)
+    for idx, expected in enumerate(shard_lists, start=1):
+        pair = collect_nodeids("--shard-index", str(idx), "--shard-count", "3", "--parallel-pair")
+        assert Counter(pair) == Counter(expected)
     assert shard_lists == [
         collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
     ]
@@ -995,6 +1000,44 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "test_boom" in fail_summary_text
 
 
+@pytest.mark.parametrize("failure", [-1, 0, 2])
+def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path, failure):
+    sample = tmp_path / "test_pair.py"
+    sample.write_text(
+        "import pytest\n"
+        "@pytest.mark.parametrize('n', range(8))\n"
+        "def test_lane(n, tmp_path):\n"
+        "    assert n % 2 == 0\n"
+        f"    assert n != {failure}\n"
+    )
+    summary = tmp_path / "pair.md"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "tools/run_ci_pytest.py"),
+            "--parallel-pair",
+            "--shard-index",
+            "1",
+            "--shard-count",
+            "2",
+            "--summary-file",
+            str(summary),
+            "--",
+            str(sample),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=45,
+    )
+    assert result.returncode == int(failure >= 0), result.stdout + result.stderr
+    body = summary.read_text()
+    assert "Shard 1/4 (2/8 tests)" in body
+    assert "Shard 3/4 (2/8 tests)" in body
+    assert body.count("exit 1") == int(failure >= 0)
+
+
 @pytest.mark.parametrize("count", [3, 4])
 def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
     prefix = "hub/api/tests/test_local_upgrade.py::"
@@ -1006,6 +1049,13 @@ def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
         for shard in range(1, count + 1):
             positions = run_ci_pytest.select_shard_positions(nodeids, shard, count)
             assert positions == sorted(positions)
+            if count == 3:
+                pair = [
+                    pos
+                    for index in (shard, shard + count)
+                    for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * 2)
+                ]
+                assert sorted(pair) == positions
             shards.append([nodeids[i] for i in positions])
         assert Counter(case for shard in shards for case in shard) == Counter(nodeids)
         return shards
@@ -1591,17 +1641,29 @@ def test_reuse_requires_the_latest_complete_attempt_and_exact_tested_merge(monke
     ]
     jobs[0]["steps"] = [marker]
     page = {"total_count": len(jobs), "jobs": jobs}
+    runs = {"workflow_runs": [run]}
     responses = {
         f"commits/{sha}/pulls": [pr],
-        f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=1": {
-            "workflow_runs": [run]
-        },
+        f"actions/workflows/ci.yml/runs?event=pull_request&head_sha={head}&per_page=5": runs,
         "actions/runs/11/attempts/1/jobs?per_page=100": page,
         f"git/commits/{merge}": commit,
     }
     monkeypatch.setattr(ci_reuse, "api", responses.__getitem__)
     assert json.loads(ci_reuse.matching_run(base, "regular")) == runtime
     assert ci_reuse.matching_run(base, "fast") is None
+    with monkeypatch.context() as patch:
+        ignored = {**run, "id": 12}
+        label = {"name": "Ignored label", "status": "completed", "conclusion": "skipped"}
+        patch.setitem(runs, "workflow_runs", [ignored, run])
+        responses["actions/runs/12/attempts/1/jobs?per_page=100"] = {
+            "total_count": 1,
+            "jobs": [label],
+        }
+        assert json.loads(ci_reuse.matching_run(base, "regular")) == runtime
+        label["name"] = "CI required"
+        assert ci_reuse.matching_run(base, "regular") is None
+        ignored["conclusion"] = "failure"
+        assert ci_reuse.matching_run(base, "regular") is None
     for tier, keys in (
         ("full", [key for key in runtime if key.startswith("backend-tests-upgrade-")]),
         ("fast", ["frontend"]),
