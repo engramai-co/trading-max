@@ -713,17 +713,44 @@ class LedgerEvent:
     unmapped: bool = False
 
 
+def _balanced_split(legs: pd.DataFrame) -> bool:
+    if set(legs["Action"].str.strip().str.lower()) != SPLIT_ACTIONS:
+        return False
+    first, second = legs.to_dict("records")
+    for field in ("Currency (Total)", "Currency (Price / share)"):
+        currency = _identifier(first.get(field))
+        if not currency or currency != _identifier(second.get(field)):
+            return False
+    if first["TotalN"] <= 0 or first["TotalN"] != second["TotalN"]:
+        return False
+    for leg in (first, second):
+        if not all(math.isfinite(leg[k]) and leg[k] > 0 for k in ("Shares", "PriceN")):
+            return False
+        if any(
+            key != "Price / share"
+            and _is_monetary_column(key)
+            and pd.notna(value)
+            and _has_nonzero_amount(value)
+            for key, value in leg.items()
+        ):
+            return False
+    return (first["Shares"] - second["Shares"]) * (first["PriceN"] - second["PriceN"]) < 0
+
+
 def ledger_events(
     transactions: pd.DataFrame, supplemental: list[SupplementalCashEvent]
 ) -> list[LedgerEvent]:
     events = []
-    for row in transactions.itertuples(index=False):
+    splits: dict[tuple[pd.Timestamp, str], list[int]] = defaultdict(list)
+    for index, row in enumerate(transactions.itertuples(index=False)):
         action = str(row.Action).strip().lower()
         amount = float(row.TotalN)
         if not math.isfinite(amount):
             raise HistoricalNavError("non-finite ledger cash amount")
         side = trade_side(action)
         split = action in SPLIT_ACTIONS
+        if split and row.SecurityIdentity:
+            splits[row.Time, row.SecurityIdentity].append(index)
         quantity = 0.0
         if pd.notna(row.Shares):
             if side == "buy" or action == "stock split open":
@@ -746,6 +773,10 @@ def ledger_events(
                 withdrawal=action == "withdrawal" and cash < 0,
             )
         )
+    for indices in splits.values():
+        if len(indices) == 2 and _balanced_split(transactions.iloc[indices]):
+            for index in indices:
+                events[index] = replace(events[index], unmapped=False)
     events.extend(
         LedgerEvent(
             timestamp=event.timestamp,
