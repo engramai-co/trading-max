@@ -185,78 +185,83 @@ test.describe("option and rating charts read through the reading card", () => {
     await expect(add).toBeDisabled();
   });
 
-  test("native paste and cut support undo and redo", async ({ page }) => {
-    const fee = await openPayoffEditor(page);
-    const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
-    await fee.fill("76");
-    await fee.press("ArrowUp");
-    await expect(fee).toHaveValue("77");
-    await premium.fill("12");
-    await premium.press("ControlOrMeta+A");
-    await premium.press("ControlOrMeta+C");
-    await fee.press("ControlOrMeta+A");
-    await fee.press("ControlOrMeta+V");
-    await expect(fee).toHaveValue("12");
-    await fee.press("ControlOrMeta+Z");
-    await expect(fee).toHaveValue("77");
-    await fee.press("ControlOrMeta+Shift+Z");
-    await expect(fee).toHaveValue("12");
+  test.describe("system clipboard", () => {
+    test.describe.configure({ mode: "default" });
 
-    await fee.fill("122");
-    await fee.press("ArrowUp");
-    await expect(fee).toHaveValue("123");
-    await fee.blur();
-    await fee.focus();
-    await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 1));
-    expect(await fee.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 1]);
-    await fee.press("ControlOrMeta+X");
-    await expect(fee).toHaveValue("23");
-    await fee.press("ControlOrMeta+Z");
-    await expect(fee).toHaveValue("123");
-    await fee.press("ControlOrMeta+Shift+Z");
-    await expect(fee).toHaveValue("23");
+    test("native paste and cut support undo and redo", async ({ page }) => {
+      const fee = await openPayoffEditor(page);
+      const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
+      await fee.fill("76");
+      await fee.press("ArrowUp");
+      await expect(fee).toHaveValue("77");
+      await premium.fill("12");
+      await expect(premium).toHaveValue("12");
+      await premium.press("ControlOrMeta+A");
+      await premium.press("ControlOrMeta+C");
+      await fee.press("ControlOrMeta+A");
+      await fee.press("ControlOrMeta+V");
+      await expect(fee).toHaveValue("12");
+      await fee.press("ControlOrMeta+Z");
+      await expect(fee).toHaveValue("77");
+      await fee.press("ControlOrMeta+Shift+Z");
+      await expect(fee).toHaveValue("12");
 
-    const external = page.getByTestId("clipboard-source");
-    await page.evaluate(() => {
-      const source = document.createElement("input");
-      source.dataset.testid = "clipboard-source";
-      source.value = "1,25";
-      document.body.append(source);
+      await fee.fill("122");
+      await fee.press("ArrowUp");
+      await expect(fee).toHaveValue("123");
+      await fee.blur();
+      await fee.focus();
+      await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 1));
+      expect(await fee.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 1]);
+      await fee.press("ControlOrMeta+X");
+      await expect(fee).toHaveValue("23");
+      await fee.press("ControlOrMeta+Z");
+      await expect(fee).toHaveValue("123");
+      await fee.press("ControlOrMeta+Shift+Z");
+      await expect(fee).toHaveValue("23");
+
+      const external = page.getByTestId("clipboard-source");
+      await page.evaluate(() => {
+        const source = document.createElement("input");
+        source.dataset.testid = "clipboard-source";
+        source.value = "1,25";
+        document.body.append(source);
+      });
+      await external.press("ControlOrMeta+A");
+      await external.press("ControlOrMeta+C");
+      await fee.press("ControlOrMeta+A");
+      await fee.press("ControlOrMeta+V");
+      await expect(fee).toHaveValue("1.25");
+      await fee.press("ControlOrMeta+Z");
+      await expect(fee).toHaveValue("23");
+      await fee.press("ControlOrMeta+Shift+Z");
+      await expect(fee).toHaveValue("1.25");
     });
-    await external.press("ControlOrMeta+A");
-    await external.press("ControlOrMeta+C");
-    await fee.press("ControlOrMeta+A");
-    await fee.press("ControlOrMeta+V");
-    await expect(fee).toHaveValue("1.25");
-    await fee.press("ControlOrMeta+Z");
-    await expect(fee).toHaveValue("23");
-    await fee.press("ControlOrMeta+Shift+Z");
-    await expect(fee).toHaveValue("1.25");
-  });
 
-  test("fees round-trip through copy and cut", async ({ page }) => {
-    const fee = await openPayoffEditor(page);
-    const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
-    await fee.fill("1234");
-    await expect(fee).toHaveValue("1234");
-    await fee.press("ControlOrMeta+A");
-    await fee.press("ControlOrMeta+C");
-    await fee.fill("0");
-    await fee.press("ControlOrMeta+A");
-    await fee.press("ControlOrMeta+V");
-    await expect(fee).toHaveValue("1234");
-    await premium.press("ControlOrMeta+A");
-    await premium.press("ControlOrMeta+V");
-    await expect(premium).toHaveValue("1234");
+    test("fees round-trip through copy and cut", async ({ page }) => {
+      const fee = await openPayoffEditor(page);
+      const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
+      await fee.fill("1234");
+      await expect(fee).toHaveValue("1234");
+      await fee.press("ControlOrMeta+A");
+      await fee.press("ControlOrMeta+C");
+      await fee.fill("0");
+      await fee.press("ControlOrMeta+A");
+      await fee.press("ControlOrMeta+V");
+      await expect(fee).toHaveValue("1234");
+      await premium.press("ControlOrMeta+A");
+      await premium.press("ControlOrMeta+V");
+      await expect(premium).toHaveValue("1234");
 
-    await fee.fill("1234.5");
-    await expect(fee).toHaveValue("1234.5");
-    await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 3));
-    await fee.press("ControlOrMeta+X");
-    await expect(fee).toHaveValue("4.5");
-    await premium.press("ControlOrMeta+A");
-    await premium.press("ControlOrMeta+V");
-    await expect(premium).toHaveValue("123");
+      await fee.fill("1234.5");
+      await expect(fee).toHaveValue("1234.5");
+      await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 3));
+      await fee.press("ControlOrMeta+X");
+      await expect(fee).toHaveValue("4.5");
+      await premium.press("ControlOrMeta+A");
+      await premium.press("ControlOrMeta+V");
+      await expect(premium).toHaveValue("123");
+    });
   });
 
   test("the payoff reads a signed, toned result at each underlying price", async ({ page, isMobile }) => {

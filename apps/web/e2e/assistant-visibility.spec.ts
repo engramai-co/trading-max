@@ -126,7 +126,11 @@ test("one switch in Settings brings back the top bar entry, shortcut and reading
   await expect(panel).toBeHidden();
 
   enabled = true;
+  await page.route(/\/api\/backend\/dashboard\/(?:lens\/overview|history)(?:\?|$)/, (route) =>
+    route.fulfill({ json: backendFixture(new URL(route.request().url())) }));
+  const profile = page.waitForResponse(response => new URL(response.url()).pathname === "/api/backend/profile");
   await page.goto("/");
+  expect(await (await profile).json()).toMatchObject({ assistantVisible: true, assistantEnabled: true });
   await expect(trigger).toBeVisible();
   const digest = page.locator(".mx-digest:not([data-waiting])");
   await digest.locator(".mx-digest-toggle").click();
