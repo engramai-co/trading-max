@@ -33986,7 +33986,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.103.1"
+    "version": "1.103.2"
   },
   "openapi": "3.1.0",
   "paths": {
