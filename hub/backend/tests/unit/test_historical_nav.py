@@ -1201,6 +1201,7 @@ def test_split_while_held_restores_pre_split_prices_only(
         {},
         {"Total": 50.01},
         {"Currency (Total)": "USD"},
+        {"Currency (Total)": "GBp"},
         {"Currency (Total)": ""},
         {"ISIN": "US0000000002"},
         {"Time (UTC)": "2026-01-06T10:00:01Z"},

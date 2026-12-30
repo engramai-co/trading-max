@@ -718,8 +718,8 @@ def _balanced_split(legs: pd.DataFrame) -> bool:
         return False
     first, second = legs.to_dict("records")
     for field in ("Currency (Total)", "Currency (Price / share)"):
-        currency = _identifier(first.get(field))
-        if not currency or currency != _identifier(second.get(field)):
+        currency = normalized_currency(first.get(field))
+        if not _identifier(currency) or currency != normalized_currency(second.get(field)):
             return False
     if first["TotalN"] <= 0 or first["TotalN"] != second["TotalN"]:
         return False
