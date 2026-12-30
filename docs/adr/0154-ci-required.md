@@ -2,31 +2,57 @@
 
 Accepted.
 
-Require only `CI required` from GitHub Actions. CI calls the release
-contract, including on label changes. The final job always passes every PR
-result to alls-green v1.3.0. Only path-excluded jobs may skip. Failure or
-cancellation blocks merging.
+Require only `CI required` from GitHub Actions. On a PR this includes the
+release contract and all four offline [critical browser shards](0172-ci-preview.md).
+On a main push the same gate precedes tagging. The five observational
+browser shards run independently. Failure, cancellation and unexpected
+skips block the gate. A label change starts checks only for
+`hotfix:no-release`, `release:documentation`, `api-break-approved` or
+`ci:full`. Other labels have a separate concurrency group and check name.
 
-The `changes` job in [ci.yml](../../.github/workflows/ci.yml) combines matches
-across all files. Every PR runs release policy, repository checks, secret
-scanning, frontend, admin, dependency audit and all four offline
-[`@critical` browser shards](0172-ci-preview.md). Frontend tests also read
-Hub and deployment files.
+[CI selection](../../tools/ci_scope.py) compares the checkout with the event
+base, which must be its first parent. Inspect both sides of renames. Ignore
+a coordinated version bump only if the normalized manifests, locks, package
+initializer and OpenAPI document are otherwise unchanged. Release policy
+still applies. Each tier adds checks to the preceding one.
 
-Backend checks and suites run by default. Skip the backend-specific steps,
-core, eval, Linux upgrades and backend summary only for changes confined to
-`admin/`, `apps/web/` and `docs/`. Restore the backend group for
-`admin/pyproject.toml`, `admin/uv.lock`, web `package.json`,
-`lib/api-schema.ts`, `workspace/**` and the architecture, installation
-and operations docs. The shared [listing price refusal](../../apps/web/tests/fixtures/listing-prices-unavailable.json)
-also selects the backend so the Hub and the web price query verify the
-same 404 response on a fixture-only PR.
+| Tier | Changes | PR checks |
+| --- | --- | --- |
+| no-release | Selected Markdown documents | Release contract, repository checks, admin, security scans and critical browser tests |
+| fast | Version metadata, styles and brand assets | Frontend |
+| regular | Listed UI components or architecture, installation and operations docs | Backend, including core, eval and Linux upgrades |
+| full | Any other file, ambiguous diff or `ci:full` | Migration and deployment contracts, API compatibility when applicable |
 
-Deployment, migration, infrastructure and associated tests, root Python
-manifest or lock changes and ci.yml select migration and deployment checks.
-Main runs the backend and operations groups unconditionally. Both main
-and PRs reserve the macOS upgrade (60-minute timeout) for `deploy/local/**`,
-`hub/api/tests/test_local_upgrade.py` or `.github/workflows/ci.yml`.
+Money, permissions, migrations, dependencies, deployment and workflow changes
+always select full checks. Run the four macOS upgrades for local deployment,
+upgrade tests, sharding, GitHub configuration, unrecognized top-level paths
+and uncertain baselines. Manual CI and `ci:full` select them too.
+
+Main preserves all thirteen named jobs for tag recovery. It always reruns
+repository and package checks, database compatibility, admin, operations,
+secret scanning and dependency audit. Each excluded suite verifies the diff
+again in its own checkout. On the full tier, only the three Linux upgrade
+shards may use PR evidence, and only for the listed analytics, market data
+and presentation changes. The upgrade tests build a private Git history
+from the tested tree and a fixed reference tag. Money, API, database and
+frontend suites still run on main. Changes to credentials, migrations,
+dependencies, deployment, CI or the upgrade tests disable all reuse.
+
+Before any reuse, [verify](../../tools/ci_reuse.py) one merged same-repository
+PR for this push. Require its latest `ci.yml` PR run on the exact head to
+have passed on attempt one within twelve hours. GitHub records the tested
+merge SHA in the local `release-contract.yml` workflow reference. Its parents
+must be the previous main tip and PR head, in order. Its tree must equal the
+push tree, including the unchanged workflows and locks as tested. Match
+the tier, successful gate and individual jobs from that same attempt.
+
+Each reusable frontend, core, eval and Linux upgrade job records its runner
+image, architecture and tool versions as a digest in the gate step name.
+Upgrade jobs include their reference tag commit. Compare on the main runner
+before accepting the result. A different environment reruns that job.
+Missing or stale proof selects full checks. Never consume PR artifacts.
+Publication always rebuilds and verifies the release assets.
+
 For upgrades, the [pytest runner](../../tools/run_ci_pytest.py) uses CRC32 of
 each full node ID, including parameters, to select one of three Linux or
 four Mac shards. We chose the seed by replaying historical test durations

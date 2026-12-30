@@ -130,13 +130,10 @@ showed the same pattern.
   jobs with a 50-minute limit each. Run the full suite before release. Use
   `gh workflow run ci.yml --ref <branch> -f e2e_only=true` and
   `gh workflow run browser-nightly.yml --ref <branch> -f layouts_only=true`
-  on the same commit for Linux and Mac coverage, or run locally against the seeded broker preview
-  ([guide](docs/operations/broker-mock-preview.md)), not an unreachable backend:
-  without a backend about 70 specs fail for environmental reasons. Read the
-  summary's failed count; the tail of its output lists failures, not skips.
-- Require only `CI required` for PRs. It checks release policy and accepts
-  only path-authorized skips ([ADR-0154](docs/adr/0154-ci-required.md)).
-  Main keeps the path filter for macOS upgrades. Default manual CI runs all suites.
+  on the same commit for Linux and Mac coverage. Run release E2E on GitHub only.
+- Require only `CI required` for PRs. It also gates tagging on main.
+  [ADR-0154](docs/adr/0154-ci-required.md) covers scope selection and verification
+  of same-tree PR results. Use `ci:full` to request all checks.
 - Pushes to `main` on `engramai-co/trading-max` run all required checks in
   `.github/workflows/ci.yml`, tag only on the commit that introduced the
   current `VERSION` (`tools/prepare_release.py`), and publish in the same run

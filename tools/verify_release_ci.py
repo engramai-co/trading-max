@@ -34,6 +34,7 @@ REQUIRED_CI_JOB_NAMES: tuple[str, ...] = (
     "Migration and deployment contracts",
     "Secret and artifact scan",
     "Dependency audit",
+    "CI required",
 )
 
 
