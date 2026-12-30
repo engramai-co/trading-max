@@ -16,9 +16,12 @@ from trading_max.analytics.historical_nav import (
     LedgerEvent,
     _candidate_symbols,
     _resolve_price_series,
+    _trade_columns,
     date_withdrawals_by_broker_cash,
+    ledger_events,
     reconstruct_historical_nav,
 )
+from trading_max.analytics.ledger import load_transactions
 
 
 def _export(path: Path) -> Path:
@@ -1143,9 +1146,10 @@ def test_post_sale_split_preserves_daily_nav_returns_and_drawdown(
     assert requested_ends == [days[-1].date()] * 2
 
 
+@pytest.mark.parametrize("notional", [0.0, 50.0])
 @pytest.mark.parametrize(("close", "split_gain"), [(6.0, 10.0), (0.0, 0.0), (None, 0.0)])
 def test_split_while_held_restores_pre_split_prices_only(
-    tmp_path: Path, close: float | None, split_gain: float
+    tmp_path: Path, close: float | None, split_gain: float, notional: float
 ) -> None:
     path = _export(tmp_path / "held-split.csv")
     ledger = pd.read_csv(path).to_dict("records")
@@ -1157,8 +1161,9 @@ def test_split_while_held_restores_pre_split_prices_only(
                 "Time (UTC)": "2026-01-06T10:00:00Z",
                 "ID": leg,
                 "No. of shares": shares,
-                "Price / share": 0.0,
-                "Total": 0.0,
+                "Price / share": 2 * notional / shares,
+                "Total": notional,
+                "Currency (Total)": "GBP",
             }
         )
     pd.DataFrame(ledger).to_csv(path, index=False)
@@ -1178,6 +1183,9 @@ def test_split_while_held_restores_pre_split_prices_only(
         history_loader=history,
     )
     rows = list(csv.DictReader(io.StringIO(result.content.decode())))
+    assert result.cash_flows.verified
+    assert result.performance_eligible
+    assert float(rows[2]["ExternalFlowGBP"]) == 0
     assert [float(row["SyntheticNAVGBP"]) for row in rows] == [100, 100, 100 + split_gain, 110]
     assert [float(row["DailyReturn"]) for row in rows[1:]] == [
         0,
@@ -1185,6 +1193,57 @@ def test_split_while_held_restores_pre_split_prices_only(
         (10 - split_gain) / 100,
     ]
     assert [result.securities.securities[0].at(i) for i in range(4)] == [0, 0, split_gain, 10]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {},
+        {"Total": 50.01},
+        {"Currency (Total)": "USD"},
+        {"Currency (Total)": "GBp"},
+        {"Currency (Total)": ""},
+        {"ISIN": "US0000000002"},
+        {"Time (UTC)": "2026-01-06T10:00:01Z"},
+        {"No. of shares": 2},
+        {"No. of shares": 0},
+        {"Price / share": 55},
+        {"Action": "Stock split open"},
+        {"Currency conversion fee": 0.01},
+        {"Withholding tax": 0.02},
+        {"Withholding tax": "unreadable"},
+        {"Result": -1},
+    ],
+)
+def test_reverse_split_totals_require_unambiguous_noncash_pair(tmp_path, change):
+    path = _export(tmp_path / "split.csv")
+    buy = pd.read_csv(path).iloc[1].to_dict()
+    split = {
+        **buy,
+        "Time (UTC)": "2026-01-06T10:00:00Z",
+        "Currency (Total)": "GBP",
+        "Currency conversion fee": None,
+        "Withholding tax": None,
+        "Result": None,
+    }
+    opening = {
+        **split,
+        "ID": "open",
+        "Action": "Stock split open",
+        "No. of shares": 2,
+        "Price / share": 50,
+    }
+    closing = {**split, "ID": "close", "Action": "Stock split close", **change}
+    pd.DataFrame([buy, opening, closing]).to_csv(path, index=False)
+    trades = _trade_columns(load_transactions([path]))
+    events = ledger_events(trades, [])[1:]
+    assert all(event.cash == 0 and not event.external for event in events)
+    assert all(event.unmapped == bool(change) for event in events)
+    if not change:
+        assert [event.quantity for event in events] == [2, -10]
+        assert ledger_events(trades.iloc[:2], [])[-1].unmapped
+        ambiguous = pd.concat([trades, trades.iloc[-1:]])
+        assert all(event.unmapped for event in ledger_events(ambiguous, [])[1:])
 
 
 def test_reconstructs_cash_flow_adjusted_history_and_broker_native_terminal_point(

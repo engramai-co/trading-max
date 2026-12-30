@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.2] - 2026-12-30
+
+### Fixed
+
+- A matched stock split or reverse split can carry equal amounts on both sides without moving cash. Daily and intraday performance now stay available for those splits. Unmatched amounts still require reconciliation.
+
 ## [1.103.1] - 2026-12-29
 
 ### Fixed
