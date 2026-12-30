@@ -51,13 +51,18 @@ def test_dashboard_projection_contracts(tmp_path, research_root, typed_fixture):
             for view in ("overview", "holdings-positions"):
                 summary = client.get(lens.format(view=view), params={"detail": "summary"})
                 holding = check(lens, summary, "holdings", "ticker")
-                assert "dilutedCostGbp" not in holding and "fxImpactGbp" not in holding
+                assert holding["dilutedCostGbp"] is None and holding["fxImpactGbp"] is None
+                check(lens, summary, "holdings", "dilutedCostGbp")
                 if lens.startswith("/v1"):
                     check(lens, summary, "holdings", "allocationPct")
+            analytics = client.get(lens.format(view="analytics"), params={"scope": "invest"})
+            point = check(lens, analytics, "nav", "total")
+            assert point["isaTwr"] is None
         history = dashboard + "/history"
         scoped = client.get(history, params={"scope": "invest"})
         point = check(history, scoped, "nav", "flowStatus")
-        assert "invest" in point and "isa" not in point
+        assert point["invest"] is not None and point["isa"] is None
+        check(history, scoped, "nav", "isaTwr")
 
 
 def test_unaligned_weights_are_optional_only_on_v2(tmp_path, research_root, typed_fixture):

@@ -829,7 +829,7 @@ def dashboard_history(
 
 
 def _pinned_lens_response(request: Request, lens: DashboardLensV2) -> Response:
-    body = lens.model_dump_json(by_alias=True, exclude_defaults=True, exclude_none=True).encode()
+    body = lens.model_dump_json(by_alias=True, exclude_defaults=True).encode()
     tag = f'"{hashlib.sha256(body).hexdigest()}"'
     headers = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Authorization"}
     for value in request.headers.getlist("if-none-match"):

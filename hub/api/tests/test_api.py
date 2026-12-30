@@ -271,7 +271,7 @@ def test_overview_lens_includes_available_intraday_observations(
         assert client.get("/v1/dashboard/lens/analytics?range=invalid").status_code == 422
         assert "intradayNav" not in compact_review.json()
         assert compact_review.json()["nav"] == account_analysis.json()["nav"]
-        assert all("total" not in p and "isa" not in p for p in scoped.json()["intradayNav"])
+        assert all(p["total"] is None and p["isa"] is None for p in scoped.json()["intradayNav"])
 
     assert overview.status_code == 200
     observations = overview.json()["intradayNav"]

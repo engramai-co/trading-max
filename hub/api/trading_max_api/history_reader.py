@@ -17,7 +17,7 @@ from tempfile import NamedTemporaryFile
 from pydantic import Field, ValidationError
 
 from .artifacts import ArtifactStore
-from .dashboard_models import NavPoint, ProjectedNavPoint, WindowAttribution
+from .dashboard_models import NavPoint, WindowAttribution
 from .history_projection import (
     HistoryRange,
     HistoryScope,
@@ -53,8 +53,8 @@ class HistorySnapshot(ApiModel):
     run_id: str
     broker_as_of: str
     data_revision: str
-    nav: list[ProjectedNavPoint]
-    intraday_nav: list[ProjectedNavPoint]
+    nav: list[NavPoint]
+    intraday_nav: list[NavPoint]
     range_attribution: WindowAttribution | None = None
     unavailable_days: list[str] = Field(default_factory=list)
 
