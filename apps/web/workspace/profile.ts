@@ -11,9 +11,10 @@ export const workspaceProfileQuery = queryOptions({
 export function useWorkspaceProfile() {
   return useQuery({...workspaceProfileQuery, staleTime: profileFreshFor, retry: 0});
 }
+export function defaultAccountLabel(code: string) {
+  return { A: "Invest", B: "Stocks ISA", C: "CFD" }[code] ?? code;
+}
 export function accountName(profile: UserProfile | undefined, code: string) {
-  const label =
-    profile?.accountLabels[code]?.trim() ||
-    ({ A: "Invest", B: "Stocks ISA", C: "CFD" }[code] ?? code);
+  const label = profile?.accountLabels[code]?.trim() || defaultAccountLabel(code);
   return label === "Stocks ISA" ? "Stocks\u00a0ISA" : label;
 }

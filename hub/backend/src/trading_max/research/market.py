@@ -279,17 +279,21 @@ class MarketResearchService:
                 )
                 if fund:
                     identified_funds.add(ticker)
-                adr = None if fund else self.adr_loader(ticker, frame, requested_period)
-                technical_rows.append(
-                    analyze_ticker(
-                        ticker,
-                        ticker,
-                        frame,
-                        benchmark_closes,
-                        requested_period=requested_period,
-                        adr=adr,
-                    )
+                row = analyze_ticker(
+                    ticker,
+                    ticker,
+                    frame,
+                    benchmark_closes,
+                    requested_period=requested_period,
                 )
+                technical_rows.append(row)
+                if not fund:
+                    try:
+                        row.adr_research = self.adr_loader(
+                            ticker, frame.loc[: row.as_of], requested_period
+                        )
+                    except Exception as exc:
+                        warnings.append(f"{ticker}: ADR parity unavailable ({type(exc).__name__})")
                 spot = float(frame["Close"].iloc[-1])
                 if include_options and not fund:
                     try:

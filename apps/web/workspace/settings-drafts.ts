@@ -1,4 +1,5 @@
 import type { LLMRoutePolicy, UserProfile } from "@/lib/types";
+import { defaultAccountLabel } from "./profile";
 
 export type PreferencesDraft = {
   baseRevision: number;
@@ -15,6 +16,7 @@ export type PreferencesSubmission = {
 };
 
 export type ModelRoutingDraft = {
+  conflict?: ModelRoutingSubmission;
   daily?: string;
   monthly?: string;
   baseRevision: number;
@@ -34,6 +36,14 @@ export function sameStringRecord(a: Record<string, string>, b: Record<string, st
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length &&
     keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+}
+
+function accountLabelForSave(code: string, label: string) {
+  return label.trim() ? label : defaultAccountLabel(code);
+}
+
+export function accountLabelsForSave(labels: Record<string, string>) {
+  return Object.fromEntries(Object.entries(labels).map(([code, label]) => [code, accountLabelForSave(code, label)]));
 }
 
 export function isAcceptedPreferencesSave(
@@ -56,12 +66,31 @@ export function reconcilePreferencesDraft(
   if (current.baseRevision !== submitted.values.expectedRevision) return current;
 
   const labels = Object.fromEntries(Object.entries(current.labels ?? {}).filter(
-    ([code, label]) => label !== committed.accountLabels[code],
+    ([code, label]) => accountLabelForSave(code, label) !== committed.accountLabels[code],
   ));
   const name = current.name?.trim() === committed.displayName ? undefined : current.name;
   const zone = current.zone === submitted.timeZonePreference ? undefined : current.zone;
   if (name === undefined && zone === undefined && !Object.keys(labels).length) return undefined;
   return { baseRevision: committed.revision, name, zone, labels };
+}
+
+export function modelRoutingForm(
+  policy: LLMRoutePolicy,
+  draft: ModelRoutingDraft | undefined,
+  pending?: ModelRoutingSubmission,
+) {
+  const attempted = draft?.conflict ?? pending;
+  const pinned = attempted && draft?.baseRevision === attempted.expectedRevision;
+  const activeDraft = pinned || draft?.baseRevision === policy.revision ? draft : undefined;
+  const base = pinned ? attempted : policy;
+  return {
+    activeDraft,
+    baseRevision: activeDraft?.baseRevision ?? policy.revision,
+    defaultRoute: activeDraft?.defaultRoute ?? base.defaultRoute,
+    overrides: activeDraft?.overrides ?? base.overrides,
+    daily: activeDraft?.daily ?? String(base.dailyLimitCents / 100),
+    monthly: activeDraft?.monthly ?? String(base.monthlyLimitCents / 100),
+  };
 }
 
 export function reconcileModelRoutingDraft(

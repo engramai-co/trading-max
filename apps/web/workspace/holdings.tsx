@@ -167,10 +167,8 @@ function Positions() {
   const missingAccount = account !== "all" && (cited
     ? query.error instanceof ApiError && query.error.code === "account_unavailable"
     : !!positionData && !summary && scoped.length === 0);
-  const invested = ((cited || account === "all") ? query.data?.totalInvestedGbp : summary?.investedGbp)
-    ?? scoped.reduce((sum, h) => sum + h.currentValueGbp, 0);
-  const pnl = ((cited || account === "all") ? query.data?.totalUnrealizedPnlGbp : summary?.unrealizedPnlGbp)
-    ?? scoped.reduce((sum, h) => sum + h.pnlGbp, 0);
+  const invested = cited || account === "all" ? query.data?.totalInvestedGbp : summary?.investedGbp;
+  const pnl = cited || account === "all" ? query.data?.totalUnrealizedPnlGbp : summary?.unrealizedPnlGbp;
   const largestAllocation = Math.max(0, ...scoped.map((h) => h.allocationPct ?? 0));
   const dayLabel = (date?: string | null) =>
     !date || date === today ? t("今日", "Today") : formatCalendarDate(date, locale, now);

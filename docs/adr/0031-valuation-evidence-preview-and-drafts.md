@@ -10,7 +10,7 @@ Valuation previews, maintenance checks, and LLM-assisted valuation drafts operat
 
 ## Decision
 
-Summary and statement valuations store the same sector profile label. The read projection translates earlier summary keys before preview and draft defaults are selected. Immutable source rows stay intact.
+Summary and statement valuations store the same sector profile label. The read projection translates [earlier summary keys](../../hub/api/tests/test_valuation_draft.py#L1095-L1116) before preview and draft defaults are selected. Immutable source rows stay intact.
 
 - **Public evidence isolation & unit safety:**
   - `valuation_evidence._read_row` reads only the typed `technical` market artifact and refuses legacy daily-market projections because the latter could contain account-derived fields.
@@ -41,13 +41,16 @@ Summary and statement valuations store the same sector profile label. The read p
   - [routes/valuation_preview.py](../../hub/api/trading_max_api/routes/valuation_preview.py) (`family_valuation_preview`)
 - **Draft serialization, privacy boundary, and consent revocation:**
   - `journal.lock` serializes a draft's parent check with all journal saves, including manual ones.
-  - Unsaved user edits participate only in the local eligibility check and are never forwarded to the LLM.
+  - The Hub checks eligibility using the editor's current scenarios. Unsaved assumption values never go to the model, even when sharing saved assumptions is enabled.
+  - After verification, the Hub overlays proposals on those current scenarios and recomputes `deskReadings` using the desk basis. The [pending draft](../../hub/api/trading_max_api/valuation_drafts.py) retains the original inputs locally for review. Only an explicit [reviewed save](../../hub/api/tests/test_valuation_draft.py#L130-L193) creates a journal version.
   - The desk preview may use its broker mark, while company, statement, FX, and share-unit fields must match the public evaluator exactly.
   - `progress()` calls `check_preferences()` during in-flight draft runs so a privacy, consent, or route change aborts the run before another tool result leaves.
   - [routes/research.py](../../hub/api/trading_max_api/routes/research.py) (`research_model_save`)
   - [routes/valuation_draft.py](../../hub/api/trading_max_api/routes/valuation_draft.py) (`_prepare`, `valuation_draft`)
-- **Draft agent semantics & call budget:** During maintenance drafts, saved assumptions are the run's starting baseline (not a proposed change) so `chosen` begins empty and only changed fields are proposed; first drafts complete every unlocked field from the template. Candidate references outside the engine's valid range are silently filtered out instead of aborting candidate construction. [ADR-0171](0171-maxai-preset-turns.md) supersedes deferred proposal calls. The five read and evaluation calls supply verified scenario slots.
-  - [agent/valuation.py](../../hub/api/trading_max_api/agent/valuation.py) (`DraftEvidence`)
+- **Model baseline and proposals**
+  - [First drafts](../../hub/api/trading_max_api/agent/valuation.py) start from sector templates and preselect the unlocked template fields. The candidate list excludes locked fields and out-of-range values.
+  - For [maintenance drafts](../../hub/api/trading_max_api/routes/valuation_draft.py#L124-L153), the model starts from saved numeric assumptions only when `share_valuation_assumptions` is enabled. Otherwise it starts from sector templates. In both cases the proposal set starts empty. Only explicitly selected candidates become proposals. The [privacy tests](../../hub/api/tests/test_valuation_draft.py#L563-L607) check that saved values stay private when sharing is off and that journal IDs and notes stay private in both modes.
+  - [ADR-0171](0171-maxai-preset-turns.md) supersedes deferred proposal calls. Within five tool calls, [DraftEvidence](../../hub/api/trading_max_api/agent/valuation.py#L334-L410) requires the basis read and one evaluation, then verifies the bear, base and bull per-share readings from that evaluation in order.
 
 ## Consequences
 

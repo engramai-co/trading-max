@@ -18,7 +18,14 @@ from pydantic import Field
 from trading_max.domain import DomainModel, ExchangeSessionWindow
 from trading_max.stage_timing import staged
 
-from .venues import VenueResolution, provider_claim, resolve_venue, row_claims, watchlist_claim
+from .venues import (
+    VenueClaim,
+    VenueResolution,
+    provider_claim,
+    resolve_venue,
+    row_claims,
+    watchlist_claim,
+)
 
 SCHEDULE_BEFORE = timedelta(days=14)
 SCHEDULE_AFTER = timedelta(days=10)
@@ -267,25 +274,24 @@ def session_schedule(name: str | None, now: datetime) -> SessionSchedule | None:
     )
 
 
+def session_claims(claims: tuple[VenueClaim, ...]) -> tuple[VenueClaim, ...]:
+    return tuple(
+        claim
+        for claim in claims
+        if claim.source not in {"symbol", "identity", "market"} and str(claim.value or "").strip()
+    )
+
+
 def frame_venue(attrs, ticker=None, exchange=None):
     """Validate observed history identity and retain verified session evidence."""
     requested = ticker or attrs.get("ticker") or (attrs.get("provider_venue") or {}).get("symbol")
-    venue = resolve_venue(
-        requested,
+    claims = (
         *row_claims(requested, attrs),
         *attrs.get("venue_claims", ()),
         provider_claim(exchange),
-        aliases=attrs.get("venue_aliases", ()),
     )
-    if not (
-        exchange
-        or attrs.get("exchange")
-        or attrs.get("provider_venue")
-        or any(
-            claim.source not in {"symbol", "identity"} for claim in attrs.get("venue_claims", ())
-        )
-        or attrs.get("mic")
-    ):
+    venue = resolve_venue(requested, *claims, aliases=attrs.get("venue_aliases", ()))
+    if not session_claims(claims):
         return VenueResolution(venue.venues, venue.conflict)
     return venue
 

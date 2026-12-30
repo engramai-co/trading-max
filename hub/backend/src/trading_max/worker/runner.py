@@ -61,6 +61,7 @@ class DurableWorker:
         worker_id: str | None = None,
         lease_seconds: int = 300,
         snapshot_id_factory: Callable[[ClaimedJob], str] | None = None,
+        before_claim: Callable[[], None] | None = None,
         on_job_started: Callable[[ClaimedJob], None] | None = None,
         on_job_finished: Callable[[JobStatus, ClaimedJob], None] | None = None,
         allowed_triggers: Sequence[str] | None = None,
@@ -79,6 +80,7 @@ class DurableWorker:
         self.snapshot_id_factory = snapshot_id_factory or (
             lambda claimed: f"pending-{claimed.record.job_id}"
         )
+        self.before_claim = before_claim
         self.on_job_started = on_job_started
         self.on_job_finished = on_job_finished
         self.account_evidence = account_evidence
@@ -220,6 +222,8 @@ class DurableWorker:
                     raise
 
     def run_once(self) -> bool:
+        if self.before_claim is not None:
+            self.before_claim()
         claimed = self.queue.claim(
             self.worker_id,
             lease_seconds=self.lease_seconds,

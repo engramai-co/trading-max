@@ -36,6 +36,7 @@ Pre-`1.97.16` sealed packs at `artifacts/object-packs/blocks/<sha256>.pack` rema
 Properties of each cache:
 
 - Tables `datasets`, `observations`, `members`; `PRAGMA application_id=0x544D4801`; `PRAGMA auto_vacuum=FULL`; directory mode `0700`, file mode `0600`.
+- First use initializes and closes a temporary database in the same directory. A hard link publishes it only if the destination is still absent. An interrupted initialization leaves the next read free to retry.
 - Rows are zlib-compressed and SHA-256 verified.
 - Retains at most **2 datasets** within a **64 MiB** file budget (clears all rows after serving if exceeded).
 - Symlinks or mismatched `application_id` fail closed; SQLite/zlib/checksum corruption preserves the damaged file for diagnosis and falls back to projecting directly from the immutable source artifact.

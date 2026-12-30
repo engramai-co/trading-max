@@ -1514,11 +1514,11 @@ class DashboardSnapshot(ApiModel):
     generated_at: str
     broker_as_of: str
     research_as_of: str
-    total_value_gbp: float
+    total_value_gbp: float | None
     household_total_value_gbp: float | None
-    total_cash_gbp: float
-    total_invested_gbp: float
-    total_unrealized_pnl_gbp: float
+    total_cash_gbp: float | None
+    total_invested_gbp: float | None
+    total_unrealized_pnl_gbp: float | None
     latest_model_day_return: float | None
     position_as_of: dict[InvestableAccountCode, str | None] = Field(default_factory=dict)
     accounts: list[AccountSummary]
@@ -1535,7 +1535,7 @@ class DashboardSnapshot(ApiModel):
     technical: list[TechnicalRow]
     options: list[OptionSnapshot]
     valuations: list[ValuationRow]
-    lookthrough: LookthroughData
+    lookthrough: LookthroughData | None
     policy: PolicySummary
 
 
@@ -1556,4 +1556,9 @@ class DashboardLensSnapshot(DashboardLensV2):
 
 
 class DashboardResponse(DashboardSnapshot):
+    total_value_gbp: float
+    total_cash_gbp: float
+    total_invested_gbp: float
+    total_unrealized_pnl_gbp: float
     holdings: list[Holding]
+    lookthrough: LookthroughData

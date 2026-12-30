@@ -1,7 +1,8 @@
 import "server-only";
 import { backendFetch } from "./backend";
 import { historySessionKey } from "./device-session-server";
-import { prepareHistory, type HistoryInput, type HistorySelection } from "@/lib/portfolio/prepared";
+import { prepareHistory, type HistorySelection } from "@/lib/portfolio/prepared";
+import type { HistorySnapshot } from "@/lib/types";
 
 type Prepared = ReturnType<typeof prepareHistory>;
 type ClassifiedHistory = { prepared: Prepared; archived: boolean };
@@ -78,7 +79,7 @@ export async function readPreparedHistory(selection: HistorySelection, retained 
       if (response.status === 404) evictRun(selection.runId);
       throw new HistoryRequestError("History snapshot is unavailable", response.status);
     }
-    const input = await response.json() as HistoryInput;
+    const input = await response.json() as HistorySnapshot;
     if (input.runId !== selection.runId) throw new HistoryRequestError("History snapshot changed unexpectedly", 502);
     const prepared = prepareHistory(input, selection);
     const archived = retained || response.headers.get("X-History-Retained") === "1";

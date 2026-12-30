@@ -139,6 +139,22 @@ def test_typed_analysis_runs_in_worker_and_reuses_identical_artifact(
         manager.close()
 
 
+def test_latest_analysis_rechecks_pinned_snapshot_after_pruning(tmp_path):
+    _seed_snapshot(tmp_path)
+    manager = _manager(tmp_path)
+    try:
+        run = manager.submit(lenses=["daily_cio_brief"])
+        manager.execute(run.run_id, force=True)
+        pin = run.snapshot_run_id
+        _seed_snapshot(tmp_path)
+        assert manager.latest(lens="daily_cio_brief", snapshot_run_id=pin).snapshot_run_id == pin
+        assert pin in ArtifactStore(tmp_path).prune_snapshots(keep_recent=1, keep_monthly=0)
+        with pytest.raises(FileNotFoundError, match="snapshot not found"):
+            manager.latest(lens="daily_cio_brief", snapshot_run_id=pin)
+    finally:
+        manager.close()
+
+
 def test_typed_analysis_run_state_survives_manager_restart(tmp_path: Path) -> None:
     state = tmp_path / "state"
     _seed_snapshot(state)

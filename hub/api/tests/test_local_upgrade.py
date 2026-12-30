@@ -3034,7 +3034,7 @@ def test_recover_service_state_root_isolation_and_checkout_binding(
         pause_marker.unlink(missing_ok=True)
         paused_flag.unlink(missing_ok=True)
         uv_path.write_text(orig_uv, encoding="utf-8")
-    time.sleep(0.3)
+    _wait_for_upgrade_locks(checkout, state_a)
 
     uid = os.getuid()
     for svc in ("api", "worker", "web"):
@@ -3158,7 +3158,7 @@ def test_recover_keeps_previously_stopped_foreground_stopped(upgrade_env: dict) 
         if p2.poll() is None:
             p2.kill()
             p2.wait(timeout=5)
-    time.sleep(0.3)
+    _wait_for_upgrade_locks(checkout, state_a)
 
     rec_fg = subprocess.run(
         ["/bin/bash", upgrade, "--recover"],
@@ -3272,7 +3272,7 @@ def test_write_journal_failure_and_setup_entered_false_fingerprint(upgrade_env: 
         pause_marker.unlink(missing_ok=True)
         paused_flag.unlink(missing_ok=True)
         uv_path.write_text(orig_uv, encoding="utf-8")
-    time.sleep(0.3)
+    _wait_for_upgrade_locks(checkout, state_root)
 
     sj_data = json.loads((state_root / "runtime/upgrade-journal.json").read_text(encoding="utf-8"))
     assert sj_data["phase"] == "building"
@@ -3541,7 +3541,7 @@ def test_orphan_worker_and_external_launch_blocked_by_upgrade_lock(upgrade_env: 
             p_up.wait(timeout=5)
         if p_up.stdout:
             p_up.stdout.close()
-    time.sleep(0.3)
+    _wait_for_upgrade_locks(checkout, state_root)
     subprocess.run(
         ["/bin/bash", upgrade, "--recover"], cwd=checkout, env=env, check=True, timeout=30
     )
@@ -3769,7 +3769,7 @@ def test_save_runtime_integrity_and_moved_branch_rollback(upgrade_env: dict) -> 
         pause_marker.unlink(missing_ok=True)
         paused_flag.unlink(missing_ok=True)
         uv_path.write_text(orig_uv, encoding="utf-8")
-    time.sleep(0.3)
+    _wait_for_upgrade_locks(checkout, upgrade_env["state_root"])
 
     rec = subprocess.run(
         ["/bin/bash", upgrade, "--recover"],

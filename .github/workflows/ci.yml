@@ -47,6 +47,7 @@ jobs:
               - "admin/{pyproject.toml,uv.lock}"
               - "apps/web/package.json"
               - "apps/web/lib/api-schema.ts"
+              - "apps/web/tests/fixtures/listing-prices-unavailable.json"
               - "apps/web/workspace/**"
               - "docs/{architecture,installation,operations}/**"
             openapi:

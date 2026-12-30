@@ -67,7 +67,13 @@ from ..research_prices import PRICE_HISTORY_UNAVAILABLE
 from ..research_public import public_lens
 from ..valuation_preview_v1 import OperatingValuationPreview
 from ..watchlist import SecuritySearchError
-from .dependencies import OPTIONAL_EMPTY_BODY, app_service, latest_or_503, require_write_auth
+from .dependencies import (
+    OPTIONAL_EMPTY_BODY,
+    app_service,
+    latest_or_503,
+    requested_manifest,
+    require_write_auth,
+)
 from .valuation_maintenance import consensus_baseline
 from .valuation_preview import family_valuation_preview
 
@@ -279,17 +285,11 @@ def add_watchlist_item(
     job = None
     message = "Ticker added to the watchlist"
     if request_body.refresh:
-        try:
-            job = jobs.submit(
-                "research",
-                skip_sync=True,
-                tickers=[item.ticker],
-                trigger="on_demand",
-            )
-            message = "Ticker added; watchlist research refresh queued"
-        except JobConflict:
-            jobs.request_research_follow_up([item.ticker])
+        job = jobs.submit_watchlist_research(item.ticker)
+        if job is None:
             message = "Ticker added; follow-up research refresh queued"
+        else:
+            message = "Ticker added; watchlist research refresh queued"
     return WatchlistMutation(item=item, job=job, message=message)
 
 
@@ -725,10 +725,7 @@ def research_fund(
     detail: Literal["profile", "full", "journal", "peers", "tracking"] = "full",
 ) -> FundResearch:
     store = app_service(request, "store")
-    try:
-        manifest = store.load_manifest(run_id) if run_id else latest_or_503(request)
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot not found") from None
+    manifest = requested_manifest(request, run_id)
     research = app_service(request, "research")
     listing = research.held_fund(ticker, manifest)
     reference = us_fund(ticker)

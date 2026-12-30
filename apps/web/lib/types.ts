@@ -47,6 +47,8 @@ export type Holding = ApiSchemas["ObservedHolding"];
 
 export type NavPoint = ApiSchemas["NavPoint"];
 
+export type HistorySnapshot = ApiSchemas["HistorySnapshot"];
+
 export type RiskMetrics = ApiSchemas["RiskMetrics"];
 
 export type TechnicalRow = ApiSchemas["TechnicalRow"];

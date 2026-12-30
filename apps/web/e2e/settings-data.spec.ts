@@ -869,14 +869,42 @@ test("editing a previously saved name after another profile revision is unsaved"
   expect(unexpected).toEqual([]);
 });
 
-async function refetchProfileFromPreferences(page: Page) {
+for (const label of ["", "   "]) {
+  test(`saving a display name resets a ${label ? "whitespace" : "cleared"} ISA label`, async ({ page }) => {
+    const server = overview([]);
+    server.profile.accountLabels = { A: "Core", B: "Custom ISA" };
+    const { unexpected } = await open(page, () => server);
+    const writes: unknown[] = [];
+    await page.route("**/api/backend/profile", (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      const patch = route.request().postDataJSON();
+      writes.push(patch);
+      server.profile = { ...server.profile, displayName: patch.displayName, accountLabels: patch.accountLabels, revision: 2 };
+      return route.fulfill({ json: server.profile });
+    });
+    await page.getByRole("tab", { name: "Preferences", exact: true }).click();
+    const isa = page.getByRole("textbox", { name: /Stocks\s+ISA/ });
+    await isa.fill(label);
+    await page.getByRole("textbox", { name: "Display name" }).fill("Fresh name");
+    await page.getByRole("button", { name: "Save preferences" }).click();
+    await expect(page.getByText("Preferences saved.", { exact: true })).toBeVisible();
+    await expect(isa).toHaveValue("Stocks ISA");
+    await expect(page.getByRole("button", { name: "Discard changes" })).toBeHidden();
+    expect(writes).toEqual([{
+      expectedRevision: 1, displayName: "Fresh name", accountLabels: { A: "Core", B: "Stocks ISA" },
+    }]);
+    expect(unexpected).toEqual([]);
+  });
+}
+
+async function refetchIntegrations(page: Page, tab: string) {
   await page.route("**/api/backend/settings/assistant", (route) => route.fulfill({ status: 503 }));
   await page.clock.setFixedTime(Date.now() + 31_000);
   const assistant = page.getByRole("tab", { name: "MaxAI" });
   await assistant.click();
   await expect(assistant).toHaveAttribute("aria-selected", "true");
   const reloaded = page.waitForResponse((response) => response.url().endsWith("/api/backend/settings/integrations"));
-  await page.getByRole("tab", { name: "Preferences", exact: true }).click();
+  await page.getByRole("tab", { name: tab, exact: true }).click();
   await reloaded;
 }
 
@@ -889,7 +917,7 @@ test("a profile reload supersedes a dirty draft without resubmitting untouched p
   await name.fill("Obsolete name");
 
   server.profile = { ...server.profile, revision: 2, displayName: "Another writer", timezone: "UTC" };
-  await refetchProfileFromPreferences(page);
+  await refetchIntegrations(page, "Preferences");
   await expect(name).toHaveValue("Another writer");
   await expect(page.getByRole("combobox", { name: "Display timezone" })).toHaveValue("UTC");
 
@@ -933,7 +961,7 @@ for (const status of [409, 200]) {
     await expect(conflict).toBeVisible();
     await expect(save).toBeDisabled();
 
-    await refetchProfileFromPreferences(page);
+    await refetchIntegrations(page, "Preferences");
     await expect(name).toHaveValue("Draft name");
     await expect(conflict).toBeVisible();
     await expect(page.getByText("Preferences saved.", { exact: true })).toBeHidden();
@@ -941,7 +969,7 @@ for (const status of [409, 200]) {
   });
 }
 
-test("a routing draft survives tabs and a later revision supersedes the old save", async ({ page, isMobile }) => {
+function routingOverview() {
   const server = overview([{ ...alpaca(true), provider: "openai", model: "gpt-5" }]);
   server.llmProviders = [{
     provider: "openai", label: "OpenAI", adapter: "openai", baseUrl: "https://example.invalid",
@@ -949,6 +977,45 @@ test("a routing draft survives tabs and a later revision supersedes the old save
   }];
   const initial = { dailyLimitCents: 300, monthlyLimitCents: 3000, defaultRoute: "openai/gpt-5", overrides: {}, revision: 1, updatedAt: server.profile.updatedAt };
   server.llmRoutePolicy = initial;
+  return { server, initial };
+}
+
+test("a routing conflict keeps the model and budget until discard after a tab refetch", async ({ page }) => {
+  const { server, initial } = routingOverview();
+  const { unexpected } = await open(page, () => server);
+  await page.route("**/api/backend/settings/llm/routes", (route) => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().postDataJSON()).toMatchObject({
+      expectedRevision: 1, defaultRoute: "openai/gpt-5-mini", dailyLimitCents: 250,
+    });
+    server.llmRoutePolicy = { ...initial, revision: 2, defaultRoute: "openai/gpt-5-nano", dailyLimitCents: 400 };
+    return route.fulfill({ status: 409, json: { detail: { code: "route_policy_conflict" } } });
+  });
+  await page.getByRole("tab", { name: "Model connections" }).click();
+  const model = page.getByRole("combobox", { name: "Default model", exact: true });
+  const daily = page.getByRole("spinbutton", { name: "Daily spend limit (USD)" });
+  const save = page.getByRole("button", { name: "Save model assignments" });
+  const conflict = page.getByText("Settings changed in another window. Reload before saving.", { exact: true });
+  await model.click();
+  await page.getByRole("option", { name: "OpenAI · gpt-5-mini", exact: true }).click();
+  await daily.fill("2.5");
+  await save.click();
+  await expect(conflict).toBeVisible();
+  await refetchIntegrations(page, "Model connections");
+  await expect(model).toHaveValue("OpenAI · gpt-5-mini");
+  await expect(daily).toHaveValue("2.5");
+  await expect(conflict).toBeVisible();
+  await expect(save).toBeDisabled();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(model).toHaveValue("OpenAI · gpt-5-nano");
+  await expect(daily).toHaveValue("4");
+  await expect(conflict).toBeHidden();
+  await expect(save).toBeEnabled();
+  expect(unexpected).toEqual([]);
+});
+
+test("a routing draft survives tabs and a later revision supersedes the old save", async ({ page, isMobile }) => {
+  const { server, initial } = routingOverview();
   const save = gate();
   const reload = gate();
   const publication = page.waitForResponse((response) => response.url().endsWith("/api/backend/health"));

@@ -96,7 +96,7 @@ from .provider_runtime import (
     make_provider_factory,
     resolve_assistant_connection,
 )
-from .research import ResearchLedger
+from .research import ResearchLedger, refreshed_option_chain
 from .research_funds import FundResearchService
 from .research_journal import ResearchJournalStore
 from .research_prices import SecurityPriceHistory
@@ -444,6 +444,15 @@ def create_app(
             "data_revision": revision,
             "forward_pe_history": forward_history,
         }
+        if view == "options" and payload.options is not None:
+            chain = payload.options
+            if lookup.status != "miss":
+                chain = refreshed_option_chain(chain, context)
+                updates["options"] = chain
+            if availability := chain.availability:
+                updates["data_revision"] = fingerprint(
+                    [revision, availability.state, availability.current_expiries]
+                )
         if ledger_alerts is not None:
             updates["alerts"] = ledger_alerts
         return payload.model_copy(update=updates)

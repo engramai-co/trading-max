@@ -59,6 +59,37 @@ caffeinate -dimsu env PLAYWRIGHT_BASE_URL=http://127.0.0.1:3415 \
   --project=desktop --grep @perf --workers=1
 ```
 
+### Candlesticks
+
+From `apps/web`, run `node_modules/.bin/vitest bench --run --reporter=verbose workspace/research-price-candles.bench.ts`.
+On an Apple M5 Pro with Node 22.22.2, preparing 50,000 synthetic five-minute
+bars with gaps took 9.06 ms mean and 11.92 ms p99 over 111 samples.
+This measures OHLC validation and slot layout only. For rendering, trace
+`/research?ticker=NVDA&view=technical` on the same seeded build. Select
+Candles, switch ranges, and move the crosshair. Record load, range change
+and interaction timings with browser, hardware, viewport and sample count.
+Keep these separate from the two index lines in `chart-performance.spec.ts`.
+
+### Accessibility evidence
+
+Use the workspace routes in `e2e/routes.spec.ts` and every new page as the
+WCAG-EM sample. Test each complete flow in Chinese and English. Record one
+entry per applicable A/AA criterion and state with commit, route, device,
+browser, locale, steps, expected and observed behaviour, and evidence link.
+Keep untested items open. Require zero unexempted axe violations and record
+manual results separately.
+
+- Use the keyboard to navigate Overview, Analytics, Sectors and Settings.
+  Check visible focus, command search, Escape and focus return.
+- On Holdings, distinguish missing ISA data from a confirmed £0 balance.
+  Clear filters, expand all 141 companies, navigate to the last one and close
+  exposure details. Check row headers, result announcements and restored focus.
+- In Research and Review, verify chart readings and print recovery across
+  refreshes. In MaxAI, scroll a long answer and retry with the keyboard open.
+- Check 320 CSS px reflow and 200% text, then browser zoom at 200%. Repeat
+  with VoiceOver in Safari on Mac, its Add to Dock app and the iPhone PWA.
+  Check portrait and landscape, including the composer above the dock.
+
 ## Browser checks in CI
 
 Keep the full local pre-release run above. Only the PR subset gates merging.

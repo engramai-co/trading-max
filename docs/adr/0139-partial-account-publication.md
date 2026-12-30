@@ -6,6 +6,10 @@ its new unverified overlays. A first valuation needs a verified broker snapshot.
 A first partial sync can be retried without treating a missing account as zero.
 Live reads can update only accounts with a published broker baseline. Until
 the second account has one, the total follows the sole available account.
+If the first successful reads of two accounts come from separate partial
+refreshes, keep both account rows and omit combined balances until one
+complete observation covers both. A single-account balance cannot stand
+in for the pair. Holdings pages must not reconstruct missing totals from rows.
 
 Keep the last aligned balance separate from account detail. Do not infer a
 combined return or transfer from different observations. If no account advances,

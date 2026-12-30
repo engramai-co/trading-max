@@ -26,6 +26,7 @@ import { api, ApiError, jsonRequest, number } from "@/workspace/data";
 import { evidenceNoticesQuery } from "./evidence-notices";
 import { accountName, workspaceProfileKey } from "./profile";
 import {
+  accountLabelsForSave,
   isAcceptedPreferencesSave,
   reconcilePreferencesDraft,
   sameStringRecord,
@@ -644,7 +645,7 @@ export function PersonalPreferences({
             expectedRevision: activeDraft?.baseRevision ?? committed.revision,
           };
           if (nameDirty) values.displayName = name.trim();
-          if (labelsDirty) values.accountLabels = labels;
+          if (labelsDirty) values.accountLabels = accountLabelsForSave(labels);
           if (languageDirty || language) values.locale = locale;
           if (zoneDirty) values.timezone = zone === "browser" ? browserTimeZone : zone;
           mutation.mutate({

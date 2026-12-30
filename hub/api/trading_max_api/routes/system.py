@@ -84,7 +84,7 @@ from ..projections.broker import broker_observed_at, positions_observed_at
 from ..projections.day_change import within_trading_days
 from ..projections.range_attribution import range_attribution
 from ..projections.values import number_value
-from .dependencies import app_service, latest_or_503
+from .dependencies import app_service, latest_or_503, requested_manifest
 
 router = APIRouter()
 LOGGER = logging.getLogger(__name__)
@@ -741,12 +741,8 @@ def dashboard_etfs(
     request: Request,
     run_id: str = Query(pattern=r"^[A-Za-z0-9_-]{1,100}$"),
 ) -> ETFPortfolio:
-    store = app_service(request, "store")
-    try:
-        store.load_manifest(run_id)
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot not found") from None
-    return read_etf_portfolio(store, run_id)
+    requested_manifest(request, run_id)
+    return read_etf_portfolio(app_service(request, "store"), run_id)
 
 
 @router.get("/v1/dashboard/etfs/{isin}", response_model=ETFDetail, response_model_exclude_none=True)
@@ -759,19 +755,11 @@ def dashboard_etf_detail(
 
     if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
         raise HTTPException(status_code=404, detail="ETF evidence not found")
+    requested_manifest(request, run_id)
     try:
         return read_etf_detail(app_service(request, "store"), run_id, isin)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="ETF evidence not found") from None
-
-
-def _dashboard_manifest(request: Request, run_id: str | None) -> SnapshotManifest:
-    if run_id is None:
-        return latest_or_503(request)
-    try:
-        return app_service(request, "store").load_manifest(run_id, require_retained=True)
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="snapshot not found") from None
 
 
 def _history_retained(request: Request, manifest: SnapshotManifest) -> bool:
@@ -784,7 +772,7 @@ def history_retention(
     request: Request, run_id: str = Query(pattern=r"^[A-Za-z0-9_-]{1,100}$")
 ) -> Response:
     """Validate a cached chart or exact page without loading its observations."""
-    manifest = _dashboard_manifest(request, run_id)
+    manifest = requested_manifest(request, run_id)
     headers = {"Cache-Control": "private, no-store"}
     if _history_retained(request, manifest):
         headers["X-History-Retained"] = "1"
@@ -795,7 +783,6 @@ def history_retention(
     "/v1/dashboard/history",
     response_model=HistorySnapshot,
     response_model_exclude_defaults=True,
-    response_model_exclude_none=True,
 )
 def dashboard_history(
     request: Request,
@@ -804,7 +791,7 @@ def dashboard_history(
     scope: HistoryScope = "total",
     run_id: str | None = Query(default=None, pattern=r"^[A-Za-z0-9_-]{1,100}$"),
 ) -> HistorySnapshot:
-    manifest = _dashboard_manifest(request, run_id)
+    manifest = requested_manifest(request, run_id)
     retained = run_id is not None and _history_retained(request, manifest)
     if retained:
         response.headers["X-History-Retained"] = "1"
@@ -842,7 +829,7 @@ def dashboard_history(
 
 
 def _pinned_lens_response(request: Request, lens: DashboardLensV2) -> Response:
-    body = lens.model_dump_json(by_alias=True, exclude_defaults=True, exclude_none=True).encode()
+    body = lens.model_dump_json(by_alias=True, exclude_defaults=True).encode()
     tag = f'"{hashlib.sha256(body).hexdigest()}"'
     headers = {"ETag": tag, "Cache-Control": "private, no-cache", "Vary": "Authorization"}
     for value in request.headers.getlist("if-none-match"):
@@ -857,14 +844,12 @@ def _pinned_lens_response(request: Request, lens: DashboardLensV2) -> Response:
     "/v1/dashboard/lens/{view}",
     response_model=DashboardLensSnapshot,
     response_model_exclude_defaults=True,
-    response_model_exclude_none=True,
 )
 @router.get(
     "/v2/dashboard/lens/{view}",
     name="dashboard_lens_v2",
     response_model=DashboardLensV2,
     response_model_exclude_defaults=True,
-    response_model_exclude_none=True,
 )
 def dashboard_lens(
     view: DashboardLensName,
@@ -918,7 +903,7 @@ def dashboard_lens(
         )
         if detail != "summary" or not (valid_holdings or valid_analytics):
             raise HTTPException(422, "Unsupported retained dashboard projection")
-        manifest = _dashboard_manifest(request, run_id)
+        manifest = requested_manifest(request, run_id)
         store = app_service(request, "store")
         lens = request.app.state.retained_lenses.get_or_compute(
             (run_id, view, scope, account, projection),
@@ -933,7 +918,7 @@ def dashboard_lens(
         if not legacy and view == "holdings-positions":
             return _pinned_lens_response(request, lens)
         return lens
-    manifest = _dashboard_manifest(request, run_id)
+    manifest = requested_manifest(request, run_id)
     if overview_pin:
         account_scope = "broker_total" if scope in (None, "total") else scope
         deps = AssistantDeps(manifest, ALL_ACCOUNT_SCOPES, app_service(request, "store"))
@@ -1158,8 +1143,8 @@ def latest_snapshot(request: Request) -> SnapshotManifest:
 @router.get("/v1/snapshots/{run_id}", response_model=SnapshotManifest)
 def snapshot(run_id: str, request: Request) -> SnapshotManifest:
     try:
-        return app_service(request, "store").load_manifest(run_id)
-    except (FileNotFoundError, ValueError) as exc:
+        return requested_manifest(request, run_id)
+    except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
@@ -1193,6 +1178,7 @@ def snapshot_artifact(
     request: Request,
 ) -> Response:
     try:
+        requested_manifest(request, run_id)
         path, artifact = app_service(request, "store").artifact_path(
             run_id,
             artifact_key,

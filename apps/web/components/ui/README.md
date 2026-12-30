@@ -14,7 +14,7 @@ Shared shadcn/ui primitives for the web app (`apps/web/components/ui`).
 - **Selection & progress:** `checkbox.tsx`, `switch.tsx`, `tabs.tsx`, `toggle.tsx`, `toggle-group.tsx`, `radio-group.tsx`, `progress.tsx` (shared styles in `choice-styles.ts`).
 - **Pickers:** `select.tsx`, `combobox.tsx`, `native-select.tsx` (shared styles in `picker-styles.ts`).
 - **Overlays & command:** `dialog.tsx`, `alert-dialog.tsx`, `sheet.tsx`, `drawer.tsx`, `popover.tsx`, `dropdown-menu.tsx`, `tooltip.tsx`, `hover-card.tsx`, `command.tsx` (shared styles in `overlay-styles.ts`; workspace overlay composition in `workspace/overlay.tsx`).
-- **Data & feedback:** `collapsible.tsx`, `disclosure.tsx`, `table.tsx` (styles in `table-styles.ts`), `card.tsx`, `badge.tsx`, `alert.tsx`, `avatar.tsx`, `empty.tsx`, `pagination.tsx`, `skeleton.tsx`, `spinner.tsx`, `toast.tsx`.
+- **Data & feedback:** `collapsible.tsx`, `disclosure.tsx`, `table.tsx` (styles in `table-styles.ts`), `card.tsx`, `badge.tsx`, `alert.tsx`, `avatar.tsx`, `empty.tsx`, `pagination.tsx`, `skeleton.tsx`, `spinner.tsx`.
 
 ## Assistant UI
 

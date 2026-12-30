@@ -23,7 +23,7 @@ const lens = {
   view: "overview", generatedAt: brokerAsOf, researchAsOf: "",
   runId: "synthetic-closed-market", dataRevision: "synthetic", brokerAsOf, holdings: [us, uk],
   totalValueGbp: 80, totalInvestedGbp: 80, totalCashGbp: 0, totalUnrealizedPnlGbp: 10,
-  accounts: [{ code: "A", isInvestable: true, totalValueGbp: 80, asOf: brokerAsOf }],
+  accounts: [{ code: "A", isInvestable: true, totalValueGbp: 80, investedGbp: 80, unrealizedPnlGbp: 10, asOf: brokerAsOf }],
 };
 const history = prepareHistory(lens, { range: "1D", scope: "total" }).chart;
 const accessible = "该上市交易所休市";
@@ -45,7 +45,7 @@ async function summaryOf(page: Page, value: number, pnl: number, width: number) 
   const holding: Holding = { ...us, quantity: 200, currentValueGbp: value, costGbp: value - pnl, pnlGbp: pnl, pnlPct: pnl / (value - pnl), allocationPct: 1 };
   await syntheticHoldings(page, {
     ...lens, holdings: [holding], totalValueGbp: value, totalInvestedGbp: value, totalUnrealizedPnlGbp: pnl,
-    accounts: [{ code: "A", isInvestable: true, totalValueGbp: value, asOf: brokerAsOf }],
+    accounts: [{ code: "A", isInvestable: true, totalValueGbp: value, investedGbp: value, unrealizedPnlGbp: pnl, asOf: brokerAsOf }],
   });
   await page.setViewportSize({ width, height: 844 });
   await page.goto("/holdings?account=A");

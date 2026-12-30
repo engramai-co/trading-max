@@ -4,6 +4,15 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.1] - 2026-12-29
+
+### Fixed
+
+- When accounts first refresh successfully in separate runs, the combined balance stays unavailable until a complete observation. Individual account values remain visible.
+- The research workspace keeps accepted watchlist requests through failed refreshes. Classification remains pending if a model budget is exhausted. A retry preserves conflicting model assignments and blank account labels can be restored.
+- Price alerts check the listing and trading date before using same-day data. Option views refresh expiry lists and omit unquoted Greeks. Missing quotes no longer contaminate other listings or ADR comparisons.
+- Pinned dashboards recheck retained snapshots. English and Chinese research agree on small restatements. Web build checks cover the initial payload of each main route.
+
 ## [1.103.0] - 2026-12-29
 
 ### Added

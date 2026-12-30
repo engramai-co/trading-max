@@ -339,7 +339,7 @@ def test_alert_monitor_recovers_within_bounded_retries_and_preserves_last_valid_
     seed_watchlist,
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
-    manifest = typed_fixture(research_root, store)
+    manifest = typed_fixture(research_root, store, technical_day="2026-08-03")
     live = LiveAlertStore(tmp_path / "runtime")
     watchlist = WatchlistStore(tmp_path / "runtime")
     seed_watchlist(watchlist, "BE")
@@ -1468,8 +1468,8 @@ def test_real_ledger_currency_mismatch_skips_live_price_rule_and_keeps_non_live_
             row["price"] = 170.0
             row["currency"] = "USD"
             row["technical_score"] = 20
-            row["score"] = 20
-            row.setdefault("levels", {})["support20"] = 180.0
+            row["as_of"] = "2026-08-03"
+            row["structure"]["support20"] = 180.0
     new_tech = store.immutable_artifacts.put_json(
         key="research/technical.json",
         payload=tech_payload,
@@ -2844,11 +2844,27 @@ def test_held_only_security_failures_and_omissions_are_reported_across_research_
     assert "HELD" in {line.key for line in news_d.lines}
 
 
+@pytest.mark.parametrize(
+    ("artifact_day", "technical_day", "option_day", "support", "wall"),
+    [
+        ("2025-01-01", "2025-01-01", "2025-01-01", False, False),
+        ("2026-08-03", "2026-07-28", "2026-07-30", True, True),
+        ("2026-08-03", "2026-07-27", "2026-07-30", False, True),
+        ("2026-08-03", "2026-07-28", "2026-07-29", True, False),
+        ("2026-08-03", "", "", False, False),
+        ("2026-08-03", "2026-08-04", "2026-08-04", False, False),
+    ],
+)
 def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alerts(
     research_root: Path,
     tmp_path: Path,
     typed_fixture,
     seed_watchlist,
+    artifact_day: str,
+    technical_day: str,
+    option_day: str,
+    support: bool,
+    wall: bool,
 ) -> None:
     from trading_max_api.analysis_context import AnalysisContextBuilder
 
@@ -2857,32 +2873,31 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
     base_manifest = typed_fixture(research_root, store)
 
     tech_payload = store.read_json(base_manifest.run_id, "research/technical.json")
+    tech_payload["as_of"] = artifact_day
     for row in tech_payload["rows"]:
         if row.get("ticker") == "BE":
             row["price"] = 170.0
             row["currency"] = "USD"
-            row["as_of"] = "2025-01-01"
-            row["asOf"] = "2025-01-01"
+            row["as_of"] = technical_day
             row["technical_score"] = 20
-            row["score"] = 20
-            row.setdefault("levels", {})["support20"] = 180.0
+            row["structure"]["support20"] = 180.0
     new_tech = store.immutable_artifacts.put_json(
         key="research/technical.json",
         payload=tech_payload,
         kind="technical",
-        as_of="2025-01-01",
+        as_of=artifact_day,
     ).ref
     options_ref = store.immutable_artifacts.put_json(
         key="research/options.json",
         payload={
-            "as_of": "2025-01-01",
+            "as_of": artifact_day,
             "rows": [
                 {
                     "ticker": "BE",
                     "currency": "USD",
                     "spot": 170.0,
                     "expiry_count": 1,
-                    "captured_at": "2025-01-01T20:00:00Z",
+                    "captured_at": f"{option_day}T20:00:00Z" if option_day else "",
                     "aggregate": {
                         "call_oi_wall": {"strike": 171.0},
                         "put_oi_wall": {"strike": 150.0},
@@ -2891,7 +2906,7 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
             ],
         },
         kind="options",
-        as_of="2025-01-01",
+        as_of=artifact_day,
     ).ref
     prior_refs = [
         ref
@@ -2936,7 +2951,7 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
 
     snapshot_map = {a.alert_id: a for a in ledger.snapshot_alerts("BE", manifest)}
     assert "BE:position:support-breach" in snapshot_map
-    assert snapshot_map["BE:position:support-breach"].as_of == "2025-01-01"
+    assert snapshot_map["BE:position:support-breach"].as_of == (technical_day or artifact_day)
     assert "BE:options:callWall" in snapshot_map
 
     open_now = datetime(2026, 8, 3, 15, 5, tzinfo=UTC)
@@ -2962,8 +2977,15 @@ def test_production_alert_entrypoints_require_live_price_and_keep_non_live_alert
         }
     )
     live_route_ids = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
-    assert "BE:position:support-breach" in live_route_ids
-    assert "BE:options:callWall" in live_route_ids
+    quote_row = app.state.alert_monitor.live_store.load()["quotes"]["BE"]
+    monitor_ids = {
+        a.alert_id for a in ledger.alerts("BE", manifest, live_quote_row=quote_row, now=open_now)
+    }
+    for ids in (live_route_ids, monitor_ids):
+        assert ("BE:position:support-breach" in ids) is support
+        assert ("BE:options:callWall" in ids) is wall
+    if artifact_day == "2025-01-01":
+        assert {"BE:stale:technical", "BE:stale:options"} <= monitor_ids
 
     app.state.alert_monitor.live_store._now = lambda: datetime(2026, 8, 3, 21, 5, tzinfo=UTC)
     closed_route_ids = {a["alertId"] for a in client.get("/v1/research/BE/alerts").json()}
@@ -3758,8 +3780,8 @@ def test_alert_monitor_reuses_unchanged_alerts_and_recomputes_on_input_change(
             row["price"] = 170.0
             row["currency"] = "USD"
             row["technical_score"] = 20
-            row["score"] = 20
-            row.setdefault("levels", {})["support20"] = 180.0
+            row["as_of"] = "2026-08-03"
+            row["structure"]["support20"] = 180.0
     tech_ref = store.immutable_artifacts.put_json(
         key="research/technical.json",
         payload=tech_payload,
@@ -3878,10 +3900,8 @@ def test_cached_research_overview_and_ledger_withdraw_expired_live_alerts(
             row["price"] = 170.0
             row["currency"] = "USD"
             row["as_of"] = "2026-08-03"
-            row["asOf"] = "2026-08-03"
             row["technical_score"] = 20
-            row["score"] = 20
-            row.setdefault("levels", {})["support20"] = 180.0
+            row["structure"]["support20"] = 180.0
     tech_ref = store.immutable_artifacts.put_json(
         key="research/technical.json",
         payload=tech_payload,
@@ -4541,7 +4561,7 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     tmp_path: Path,
 ) -> None:
     from trading_max_api.intraday_scheduler import IntradayScheduler
-    from trading_max_api.models import JobRecord, JobStatus
+    from trading_max_api.models import JobRecord, JobStageRecord, JobStatus
 
     class StubJobs:
         def __init__(self, records: list[JobRecord]) -> None:
@@ -4655,6 +4675,22 @@ def test_same_slot_failure_before_account_enrollment_is_not_attributed_to_new_ac
     assert slow_lines["isa"].status == "not_due"
     assert slow_lines["isa"].failed is False
     assert slow_lines["isa"].last_attempt_at is None
+
+    jobs.records[0].stages = [
+        JobStageRecord(name="broker.sync", label="Sync", started_at=t_1608 + timedelta(seconds=10))
+    ]
+    delayed_sync = evaluate_runtime_freshness(
+        store=store,
+        latest=None,
+        settings=settings,
+        preferences=preferences,
+        intraday_scheduler=live_sched,
+        broker_profiles=("isa",),
+        now=t_1609,
+    )
+    isa = next(s for s in delayed_sync.sources if s.source_id == "broker_live").lines[0]
+    assert isa.failed is True
+    assert isa.last_attempt_at == t_1608 + timedelta(seconds=30)
 
     jobs.records = [
         SimpleNamespace(

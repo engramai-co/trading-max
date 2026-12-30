@@ -39,6 +39,17 @@ it.each([false, true])("keeps the picker and distinguishes missing from empty ac
   expect(empty).toContain("这个账户还没有持仓");
 });
 
+it.each(["", "evidence=holdings&snapshotId=older"])("does not sum unmatched account observations (%s)", (search) => {
+  const holdings = [
+    { account: "A", name: "Alpha", ticker: "AAA", currentValueGbp: 125, pnlGbp: 25 },
+    { account: "B", name: "Beta", ticker: "BBB", currentValueGbp: 105, pnlGbp: 5 },
+  ];
+  const html = render(search, { data: { holdings } });
+  expect(html).toContain("AAA");
+  expect(html).toContain("BBB");
+  expect(html).not.toMatch(/£230\.00|£30\.00/);
+});
+
 it.each([false, true])("omits unavailable weight bars and sorting (compact=%s)", (mobile) => {
   const holding: Holding = {
     account: "A", ticker: "SYN", name: "Synthetic", quantity: 1, currentPrice: 125,

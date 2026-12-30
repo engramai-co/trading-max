@@ -18,7 +18,7 @@ Valid job scopes (`domain/contracts.py`): `all`, `accounts`, `research`, `intrad
 
 - **Claim priority:** `(on_demand, nightly, reconciliation) > (intraday, live) > (performance, research) > system`.
 - **Leases & backoff:** atomic leases default to `300` s (`TRADING_MAX_WORKER_LEASE_SECONDS`). SQLite busy/locked backoff caps at `5` s. `Trading212BrokerSync` shares a `Trading212RateLimiter` per `(environment, profile)`.
-- **Coalescing:** duplicate pending refreshes coalesce; `follow_up_research` records deferred follow-up work on the `jobs` table.
+- **Watchlist additions.** During an active main refresh, each accepted ticker gets a `follow_up_requested` event. The original job keeps its ticker list across retries. After success, final failure or interruption, the main worker queues one on-demand research job for the distinct requested tickers when the lane is free. It clears `jobs.follow_up_research` in the same transaction as the new job and its stages. A later poll or restart retries an incomplete handoff.
 - **Daily reconciliation:** at `daily_reconciliation_time` (default `22:30`), `NightlyScheduler._tick()` submits scope **`all`** (`skip_sync=False`, `trigger="reconciliation"`). Scope `accounts` (`skip_sync=False`) is submitted manually or by `process_account_check` (`trigger="performance"`).
 - **Shutdown:** `TypedJobManager.request_stop()` gives all lanes a shared **2.5-second** deadline on both dedicated worker shutdown and API lifespan shutdown.
 - **Readiness (`/ready`):** checks `worker_health()` for the main lane and its `-live` companion (`durable-worker-lanes-v1`, matching `pid` and `host`). It does not gate on `-analysis`.

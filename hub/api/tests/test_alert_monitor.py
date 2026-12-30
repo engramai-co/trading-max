@@ -36,7 +36,7 @@ def test_alert_monitor_refreshes_live_price_and_persists_alert_state(
     seed_watchlist,
 ) -> None:
     store = ArtifactStore(tmp_path / "runtime")
-    manifest = typed_fixture(research_root, store)
+    manifest = typed_fixture(research_root, store, technical_day="2026-08-03")
     live = LiveAlertStore(tmp_path / "runtime")
     watchlist = WatchlistStore(tmp_path / "runtime")
     seed_watchlist(watchlist, "BE")

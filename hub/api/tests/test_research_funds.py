@@ -123,9 +123,11 @@ def test_held_fund_lenses_use_same_published_reading_without_issuer_io():
         calls.append(key)
         return payloads[key]
 
-    store = SimpleNamespace(
-        load_manifest=lambda run_id: SimpleNamespace(run_id=run_id), read_json=read
-    )
+    def load_manifest(run_id, *, require_retained):
+        assert require_retained
+        return SimpleNamespace(run_id=run_id)
+
+    store = SimpleNamespace(load_manifest=load_manifest, read_json=read)
     request = SimpleNamespace(
         app=SimpleNamespace(
             state=SimpleNamespace(

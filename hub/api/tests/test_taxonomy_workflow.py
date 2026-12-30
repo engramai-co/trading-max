@@ -383,6 +383,25 @@ def test_taxonomy_3_2_3_shares_single_minute_turn_and_aborts_cleanly_on_limit_re
     assert watchlist.items()[0].taxonomy_decision_id == initial_decision_id
 
     now[0] += timedelta(seconds=CIRCUIT_OPEN_SECONDS + RATE_WINDOW_SECONDS + 1)
+
+    def set_budget(daily=None, monthly=None):
+        with db.transaction() as conn:
+            conn.execute(
+                "UPDATE llm_route_policy SET daily_limit_cents=?, monthly_limit_cents=?",
+                (daily, monthly),
+            )
+
+    for limits in ((0, None), (None, 0)):
+        before_seventh[0] = lambda limits=limits: set_budget(*limits)
+        for expected_requests in (6, 0):
+            call_idx[0] = 0
+            assert manager.execute(context, provider) == []
+            assert call_idx[0] == expected_requests
+            assert watchlist.items()[0].taxonomy_status == "classifying"
+            assert watchlist.items()[0].taxonomy_decision_id == initial_decision_id
+        set_budget()
+
+    now[0] += timedelta(seconds=RATE_WINDOW_SECONDS + 1)
     call_idx[0] = 0
     before_seventh[0] = None
     for _ in range(5):
@@ -393,6 +412,8 @@ def test_taxonomy_3_2_3_shares_single_minute_turn_and_aborts_cleanly_on_limit_re
     assigned = watchlist.items()[0]
     assert assigned.taxonomy_status == "assigned"
     assert assigned.category_id == "digital-advertising-platforms"
+    assert manager.execute(context, provider) == []
+    assert call_idx[0] == 8
     with db.read() as conn:
         recent = conn.execute(
             "SELECT count(*) FROM model_turns WHERE started_at > ?",
@@ -400,3 +421,23 @@ def test_taxonomy_3_2_3_shares_single_minute_turn_and_aborts_cleanly_on_limit_re
         ).fetchone()[0]
         assert recent == 6
     db.close()
+
+
+def test_manual_review_is_not_retried(tmp_path: Path, seed_watchlist) -> None:
+    from unittest.mock import Mock
+
+    watchlist = WatchlistStore(tmp_path)
+    seed_watchlist(watchlist, "BE")
+    manager = TaxonomyWorkflowManager(
+        tmp_path, watchlist, ContentAddressedArtifactStore(tmp_path / "artifacts")
+    )
+    provider = Mock(fake=False)
+    provider.json.return_value = {"verdict": "manual_review", "confidence": 0.9}
+    assert len(manager.execute({}, provider)) == 1
+    reviewed = watchlist.items()[0]
+    assert reviewed.taxonomy_status == "needs-review"
+    provider.json.assert_called()
+    provider.json.reset_mock()
+    assert manager.execute({}, provider) == []
+    provider.json.assert_not_called()
+    assert watchlist.items()[0].taxonomy_decision_id == reviewed.taxonomy_decision_id

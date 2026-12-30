@@ -62,7 +62,7 @@ Trading Max decomposes held ETFs into economic constituent exposures, tracks ben
 In [`hub/backend/src/trading_max/infrastructure/hmrc_reporting.py`](../../hub/backend/src/trading_max/infrastructure/hmrc_reporting.py):
 
 - **Column-repeat cap (`_cells`):** Cap expanded ODS cells per row at `32` columns regardless of `table:number-columns-repeated` (the current register uses fewer than 10 populated columns, whereas ODS files compress trailing blanks into repeated cells that can span tens of thousands of columns).
-- **Retain valid ISINs with unusable periods (`parse_reporting_ods`):** Store `periods.setdefault(identity, [])` when effective/ceased dates are blank, unparsable, or inverted so `reporting_fund()` reports `'unavailable'` (present with unusable dates) rather than `'not-listed'`.
+- **Retain valid ISINs with unusable periods (`parse_reporting_ods`):** A blank cessation date leaves the period open. Keep the ISIN even when the effective date is missing, a date cannot be parsed, or cessation precedes the effective date. For a known ISIN, `reporting_fund()` returns `unavailable` if no valid periods remain or multiple periods are active.
 - **Write retry clock before download (`HMRCReportingSource._refresh`):** Atomically persist `attempt-v1.json` with `nextAt = now + RETRY` (`1` day) *before* issuing HTTP requests to `gov.uk`, advancing it to `now + REFRESH` (`7` days) only after a valid response completes.
 
 ## Consequences

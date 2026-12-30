@@ -96,14 +96,17 @@ def retained_balances(canonical: dict, live: dict | None) -> dict:
         if live_stamp and (not stamp or live_stamp > stamp):
             source, stamp = live, live_stamp
     accounts = source["accounts"].values()
+    fields = (
+        "total_value_gbp",
+        "cash_gbp",
+        "investments_value_gbp",
+        "unrealized_profit_loss_gbp",
+    )
+    if len(accounts) < 2 and not source.get("aligned_totals"):
+        return {"aligned_totals": dict.fromkeys(fields), "aligned_totals_as_of": None}
     totals = source.get("aligned_totals") or {
         field: sum(float(a[field]) for a in accounts)
-        for field in (
-            "total_value_gbp",
-            "cash_gbp",
-            "investments_value_gbp",
-            "unrealized_profit_loss_gbp",
-        )
+        for field in fields
         if field != "unrealized_profit_loss_gbp" or all(a.get(field) is not None for a in accounts)
     }
     return {"aligned_totals": totals, "aligned_totals_as_of": stamp.isoformat() if stamp else None}

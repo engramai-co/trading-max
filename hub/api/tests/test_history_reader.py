@@ -162,6 +162,14 @@ def test_api_matches_legacy_and_summary_avoids_history(
         assert not summary.json().get("intradayNav")
 
 
+def assert_projected_nav(rows, metrics):
+    required = {field.alias for field in NavPoint.model_fields.values() if field.is_required()}
+    excluded = required - {"date", "flowStatus"} - metrics
+    for row in rows:
+        assert row.keys() == required
+        assert all(row[key] is None for key in excluded)
+
+
 def test_analytics_lens_pins_nav_and_prices_and_rechecks_retention(
     research_root, tmp_path, typed_fixture, monkeypatch
 ):
@@ -208,7 +216,7 @@ def test_analytics_lens_pins_nav_and_prices_and_rechecks_retention(
             "nav",
             "benchmarkSeries",
         }
-        assert all(set(row) <= {"date", "flowStatus", "isa", "isaTwr"} for row in cited["nav"])
+        assert_projected_nav(cited["nav"], {"isa", "isaTwr"})
         assert cited["runId"] == run
         assert [(p["date"], p.get("isaTwr")) for p in cited["nav"]] == [
             (p["date"], p.get("isaTwr")) for p in original["nav"]
@@ -276,9 +284,7 @@ def test_retained_risk_and_holdings_use_only_page_records(
         ]
         assert [p.get("isaTwr") for p in risk["nav"]] == [p.get("isaTwr") for p in live["nav"]]
         assert any(p.get("isaTwr") is not None for p in risk["nav"])
-        assert all(
-            set(p) <= {"date", "isa", "isaTwr", "isaDrawdown", "flowStatus"} for p in risk["nav"]
-        )
+        assert_projected_nav(risk["nav"], {"isa", "isaTwr", "isaDrawdown"})
         assert not {"accounts", "benchmarkSeries", "holdings"} & risk.keys()
         holdings = client.get("/v1/dashboard/lens/holdings-lookthrough", params=base)
         assert holdings.status_code == 200

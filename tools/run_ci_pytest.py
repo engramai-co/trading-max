@@ -8,8 +8,11 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from zlib import crc32
 
 import pytest
+
+UPGRADE_SHARD_SEED = 2098
 
 
 @dataclass
@@ -41,11 +44,15 @@ def select_shard_positions(
     shard_index: int,
     shard_count: int,
 ) -> list[int]:
+    ranks = select_shard_indices(len(nodeids), shard_index, shard_count)
+    if all(nodeid.startswith("hub/api/tests/test_local_upgrade.py::") for nodeid in nodeids):
+        return [
+            index
+            for index, nodeid in enumerate(nodeids)
+            if crc32(nodeid.encode(), UPGRADE_SHARD_SEED) % shard_count == shard_index - 1
+        ]
     ordered_positions = sorted(range(len(nodeids)), key=lambda index: nodeids[index])
-    selected = {
-        ordered_positions[rank]
-        for rank in select_shard_indices(len(ordered_positions), shard_index, shard_count)
-    }
+    selected = {ordered_positions[rank] for rank in ranks}
     return [index for index in range(len(nodeids)) if index in selected]
 
 

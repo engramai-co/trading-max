@@ -163,7 +163,7 @@ describe("unified portfolio history", () => {
     expect(result.points).toEqual(records);
     expect(result.points[90].valuationSource).toBe("reconstructed");
     expect(result.reconstructedCount).toBe(93);
-    const series = historySeries(result.points.map((p) => p.date), result.points.map((p) => p.total), true, result.timeline);
+    const series = historySeries(result.points.map((p) => p.date), result.points.map((p) => p.total ?? null), true, result.timeline);
     expect(series.some((p) => p.value[1] === records[90].total)).toBe(true);
     expect(series.some((p) => p.value[1] === records[91].total)).toBe(true);
     expect(series.some((p) => p.value[1] === records[92].total)).toBe(true);
@@ -257,7 +257,7 @@ describe("visible observation gaps", () => {
   it.each([["1D", 10], ["1W", 30], ["1M", 60], ["3M", 120], ["6M", 240]] as const)("uses fixed %s display buckets without changing ten-minute records", (range, minutes) => {
     const records = Array.from({ length: 144 }, (_, index) => point(new Date(Date.parse("2026-09-03T23:00Z") + index * 600_000).toISOString(), true, index === 31 ? 500 : index === 32 ? 5 : 100));
     const history = selectPortfolioHistory({ ...input, daily: [], range, asOf: records.at(-1)!.date, intraday: records });
-    const series = historySeries(history.points.map((p) => p.date), history.points.map((p) => p.total), true, history.timeline);
+    const series = historySeries(history.points.map((p) => p.date), history.points.map((p) => p.total ?? null), true, history.timeline);
     expect(history.points).toEqual(records);
     const visible = series.filter((p) => p.value[1] != null);
     const stride = minutes / 10;
@@ -274,7 +274,7 @@ describe("visible observation gaps", () => {
     const result = (range: "3M" | "6M") => {
       const history = selectPortfolioHistory({ ...input, daily: [], range, intraday: records, asOf: records.at(-1)!.date });
       history.timeline.displayIntervalMinutes = 240;
-      return historySeries(records.map((p) => p.date), records.map((p) => p.total), true, history.timeline)
+      return historySeries(records.map((p) => p.date), records.map((p) => p.total ?? null), true, history.timeline)
         .filter((p) => p.value[1] != null).map((p) => history.timeline.rowIndexes[p.value[0]!]);
     };
     expect(result("3M")).toEqual(result("6M"));
@@ -282,7 +282,7 @@ describe("visible observation gaps", () => {
   it("draws adjacent earlier daily readings without pretending they are intraday gaps", () => {
     const records = [point("2026-09-01"), point("2026-09-02"), point("2026-09-03T12:00Z", true)];
     const history = selectPortfolioHistory({ ...input, daily: records.slice(0, 2), intraday: records.slice(2), range: "6M" });
-    const series = historySeries(history.points.map((p) => p.date), history.points.map((p) => p.total), true, history.timeline);
+    const series = historySeries(history.points.map((p) => p.date), history.points.map((p) => p.total ?? null), true, history.timeline);
     const known = series.filter((p) => p.value[1] != null);
     const first = series.indexOf(known[0]), second = series.indexOf(known[1]);
     expect(second - first).toBe(1);

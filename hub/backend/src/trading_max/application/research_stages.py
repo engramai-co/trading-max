@@ -69,6 +69,7 @@ from trading_max.research.market import (
     OptionsResearchBatch,
     TechnicalResearchBatch,
 )
+from trading_max.research.technical import ADR_CONFIG
 
 from .account_selection import ACCOUNT_PROFILES, SELECTION_KEY
 from .broker_stages import broker_snapshot_key
@@ -349,7 +350,7 @@ class MarketSnapshotStage:
     """Fetch the watchlist once and publish a reusable market input artifact."""
 
     name = "market.snapshot"
-    version = "market-snapshot-v14"
+    version = "market-snapshot-v15"
     required_for = frozenset({"all", "research"})
     dependencies: tuple[str, ...] = ()
 
@@ -643,7 +644,7 @@ class AdrArtifactStage:
     """Publish ADR parity research without splicing home-market prices."""
 
     name = "research.adr"
-    version = "adr-v1"
+    version = "adr-v2"
     required_for = frozenset({"all", "research"})
     dependencies = ("research.technical",)
 
@@ -664,11 +665,13 @@ class AdrArtifactStage:
         rows = [
             {
                 "ticker": row["ticker"],
-                "adr_research": row["adr_research"],
+                "adr_research": row.get("adr_research"),
             }
             for row in source.payload.get("rows", [])
-            if isinstance(row, dict) and row.get("adr_research")
+            if isinstance(row, dict)
+            and (row.get("adr_research") or row.get("ticker") in ADR_CONFIG)
         ]
+        available = sum(bool(row["adr_research"]) for row in rows)
         payload = {
             "schema_version": 1,
             "artifact_type": "adr_research_batch",
@@ -687,7 +690,7 @@ class AdrArtifactStage:
             dependency_artifact_ids=[source.ref.artifact_id],
             quality=ArtifactQuality(
                 status="verified",
-                coverage=f"{len(rows)}/{len(context.tickers)} ADRs",
+                coverage=f"{available}/{len(context.tickers)} ADRs",
             ),
         )
         return StageResult(artifacts=(artifact.ref,))

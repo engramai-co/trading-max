@@ -1989,7 +1989,9 @@ test("explicitly choosing the displayed model preserves edited saved assumptions
   const growth = editor.getByLabel("Revenue growth · years 1–5", {exact:true});
   await expect(growth).toHaveValue("22%");
   await growth.fill("23");
+  await expect(page.getByText("Base · vs initial assumptions", {exact:true})).toBeVisible();
   await select.click();
+  await expect(select).toHaveAttribute("aria-expanded", "true");
   await page.getByRole("option",{name:"Equity cash flow",exact:true}).click();
   await expect(growth).toHaveValue("23%");
   await editor.getByRole("button",{name:"Save model version",exact:true}).click();

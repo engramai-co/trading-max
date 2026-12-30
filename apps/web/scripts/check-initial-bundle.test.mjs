@@ -1,6 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initialBundleViolations } from "./check-initial-bundle.mjs";
+import { bundleSizeViolations, initialBundleViolations } from "./check-initial-bundle.mjs";
+
+const budget = { routes: { "/": { js: 400000, css: 70000 } }, exceptions: [] };
+const sizes = (js, css) => [{ route: "/", firstLoadJsGzipBytes: js, entryCssGzipBytes: css }];
+
+test("checks JS and CSS independently at both gzip growth limits", () => {
+  assert.deepEqual(bundleSizeViolations(sizes(405120, 71400), budget), []);
+  const errors = bundleSizeViolations(sizes(405121, 71401), budget);
+  assert.equal(errors.length, 2);
+  assert.match(errors[0], /js.*5121/);
+  assert.match(errors[1], /css.*1401/);
+});
+
+test("fails closed for missing route budgets and missing asset sizes", () => {
+  assert.match(bundleSizeViolations([{ route: "/new" }], budget)[0], /missing budget/);
+  assert.equal(bundleSizeViolations(sizes(undefined, 0), budget).length, 2);
+});
+
+test("limits temporary exceptions by route, asset, bytes and expiry", () => {
+  const exception = { route: "/", asset: "js", maxBytes: 406000, until: "2027-01-01", reason: "Synthetic" };
+  const temporary = { ...budget, exceptions: [exception] };
+  assert.deepEqual(bundleSizeViolations(sizes(406000, 70000), temporary, "2026-12-31"), []);
+  assert.equal(bundleSizeViolations(sizes(406001, 71401), temporary, "2026-12-31").length, 2);
+  assert.match(bundleSizeViolations(sizes(400000, 70000), temporary, "2027-01-01")[0], /expired/);
+  const invalid = { ...budget, exceptions: [{ ...exception, until: "2027-02-31" }] };
+  assert.match(bundleSizeViolations(sizes(406000, 70000), invalid, "2026-12-31")[0], /invalid/);
+});
 
 const shared = "static/chunks/shared.js";
 const settings = "static/chunks/settings.js";

@@ -595,7 +595,7 @@ def test_live_alerts_compare_verified_quote_units(
     broker["accounts"]["A"]["positions"][0].update(
         ticker=ticker, broker_ticker="SYNl_EQ", current_price=90, price_currency="GBP"
     )
-    row = raw_row(app, initial, ticker, exchange="LSE")
+    row = raw_row(app, initial, ticker, exchange="LSE", as_of=DATES[-1])
     row.update(price=threshold * 0.9, currency=bar_unit, structure={"support20": threshold})
     manifest = publish(
         app,

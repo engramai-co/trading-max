@@ -401,6 +401,7 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
       {reading}
     </Button>;
   };
+  const detailQuoted = detail && quoted(detail);
   const models = object(options.modelInputs),
     rate = object(models.rate);
   return (
@@ -799,14 +800,16 @@ export function OptionsView({ data }: { data: ResearchLensSnapshot }) {
               [t("到期截止", "Expiry cutoff"), when(detail.expiryInstant)],
               [
                 "Delta / Gamma",
-                `${number(detail.delta, 4)} / ${number(detail.gamma, 6)}`,
+                detailQuoted ? `${number(detail.delta, 4)} / ${number(detail.gamma, 6)}` : "— / —",
               ],
-              ["Gamma / 1%", value(detail.gex1pct)],
+              ["Gamma / 1%", detailQuoted ? value(detail.gex1pct) : "—"],
               [
                 t("报价质量", "Quote quality"),
-                validQuote(detail)
-                  ? t("有效双边报价", "Valid two-sided quote")
-                  : t("缺失或交叉报价", "Missing or crossed quote"),
+                !detailQuoted
+                  ? t("无报价", "No quote")
+                  : validQuote(detail)
+                    ? t("有效双边报价", "Valid two-sided quote")
+                    : t("缺失或交叉报价", "Missing or crossed quote"),
               ],
             ]}
           />

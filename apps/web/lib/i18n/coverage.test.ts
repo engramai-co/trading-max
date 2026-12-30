@@ -223,6 +223,7 @@ function stripAllowed(source: string): string {
 describe("bilingual coverage", () => {
   const files = walk(path.join(WEB_ROOT, "components")).concat(
     walk(path.join(WEB_ROOT, "app")),
+    walk(path.join(WEB_ROOT, "ui")),
     walk(path.join(WEB_ROOT, "workspace")),
     walk(path.join(WEB_ROOT, "lib")).filter(
       (file) => !file.includes(path.join("lib", "i18n")),
@@ -251,7 +252,9 @@ describe("bilingual coverage", () => {
   });
 
   it("scans the whole frontend", () => {
-    expect(files.length).toBeGreaterThan(10);
+    for (const directory of ["app", "components", "lib", "ui", "workspace"]) {
+      expect(files.some((file) => file.startsWith(path.join(WEB_ROOT, directory) + path.sep)), directory).toBe(true);
+    }
   });
 
   it("keeps Chinese copy inside the localisation constructs", () => {
