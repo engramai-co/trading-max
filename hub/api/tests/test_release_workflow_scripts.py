@@ -541,22 +541,23 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     }
 
 
-@pytest.mark.parametrize("fast", ["azure", "archive", "neither"])
-def test_browser_packages_switch_only_to_a_responsive_ubuntu_archive(tmp_path, fast):
+@pytest.mark.parametrize("host", ["azure", "aws", "no_archive", "no_list"])
+def test_browser_packages_prefer_the_hosted_ubuntu_archive_only_for_azure(tmp_path, host):
     script = step_script("ci.yml", "Install browser system dependencies")
-    script = script.replace("/etc/apt/sources.list.d/ubuntu.sources", "ubuntu.sources")
+    script = script.replace("/etc/apt/apt-mirrors.txt", "apt-mirrors.txt")
     script = script.replace("${{ matrix.project == 'mobile' && 'webkit' || '' }}", "webkit")
-    azure = "http://azure.archive.ubuntu.com/ubuntu/"
-    archive = "https://archive.ubuntu.com/ubuntu"
-    original = f"URIs: {azure}\nSuites: resolute\nSigned-By: /usr/share/keyrings/ubuntu.gpg\n"
-    source = tmp_path / "ubuntu.sources"
-    source.write_text(original)
+    first = "us-east-2.ec2" if host == "aws" else "azure"
+    original = f"http://{first}.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+    if host != "no_archive":
+        original += "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+    original += "https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+    source = tmp_path / "apt-mirrors.txt"
+    if host != "no_list":
+        source.write_text(original)
     commands = {
-        "lsb_release": "echo resolute",
-        "curl": '[[ "$*" == *" $FAST/dists/resolute/"* ]]',
         "sudo": 'exec "$@"',
         "unshare": '[[ "$1 $2 $3" == "--mount --propagation private" ]]; shift 3; exec "$@"',
-        "mount": '[[ "$1 $3" == "--bind ubuntu.sources" ]]; cat "$2" > mounted',
+        "mount": '[[ "$1 $3" == "--bind apt-mirrors.txt" ]]; cat "$2" > mounted',
         "runuser": '[[ "$1 $3" == "-u --" ]]; shift 3; exec "$@"',
         "apps/web/node_modules/.bin/playwright": 'echo "$@"',
         "apt-get": 'echo "$@"; exit 42',
@@ -566,11 +567,10 @@ def test_browser_packages_switch_only_to_a_responsive_ubuntu_archive(tmp_path, f
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(f"#!/bin/bash\nset -e\n{command}\n")
         path.chmod(0o755)
-    mirror = {"azure": azure.rstrip("/"), "archive": archive, "neither": ""}[fast]
     result = subprocess.run(
         ["/bin/bash", "-ec", script],
         cwd=tmp_path,
-        env={**os.environ, "FAST": mirror, "PATH": f"{tmp_path}:/usr/bin:/bin"},
+        env={**os.environ, "PATH": f"{tmp_path}:/usr/bin:/bin"},
         capture_output=True,
         text=True,
     )
@@ -579,10 +579,11 @@ def test_browser_packages_switch_only_to_a_responsive_ubuntu_archive(tmp_path, f
         "install-deps chromium webkit",
         "install -y fonts-inter fonts-noto-cjk poppler-utils",
     ]
-    assert source.read_text() == original
+    if host != "no_list":
+        assert source.read_text() == original
     mounted = tmp_path / "mounted"
-    if fast == "archive":
-        assert mounted.read_text() == original.replace(azure, archive)
+    if host == "azure":
+        assert mounted.read_text() == original.replace("priority:1", "priority:4")
     else:
         assert not mounted.exists()
 
