@@ -1,0 +1,89 @@
+name: macOS source installation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    if: >-
+      github.repository == 'engramai-co/trading-max' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_sha == github.sha
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+    steps:
+      - name: Start timing on a GitHub-hosted Mac
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          echo "STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Install from source and read the unconfigured workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          home=$(mktemp -d "$RUNNER_TEMP/workstation-XXXXXX")
+          env -i HOME="$home" PATH="$PATH" CI=true NEXT_TELEMETRY_DISABLED=1 \
+            UV_MANAGED_PYTHON=1 UV_PYTHON_INSTALL_DIR="$home/.python" \
+            PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
+            TRADING_MAX_ENABLE_LEGACY_CREDENTIAL_LOOKUP=false TRADING_MAX_SECTOR_MONITOR_ENABLED=false \
+            /bin/bash -euo pipefail <<'SH'
+          [[ ! -e .venv && ! -e apps/web/node_modules && ! -e apps/web/.next ]]
+          uv python install 3.12 --no-bin
+          uv run --package trading-max-backend trading-max onboard --non-interactive --skip-service --no-browser
+          test -s apps/web/.next/BUILD_ID
+          test -s apps/web/.next/standalone/server.js
+          uv run --package trading-max-backend trading-max doctor
+
+          deploy/local/start.sh &
+          launcher=$!
+          trap 'kill -TERM "$launcher" 2>/dev/null || true; wait "$launcher" || true' EXIT
+          deadline=$((SECONDS + 90))
+          until curl -fs --max-time 5 http://127.0.0.1:8421/ready | jq -e '.worker.healthy == true' >/dev/null; do
+            kill -0 "$launcher"
+            (( SECONDS < deadline ))
+            sleep 1
+          done
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { realpathSync } from 'node:fs';
+
+          async function read(path) {
+            const response = await fetch('http://127.0.0.1:3413' + path, {
+              headers: { 'Accept-Encoding': 'br, gzip' }, redirect: 'error', signal: AbortSignal.timeout(15000)
+            });
+            assert.equal(response.status, 200);
+            return response;
+          }
+          const page = await read('/settings?tab=accounts');
+          assert((await page.text()).includes('/_next/static/'));
+          const state = await (await read('/api/backend/local-workspace')).json();
+          assert(state.path === realpathSync(process.env.HOME + '/Library/Application Support/Trading Max'));
+          assert.deepEqual(state.connectedAccounts, []);
+          assert(state.confirmed === false && state.canConfirm === false);
+          assert(state.activeJobId === null && state.latestFullJob === null);
+          const ready = state.readiness;
+          assert(ready.worker.healthy && ready.sqlite.allowed);
+          assert(ready.status === 'not_ready' && ready.latestRunId === null);
+          assert.equal(ready.bootstrapError, 'FileNotFoundError: no typed snapshot has been published');
+          JS
+          SH
+          printf 'Trial %s · v%s · %s · %ss from checkout through Settings and setup JSON. Doctor passed, worker healthy, no accounts or snapshot (not_ready).\n' \
+            "${{ matrix.trial }}" "$(cat VERSION)" "$GITHUB_SHA" "$(( $(date +%s) - STARTED ))" >> "$GITHUB_STEP_SUMMARY"
