@@ -169,6 +169,41 @@ jobs:
           env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" /bin/bash tools/check_macos_runtime.sh \
             "$RUNNER_TEMP/relocated runtime" "$TAG" "$COMMIT"
 
+  isolation:
+    if: *trusted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require a GitHub-hosted runner
+        run: test "$RUNNER_ENVIRONMENT" = github-hosted
+      - *checkout
+      - name: Check synthetic state across two unprivileged UIDs
+        run: |
+          set -euo pipefail
+          image=$(tar -C / -cf - usr/bin/python3.12 usr/lib/python3.12 -C "$PWD" \
+            tools/deployment_isolation.py deploy/macos/release-manager.py \
+            hub/api/tests/deployment_isolation_drill.py | docker import -)
+          container=$(docker run --rm -d --network none --read-only --user 12001:12001 \
+            --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:mode=1777,size=16m \
+            -v /lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:ro \
+            -v /lib64/ld-linux-x86-64.so.2:/lib64/ld-linux-x86-64.so.2:ro \
+            -e RUNNER_ENVIRONMENT -e HOME=/tmp/service \
+            "$image" /usr/bin/python3.12 -ISc 'import time; time.sleep(120)')
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          probe() {
+            docker exec --user "$1:$1" "$container" /usr/bin/python3.12 -BS \
+              -m hub.api.tests.deployment_isolation_drill "$2"
+          }
+          marker=$(probe 12001 install)
+          test -n "$marker"
+          probe 12002 runner
+          after=$(probe 12001 switch)
+          test "$marker" = "$after"
+          probe 12002 runner
+          final=$(probe 12001 verify)
+          test "$marker" = "$final"
+          echo "Service UID 12001 kept the same marker across activation and pointer rollback. UID 12002 denied before and after."
+
   attest:
     needs: relocate
     if: >-
