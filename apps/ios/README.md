@@ -1,51 +1,103 @@
-# iPhone snapshot reader contract
+# Trading Max for iPhone
 
-[HubModels.swift](HubModels.swift) contains Swift projections of the
-[Hub OpenAPI contract](../../contracts/openapi.json). The native app and
-its private HTTPS entry point are separate deployment work. The paths below
-are Hub paths. Keep the Hub on loopback and use an isolated synthetic Hub
-for development. The browser proxy handles browser cookies.
+Open [TradingMax.xcodeproj](TradingMax.xcodeproj/project.pbxproj) in Xcode with
+Swift 6. The internal app targets iPhone on iOS 16.4 or later. It shows the
+portfolio value, searchable positions and global indices. Pull to refresh.
+Expanding a position shows its cost, quantity, profit or loss and weight
+when available. There are no trading, settings, broker sync or push controls.
 
-## Device session
+## Offline reviewer demo
 
-On first open, silently `POST /v1/device-sessions` with JSON
-`{"client":"ios","label":"iPhone"}`. Decode the 201 as `IssuedSession`.
-Keep the token in device-only Keychain storage for this Hub. Send
-`Authorization: Bearer <token>` and `X-Trading-Max-Session: ios` on every
-subsequent request. During rollout the second header requests mandatory
-session checks even when legacy clients can read without a token.
-[ADR-0140](../../docs/adr/0140-device-sessions.md) grants every device the
-same rights. This reader only requests portfolio data and manages sessions.
+1. On an iPhone with no saved Hub session, enable Airplane Mode and turn off
+   Wi-Fi. Open Trading Max and tap **Explore sample portfolio**.
+2. Check **Sample data** stays visible across all three tabs. Overview shows
+   £10,000. In Holdings, search for **JNR**. Willow Power should disappear.
+   Expand Juniper Rail and check its £5,000 cost. In Markets, check that
+   Sample 100 shows +1.25% and Sample Volatility shows -0.50 pts.
+3. Tap **Done** to return to the welcome screen.
 
-`GET /v1/device-sessions` returns `ActiveSessions` with `currentId`. Check on
-resume and at least every 30 seconds while active and online to detect
-revocation within 60 seconds. A second device
-can `DELETE /v1/device-sessions/{id}`. After 204 the next protected request
-returns 401, including conditional reads. On 401 hide the portfolio, clear the
-session and its local copies, and stop polling. Do not re-enroll in the same
-session. A lost device also needs removal from Tailscale.
+The demo uses fixed fictional figures. It never contacts a Hub, registers a
+device or saves data. Refresh and device controls require a connected Hub.
 
-## One snapshot per refresh
+## Connection and privacy
 
-1. `GET /v1/snapshots/latest` and read `SnapshotManifest.runId` once.
-2. Request both summaries with that ID, even if another snapshot appears.
-   Check the returned `runId` and `view` before displaying the pair.
+Use the private HTTPS **web origin** with no path or credentials. Keep the
+Hub on loopback. The [native route](../../apps/web/app/api/ios/[...path]/route.ts)
+requires the personal tailnet profile, successful host discovery, an allowed
+non-loopback host and HTTPS forwarded by the private proxy. It is independent
+of browser enrollment. A server without this route cannot connect the app.
+No direct Hub fallback or HTTP redirect is allowed.
 
-| GET | Fields in `DashboardLensV2` |
-| --- | --- |
-| `/v2/dashboard/lens/overview?detail=summary&run_id={id}` | `citedAccount` carries Invest and ISA totals in GBP by default. |
-| `/v2/dashboard/lens/holdings-positions?detail=summary&run_id={id}` | `holdings` can be omitted for an empty portfolio. A missing `allocationPct` means the weight is unavailable. |
+Connect registers the phone once via `POST /api/ios/v1/device-sessions`.
+The [Keychain item](App/Device.swift) binds the origin to that session,
+requires a passcode and user presence and stays on this device. If saving
+fails, retrying the same origin reuses the pending session in memory. No
+portfolio is requested until saving succeeds. Locking or connecting to a
+different origin discards the pending session. The app sends
+the iOS marker and the device bearer on reads. [ADR-0140](../../docs/adr/0140-device-sessions.md)
+grants every device the same rights. The app and native route restrict the
+operations available here.
 
-Keep each ETag with its decoded body, keyed by Hub, session ID, path and query.
-Send that tag unchanged in `If-None-Match`. A 304 has no body. Reuse only the
-matching entry. A 200 replaces it. On 404 discard the pair and resolve the
-latest ID again. A 503 can mean no publication yet or unavailable storage.
-Keep the session and retry later. Existing v1 readers retain their response
-shape and allocation requirements.
+The phone hides the portfolio on inactivity and locks on backgrounding.
+Unlock reads the Keychain and fetches a fresh pair. While figures are visible,
+the phone checks `GET /api/ios/v1/device-sessions` every 20 seconds with a
+15-second request limit. A failed check hides figures until retry.
+A 401 clears local access and stops polling. Reconnecting requires an explicit
+action. **Forget Hub** removes local access only. Revoke a lost phone from
+another device and remove it from Tailscale. Offline devices cannot be
+remotely wiped.
 
-## Verify
+## Read contract
 
-Run `uv run --frozen python tools/generate_ios_types.py` to regenerate.
-The [API tests](../../hub/api/tests/test_ios_read_contract.py) check for
-drift in CI and exercise both rollout modes against an in-memory HTTP client.
-Run `swiftc -typecheck apps/ios/HubModels.swift` with Swift installed.
+[HubModels.swift](HubModels.swift) projects the [Hub OpenAPI contract](../../contracts/openapi.json).
+The app prefixes these Hub paths with `/api/ios`.
+
+1. Read `GET /v1/snapshots/latest` once for `runId`.
+2. Fetch `/v2/dashboard/lens/overview` and `/v2/dashboard/lens/holdings-positions`
+   with `?detail=summary&run_id={id}`. Check both views and IDs before showing
+   either. A missing holdings array means no positions.
+3. Keep both decoded bodies and ETags in memory only. Revalidate matching
+   Hub, session, view and run with `If-None-Match`. Reuse on 304, resolve a
+   missing snapshot once on 404 and retain the session on 503.
+4. Opening Markets requests `GET /v1/indices?scope=global` independently.
+   Volatility changes are points. Other moves are percentages.
+
+## Synthetic checks and packaging
+
+Run in the repository root on macOS with Xcode. Regenerate types with
+`uv run --frozen python tools/generate_ios_types.py` after contract changes.
+
+```sh
+uv run --frozen pytest hub/api/tests/test_ios_read_contract.py hub/api/tests/test_component_packages.py
+npm --prefix apps/web test -- lib/ios-reader.test.ts
+xcodebuild -project apps/ios/TradingMax.xcodeproj -scheme TradingMax \
+  -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+```
+
+The [contract checks](tests/WorkspaceContract.swift) exercise enrollment,
+offline retry, a late response after lock, unlock and revocation with
+synthetic Hub responses and an in-memory store. The [component workflow](../../.github/workflows/component-packages.yml)
+matches `ios-vX.Y.Z` to [Reader.xcconfig](Reader.xcconfig) and builds the
+archived sources unsigned. It does not distribute an app.
+
+Manual runs on `main` also test the archived [sample journey](App/UITests/SamplePortfolioTests.swift)
+on a GitHub-hosted iPhone simulator with no Hub session. The test checks
+the sample marker, portfolio total, signed index changes, ticker search
+and expanded cost. It verifies that closing the sample returns to the
+welcome screen and removes the holding. Tag builds skip this test.
+
+## Device acceptance
+
+Before external testing, record the build, device, iOS version, result and
+any defects for each check. Use only synthetic accounts in review materials.
+
+- Compare totals, positions and index units with the same synthetic Hub.
+  Check large text, VoiceOver order, search, expansion and pull to refresh.
+- Repeat lock, cancelled unlock, disconnect, retry and foreground recovery.
+  Check the app switcher hides balances. Revoke while open and time the loss
+  of access within 60 seconds. Verify another device still reads.
+- Confirm signing, bundle identity, app icon, distribution eligibility,
+  privacy disclosures and a reviewer-accessible isolated demo. Include
+  support contact, build notes and reproduction steps without credentials.
+  Keep personal account checks private. Submission and invitations require
+  separate owner approval.

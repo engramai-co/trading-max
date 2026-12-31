@@ -1,0 +1,78 @@
+name: Component source packages
+
+on:
+  push:
+    tags: ["admin-v*", "ios-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        component: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["admin","ios"]' ||
+                       startsWith(github.ref_name, 'ios-v') && '["ios"]' || '["admin"]') }}
+    runs-on: ${{ matrix.component == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Validate component version and unpack the archive
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          set -- "$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            set -- --dry-run "$COMPONENT"
+          fi
+          archive="$(uv run --no-project python -m tools.package_component "$@" "$RUNNER_TEMP")"
+          echo "Checking ${archive##*/} at $GITHUB_SHA"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "PACKAGE_ROOT=${archive%.tar.gz}" >> "$GITHUB_ENV"
+      - name: Check isolated admin package
+        if: matrix.component == 'admin'
+        run: |
+          cp -R admin/tests "$PACKAGE_ROOT/admin/"
+          cd "$PACKAGE_ROOT/admin"
+          uv run --locked pytest tests
+      - name: Verify iOS reader and build unsigned for simulator and device
+        if: matrix.component == 'ios'
+        run: |
+          uv run --frozen python tools/generate_openapi.py --check
+          uv run --frozen pytest hub/api/tests/test_ios_read_contract.py
+          cd "$PACKAGE_ROOT/apps/ios"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceDerivedData" \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Explore the sample portfolio on an iPhone simulator
+        if: github.event_name == 'workflow_dispatch' && matrix.component == 'ios'
+        run: |
+          cd "$PACKAGE_ROOT/apps/ios"
+          iphone="$(xcrun simctl list devices available -j | jq -er 'first(
+            .devices | to_entries[]
+            | select(.key | capture("SimRuntime[.]iOS-(?<major>[0-9]+)") | (.major | tonumber) >= 17)
+            | .value[] | select(.name | startswith("iPhone ")) | .udid
+          )')"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$iphone" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -parallel-testing-enabled NO -only-testing:TradingMaxUITests test
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: github.event_name == 'push'
+        with:
+          name: trading-max-${{ github.ref_name }}
+          path: ${{ runner.temp }}/trading-max-${{ github.ref_name }}.tar.gz
+          if-no-files-found: error

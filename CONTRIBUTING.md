@@ -65,6 +65,19 @@ Documentation, screenshots, repository metadata, CI tooling, test-only changes a
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).
 
+The [component workflow](.github/workflows/component-packages.yml) checks
+`admin-vX.Y.Z` against the admin project, lock and package versions and
+`ios-vX.Y.Z` against [`MARKETING_VERSION`](apps/ios/Reader.xcconfig). A matching
+tag push uploads `trading-max-<tag>.tar.gz` as a workflow artifact after checks
+pass. This workflow creates no tags, GitHub Releases or deployments.
+
+Run `gh workflow run component-packages.yml --ref main` to check both committed
+versions without uploading artifacts. Each tag push runs the same checks for
+its component. Admin tests run from the unpacked archive. The iOS job checks
+generated models against OpenAPI, tests the reader against a synthetic Hub
+and builds the unpacked project unsigned for the simulator and the iOS device
+SDK (Release). Only the source archive is uploaded on a matching tag.
+
 `CI required` gates both merging and tagging. [ADR-0154](docs/adr/0154-ci-required.md) lists the checks for each scope. Apply `ci:full` to require all suites. Only that label and the existing release and API policy labels restart PR checks.
 
 On pushes to `main` in `engramai-co/trading-max`, [CI](.github/workflows/ci.yml) verifies eligible PR results against the tested merge tree, base, workflow and runner environment. Missing proof or high-risk changes require full checks. For listed analytics changes, only the independent Linux upgrade shards can use PR results. After the gate passes, CI runs `tools/prepare_release.py` and calls `.github/workflows/publish-release.yml` in the same run.

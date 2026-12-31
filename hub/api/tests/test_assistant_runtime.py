@@ -1273,23 +1273,29 @@ def test_turn_allows_many_requests_and_tool_calls_but_stops_on_token_limit(tmp_p
 
 def test_run_timeout_includes_model_binding_delay(tmp_path, monkeypatch):
     monkeypatch.setattr(service_module, "RUN_TIMEOUT_SECONDS", 0.25)
+    bind_cancelled = False
 
     async def stalled_bind(target) -> BoundModel:
+        nonlocal bind_cancelled
         assert target == ChatRoute()
-        await anyio.sleep(0.5)
-        return BoundModel(FunctionModel(stream_function=answer_after_tool("lookup_total")[0]), {})
+        remaining = anyio.current_effective_deadline() - anyio.current_time()
+        assert remaining <= service_module.RUN_TIMEOUT_SECONDS
+        try:
+            await anyio.sleep(0.5)
+        except anyio.get_cancelled_exc_class():
+            bind_cancelled = True
+            raise
+        pytest.fail("The binding finished after the turn deadline")
 
     app_bind, service_bind = make_app(
         tmp_path / "bind-timeout", answer_after_tool("lookup_total")[0], bind=stalled_bind
     )
-    t0 = time.monotonic()
     bind_resp = TestClient(app_bind).post(
         "/v1/assistant/chat", json=user_turn("bind-over", "u1", "hi")
     )
-    elapsed = time.monotonic() - t0
     assert bind_resp.status_code == 504
     assert bind_resp.json() == {"detail": {"code": "assistant_timeout"}}
-    assert elapsed < 0.42
+    assert bind_cancelled
     assert service_bind._active == {}
     assert anyio.run(service_bind.store.read_record, "bind-over") is None
 

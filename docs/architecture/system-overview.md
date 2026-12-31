@@ -52,7 +52,7 @@ Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`per
 | `tools/` | OpenAPI generator, hygiene/doc/release checks, simulated-broker preview, data importers, MaxAI-Bench |
 | `hub/backend/tests/`, `hub/api/tests/` | Python unit, parity, canary and deployment tests |
 
-[`apps/ios/`](../../apps/ios/README.md) contains generated Swift types for the snapshot reader and shared color assets. The native UI remains planned.
+[`apps/ios/`](../../apps/ios/README.md) contains the read-only SwiftUI iPhone app, generated response types and shared color assets. It uses the private web origin for device enrollment, pinned portfolio summaries and global indices.
 
 ## Generated contracts and version surfaces
 
