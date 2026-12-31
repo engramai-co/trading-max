@@ -110,7 +110,7 @@ publish while the full browser suite runs.
   `CI required`, including on the first attempt of each test. Each checks readiness and
   the research lens before exercising onboarding, portfolio views, recovery,
   preferences, navigation and 404s.
-- Main pushes and manual CI observe two desktop and three mobile shards on Linux.
+- Main pushes and manual CI observe three desktop and four mobile shards on Linux.
   Shard 2 runs `@solo` with one worker before the parallel batch. A pass on
   retry still fails the job.
 - [Nightly macOS](../../.github/workflows/browser-nightly.yml) runs at 02:41 UTC

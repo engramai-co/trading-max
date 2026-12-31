@@ -133,7 +133,7 @@ Settings page and setup JSON. Expect a healthy worker and `not_ready` before the
 first snapshot. Verify login services, browser use, provider sign-in, first sync
 and broker totals in person on a Mac.
 
-For a release, verify both workflows on the same candidate commit. These runs cover the five Linux browser shards and both Mac-specific layout groups without repeating backend checks or macOS upgrades. Neither can publish. A failed or flaky test fails its shard.
+For a release, verify both workflows on the same candidate commit. These runs cover the seven Linux browser shards and both Mac-specific layout groups without repeating backend checks or macOS upgrades. Neither can publish. A failed or flaky test fails its shard.
 
 ```bash
 gh workflow run ci.yml --ref <branch> -f e2e_only=true

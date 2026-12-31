@@ -622,8 +622,8 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         "fail-fast": False,
         "matrix": {
             "project": ["desktop", "mobile"],
-            "shard": [1, 2, 3],
-            "exclude": [{"project": "desktop", "shard": 3}],
+            "shard": [1, 2, 3, 4],
+            "exclude": [{"project": "desktop", "shard": 4}],
         },
     }
     nightly = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
@@ -766,7 +766,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert '--label "Backend tests (core $CORE_SHARD/2)"' in core_suite_run
     assert '--shard-index "$CORE_SHARD"' in core_suite_run
     assert "--shard-count 2" in core_suite_run
-    assert "--parallel-pair" in core_suite_run
+    assert "--workers 3" in core_suite_run
     assert core_suite_step["env"]["CORE_SHARD"] == "1"
     assert "--durations=25" in core_suite_run
     assert "-- hub/api/tests" in core_suite_run
@@ -796,7 +796,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     )
     assert eval_step["if"] == core_suite_step["if"]
     eval_text = eval_step["run"]
-    assert "--shard-index 1 --shard-count 1 --parallel-pair" in eval_text
+    assert "--shard-index 1 --shard-count 1 --workers 2" in eval_text
     assert "tools/run_ci_pytest.py" in eval_text
     assert "--durations=25" in eval_text
     assert "hub/api/tests/test_assistant_suite_a.py" in eval_text
@@ -820,7 +820,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         assert "--durations=25" in upgrade_text
         assert f"--shard-index {shard}" in upgrade_text
         assert "--shard-count 3" in upgrade_text
-        assert "--parallel-pair" in upgrade_text
+        assert "--workers 3" in upgrade_text
         assert "hub/api/tests/test_local_upgrade.py" in upgrade_text
 
     changes = jobs["changes"]
@@ -842,7 +842,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert "continue-on-error" not in macos
     mac_command = macos["steps"][-1]["run"]
     assert "tools/run_ci_pytest.py" in mac_command
-    assert "--shard-index ${{ matrix.shard }} --shard-count 4 --parallel-pair" in mac_command
+    assert "--shard-index ${{ matrix.shard }} --shard-count 4 --workers 2" in mac_command
     assert mac_command.endswith("-- hub/api/tests/test_local_upgrade.py")
 
     aggregator = jobs["backend"]
@@ -939,7 +939,7 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     sample = tmp_path / "test_synthetic_shards.py"
     sample.write_text(
         "import pytest\n\n"
-        "@pytest.mark.parametrize('n', range(6))\n"
+        "@pytest.mark.parametrize('n', range(9))\n"
         "def test_ok(n):\n"
         "    assert n >= 0\n\n"
         "@pytest.mark.skip(reason='synthetic skip')\n"
@@ -972,19 +972,22 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
         return [line.strip() for line in res.stdout.splitlines() if "::" in line]
 
     all_ids = collect_nodeids()
-    assert len(all_ids) == 7
+    assert len(all_ids) == 10
     assert not (tmp_path / "collect-summary.md").exists()
 
     shard_lists = [
         collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
     ]
-    assert [len(items) for items in shard_lists] == [3, 2, 2]
+    assert [len(items) for items in shard_lists] == [4, 3, 3]
     combined = [nodeid for items in shard_lists for nodeid in items]
     assert len(combined) == len(all_ids)
     assert set(combined) == set(all_ids)
     for idx, expected in enumerate(shard_lists, start=1):
-        pair = collect_nodeids("--shard-index", str(idx), "--shard-count", "3", "--parallel-pair")
-        assert Counter(pair) == Counter(expected)
+        for workers in ("2", "3"):
+            actual = collect_nodeids(
+                "--shard-index", str(idx), "--shard-count", "3", "--workers", workers
+            )
+            assert Counter(actual) == Counter(expected)
     assert shard_lists == [
         collect_nodeids("--shard-index", str(idx), "--shard-count", "3") for idx in (1, 2, 3)
     ]
@@ -1015,7 +1018,7 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "slowest 2 durations" in run_res.stdout
     summary_text = summary_file.read_text(encoding="utf-8")
     assert "### Synthetic shard 1/3" in summary_text
-    assert "Shard 1/3 (3/7 tests)" in summary_text
+    assert "Shard 1/3 (4/10 tests)" in summary_text
     assert "exit 0" in summary_text
     table_rows = [
         line
@@ -1068,8 +1071,8 @@ def test_upgrade_ports_retry_claimed_numbers_only_in_paired_runs(tmp_path, monke
     assert probe.close.call_count == 4
 
 
-@pytest.mark.parametrize("failure", [-1, 0, 2])
-def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path, failure):
+@pytest.mark.parametrize("workers,failure", [(2, -1), (2, 0), (2, 2), (3, -1), (3, 4)])
+def test_ci_parallel_workers_report_every_summary_and_propagate_failure(tmp_path, workers, failure):
     sample = tmp_path / "test_pair.py"
     sample.write_text(
         "import os\n"
@@ -1086,7 +1089,8 @@ def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path,
         [
             sys.executable,
             str(ROOT / "tools/run_ci_pytest.py"),
-            "--parallel-pair",
+            "--workers",
+            str(workers),
             "--shard-index",
             "1",
             "--shard-count",
@@ -1104,8 +1108,9 @@ def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path,
     )
     assert result.returncode == int(failure >= 0), result.stdout + result.stderr
     body = summary.read_text()
-    assert "Shard 1/4 (2/8 tests)" in body
-    assert "Shard 3/4 (2/8 tests)" in body
+    for index in range(1, 2 * workers, 2):
+        count = len(range(index - 1, 8, 2 * workers))
+        assert f"Shard {index}/{2 * workers} ({count}/8 tests)" in body
     assert body.count("exit 1") == int(failure >= 0)
 
 
@@ -1120,12 +1125,13 @@ def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
         for shard in range(1, count + 1):
             positions = run_ci_pytest.select_shard_positions(nodeids, shard, count)
             assert positions == sorted(positions)
-            pair = [
-                pos
-                for index in (shard, shard + count)
-                for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * 2)
-            ]
-            assert sorted(pair) == positions
+            for workers in (2, 3):
+                selected = [
+                    pos
+                    for index in range(shard, count * workers + 1, count)
+                    for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * workers)
+                ]
+                assert sorted(selected) == positions
             shards.append([nodeids[i] for i in positions])
         assert Counter(case for shard in shards for case in shard) == Counter(nodeids)
         return shards

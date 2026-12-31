@@ -2298,6 +2298,7 @@ test("stop keeps a typed draft, preserves verified content, ignores late events 
 });
 
 test("visible step labels stream live and collapse into the work disclosure", async ({page}) => {
+  await page.clock.install({ time: new Date("2026-11-13T18:00:00Z") });
   await fixtures(page);
   const push = await holdNextChatStream(page);
 

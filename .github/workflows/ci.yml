@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       e2e_only:
-        description: Run only the five offline browser shards
+        description: Run only the seven offline browser shards
         type: boolean
         default: false
 
@@ -280,7 +280,7 @@ jobs:
           --label "Backend tests (core $CORE_SHARD/2)"
           --shard-index "$CORE_SHARD"
           --shard-count 2
-          --parallel-pair
+          --workers 3
           --durations=25
           -- hub/api/tests
           --ignore=hub/api/tests/maxai_it
@@ -333,7 +333,7 @@ jobs:
           --label "Backend tests (eval)"
           --shard-index 1
           --shard-count 1
-          --parallel-pair
+          --workers 2
           --durations=25
           -- hub/api/tests/test_assistant_suite_a.py
           hub/api/tests/test_assistant_suite_b.py
@@ -386,7 +386,7 @@ jobs:
           --durations=25
           --shard-index 1
           --shard-count 3
-          --parallel-pair
+          --workers 3
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-2:
@@ -412,7 +412,7 @@ jobs:
           --durations=25
           --shard-index 2
           --shard-count 3
-          --parallel-pair
+          --workers 3
           -- hub/api/tests/test_local_upgrade.py
 
   backend-tests-upgrade-3:
@@ -438,7 +438,7 @@ jobs:
           --durations=25
           --shard-index 3
           --shard-count 3
-          --parallel-pair
+          --workers 3
           -- hub/api/tests/test_local_upgrade.py
 
   local-upgrade-macos:
@@ -466,7 +466,7 @@ jobs:
           --durations=25
           --shard-index ${{ matrix.shard }}
           --shard-count 4
-          --parallel-pair
+          --workers 2
           -- hub/api/tests/test_local_upgrade.py
 
   backend:
@@ -627,7 +627,7 @@ jobs:
 
   e2e-observation:
     if: github.event_name != 'pull_request'
-    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 3 || 2 }})
+    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 4 || 3 }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     continue-on-error: ${{ !inputs.e2e_only }}
@@ -635,10 +635,10 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, mobile]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
         exclude:
           - project: desktop
-            shard: 3
+            shard: 4
     steps: *browser-steps
 
   admin:

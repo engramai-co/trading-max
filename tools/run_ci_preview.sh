@@ -73,8 +73,8 @@ if [[ $1 == nightly ]]; then
 elif [[ $3 == pull_request ]]; then
   run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
 else
-  count=2
-  if [[ $1 == mobile ]]; then count=3; fi
+  count=3
+  if [[ $1 == mobile ]]; then count=4; fi
   if [[ $2 == 2 ]]; then
     run_browser_tests --project="$1" --workers=1 --grep @solo
   fi

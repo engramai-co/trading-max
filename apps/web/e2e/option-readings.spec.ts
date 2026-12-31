@@ -243,7 +243,10 @@ test.describe("option and rating charts read through the reading card", () => {
       const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
       await fee.fill("1234");
       await expect(fee).toHaveValue("1234");
+      await fee.blur();
+      await fee.focus();
       await fee.press("ControlOrMeta+A");
+      expect(await fee.evaluate((input: HTMLInputElement) => [input.selectionStart, input.selectionEnd])).toEqual([0, 4]);
       await fee.press("ControlOrMeta+C");
       await fee.fill("0");
       await fee.press("ControlOrMeta+A");
@@ -255,6 +258,8 @@ test.describe("option and rating charts read through the reading card", () => {
 
       await fee.fill("1234.5");
       await expect(fee).toHaveValue("1234.5");
+      await fee.blur();
+      await fee.focus();
       await fee.evaluate((input: HTMLInputElement) => input.setSelectionRange(0, 3));
       await fee.press("ControlOrMeta+X");
       await expect(fee).toHaveValue("4.5");
