@@ -470,7 +470,9 @@ def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection,
     path = tmp_path / "ops.db"
     with connection:
         connection.execute(
-            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok',0)", (NOW, NOW)
+            "INSERT INTO rounds(id,observed,evaluated,visible,host_guard,api_sqlite,worker_sqlite) "
+            "VALUES (1,?,?,1,'ok','ok','ok')",
+            (NOW, NOW),
         )
         for subject in ("research_market", "research_technical", "alert_quotes_watchlist"):
             connection.execute(
@@ -500,7 +502,9 @@ def test_priority_is_owner_impact_not_recency_and_history_is_grouped(connection,
 def test_unfamiliar_event_stays_in_escaped_details(connection, tmp_path):
     with connection:
         connection.execute(
-            "INSERT INTO rounds VALUES (1,?,?,NULL,NULL,1,'ok','ok','ok',0)", (NOW, NOW)
+            "INSERT INTO rounds(id,observed,evaluated,visible,host_guard,api_sqlite,worker_sqlite) "
+            "VALUES (1,?,?,1,'ok','ok','ok')",
+            (NOW, NOW),
         )
         connection.execute(
             "INSERT INTO issues VALUES ('event','new','<img src=x>','minor',?,?,NULL,NULL)",

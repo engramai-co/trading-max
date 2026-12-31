@@ -24,7 +24,7 @@ def inventory(when, data=3 * GB):
     }
 
 
-def feed(db, now, available, census, capacity=500 * GB):
+def feed(db, now, available, census, capacity=500 * GB, **readings):
     cursor = "v1." + "a" * 32 + ".0"
     stamp = datetime.fromtimestamp(now, UTC).isoformat()
     state = {
@@ -35,6 +35,7 @@ def feed(db, now, available, census, capacity=500 * GB):
         "cursor": cursor,
         "dataVolume": {"availableBytes": available, "capacityBytes": capacity},
         "installationSize": census,
+        **readings,
     }
     page = {
         "schemaVersion": 1,
@@ -120,3 +121,22 @@ def test_removed_directory_shows_a_drop_and_no_false_growth():
     assert not storage.growth()
     assert "减少 5.00 GB" in dashboard.disk_section(storage, END, False)
     assert "减少 5.00 GB" in weekly.storage_chart(storage)[0]
+
+
+def test_recovery_age_advances_from_evaluation_and_expires_with_visibility(tmp_path):
+    path = tmp_path / "admin.db"
+
+    def page(offset):
+        return dashboard.render(path, datetime.fromtimestamp(START + offset, UTC)).decode()
+
+    with closing(store.writer(path)) as db:
+        feed(db, START, GB, None, backupConfigured=True, recoveryPointAgeSeconds=3600)
+        assert '<time datetime="PT3720S">1 小时 2 分钟前</time>' in page(120)
+        assert "已验证恢复点 · 未知" in page(361)
+        feed(db, START + 400, GB, None, backupConfigured=True)
+        assert "已验证恢复点 · 未知" in page(400)
+        for age in (None, True, -1, 2**63, "bad", 3.5):
+            feed(db, START + 500, GB, None, backupConfigured=True, recoveryPointAgeSeconds=age)
+            assert "已验证恢复点 · 未知" in page(500)
+        feed(db, START + 600, GB, None, backupConfigured=False, recoveryPointAgeSeconds=0)
+        assert "已验证恢复点 · 未知" in page(600)

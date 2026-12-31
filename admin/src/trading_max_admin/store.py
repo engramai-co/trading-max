@@ -88,6 +88,8 @@ def writer(path: Path) -> sqlite3.Connection:
     """)
     existing = {row[1] for row in conn.execute("PRAGMA table_info(rounds)")}
     with conn:
+        if "recovery_at" not in existing:
+            conn.execute("ALTER TABLE rounds ADD COLUMN recovery_at INTEGER")
         if "settings_known" not in existing:
             conn.execute("ALTER TABLE rounds ADD COLUMN settings_known INTEGER NOT NULL DEFAULT 0")
         for column in SAFETY_COLUMNS:
@@ -166,8 +168,8 @@ def record(db, now, *, batch=None, fault=None, resync=False):
         )
         seq = db.execute(
             "INSERT INTO rounds("
-            "observed,evaluated,cursor,fault,host_guard,api_sqlite,worker_sqlite,settings_known"
-            ") VALUES (?,?,?,?,?,?,?,?)",
+            "observed,evaluated,cursor,fault,host_guard,api_sqlite,worker_sqlite,settings_known,recovery_at"
+            ") VALUES (?,?,?,?,?,?,?,?,?)",
             (
                 now,
                 batch.evaluated if batch else previous and previous["evaluated"],
@@ -177,6 +179,7 @@ def record(db, now, *, batch=None, fault=None, resync=False):
                 api_sqlite,
                 worker_sqlite,
                 batch is not None and batch.changes is not None,
+                batch.recovery_at if batch else None,
             ),
         ).lastrowid
         if resync:

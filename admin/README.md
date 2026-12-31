@@ -48,6 +48,12 @@ daily lows. The separate application breakdown compares the first and last
 [complete directory measurements](../docs/operations/storage-maintenance.md#live-disk-readings)
 in the period. Repeated timestamps count once. Samples expire after 30 days.
 
+The private disk panel shows the age of the last verified recovery point.
+The probe subtracts `recoveryPointAgeSeconds` from the Hub evaluation time.
+Missing or disabled backup reports and stale probes show `未知`. The
+[Hub provider](../docs/operations/storage-maintenance.md#verified-recovery-points)
+must supply a verified capture before an age is available.
+
 All units ship from the same pinned repository revision, separate
 from Hub releases. Run the checks in [AGENTS.md](AGENTS.md).
 
