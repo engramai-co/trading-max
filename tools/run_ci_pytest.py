@@ -239,7 +239,7 @@ def parse_cli_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("--durations", type=int, default=25)
     parser.add_argument("--shard-index", type=int, default=None)
     parser.add_argument("--shard-count", type=int, default=None)
-    parser.add_argument("--parallel-pair", action="store_true")
+    parser.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--summary-file", type=Path, default=None)
 
     if "--" in argv:
@@ -253,8 +253,8 @@ def parse_cli_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
         parser.error("--durations must be non-negative")
     if (parsed.shard_index is None) != (parsed.shard_count is None):
         parser.error("--shard-index and --shard-count must be provided together")
-    if parsed.parallel_pair and parsed.shard_index is None:
-        parser.error("--parallel-pair requires a shard")
+    if parsed.workers > 1 and parsed.shard_index is None:
+        parser.error("--workers requires a shard")
     if parsed.shard_index is not None and parsed.shard_count is not None:
         try:
             select_shard_indices(0, parsed.shard_index, parsed.shard_count)
@@ -264,11 +264,11 @@ def parse_cli_args(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     return parsed, pytest_args
 
 
-def run_pair(parsed: argparse.Namespace, args: list[str], summary: Path | None) -> int:
+def run_workers(parsed: argparse.Namespace, args: list[str], summary: Path | None) -> int:
     with TemporaryDirectory(prefix="ci-") as tmp:
         lanes = [
-            Path(tmp) / str(i)
-            for i in (parsed.shard_index, parsed.shard_index + parsed.shard_count)
+            Path(tmp) / str(parsed.shard_index + i * parsed.shard_count)
+            for i in range(parsed.workers)
         ]
 
         def run(lane: Path) -> int:
@@ -281,7 +281,7 @@ def run_pair(parsed: argparse.Namespace, args: list[str], summary: Path | None) 
                 "--shard-index",
                 lane.name,
                 "--shard-count",
-                str(2 * parsed.shard_count),
+                str(parsed.workers * parsed.shard_count),
                 "--durations",
                 str(parsed.durations),
                 "--summary-file",
@@ -302,7 +302,7 @@ def run_pair(parsed: argparse.Namespace, args: list[str], summary: Path | None) 
                     check=False,
                 ).returncode
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        with ThreadPoolExecutor(max_workers=parsed.workers) as pool:
             codes = list(pool.map(run, lanes))
         for lane in lanes:
             print((lane / "log").read_text(errors="replace"), end="")
@@ -310,7 +310,7 @@ def run_pair(parsed: argparse.Namespace, args: list[str], summary: Path | None) 
                 summary.parent.mkdir(parents=True, exist_ok=True)
                 with summary.open("a", encoding="utf-8") as output:
                     output.write((lane / "summary").read_text(encoding="utf-8"))
-        return codes[0] or codes[1]
+        return next((code for code in codes if code), 0)
 
 
 def _normalize_sys_path() -> None:
@@ -328,8 +328,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         env_summary = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
         if env_summary:
             summary_file = Path(env_summary)
-    if parsed.parallel_pair:
-        return run_pair(parsed, raw_pytest_args, summary_file)
+    if parsed.workers > 1:
+        return run_workers(parsed, raw_pytest_args, summary_file)
 
     plugin = CIPytestPlugin(
         label=parsed.label,

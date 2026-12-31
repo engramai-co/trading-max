@@ -4,7 +4,7 @@ Accepted.
 
 Require only `CI required` from GitHub Actions. On a PR this includes the
 release contract and all four offline [critical browser shards](0172-ci-preview.md).
-On a main push the same gate precedes tagging. The five observational
+On a main push the same gate precedes tagging. The seven observational
 browser shards run independently. Failure, cancellation and unexpected
 skips block the gate. A label change starts checks only for
 `hotfix:no-release`, `release:documentation`, `api-break-approved` or
@@ -28,13 +28,13 @@ always select full checks. Run the four macOS upgrades for local deployment,
 upgrade tests, sharding, GitHub configuration, unrecognized top-level paths
 and uncertain baselines. Manual CI and `ci:full` select them too.
 
-Linux runs core API tests and assistant evaluations in pairs of isolated
-pytest processes. Linux and macOS run upgrades the same way. For job i of N,
-the processes take shards i and i + N out of 2N. The single evaluation step
-covers both halves. Either failure fails the job. Before releasing a probe
-socket, upgrade tests claim its port by exclusively creating a file in the
-pair’s temporary directory. Claims last until both processes finish so the
-other process cannot reuse a port during a service restart.
+Each Linux core API or upgrade step uses three isolated pytest processes.
+The separate assistant evaluation and macOS upgrade steps use two. For
+job i of N with W workers, worker k (starting at zero) takes shard i + kN
+of WN. This keeps the same tests in each job. Any failure fails the job.
+Before releasing a probe socket, upgrade tests reserve its port by
+exclusively creating a file in the job's temporary directory. Claims
+last until every worker exits, including during service restarts.
 
 Main preserves all thirteen named jobs for tag recovery. It always reruns
 repository and package checks, database compatibility, admin, operations,
@@ -63,9 +63,8 @@ Publication always rebuilds and verifies the release assets.
 
 For upgrades, the [pytest runner](../../tools/run_ci_pytest.py) uses CRC32 of
 each full node ID, including parameters, to select one of three Linux or
-four Mac shards. Use the same seed for both platforms. We replayed test
-durations across six Linux and eight Mac processes to reduce the longest
-wait in each pair. Keep the seed fixed as cases are added. Core API tests
+four Mac shards. Use the same seed for both platforms. Keep the seed fixed as cases
+are added to avoid reshuffling existing upgrade cases. Core API tests
 alternate by sorted ID across the core and eval jobs. Every selected shard must pass. Default manual CI runs every suite.
 The opt-in `e2e_only` manual run has its own concurrency group, no release
 path and no PR gate.
