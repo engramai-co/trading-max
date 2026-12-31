@@ -79,6 +79,11 @@ synthetic Hub responses and an in-memory store. The [component workflow](../../.
 matches `ios-vX.Y.Z` to [Reader.xcconfig](Reader.xcconfig) and builds the
 archived sources unsigned. It does not distribute an app.
 
+Manual runs on `main` also test the archived [sample journey](App/UITests/SamplePortfolioTests.swift)
+on a GitHub-hosted iPhone simulator with no Hub session. The test checks
+the sample marker and content on each tab, then returns to the welcome
+screen. Tag builds skip this test.
+
 ## Device acceptance
 
 Before external testing, record the build, device, iOS version, result and

@@ -43,6 +43,11 @@ def test_component_tags_do_not_start_hub_releases():
     assert "'generic/platform=iOS Simulator'" in simulator
     assert "'generic/platform=iOS'" in device and "-configuration Release" in device
     assert all("CODE_SIGNING_ALLOWED=NO build" in build for build in (simulator, device))
+    (demo,) = [step for step in steps if "TradingMaxUITests" in step.get("run", "")]
+    assert demo["if"] == "github.event_name == 'workflow_dispatch' && matrix.component == 'ios'"
+    assert 'cd "$PACKAGE_ROOT/apps/ios"' in demo["run"]
+    assert "platform=iOS Simulator,id=" in demo["run"]
+    assert "-only-testing:TradingMaxUITests test" in demo["run"]
 
 
 @pytest.mark.parametrize("component", ["admin", "ios"])
@@ -93,6 +98,7 @@ def test_package_only_contains_the_tagged_component(tmp_path, component):
             "apps/ios/HubReader.swift",
             "apps/ios/Reader.xcconfig",
             "apps/ios/App/TradingMax.swift",
+            "apps/ios/App/UITests/SamplePortfolioTests.swift",
             "apps/ios/TradingMax.xcodeproj/project.pbxproj",
         ]
         prefix = "apps/ios/"

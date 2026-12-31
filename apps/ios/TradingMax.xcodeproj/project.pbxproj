@@ -10,7 +10,8 @@
             knownRegions = (en, Base);
             mainGroup = A00000000000000000000002;
             productRefGroup = A00000000000000000000003;
-            targets = (A00000000000000000000004);
+            targets = (A00000000000000000000004, A00000000000000000000007);
+            attributes = { TargetAttributes = { A00000000000000000000007 = { TestTargetID = A00000000000000000000004; }; }; };
         };
         A00000000000000000000002 = {
             isa = PBXGroup;
@@ -19,13 +20,13 @@
                 F00000000000000000000003, F00000000000000000000004,
                 F00000000000000000000005, F00000000000000000000006,
                 F00000000000000000000007, F00000000000000000000008,
-                A00000000000000000000003
+                F00000000000000000000010, A00000000000000000000003
             );
             sourceTree = "<group>";
         };
         A00000000000000000000003 = {
             isa = PBXGroup;
-            children = (F00000000000000000000009);
+            children = (F00000000000000000000009, F00000000000000000000011);
             name = Products;
             sourceTree = "<group>";
         };
@@ -46,6 +47,17 @@
             );
         };
         A00000000000000000000006 = { isa = PBXResourcesBuildPhase; files = (B00000000000000000000007); };
+        A00000000000000000000007 = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = C00000000000000000000007;
+            buildPhases = (A00000000000000000000008);
+            dependencies = (A00000000000000000000009);
+            name = TradingMaxUITests;
+            productReference = F00000000000000000000011;
+            productType = "com.apple.product-type.bundle.ui-testing";
+        };
+        A00000000000000000000008 = { isa = PBXSourcesBuildPhase; files = (B00000000000000000000008); };
+        A00000000000000000000009 = { isa = PBXTargetDependency; target = A00000000000000000000004; };
         F00000000000000000000001 = { isa = PBXFileReference; path = HubModels.swift; sourceTree = "<group>"; };
         F00000000000000000000002 = { isa = PBXFileReference; path = HubReader.swift; sourceTree = "<group>"; };
         F00000000000000000000003 = { isa = PBXFileReference; path = App/Device.swift; sourceTree = "<group>"; };
@@ -55,6 +67,8 @@
         F00000000000000000000007 = { isa = PBXFileReference; path = Resources/TradingMaxColors.xcassets; sourceTree = "<group>"; };
         F00000000000000000000008 = { isa = PBXFileReference; path = Reader.xcconfig; sourceTree = "<group>"; };
         F00000000000000000000009 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = TradingMax.app; sourceTree = BUILT_PRODUCTS_DIR; };
+        F00000000000000000000010 = { isa = PBXFileReference; path = App/UITests/SamplePortfolioTests.swift; sourceTree = "<group>"; };
+        F00000000000000000000011 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = TradingMaxUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
         B00000000000000000000001 = { isa = PBXBuildFile; fileRef = F00000000000000000000001; };
         B00000000000000000000002 = { isa = PBXBuildFile; fileRef = F00000000000000000000002; };
         B00000000000000000000003 = { isa = PBXBuildFile; fileRef = F00000000000000000000003; };
@@ -62,6 +76,7 @@
         B00000000000000000000005 = { isa = PBXBuildFile; fileRef = F00000000000000000000005; };
         B00000000000000000000006 = { isa = PBXBuildFile; fileRef = F00000000000000000000006; };
         B00000000000000000000007 = { isa = PBXBuildFile; fileRef = F00000000000000000000007; };
+        B00000000000000000000008 = { isa = PBXBuildFile; fileRef = F00000000000000000000010; };
         C00000000000000000000001 = {
             isa = XCConfigurationList;
             buildConfigurations = (C00000000000000000000003, C00000000000000000000004);
@@ -93,6 +108,35 @@
             baseConfigurationReference = F00000000000000000000008;
             name = Release;
             buildSettings = {};
+        };
+        C00000000000000000000007 = {
+            isa = XCConfigurationList;
+            buildConfigurations = (C00000000000000000000008, C00000000000000000000009);
+            defaultConfigurationName = Release;
+        };
+        C00000000000000000000008 = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            baseConfigurationReference = F00000000000000000000008;
+            buildSettings = {
+                PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).uitests";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SUPPORTED_PLATFORMS = iphonesimulator;
+                TEST_TARGET_NAME = TradingMax;
+            };
+        };
+        C00000000000000000000009 = {
+            isa = XCBuildConfiguration;
+            name = Release;
+            baseConfigurationReference = F00000000000000000000008;
+            buildSettings = {
+                PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).uitests";
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+                SUPPORTED_PLATFORMS = iphonesimulator;
+                TEST_TARGET_NAME = TradingMax;
+            };
         };
     };
     rootObject = A00000000000000000000001;

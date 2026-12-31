@@ -59,6 +59,13 @@ jobs:
           xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceDerivedData" \
             CODE_SIGNING_ALLOWED=NO build
+      - name: Explore the sample portfolio on an iPhone simulator
+        if: github.event_name == 'workflow_dispatch' && matrix.component == 'ios'
+        run: |
+          cd "$PACKAGE_ROOT/apps/ios"
+          iphone="$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone "))][0].udid')"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$iphone" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -parallel-testing-enabled NO -only-testing:TradingMaxUITests test
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         if: github.event_name == 'push'
         with:
