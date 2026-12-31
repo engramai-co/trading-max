@@ -1,18 +1,20 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { gzipSync } from "node:zlib";
 
 const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const nextDir = join(webRoot, ".next");
 
-async function readAssetSizes(relPaths) {
+async function readAssetSizes(relPaths, dir = nextDir) {
   const unique = [...new Set(relPaths)].sort();
   let rawBytes = 0;
   let gzipBytes = 0;
   for (const rel of unique) {
     const clean = rel.replace(/^\/?_next\//, "").replace(/^\.next\//, "");
-    const buf = await readFile(join(nextDir, clean));
+    const buf = await readFile(join(dir, clean));
+    if (!buf.length) throw new Error(`Empty bundle asset: ${rel}`);
     rawBytes += buf.length;
     gzipBytes += gzipSync(buf, { level: 9 }).length;
   }
@@ -38,26 +40,23 @@ function routeFromManifestPath(appDir, manifestPath) {
   return rel ? `/${rel}` : "/";
 }
 
-async function entryCssByRoute() {
-  const appDir = join(nextDir, "server", "app");
+export async function entryCssByRoute(dir = nextDir) {
+  const appDir = join(dir, "server", "app");
   const manifests = await findClientManifests(appDir);
   const byRoute = new Map();
   for (const manifestPath of manifests) {
     const route = routeFromManifestPath(appDir, manifestPath);
     const source = await readFile(manifestPath, "utf8");
-    const marker = "globalThis.__RSC_MANIFEST[";
-    const start = source.indexOf(marker);
-    if (start < 0) continue;
-    const eq = source.indexOf("=", start);
-    const jsonText = source.slice(eq + 1).trim().replace(/;$/, "");
-    const parsed = JSON.parse(jsonText);
-    const cssSet = new Set();
-    for (const entries of Object.values(parsed.entryCSSFiles ?? {})) {
-      for (const entry of entries) {
-        if (entry?.path) cssSet.add(entry.path);
-      }
-    }
-    byRoute.set(route, await readAssetSizes([...cssSet]));
+    const context = Object.create(null);
+    runInNewContext(source, context, { filename: manifestPath, timeout: 1000 });
+    const page = route === "/" ? "/page" : `${route}/page`;
+    const files = context.__RSC_MANIFEST?.[page]?.entryCSSFiles;
+    if (!files) throw new Error(`${route}: missing entryCSSFiles in ${manifestPath}`);
+    const paths = Object.values(files).flat().map(entry => {
+      if (!entry?.path) throw new Error(`${route}: missing entry CSS path`);
+      return entry.path;
+    });
+    byRoute.set(route, await readAssetSizes(paths, dir));
   }
   return byRoute;
 }
