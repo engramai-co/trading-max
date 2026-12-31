@@ -84,6 +84,8 @@ manual results separately.
 - On Holdings, distinguish missing ISA data from a confirmed £0 balance.
   Clear filters, expand all 141 companies, navigate to the last one and close
   exposure details. Check row headers, result announcements and restored focus.
+  At 320 CSS px with 200% text, check the filter count fits its badge, close
+  Weight help and reach both fund actions without scrolling sideways.
 - In Research and Review, verify chart readings and print recovery across
   refreshes. In MaxAI, scroll a long answer and retry with the keyboard open.
 - Check 320 CSS px reflow and 200% text, then browser zoom at 200%. Repeat
