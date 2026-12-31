@@ -13,6 +13,11 @@ async function deviceCookie(page: Page) {
   return (await page.context().cookies(origin)).find(cookie => cookie.name === "tm-device-" + port);
 }
 
+async function expectCachedData(page: Page) {
+  expect(await page.evaluate(key => localStorage.getItem(key)?.includes("dashboard-lens"), snapshotCacheStorageKey)).toBe(true);
+  expect(await page.evaluate(key => sessionStorage.getItem(key), draft)).toBe("draft");
+}
+
 async function openDevice(page: Page, origin: string) {
   await page.bringToFront();
   const listing = page.waitForResponse(r => r.url() === origin + sessions && r.request().method() === "GET");
@@ -33,7 +38,10 @@ function revoke(page: Page, id: string) {
 
 test.use({ trace: "off" });
 
-test("two browsers enroll silently and only the revoked browser loses its cached data", { tag: "@critical" }, async ({ page, browser, request }) => {
+for (const offline of [false, true]) test(
+  offline ? "an offline browser keeps its cached data until it reconnects and confirms revocation"
+    : "two browsers enroll silently and only the revoked browser loses its cached data",
+  { tag: "@critical" }, async ({ page, context, browser, request }) => {
   test.skip(!process.env.CI_PREVIEW || process.env.PORTFOLIO_BACKEND_URL !== "http://127.0.0.1:8791", "Requires the offline CI preview.");
   test.slow();
   const reserve = createServer().listen(0, "127.0.0.1");
@@ -63,15 +71,31 @@ test("two browsers enroll silently and only the revoked browser loses its cached
     const otherId = await openDevice(other, origin);
     const currentId = await openDevice(page, origin);
     expect(currentId).not.toBe(otherId);
+    if (offline) await context.setOffline(true);
     expect(await revoke(other, currentId)).toBe(204);
-    expect(await revoke(page, otherId)).toBe(401);
-    await expect(page.getByRole("main").getByRole("alert")).toHaveText(/会话已结束|session has ended/, { timeout: 30_000 });
+    const expectEnded = () => expect(page.getByRole("main").getByRole("alert")).toHaveText(/会话已结束|session has ended/, { timeout: 30_000 });
+    if (offline) {
+      const failed = await page.evaluate(path => fetch(path, { cache: "no-store" })
+        .then(() => false, error => error instanceof TypeError), sessions);
+      expect(failed).toBe(true);
+      expect(Boolean(await deviceCookie(page))).toBe(true);
+      await expectCachedData(page);
+      const [check] = await Promise.all([
+        page.waitForResponse(origin + sessions, { timeout: 30_000 }),
+        context.setOffline(false),
+        expectEnded(),
+      ]);
+      expect(check.request().method()).toBe("GET");
+      expect(check.status()).toBe(401);
+    } else {
+      expect(await revoke(page, otherId)).toBe(401);
+      await expectEnded();
+    }
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key) === null, snapshotCacheStorageKey)).toBe(true);
     expect(await page.evaluate(key => sessionStorage.getItem(key), draft)).toBeNull();
     expect(Boolean(await deviceCookie(page))).toBe(false);
     expect(await other.evaluate(path => fetch(path).then(r => r.status), profile)).toBe(200);
-    expect(await other.evaluate(key => localStorage.getItem(key)?.includes("dashboard-lens"), snapshotCacheStorageKey)).toBe(true);
-    expect(await other.evaluate(key => sessionStorage.getItem(key), draft)).toBe("draft");
+    await expectCachedData(other);
     expect(await revoke(other, otherId)).toBe(204);
   } finally {
     try {
