@@ -693,11 +693,36 @@ test("Japan market citations focus the matching card and reject changed or expir
   await expect.poll(()=>calls.filter(c=>c.role==="market-map").length).toBe(1);
   const japan = page.locator(".mx-global-region[data-market=jp]");
   await expect(japan).toHaveAttribute("aria-label", /Move /);
+  const observations = await page.evaluateHandle(() => {
+    const events: unknown[][] = [];
+    const info = (node: Element | null) => node?.closest("[data-market]")?.getAttribute("data-market")
+      ?? (node?.closest(".mx-map-reading") ? "source" : node?.closest(".mx-global-inspection") ? "inspection" : node?.tagName);
+    const live = () => {
+      const card = document.getElementById("mx-global-inspection");
+      const rect = card?.getBoundingClientRect();
+      return [Math.round(scrollY), document.querySelector(".mx-global-region[aria-expanded=true]")?.getAttribute("data-market"),
+        card?.getAttribute("data-below-map"), rect && Math.round(rect.top), rect && Math.round(rect.bottom)];
+    };
+    for (const name of ["pointerdown", "pointerup", "pointerover", "pointerout", "click", "focusin", "focusout", "touchstart", "touchend", "scroll"]) {
+      document.addEventListener(name, e => {
+        const x = e instanceof MouseEvent ? e.clientX : -1, y = e instanceof MouseEvent ? e.clientY : -1;
+        events.push([Math.round(performance.now()), name, e instanceof PointerEvent ? e.pointerType : "-",
+          info(e.target instanceof Element ? e.target : null), info(document.activeElement), x, y, ...live()]);
+        if(events.length > 28) events.shift();
+      }, true);
+    }
+    return events;
+  });
   if (isMobile) await japan.locator(".mx-global-label-phone .mx-global-hit").tap();
   else await japan.focus();
   const source = page.locator(".mx-map-reading").getByRole("button",{name:/^Market /});
   const preview = page.locator(".mx-citation-preview[data-open]");
-  await source.click();
+  try {
+    await source.tap();
+  } catch(error) {
+    console.log("SYNTHETIC source", JSON.stringify(await observations.jsonValue()));
+    throw error;
+  }
   await preview.getByRole("button", {name:/^Open record/}).click();
   await expect(page.locator(".mx-global-inspect-head")).toBeFocused();
   await expect(page).toHaveURL(/sectors\?market=global$/);
