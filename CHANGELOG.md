@@ -8,6 +8,7 @@ All notable public Trading Max releases are recorded here.
 
 ### Fixed
 
+- Upgrades and rollback now ignore overlong path candidates in unrelated process arguments without overlooking real services installed in folders with spaces.
 - Require a fresh exchange identifier before using today's closing price in decision reviews. A response that only echoes the symbol now keeps the last verified close until the provider confirms the venue.
 - Clarified the limits of incremental cash history reads and calendar coverage. Added regression tests for the complete broker pagination path, event revisions, London daylight saving changes and retained attribution snapshots.
 
