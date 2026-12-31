@@ -65,7 +65,7 @@ test("two browsers enroll silently and only the revoked browser loses its cached
     expect(currentId).not.toBe(otherId);
     expect(await revoke(other, currentId)).toBe(204);
     expect(await revoke(page, otherId)).toBe(401);
-    await expect(page.getByRole("alert")).toHaveText(/会话已结束|session has ended/, { timeout: 30_000 });
+    await expect(page.getByRole("main").getByRole("alert")).toHaveText(/会话已结束|session has ended/, { timeout: 30_000 });
     await expect.poll(() => page.evaluate(key => localStorage.getItem(key) === null, snapshotCacheStorageKey)).toBe(true);
     expect(await page.evaluate(key => sessionStorage.getItem(key), draft)).toBeNull();
     expect(Boolean(await deviceCookie(page))).toBe(false);
