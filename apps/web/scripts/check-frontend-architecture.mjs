@@ -365,6 +365,48 @@ function onlyTypes(node) {
     && clause.elements.length > 0 && clause.elements.every(item => item.isTypeOnly));
 }
 
+function runtimeSpecifier(node) {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+    return onlyTypes(node) ? undefined : node.moduleSpecifier;
+  }
+  if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
+    return node.moduleReference.expression;
+  }
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+    const callee = ts.skipOuterExpressions(node.expression);
+    if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
+      return node.arguments?.[0];
+    }
+  }
+}
+
+function localModule(path, target) {
+  const file = target.startsWith("@/") ? resolve(root, target.slice(2))
+    : target.startsWith(".") ? resolve(root, path, "..", target) : undefined;
+  return file && relative(root, file);
+}
+
+export function findWorkspaceViolations(path, tree) {
+  if (!(path.startsWith("lib/") || path.startsWith("components/ui/")) || path.includes(".test.")) return [];
+  const violations = [];
+  function visit(node) {
+    const specifier = runtimeSpecifier(node);
+    if (specifier) {
+      const parts = moduleArgumentParts(specifier);
+      const target = parts.join("");
+      if (parts.includes(null)) {
+        violations.push(`Unresolved shared runtime dependency: ${path} -> ${specifier.getText(tree)}`);
+      } else if (localModule(path, target)?.split("/")[0] === "workspace"
+        && !(path === "components/ui/text-link.tsx" && target === "@/workspace/link")) {
+        violations.push(`Workspace dependency in shared module: ${path} -> ${target}`);
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return violations;
+}
+
 const transportGlobals = new Set(["fetch", "XMLHttpRequest", "WebSocket", "EventSource"]);
 
 function isTransportReference(node) {
@@ -394,13 +436,11 @@ export function findPortfolioViolations(sources) {
         return;
       }
       const target = parts.join("");
-      const file = target.startsWith("@/") ? resolve(root, target.slice(2))
-        : target.startsWith(".") ? resolve(root, path, "..", target) : undefined;
-      if (!file) {
+      const base = localModule(path, target);
+      if (base === undefined) {
         violations.add(`External runtime import in pure portfolio dependency: ${path} -> ${target}`);
         return;
       }
-      const base = relative(root, file);
       if (!base.startsWith("lib/")) {
         violations.add(`Portfolio runtime dependency outside shared lib: ${path} -> ${target}`);
         return;
@@ -412,22 +452,15 @@ export function findPortfolioViolations(sources) {
     }
 
     function visit(node) {
+      const specifier = runtimeSpecifier(node);
+      if (specifier) follow(specifier);
       if (ts.isExpressionStatement(node) && ts.isStringLiteral(node.expression)
         && ["use client", "use server"].includes(node.expression.text)) {
         violations.add(`Framework boundary in pure portfolio dependency: ${path}`);
-      } else if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
-        if (node.moduleSpecifier && !onlyTypes(node)) follow(node.moduleSpecifier);
-      } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
-        follow(node.moduleReference.expression);
       } else if (ts.isVariableDeclaration(node) && node.initializer && isTransportReference(ts.skipOuterExpressions(node.initializer))) {
         violations.add(`Transport in pure portfolio dependency: ${path}`);
-      } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        const callee = ts.skipOuterExpressions(node.expression);
-        if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
-          if (node.arguments?.length) follow(node.arguments[0]);
-        } else if (isTransportReference(callee)) {
-          violations.add(`Transport in pure portfolio dependency: ${path}`);
-        }
+      } else if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && isTransportReference(ts.skipOuterExpressions(node.expression))) {
+        violations.add(`Transport in pure portfolio dependency: ${path}`);
       }
       ts.forEachChild(node, visit);
     }
@@ -494,6 +527,7 @@ export async function runArchitectureCheck({ updatePxBaseline = false } = {}) {
     const path = relative(root, file);
     const source = await readFile(file, "utf8");
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    violations.push(...findWorkspaceViolations(path, tree));
     if (path.startsWith("lib/")) sharedSources.set(path, source);
     if (file.endsWith(".ts") || file.endsWith(".tsx")) {
       const count = await countUtilityPxSpacing(tree);

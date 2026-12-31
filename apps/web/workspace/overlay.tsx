@@ -7,7 +7,7 @@ import { Sheet, SheetClose, SheetContent, SheetOverlay, SheetPortal, SheetSurfac
 import { CloseButton } from "@/components/ui/button";
 import { useLocale } from "@/components/locale-provider";
 import { cn } from "@/lib/utils";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 type PopupProps = React.ComponentProps<typeof DialogContent>;
 type DismissEvent = { event: Event; cancel: () => void };

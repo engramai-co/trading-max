@@ -14,7 +14,7 @@ import { holdingFocusClass, holdingRowValueClass, mobileHoldingClass } from "./h
 import { useCompactRecords } from "./holdings-layout";
 import { Button, CloseButton } from "@/components/ui/button";
 import { useAllocationChartColours } from "@/ui/charts/palette";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "./dashboard-lenses";
 import type { Holding } from "@/lib/types";
 import { quoteValue } from "./financial-values";
 import { useLocale } from "@/components/locale-provider";

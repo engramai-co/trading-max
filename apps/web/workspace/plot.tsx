@@ -17,7 +17,7 @@ import { useECharts } from "@/ui/charts/use-echarts";
 import type { ECharts, EChartsOption, ECElementEvent, XAXisComponentOption, YAXisComponentOption } from "echarts";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { Pending, useCopy } from "./foundation";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { closestChartPosition, readingText, type ChartReadout, type Reading } from "./chart-readout";
 import { ReadingCard } from "./reading-card";
 import { chartNumber } from "./research-chart-format";

@@ -2,7 +2,7 @@
 
 import { textLinkClass } from "@/ui/workspace-primitives";
 import { type KeyboardEvent } from "react";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 export const settingsConnectionGridClass =
   "grid grid-cols-2 gap-[18px] max-[767px]:grid-cols-1 max-[767px]:gap-x-3 max-[767px]:gap-y-0";

@@ -5,7 +5,7 @@ import { useReadingLock } from "@/ui/charts/reading";
 import { useState } from "react";
 import { Pagination } from "@/components/ui/pagination";
 import { useQuery } from "@tanstack/react-query";
-import { fetchHistory } from "@/lib/portfolio-history-query";
+import { fetchHistory } from "./portfolio-history-query";
 import { currency, percent } from "@/workspace/data";
 import { navNumber } from "@/lib/portfolio/nav";
 import { EvidenceTable } from "./evidence-table";

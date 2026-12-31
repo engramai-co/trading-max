@@ -8,7 +8,7 @@ import Link from "../link";
 import { StatusMessage, useCopy } from "../foundation";
 import { Button } from "@/components/ui/button";
 import { WorkspacePersistentSheet } from "../overlay";
-import { isImeComposing } from "../shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { errorLabel } from "./status-label";
 import { ASSISTANT_NAME } from "../assistant-settings";
 import { useAssistant } from "./context";
