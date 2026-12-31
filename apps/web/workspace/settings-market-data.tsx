@@ -70,7 +70,7 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
       title={t("行情数据", "Market data")}
       help={t("Alpaca 提供美股行情，并补充账户价值重建所需的历史数据。", "Alpaca provides US market prices and supplements account value reconstruction.")}
     >
-      <div className={settingsRowClass}>
+      <div className={settingsRowClass + " flex-wrap"}>
         {integration?.configured ? (
           <Switch
             className={settingsSwitchRowClass}
@@ -87,11 +87,11 @@ export function ReconstructionMarketData({ integration }: { integration?: Integr
           />
         ) : (
           <>
-            <div className="min-w-0">
+            <div className="min-w-0 grow basis-36">
               <h3 className={settingsRowHeadingClass}>Alpaca</h3>
               <p className={settingsRowCopyClass}>{t("可选。连接后可补充美股历史行情。", "Optional. Connect to add US market history.")}</p>
             </div>
-            <Button type="button" disabled={busy} onClick={() => setOpened(true)}>{t("连接 Alpaca", "Connect Alpaca")}</Button>
+            <Button type="button" className="max-w-full whitespace-normal" disabled={busy} onClick={() => setOpened(true)}>{t("连接 Alpaca", "Connect Alpaca")}</Button>
           </>
         )}
         <span role="status" className="sr-only">{requested !== undefined ? t("正在保存…", "Saving…") : null}</span>
@@ -244,7 +244,7 @@ function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () 
         <div className="flex flex-col gap-mx-xs">
           <div className="flex flex-wrap items-center gap-mx-md">
             <Button
-              className="grow max-w-[calc(50%-8px)]"
+              className="max-w-full grow basis-44 wrap-anywhere whitespace-normal"
               type={token ? "button" : "submit"}
               variant="outline"
               disabled={busy}
@@ -255,7 +255,7 @@ function AlpacaKeyForm({ onStart, onSaved }: { onStart: () => void; onSaved: () 
               {t("测试连接", "Test connection")}
             </Button>
             <Button
-              className="grow max-w-[calc(50%-8px)]"
+              className="max-w-full grow basis-44 wrap-anywhere whitespace-normal"
               type={token ? "submit" : "button"}
               aria-describedby={!token ? "alpaca-save-requirement" : undefined}
               disabled={!token || busy}
