@@ -1545,9 +1545,7 @@ def _history_input(
     }, keys
 
 
-def _published_day_pair(
-    read: _Read, daily: list[WireNavPoint], keys: list[str]
-) -> list[WireNavPoint]:
+def _published_days(read: _Read, daily: list[WireNavPoint], keys: list[str]) -> list[WireNavPoint]:
     dates = {
         row["Date"]
         for key in HISTORY_KEYS[:2]
@@ -1555,7 +1553,7 @@ def _published_day_pair(
         for row in csv_rows(read.read_text(key) or "")
         if row.get("Date")
     }
-    return [point for point in daily if point["date"] in dates][-2:]
+    return [point for point in daily if point["date"] in dates]
 
 
 def _period_twr(daily: list[WireNavPoint], scope: Scope, range_name: Range) -> Json:
@@ -1602,7 +1600,7 @@ def period_performance(ctx: Context, args: PeriodArgs) -> Json:
     history, money = prepared["history"], prepared["money"]
     points = history["points"]
     endpoints = (
-        _published_day_pair(read, daily, keys)
+        _published_days(read, daily, keys)
         if args.range == "1D" and scope not in {"cfd", "household"}
         else daily
     )
@@ -1688,11 +1686,11 @@ def compare_benchmarks(ctx: Context, args: BenchmarkArgs) -> Json:
     raw = read.read(TECHNICAL)
     if not raw:
         return read.missing("benchmark_series_unavailable", keys=keys)
-    daily = source.get("nav", [])
+    daily = _published_days(read, source.get("nav", []), keys)
     if args.start and args.end:
         daily = [point for point in daily if args.start <= point["date"] <= args.end]
     elif window == "1D":
-        daily = _published_day_pair(read, daily, keys)
+        daily = daily[-2:]
     published = [point for point in daily if nav_number(point, scope) is not None]
     daily = published if window == "1D" else in_range(published, window)
     names = ["VOO", "QQQ", "VT"] if args.benchmark == "ALL" else [args.benchmark]
