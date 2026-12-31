@@ -63,6 +63,18 @@ import { DashboardRanges, InlineRetry, WaitingAsOf, rangeName } from "./dashboar
 import { moneyTimelineLayout } from "./money-timeline-layout";
 import { SelectPicker } from "./picker";
 
+export function restorePeriodFocus(
+  cell: Pick<HTMLElement, "isConnected" | "focus" | "scrollIntoView"> | null,
+  toolbar: Pick<HTMLElement, "focus"> | null,
+) {
+  if (!cell?.isConnected) {
+    toolbar?.focus({ preventScroll: true });
+    return;
+  }
+  cell.focus({ preventScroll: true });
+  cell.scrollIntoView({ behavior: "instant", block: "center", inline: "nearest" });
+}
+
 export function PerformanceWorkspace() {
   const t = useCopy();
   return <Page title={t("收益与风险", "Performance & risk")}><PerformanceContent /></Page>;
@@ -116,8 +128,7 @@ export function PerformanceContent({
     update({ returnFrom: null, returnTo: null });
     const trigger = periodTrigger.current;
     periodTrigger.current = null;
-    if (trigger?.isConnected) trigger.focus();
-    else chartToolbar.current?.focus({ preventScroll: true });
+    restorePeriodFocus(trigger, chartToolbar.current);
   };
   const requestedRange = view === "risk" || customRange ? "ALL" : view === "returns" && range === "1D" ? "3M" : range;
   const citedId = params.get("snapshotId");
@@ -612,7 +623,7 @@ export function PerformanceContent({
               periodTrigger.current = trigger;
               const toolbar = chartToolbar.current;
               toolbar?.focus({ preventScroll: true });
-              toolbar?.closest(".mx-performance-chart")?.scrollIntoView({ block: "start" });
+              toolbar?.closest(".mx-performance-chart")?.scrollIntoView({ behavior: "instant", block: "start" });
             }} /></div>
           )}
         </>
