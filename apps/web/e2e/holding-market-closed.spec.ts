@@ -491,6 +491,41 @@ test("an absent ISA shows missing data without reporting zero or empty holdings"
   await expect(page.getByRole("heading", { name: "No holdings in this account" })).toHaveCount(0);
 });
 
+test("phone filters, help and fund actions fit at 320px and 200% text", async ({ page, isMobile }) => {
+  test.skip(!isMobile || !process.env.PLAYWRIGHT_BASE_URL, "Requires the phone layout on a preview.");
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.addInitScript(() => localStorage.setItem("trading_max-locale", "en"));
+  await syntheticHoldings(page);
+  await page.goto("/holdings?positionSort=ticker&direction=desc");
+  const rows = page.locator(".mx-mobile-holdings").getByRole("button");
+  await expect(rows).toHaveCount(2);
+  await page.addStyleTag({ content: ":root { font-size: 200% !important }" });
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+
+  const search = page.getByRole("searchbox", { name: "Filter holdings" });
+  await search.fill("SYNUS");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("button", { name: "Clear search" }).press("Enter");
+  await expect(search).toBeFocused();
+  await expect(rows).toHaveCount(2);
+  const help = page.getByRole("button", { name: "Weight explained", exact: true });
+  await help.press("Enter");
+  const close = page.getByRole("button", { name: "Close explanation" });
+  await expect(close).toBeInViewport({ ratio: 1 });
+  await close.tap();
+  await expect(help).toBeFocused();
+
+  const fund = rows.last();
+  await expect(fund).toContainText("SYNUK");
+  await fund.press("Enter");
+  const detail = page.getByRole("dialog", { name: "Holding detail" });
+  await expect(detail.getByRole("link", { name: "View fund holdings" })).toBeVisible();
+  await expect.poll(() => detail.locator(".tm-overlay-body").evaluate(el => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await detail.getByRole("button", { name: "Close holding detail" }).tap();
+  await expect(fund).toBeFocused();
+});
+
 test("direct filters announce results and restore the search focus when cleared", async ({ page, isMobile }) => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local fixture.");
   await page.emulateMedia({ reducedMotion: "reduce" });
