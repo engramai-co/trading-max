@@ -81,6 +81,9 @@ manual results separately.
 
 - Use the keyboard to navigate Overview, Analytics, Sectors and Settings.
   Check visible focus, command search, Escape and focus return.
+- In Settings, open the Trading 212 and Alpaca connection forms at 320 CSS px
+  with 200% text. Check that the test and save labels fit their buttons and
+  stay distinct while a synthetic connection test is pending.
 - On Holdings, distinguish missing ISA data from a confirmed £0 balance.
   Clear filters, expand all 141 companies, navigate to the last one and close
   exposure details. Check row headers, result announcements and restored focus.

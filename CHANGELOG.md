@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.1] - 2026-12-31
+
+### Fixed
+
+- Keep the connection buttons in Settings readable on narrow screens with enlarged text. The workspace search shortcut now respects other modifier keys and already handled keystrokes.
+
 ## [1.107.0] - 2026-12-31
 
 ### Added

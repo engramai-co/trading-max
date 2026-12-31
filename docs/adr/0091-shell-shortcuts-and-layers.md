@@ -10,6 +10,7 @@ Nested drawers, pickers, and responsive segment menus must satisfy WCAG 2.1.4, 2
 
 ## Decision
 
+- [Workspace search](../../apps/web/workspace/shell.tsx) accepts Ctrl+K or Command+K alone. Ignore extra modifiers, consumed key events and IME composition so other commands leave the search dialog undisturbed.
 - [Segments](../../apps/web/workspace/foundation.tsx) can opt into [Option+1–9 on Apple devices and Alt+1–9 on Windows](../../apps/web/workspace/shortcut-platform.ts). Ignore editable targets, open dialogs, key repeats and IME composition. Keep shortcuts active in responsive menus and expose visible short phone labels as accessible names.
 - The [market map](../../apps/web/workspace/global-markets.tsx) and [decision timeline](../../apps/web/workspace/review-decisions.tsx) register with `useEscapeLayer`. Its capture listener dismisses the most recently registered layer within the focused menu or dialog, or the latest layer overall outside those containers. The map returns focus to its trigger if focus was in the popover. [Plot](0073-plot-gestures-docking-and-a11y.md) handles its own readings.
 - [Workspace dialogs, alerts and sheets](../../apps/web/workspace/overlay.tsx) use Base UI dismissal and initial/final focus. The shared handler respects blocked dismissal, consumed keyboard events and IME composition. A nested list closes first and leaves focus in the picker. A second `Escape` closes the containing dialog or sheet ([overlay tests](../../apps/web/e2e/overlay-behaviour.spec.ts)).

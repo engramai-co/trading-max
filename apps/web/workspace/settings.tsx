@@ -667,7 +667,7 @@ function ConnectionCard({
       <Button
         type="button"
         variant={connected ? "outline" : "default"}
-        className="mt-2.5 self-start max-[767px]:mt-1"
+        className="mt-2.5 max-w-full self-start whitespace-normal max-[767px]:mt-1"
         aria-label={action + t("：", ": ") + title}
         onClick={(event) => onOpen(event.currentTarget)}
       >
@@ -947,7 +947,7 @@ function ConnectionForm({
           <div className="flex flex-col gap-mx-xs">
             <div className="flex flex-wrap items-center gap-mx-md">
               <Button
-                className="grow max-w-[calc(50%-8px)]"
+                className="max-w-full grow basis-44 wrap-anywhere whitespace-normal"
                 type={token ? "button" : "submit"}
                 variant="outline"
                 onClick={
@@ -962,7 +962,7 @@ function ConnectionForm({
                 {t("测试连接", "Test connection")}
               </Button>
               <Button
-                className="grow max-w-[calc(50%-8px)]"
+                className="max-w-full grow basis-44 wrap-anywhere whitespace-normal"
                 type={token ? "submit" : "button"}
                 aria-describedby={!token ? "connection-save-requirement" : undefined}
                 disabled={!token || test.isPending}
