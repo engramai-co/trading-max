@@ -741,7 +741,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const reducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const release = () => {
+    const release = async () => {
       const anchorTurnId = releaseIds[0];
       if (anchorTurnId) {
         pendingSettleAnchorRef.current = captureReadingAnchor(
@@ -749,6 +749,13 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
           anchorTurnId,
           turnArticleNodesRef.current.get(anchorTurnId),
         );
+      }
+      const gate = window as unknown as { armed?: boolean; releaseReading?: () => void; };
+      const viewport = scroller.current;
+      if (gate.armed && anchorTurnId && viewport && viewport.scrollHeight > viewport.clientHeight + 40 &&
+          pendingSettleAnchorRef.current && pendingSettleAnchorRef.current !== "bottom") {
+        gate.armed = false;
+        await new Promise<void>(resolve => { gate.releaseReading = resolve; });
       }
       if (releaseIds.length > 0) {
         setReservedHeights(current => {

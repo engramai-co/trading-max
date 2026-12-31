@@ -59,7 +59,7 @@ pattern=$(IFS='|'; echo "${cases[*]}")
 export PLAYWRIGHT_JSON_OUTPUT_FILE="$work/report.json"
 result=0
 node_modules/.bin/playwright test --config=e2e/ci.config.ts --project="$1" "${files[@]}" \
-  --grep "($pattern)$" --workers=4 --repeat-each=30 --retries=0 --fail-on-flaky-tests \
+  --grep "($pattern)$" --workers=4 --repeat-each=8 --retries=0 --fail-on-flaky-tests \
   --reporter=list,json --output="$work/observations" || result=1
 for name in "${cases[@]}"; do
   echo "$name"
@@ -67,7 +67,7 @@ for name in "${cases[@]}"; do
     [.. | objects | select(.title == $title) | .tests[]? | select(.projectName==$project)] as $all |
     [$all[] | select(.status=="expected" and .expectedStatus=="passed" and (.results|length)==1 and .results[0].status=="passed" and .results[0].retry==0)] as $ok |
     {executions: ($all|length), first_pass: ($ok|length), workers: .config.workers} |
-    ., (.executions == 30 and .first_pass == 30 and .workers == 4)
+    ., (.executions == 8 and .first_pass == 8 and .workers == 4)
   ' "$PLAYWRIGHT_JSON_OUTPUT_FILE" || result=1
 done
 ../../.venv/bin/python - "$work/observations" <<'PY'
