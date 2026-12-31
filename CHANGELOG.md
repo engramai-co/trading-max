@@ -4,6 +4,17 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.104.0] - 2026-12-31
+
+### Fixed
+
+- Restore completed replies after a lost connection without repeating the model call when a client retries with the same request ID. Unsent messages stay available for retry. Explicit edits, regeneration and genuine interruptions keep their existing behavior.
+- Keep open benchmark replay independent of held-out data. Reject matching tuning and validation questions, and include scoring disagreements in the review queue.
+
+### Changed
+
+- Added an optional chat request ID, a completed-request response and a lookup index for saved turns. Existing clients and saved conversations remain compatible. This update does not enable MaxAI.
+
 ## [1.103.5] - 2026-12-31
 
 ### Fixed
