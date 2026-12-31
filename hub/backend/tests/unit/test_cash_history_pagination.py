@@ -45,16 +45,21 @@ def test_cash_history_verification_at_page_boundary(
     }
     items = [transfer, *deposits] if transfer_page == 1 else [*deposits, transfer]
     pages = []
+    next_page = (
+        "/api/v0/equity/history/transactions?limit=50&cursor=older&time=2026-01-06T10:00:00Z"
+    )
 
     def transactions(request):
         assert request.url.path.endswith("/history/transactions")
         page = 2 if request.url.params.get("cursor") == "older" else 1
+        if page == 2:
+            assert request.url.raw_path == next_page.encode()
         pages.append(page)
         return httpx.Response(
             200,
             json={
                 "items": items[:50] if page == 1 else items[50:],
-                "nextPagePath": "limit=50&cursor=older" if page == 1 else None,
+                "nextPagePath": next_page if page == 1 else None,
             },
         )
 

@@ -717,13 +717,7 @@ class Trading212Client:
         *,
         stop_references: frozenset[str] = frozenset(),
     ) -> list[dict[str, Any]]:
-        """Fetch cash movements missing from the richer CSV ledger.
-
-        Trading 212 paginates this endpoint newest-first. Existing references
-        let routine syncs stop on the first overlapping page; a first installation walks
-        the complete history so transfers to and from the card wallet are not
-        lost from NAV reconstruction.
-        """
+        """Read unknown cash movements through the first overlapping page."""
 
         path = "/equity/history/transactions?limit=50"
         items: list[dict[str, Any]] = []
@@ -767,13 +761,7 @@ class Trading212Client:
         *,
         stop_references: frozenset[str],
     ) -> tuple[list[dict[str, Any]], bool]:
-        """Read only the newest page of cash movements for a live observation.
-
-        Unlike :meth:`cash_transactions`, this never walks older pages. The
-        flag is true only when the page reaches a reference already in the
-        ledger or the end of the history, so every movement unknown to the
-        ledger is present in the returned items.
-        """
+        """Return unknown first-page movements and whether the page reached overlap or end."""
 
         payload = self._request_json("GET", "/equity/history/transactions?limit=50")
         if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
