@@ -48,7 +48,7 @@ jobs:
           cp -R admin/tests "$PACKAGE_ROOT/admin/"
           cd "$PACKAGE_ROOT/admin"
           uv run --locked pytest tests
-      - name: Verify iOS reader against the synthetic Hub and simulator SDK
+      - name: Verify iOS reader and build unsigned for simulator and device
         if: matrix.component == 'ios'
         run: |
           uv run --frozen python tools/generate_openapi.py --check
@@ -56,6 +56,9 @@ jobs:
           cd "$PACKAGE_ROOT/apps/ios"
           xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/DeviceDerivedData" \
+            CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         if: github.event_name == 'push'
         with:

@@ -75,7 +75,8 @@ Run `gh workflow run component-packages.yml --ref main` to check both committed
 versions without uploading artifacts. Each tag push runs the same checks for
 its component. Admin tests run from the unpacked archive. The iOS job checks
 generated models against OpenAPI, tests the reader against a synthetic Hub
-and builds the unpacked project unsigned for the simulator.
+and builds the unpacked project unsigned for the simulator and the iOS device
+SDK (Release). Only the source archive is uploaded on a matching tag.
 
 `CI required` gates both merging and tagging. [ADR-0154](docs/adr/0154-ci-required.md) lists the checks for each scope. Apply `ci:full` to require all suites. Only that label and the existing release and API policy labels restart PR checks.
 

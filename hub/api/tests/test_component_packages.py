@@ -33,7 +33,16 @@ def test_component_tags_do_not_start_hub_releases():
     assert all(re.fullmatch(r".+@[a-f0-9]{40}", action) for action in actions)
     assert actions[-1].startswith("actions/upload-artifact@")
     assert steps[-1]["if"] == "github.event_name == 'push'"
+    assert (
+        steps[-1]["with"]["path"] == "${{ runner.temp }}/trading-max-${{ github.ref_name }}.tar.gz"
+    )
     assert steps[0]["with"]["persist-credentials"] is False
+    ios = next(step["run"] for step in steps if step.get("if") == "matrix.component == 'ios'")
+    unpacked, simulator, device = ios.split("xcodebuild ")
+    assert 'cd "$PACKAGE_ROOT/apps/ios"' in unpacked
+    assert "'generic/platform=iOS Simulator'" in simulator
+    assert "'generic/platform=iOS'" in device and "-configuration Release" in device
+    assert all("CODE_SIGNING_ALLOWED=NO build" in build for build in (simulator, device))
 
 
 @pytest.mark.parametrize("component", ["admin", "ios"])
