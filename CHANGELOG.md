@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [2.0.0] - 2027-01-01
+
+### Removed
+
+- **Breaking API change.** Removed `HistorySnapshot.unavailableDays` and `FXSplit.unavailable_days`. Regenerate clients and use `rangeAttribution.accounts` and the holding attribution quality fields. Retained snapshots remain readable. See the [migration guide](docs/api/README.md#holding-attribution-migration).
+
 ## [1.107.12] - 2027-01-01
 
 ### Fixed
