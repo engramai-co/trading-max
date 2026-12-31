@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { formatDateSpan } from "@/ui/formatters";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "./dashboard-lenses";
 import { numeric } from "@/lib/numeric";
 import type { AccountCode, DashboardLens } from "@/lib/types";
 import { navNumber, observedNav, type Scope } from "@/lib/portfolio/nav";

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import ts from "typescript";
 
 import {
   countCssPxSpacing,
@@ -8,10 +9,28 @@ import {
   findForbiddenUiImports,
   findPortfolioViolations,
   findPxSpacingViolations,
+  findWorkspaceViolations,
   validateGlobalsManifest,
 } from "./check-frontend-architecture.mjs";
 
 const calculation = "lib/portfolio/calculate.ts";
+
+test("keeps shared runtime imports independent of workspace code", () => {
+  const check = (path, source) => findWorkspaceViolations(path, ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+  for (const [path, source] of [
+    ["lib/dashboard-lenses.ts", 'import { api } from "@/workspace/data";'],
+    ["components/ui/numeric-input.tsx", 'import { isImeComposing } from "../../workspace/shortcut-platform";'],
+    ["lib/nested/helper.ts", 'export * from "../../workspace/data";'],
+    ["components/ui/text-link.tsx", 'const load = () => import("@/" + "workspace/data" as const);'],
+    ["lib/helper.ts", 'const load = () => (require as NodeRequire)("../workspace/link");'],
+  ]) {
+    assert.match(check(path, source).join("\n"), /Workspace dependency/, source);
+  }
+  assert.match(check("lib/helper.ts", 'import(`@/workspace/${name}`)')[0], /Unresolved/);
+  assert.deepEqual(check("lib/helper.ts", 'import type { Json } from "@/workspace/data"; import("./ime");'), []);
+  assert.deepEqual(check("components/ui/text-link.tsx", 'import Link from "@/workspace/link";'), []);
+  assert.deepEqual(check("workspace/dashboard-lenses.ts", 'import { api } from "./data";'), []);
+});
 
 test("follows dynamic portfolio dependencies through shared re-exports to transport code", () => {
   for (const request of [

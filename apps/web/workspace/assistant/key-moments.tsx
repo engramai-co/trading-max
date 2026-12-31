@@ -8,7 +8,7 @@ import type { MomentWindow, Moments, NumberedMoment } from "./moment-controls";
 import { useLocale } from "@/components/locale-provider";
 import { formatCalendarDate } from "@/ui/formatters";
 import { useCopy } from "../foundation";
-import { isImeComposing } from "../shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { AnchoredReading, ReadingLines } from "./cards";
 import { usePageRole } from "./context";
 import { useRoleReading } from "./reading";

@@ -41,7 +41,7 @@ import { filingLabel, ratingLabel } from "./market-terms";
 import { ReadingCard } from "./reading-card";
 import { minus } from "./reading-figures";
 import { readingTone } from "./reading-format";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { SecurityPeek } from "./security-peek";
 import type { ChartColours } from "@/ui/charts/palette";
 

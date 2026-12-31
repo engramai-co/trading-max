@@ -5,7 +5,7 @@ import { createElement as el, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/locale-provider";
-import { fetchDashboardLens } from "@/lib/dashboard-lenses";
+import { fetchDashboardLens } from "./dashboard-lenses";
 import type { Holding } from "@/lib/types";
 import { ApiError } from "./data";
 import { OverviewHoldings } from "./overview-holdings";

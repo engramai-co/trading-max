@@ -28,7 +28,7 @@ import { useLocale } from "@/components/locale-provider";
 import { ASSISTANT_NAME, conversationsErasedEvent } from "../assistant-settings";
 import { ApiError, api, number, object, readApi, str } from "../data";
 import { useCopy } from "../foundation";
-import { isImeComposing } from "../shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { CardTitle, EvidenceLink, ReadingLines } from "./cards";
 import { VerifiedBlockReply } from "./answer-blocks";
 import { useAssistant, type RoleCard } from "./context";

@@ -7,7 +7,7 @@ import { ChevronRight } from "lucide-react";
 import { useMemo, useState, type CSSProperties } from "react";
 import { useLocale } from "@/components/locale-provider";
 import { useBreakpoint } from "@/lib/hooks";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "./dashboard-lenses";
 import type { Scope } from "@/lib/portfolio/nav";
 import { returnPeriods, type ReturnPeriod } from "@/lib/portfolio/return-periods";
 import { formatCalendarDate, formatDate } from "@/ui/formatters";

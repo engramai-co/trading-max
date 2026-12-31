@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 import { NumericFormat, type NumericFormatProps } from "react-number-format";
-import { isImeComposing } from "@/workspace/shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { Input } from "./input";
 
 const DEFAULT_ALLOWED_DECIMAL_SEPARATORS = [".", ","];
