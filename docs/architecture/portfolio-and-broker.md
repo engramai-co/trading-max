@@ -33,11 +33,14 @@ Account and full refreshes check transfers against daily NAV for the accounts in
 - Buy and sell totals are positive net settlement magnitudes. Fees and withholding use their own currency columns and never move cash twice. The synthetic `Currency conversion` action requires a negative total and a positive `Converted total` with `Currency (Converted total)`. These opening and conversion fields are fixture conventions.
 - The highest explicit integer `Revision` per account and `ID` wins, starting at zero. Conflicts at the same revision fail. Anonymous overlaps retain within-file multiplicity. `import_batch(directory, statements)` atomically checkpoints the originals after replay. Use one writer and a private directory outside Git. Resume with new statements or an empty list.
 
-### Monthly statement checks
+### Monthly statements and parallel daily checks
 
-Use [`compare_months(originals, closes, marks)`](../../hub/backend/src/trading_max/analytics/statement_reconciliation.py) for two adjacent months on each account’s local statement dates. Each `MonthlyClose` needs its own source reference, even for unchanged balances. Supply Decimal quantities, GBP values and optional broker GBP unit prices for each cash and share line.
+Use the [offline comparison](../../hub/backend/src/trading_max/analytics/statement_reconciliation.py) in two passes. Keep the journal originals, closing balances and independent prices separate. Store all captures and reports outside Git.
 
-All accounts and independent `Marks` must cover the same two UTC instants. Include the offset on each cutoff. Convert quote keys to UTC before building the mapping so a repeated local hour cannot overwrite a quote. Use GBP per unit of currency or security.
+1. Call `compare_months(originals, closes, marks)` with two adjacent monthly statement dates per account. Use the printed cutoff and offset for each account.
+2. Call `compare_days(originals, observations, marks)` with one capture from the existing reader per account on each of at least 14 consecutive London dates, including weekends. Keep the snapshot reference and status for each capture. Never fill a missing day from the journal or an earlier capture.
+
+For both passes, supply an `AccountClose` per account and cutoff with a distinct source reference, total GBP and a `Balance` per currency and security. Record Decimal quantities, GBP values and optional broker GBP unit prices. Each cutoff must represent the same instant across accounts and have independent `Marks` in GBP per unit. Convert quote keys to UTC before building the mapping so a repeated local hour cannot overwrite a quote.
 
 Read every row. The delta is replay minus statement. Cash and shares must match exactly, with no `unsourced` history. An `explained` valuation requires matching units and a broker price that reproduces the reported line. A statement sum discrepancy appears separately. A matching total can hide offsetting errors.
 
@@ -50,7 +53,9 @@ Run the [synthetic rehearsal](../../hub/backend/tests/unit/test_statement_reconc
 | 2026-02-28 | Invest | GBP 150, USD 60 | A 1 | 293 | 294 |
 | 2026-02-28 | ISA | GBP 75 | B 4 | 183 | 183 |
 
-The February Invest difference is one share at £99 in the independent marks and £98 on the statement. Live acceptance still requires two adjacent manually exported statements per enabled account, at least 14 days of observed parallel operation, matching snapshot and status across web, iOS and MaxAI, and owner confirmation of real totals. The rehearsal leaves production reads unchanged.
+The February Invest difference is one share at £99 in the independent marks and £98 on the statement. The daily rehearsal covers 31 January through 13 February. It detects a stale ISA quantity on the split date even when the total matches.
+
+Calendar coverage alone cannot establish elapsed observation time. Live acceptance still requires two adjacent manually exported statements per enabled account, at least 14 days of observed parallel operation, matching snapshot and status across web, iOS and MaxAI, and owner confirmation of real totals. The rehearsal leaves production reads unchanged.
 
 ## Unified intraday valuation history
 

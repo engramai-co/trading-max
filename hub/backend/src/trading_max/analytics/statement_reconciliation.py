@@ -1,9 +1,11 @@
-"""Itemised offline checks of two monthly statements against a replayed journal."""
+"""Itemised offline checks of monthly statements and daily observations against a journal."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Context, Decimal, Inexact, localcontext
+from itertools import pairwise
+from zoneinfo import ZoneInfo
 
 from trading_max.analytics.shadow_ledger import Account, Snapshot, Source, Statement, replay
 
@@ -16,7 +18,7 @@ class Balance:
 
 
 @dataclass(frozen=True)
-class MonthlyClose:
+class AccountClose:
     account: Account
     cutoff: datetime
     source: str
@@ -44,7 +46,7 @@ class Check:
 
 @dataclass(frozen=True)
 class Comparison:
-    close: MonthlyClose
+    close: AccountClose
     marks: Marks
     rows: tuple[Check, ...]
 
@@ -67,7 +69,7 @@ def _check(
     return Check(kind, unit, expected, actual, actual - expected, status, evidence)
 
 
-def _compare(snapshot: Snapshot, close: MonthlyClose, marks: Marks) -> Comparison:
+def _compare(snapshot: Snapshot, close: AccountClose, marks: Marks) -> Comparison:
     if not close.cash:
         raise ValueError("missing statement evidence")
     rows = []
@@ -117,8 +119,26 @@ def _utc_cutoff(value: datetime) -> datetime:
 
 def compare_months(
     statements: Iterable[Statement],
-    closes: Iterable[MonthlyClose],
+    closes: Iterable[AccountClose],
     marks: Mapping[datetime, Marks],
+) -> tuple[Comparison, ...]:
+    return _compare_cutoffs(statements, closes, marks, daily=False)
+
+
+def compare_days(
+    statements: Iterable[Statement],
+    observations: Iterable[AccountClose],
+    marks: Mapping[datetime, Marks],
+) -> tuple[Comparison, ...]:
+    return _compare_cutoffs(statements, observations, marks, daily=True)
+
+
+def _compare_cutoffs(
+    statements: Iterable[Statement],
+    closes: Iterable[AccountClose],
+    marks: Mapping[datetime, Marks],
+    *,
+    daily: bool,
 ) -> tuple[Comparison, ...]:
     originals = tuple(statements)
     by_cutoff = {}
@@ -133,15 +153,21 @@ def compare_months(
         sources.add(source)
         accounts[close.account] = close
     cutoffs = sorted(by_cutoff)
-    if len(cutoffs) != 2:
-        raise ValueError("expected two shared statement cutoffs")
     profiles = {statement.account for statement in originals}
     if any(accounts.keys() != profiles for accounts in by_cutoff.values()):
-        raise ValueError("statement coverage differs from journal accounts")
-    for account in profiles:
-        first, second = (by_cutoff[cutoff][account].cutoff for cutoff in cutoffs)
-        if (second.year - first.year) * 12 + second.month - first.month != 1:
-            raise ValueError("expected adjacent statement months for each account")
+        raise ValueError("statement cutoff coverage differs from journal accounts")
+    if daily:
+        london = ZoneInfo("Europe/London")
+        dates = [instant.astimezone(london).date() for instant in cutoffs]
+        if len(dates) < 14 or any(b - a != timedelta(days=1) for a, b in pairwise(dates)):
+            raise ValueError("expected at least 14 consecutive London dates")
+    else:
+        if len(cutoffs) != 2:
+            raise ValueError("expected two shared statement cutoffs")
+        for account in profiles:
+            first, second = (by_cutoff[cutoff][account].cutoff for cutoff in cutoffs)
+            if (second.year - first.year) * 12 + second.month - first.month != 1:
+                raise ValueError("expected adjacent statement months for each account")
     prices = {_utc_cutoff(instant): sheet for instant, sheet in marks.items()}
     if len(prices) != len(marks):
         raise ValueError("duplicate marks for statement cutoff")

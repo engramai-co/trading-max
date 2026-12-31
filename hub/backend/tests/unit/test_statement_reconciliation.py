@@ -1,6 +1,6 @@
 import shutil
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import chain
 from zoneinfo import ZoneInfo
@@ -9,9 +9,10 @@ import pytest
 from trading_max.analytics.accounts import latest_snapshot_path, metrics_from_snapshot_file
 from trading_max.analytics.shadow_ledger import Statement, import_batch
 from trading_max.analytics.statement_reconciliation import (
+    AccountClose,
     Balance,
     Marks,
-    MonthlyClose,
+    compare_days,
     compare_months,
 )
 from trading_max.ingestion.brokers.trading212 import ManagedAccountStore
@@ -39,7 +40,7 @@ ISA = Statement(
     b"Transfer,2026-02-28 23:59:59,25,GBP,move,,,,\n",
 )
 CLOSES = (
-    MonthlyClose(
+    AccountClose(
         "invest",
         JAN,
         "invest-jan",
@@ -50,7 +51,7 @@ CLOSES = (
         {"isin:A": Balance(Decimal("1.25"), Decimal("112.50"))},
         Decimal("310.50"),
     ),
-    MonthlyClose(
+    AccountClose(
         "isa",
         JAN,
         "isa-jan",
@@ -58,7 +59,7 @@ CLOSES = (
         {"isin:B": Balance(Decimal("2"), Decimal("100"))},
         Decimal("150"),
     ),
-    MonthlyClose(
+    AccountClose(
         "invest",
         FEB,
         "invest-feb",
@@ -69,7 +70,7 @@ CLOSES = (
         {"isin:A": Balance(Decimal("1"), Decimal("98"), Decimal("98"))},
         Decimal("293"),
     ),
-    MonthlyClose(
+    AccountClose(
         "isa",
         FEB,
         "isa-feb",
@@ -179,7 +180,7 @@ ACCOUNTS = (
 
 def _cash_close(account, cutoff):
     amount = Decimal("100")
-    return MonthlyClose(
+    return AccountClose(
         account, cutoff, f"{account}-{cutoff.month}", {"GBP": Balance(amount, amount)}, {}, amount
     )
 
@@ -277,3 +278,73 @@ def test_recover_in_isolation_then_read_unchanged_legacy_balances(tmp_path):
     after = read_legacy()
     assert after == before
     assert [metrics.total_value_gbp for _, metrics in after.values()] == [110, 120]
+
+
+def _daily_balances(days=14):
+    observations = []
+    marks = {}
+    for offset in range(days):
+        cutoff = JAN + timedelta(days=offset)
+        split = cutoff.day >= 5 and cutoff.month == 2
+        marks[cutoff] = Marks(
+            f"marks-{offset}",
+            {
+                "USD": Decimal("0.80"),
+                "isin:A": Decimal("90"),
+                "isin:B": Decimal(25 if split else 50),
+            },
+        )
+        invest, isa = CLOSES[:2]
+        if offset:
+            invest = replace(
+                invest,
+                cash={**invest.cash, "GBP": Balance(Decimal(175), Decimal(175))},
+                shares={"isin:A": Balance(Decimal(1), Decimal(90))},
+                total_gbp=Decimal(313),
+            )
+        if split:
+            isa = replace(isa, shares={"isin:B": Balance(Decimal(4), Decimal(100))})
+        for close in (invest, isa):
+            observations.append(replace(close, cutoff=cutoff, source=f"{close.account}-{offset}"))
+    return observations, marks
+
+
+def test_fourteen_daily_checks_cover_the_sale_split_and_weekends():
+    observations, marks = _daily_balances()
+    reports = compare_days([INVEST, ISA], reversed(observations), marks)
+    assert [report.close for report in reports] == observations
+    assert len(reports) == 28
+    assert all(row.status == "matched" for report in reports for row in report.rows)
+
+    observations[11] = replace(observations[11], shares=CLOSES[1].shares)
+    reports = compare_days([INVEST, ISA], observations, marks)
+    assert [
+        (r.close.cutoff.day, row.unit, row.delta)
+        for r in reports
+        for row in r.rows
+        if row.status != "matched"
+    ] == [(5, "isin:B", 2)]
+
+
+def test_parallel_window_requires_every_day_and_every_account():
+    observations, marks = _daily_balances(15)
+    with pytest.raises(ValueError, match="coverage"):
+        compare_days([INVEST, ISA], observations[1:], marks)
+    for incomplete in (observations[:26], observations[:4] + observations[6:]):
+        with pytest.raises(ValueError, match="consecutive"):
+            compare_days([INVEST, ISA], incomplete, marks)
+
+
+def test_fourteen_utc_dates_may_repeat_a_london_day():
+    start = datetime(2027, 10, 18, 23, 30, tzinfo=UTC)
+    cutoffs = [start + timedelta(days=i) for i in range(14)]
+    closes = [
+        replace(_cash_close("invest", cutoff), source=cutoff.isoformat()) for cutoff in cutoffs
+    ]
+    marks = {cutoff: Marks("prices", {}) for cutoff in cutoffs}
+    with pytest.raises(ValueError, match="consecutive"):
+        compare_days(ACCOUNTS[:1], closes, marks)
+    later = cutoffs[-1] + timedelta(hours=1)
+    closes[-1] = _cash_close("invest", later)
+    marks[later] = marks.pop(cutoffs[-1])
+    assert len(compare_days(ACCOUNTS[:1], closes, marks)) == 14
