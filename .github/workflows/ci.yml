@@ -589,8 +589,32 @@ jobs:
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
       - name: Install browser system dependencies
         run: |
-          apps/web/node_modules/.bin/playwright install-deps chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
-          sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          azure=
+          if [[ -f "$sources" ]]; then
+            azure=$(sed -nE 's#^URIs: (https?://azure\.archive\.ubuntu\.com/ubuntu)/?$#\1#p' "$sources" | head -n 1)
+          fi
+          probe() {
+            curl -qfs --max-time 6 --range 0-2097151 -o /dev/null \
+              "$1/dists/$(lsb_release -cs)/universe/binary-amd64/Packages.xz"
+          }
+          install='
+            apps/web/node_modules/.bin/playwright install-deps chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
+            sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
+          '
+          if [[ -n "$azure" ]] && ! probe "$azure" && probe https://archive.ubuntu.com/ubuntu; then
+            echo 'Using the Ubuntu archive for browser packages in a private mount namespace.'
+            sudo unshare --mount --propagation private bash -ec '
+              copy=$(mktemp)
+              sed -E "s#^URIs: https?://azure\.archive\.ubuntu\.com/ubuntu/?\$#URIs: https://archive.ubuntu.com/ubuntu#" "$1" > "$copy"
+              mount --bind "$copy" "$1"
+              rm "$copy"
+              shift
+              exec "$@"
+            ' apt "$sources" runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" bash -ec "$install"
+          else
+            bash -ec "$install"
+          fi
       - name: Install browser binaries
         run: apps/web/node_modules/.bin/playwright install --only-shell chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
       - name: Build and test with only loopback networking

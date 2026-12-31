@@ -541,6 +541,52 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     }
 
 
+@pytest.mark.parametrize("fast", ["azure", "archive", "neither"])
+def test_browser_packages_switch_only_to_a_responsive_ubuntu_archive(tmp_path, fast):
+    script = step_script("ci.yml", "Install browser system dependencies")
+    script = script.replace("/etc/apt/sources.list.d/ubuntu.sources", "ubuntu.sources")
+    script = script.replace("${{ matrix.project == 'mobile' && 'webkit' || '' }}", "webkit")
+    azure = "http://azure.archive.ubuntu.com/ubuntu/"
+    archive = "https://archive.ubuntu.com/ubuntu"
+    original = f"URIs: {azure}\nSuites: resolute\nSigned-By: /usr/share/keyrings/ubuntu.gpg\n"
+    source = tmp_path / "ubuntu.sources"
+    source.write_text(original)
+    commands = {
+        "lsb_release": "echo resolute",
+        "curl": '[[ "$*" == *" $FAST/dists/resolute/"* ]]',
+        "sudo": 'exec "$@"',
+        "unshare": '[[ "$1 $2 $3" == "--mount --propagation private" ]]; shift 3; exec "$@"',
+        "mount": '[[ "$1 $3" == "--bind ubuntu.sources" ]]; cat "$2" > mounted',
+        "runuser": '[[ "$1 $3" == "-u --" ]]; shift 3; exec "$@"',
+        "apps/web/node_modules/.bin/playwright": 'echo "$@"',
+        "apt-get": 'echo "$@"; exit 42',
+    }
+    for name, command in commands.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/bash\nset -e\n{command}\n")
+        path.chmod(0o755)
+    mirror = {"azure": azure.rstrip("/"), "archive": archive, "neither": ""}[fast]
+    result = subprocess.run(
+        ["/bin/bash", "-ec", script],
+        cwd=tmp_path,
+        env={**os.environ, "FAST": mirror, "PATH": f"{tmp_path}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 42, result.stderr
+    assert result.stdout.splitlines()[-2:] == [
+        "install-deps chromium webkit",
+        "install -y fonts-inter fonts-noto-cjk poppler-utils",
+    ]
+    assert source.read_text() == original
+    mounted = tmp_path / "mounted"
+    if fast == "archive":
+        assert mounted.read_text() == original.replace(azure, archive)
+    else:
+        assert not mounted.exists()
+
+
 def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     jobs = ci["jobs"]
