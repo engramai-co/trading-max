@@ -1,0 +1,78 @@
+name: Web compatibility
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firefox-releases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      versions: ${{ steps.mozilla.outputs.versions }}
+    steps:
+      - name: Resolve the two latest stable Firefox majors
+        id: mozilla
+        shell: bash
+        run: |
+          versions=$(curl --proto '=https' -fsSL --retry 3 https://product-details.mozilla.org/1.0/firefox.json |
+            jq -ce '[.releases[] | select(.category == "major" or .category == "stability")
+              | .version | select(test("^[0-9]+([.][0-9]+){1,2}$")) | split(".") | map(tonumber)]
+              | group_by(.[0]) | .[-2:] | select(length == 2) | map(max | join("."))')
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+
+  firefox:
+    needs: firefox-releases
+    name: Firefox ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.firefox-releases.outputs.versions) }}
+    env:
+      FIREFOX_VERSION: ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Verify Mozilla archive and install preview dependencies
+        shell: bash
+        run: |
+          geckodriver --version
+          base="https://archive.mozilla.org/pub/firefox/releases/$FIREFOX_VERSION"
+          archive="linux-x86_64/en-US/firefox-$FIREFOX_VERSION.tar.xz"
+          (
+            cd "$RUNNER_TEMP"
+            curl --proto '=https' -fsSL --retry 3 --create-dirs "$base/$archive" -o "$archive"
+            curl --proto '=https' -fsSL --retry 3 "$base/SHA512SUMS" |
+              awk -v file="$archive" '$2 == file {print $1 "  " file}' | sha512sum -c -
+            tar -xJf "$archive"
+          )
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk
+          uv python install 3.12
+          uv sync --all-packages --group dev --frozen
+          uv pip install --no-deps time-machine==2.19.0
+          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+      - name: Build and check Firefox with only loopback networking
+        run: |
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            ip link add signal type dummy
+            ip link set signal addrgenmode none
+            ip addr add 192.0.2.1/32 scope host dev signal
+            ip link set signal up
+            exec "$@"
+          ' isolated \
+            runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
+            bash tools/run_ci_preview.sh firefox "$FIREFOX_VERSION"

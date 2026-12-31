@@ -110,6 +110,17 @@ publish while the full browser suite runs.
   the affected project after comparing both platforms. The default local
   config includes both tags.
 
+For a separate Firefox check, run
+`gh workflow run compatibility.yml --ref <branch>` on GitHub.
+[Web compatibility](../../.github/workflows/compatibility.yml) selects the
+latest stable patch of each of the two newest Firefox majors from
+[Mozilla’s release list](https://product-details.mozilla.org/1.0/firefox.json).
+Each Ubuntu job verifies the archive against Mozilla’s SHA-512 manifest
+and checks the version reported by WebDriver. On the isolated Chinese
+preview it checks the GBP account value, history chart, Tab and Enter
+from Overview to Holdings, an AAPL position and the Settings account tab.
+This manual check leaves the release suites and VoiceOver review separate.
+
 Desktop shards use Chromium’s headless shell. Mobile shards need WebKit
 and the same Chromium shell for native PDF tests. Linux reports system
 packages and browser downloads in separate steps. On Azure runners, the install

@@ -43,6 +43,15 @@ curl -fsS --compressed "$DESKTOP_DEMO_QA_URL/" -o /dev/null
 curl -fsS --compressed "$PLAYWRIGHT_BASE_URL/api/backend/research/NVDA/lens/fundamentals?detail=full" | jq -e '.financialFacts.periods | length > 0'
 CI_PREVIEW=$(cat "$TRADING_MAX_STATE_ROOT/CI_SYNTHETIC_V1")
 export CI_PREVIEW
+if [[ $1 == firefox ]]; then
+  (
+    geckodriver --host 127.0.0.1 --port 4444 &
+    driver=$!
+    trap 'kill "$driver" 2>/dev/null || true' EXIT
+    .venv/bin/python tools/ci_firefox.py "$2"
+  )
+  exit 0
+fi
 cd apps/web
 result=0
 reporter=line
