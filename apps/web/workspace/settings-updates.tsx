@@ -423,6 +423,7 @@ export function DataUpdates({
                     <div className="flex flex-wrap items-center gap-2">
                       <Button
                         ref={startTrigger}
+                        className="max-w-full whitespace-normal"
                         loading={start.isPending}
                         loadingLabel={t("正在开始…", "Starting…")}
                         disabled={backendUnavailable || hasActiveJob}
@@ -439,7 +440,7 @@ export function DataUpdates({
                       <Link
                         href="/settings?tab=automation"
                         data-slot="button"
-                        className={buttonVariants({ variant: "ghost" })}
+                        className={buttonVariants({ variant: "ghost", className: "max-w-full phone-viewport:whitespace-normal" })}
                       >
                         {t("管理更新计划", "Manage schedule")}
                         <ArrowRight size={16} aria-hidden="true" />
