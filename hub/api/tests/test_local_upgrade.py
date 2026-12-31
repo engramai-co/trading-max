@@ -6349,6 +6349,42 @@ def test_bridge_cross_layout_sigkill_recover_back_to_old_layout(upgrade_env: dic
                 _stop_pid_tree(int(pid_file.read_text(encoding="utf-8").strip()))
 
 
+def test_upgrade_lock_waits_for_complete_ready_line(tmp_path: Path) -> None:
+    source = (ROOT / "deploy/local/upgrade.sh").read_text()
+    locks = source[source.index("acquire_lock_file() {") : source.index("run_supervised() {")]
+    locks = locks.replace(r'ready_file.write_text("OK\n", encoding="utf-8")', "ready_file.touch()")
+    probe = """
+set -euo pipefail
+TMP_WORK_DIR=$PWD
+APP_ROOT=$PWD STATE_ROOT=$PWD TARGET_TAG= TX_TOKEN=
+STATE_LOCK_PID= STATE_EXT_LOCK_PID= CHECKOUT_LOCK_PID=
+resolve_python() { echo "$PYTHON"; }
+die() { exit "$1"; }
+stage=0
+sleep() {
+  if [[ ! -f "$ready_file" ]]; then command sleep "$@"; return; fi
+  case "$stage" in
+    0) stage=1 ;;
+    1) printf OK > "$ready_file"; stage=2 ;;
+    2) echo >> "$ready_file"; stage=3 ;;
+  esac
+}
+trap release_locks EXIT
+acquire_lock_file probe.lock checkout CHECKOUT_LOCK_PID
+[[ $stage == 3 ]]
+kill -0 "$CHECKOUT_LOCK_PID"
+"""
+    subprocess.run(
+        ["/bin/bash", "-c", locks + probe],
+        cwd=tmp_path,
+        env={"PYTHON": sys.executable, "PATH": os.defpath},
+        check=True,
+        timeout=8,
+    )
+    with (tmp_path / "probe.lock").open("r+") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def test_uvicorn_targets_recognize_the_factory_and_legacy_apps():
     source = (ROOT / "deploy/local/upgrade.sh").read_text()
     constants = source[
