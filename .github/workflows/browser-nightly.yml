@@ -43,7 +43,7 @@ jobs:
           uv sync --all-packages --group dev --frozen
           uv pip install --no-deps time-machine==2.19.0
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-          apps/web/node_modules/.bin/playwright install chromium webkit
+          apps/web/node_modules/.bin/playwright install --only-shell chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
           brew install poppler
       - name: Build with only loopback networking
         id: build
