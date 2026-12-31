@@ -5,7 +5,7 @@ Run Trading Max locally from source and open it in a browser or as an installed 
 ## Requirements
 
 - macOS (primary supported single-user platform; Linux desktop requires a working Secret Service keyring)
-- Git, Python 3.12 (`>=3.12,<3.13`), [uv](https://docs.astral.sh/uv/)
+- Git, Python 3.12, [uv](https://docs.astral.sh/uv/). Use Python linked to SQLite 3.51.3+ or a verified fixed backport. Check for SQLite warnings even if `doctor` passes.
 - Node.js 22 LTS (`22.19` or newer — enforced by `trading-max onboard`; the login-service installer only requires 22.x; `apps/web/package.json` alone accepts `^22.12.0 || ^24.0.0 || >=26.0.0`)
 
 ## Install
@@ -13,15 +13,24 @@ Run Trading Max locally from source and open it in a browser or as an installed 
 ```bash
 git clone https://github.com/engramai-co/trading-max.git
 cd trading-max
-
-# Option A — foreground start, configure accounts later in Settings:
-uv run --package trading-max-backend trading-max onboard --non-interactive --skip-service
-
-# Option B — interactive wizard (prompts for accounts; on macOS, prompts to install login services, default Yes):
-uv run --package trading-max-backend trading-max onboard
 ```
 
+For a specific release, set `TARGET_TAG` to the verified tag and run `git switch --detach "refs/tags/$TARGET_TAG"`. For a custom state directory, export `TRADING_MAX_STATE_ROOT` as an absolute path outside the checkout and keep it set for every command.
+
+Choose one setup method.
+
+- **Configure accounts later in Settings** and [start Trading Max](#run) separately.
+  ```bash
+  uv run --package trading-max-backend trading-max onboard --non-interactive --skip-service
+  ```
+- **Interactive setup** prompts for accounts and offers to install login services on macOS (default Yes).
+  ```bash
+  uv run --package trading-max-backend trading-max onboard
+  ```
+
 `onboard` requires a clean checkout, installs locked Python/Node dependencies, builds the web app, creates an external state directory outside the checkout (default on macOS: `~/Library/Application Support/Trading Max`; Linux: `${XDG_DATA_HOME:-~/.local/share}/trading-max`; override with `TRADING_MAX_STATE_ROOT`), creates `secrets/trading_max.env` (mode `0600`), and leaves scheduled collection disabled initially.
+
+Both options check the local API and may start a temporary API process. `--skip-service` skips login services. If npm lifecycle scripts are disabled globally, use `--non-interactive --skip-service` and run `npm --prefix apps/web run postbuild` before starting Trading Max. This copies static assets and installs the standalone HTTP guard.
 
 **Treat `secrets/trading_max.env` as sensitive:** it retains `TRADING_MAX_API_TOKEN` and matching `PORTFOLIO_BACKEND_TOKEN` for the Hub, web proxy, setup and rollback (and older hosts may retain unmigrated provider credentials). Broker and model credentials entered via onboarding or Settings go to the OS credential manager, which is the only place the Hub reads them. If you previously used environment variables for Trading 212 or model keys, or shared Keychain entries for Trading 212 or DeepSeek, reconnect in **Settings** before upgrading and remove obsolete keys after verification. When troubleshooting, check only the file's path, permissions and needed non-sensitive fields — never print the whole file. Keep state, logs and credentials outside Git.
 
@@ -41,17 +50,14 @@ Default loopback addresses: web UI `http://127.0.0.1:3413`, API `http://127.0.0.
   ```
 - **Per-user macOS login services** (three LaunchAgents: `com.engram.trading-max.local.{api,worker,web}`; legacy pre-1.97.16 `backup` plist is removed automatically on install):
   ```bash
-  # Default state root:
-  uv run python deploy/local/install-macos-service.py install
-
-  # Custom state root:
-  uv run python deploy/local/install-macos-service.py install --state-root "$STATE_ROOT"
+  uv run python deploy/local/install-macos-service.py install \
+    --state-root "${TRADING_MAX_STATE_ROOT:-$HOME/Library/Application Support/Trading Max}"
   ```
   If interactive `onboard` already installed and started these services, do not run `deploy/local/start.sh` — open `http://127.0.0.1:3413` directly. Logs live under `<state-root>/logs/{api,worker,web}.log` (foreground) or `~/Library/Logs/Trading Max` (login services). Ensure Node 22.19+ is visible to LaunchAgents (pass `TRADING_MAX_NODE_BINARY` if outside default `PATH`).
 
 ## Connect an AI agent
 
-On the computer running Trading Max, finish the [first sync](#first-sync-and-diagnostics)
+On the computer running Trading Max, finish the [first sync](#first-sync-and-local-verification)
 and confirm the broker totals in Accounts & data. Keep the Hub running and online.
 No additional service, open port or second set of Trading 212 keys is needed.
 If a managed Mac already runs the services under `deploy/macos`, use its
@@ -93,7 +99,10 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
   - **Trading 212:** enter read-only API credentials for Invest and/or Stocks ISA, run **Test connection** and save. *(Note: the connection test does not run the strict balance reconciliation check, so it can pass even if the first sync reports a balance mismatch.)*
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
-- **Model connections (optional):** connect OpenAI (via ChatGPT device-code sign-in or API key), Anthropic or Google (or, for MaxAI only, local loopback Ollama / LM Studio with optional API key). ChatGPT device login and live inference run in Python via **Pydantic AI**. DeepSeek and OpenCode are retained for legacy compatibility only.
+- **Model connections (optional).** With no model connected, open [Settings → Model connections](http://127.0.0.1:3413/settings?tab=models) and select **Choose a provider → OpenAI → Continue**. The terminal wizard accepts API keys for models. For [ChatGPT login](../adr/0133-python-device-login.md), choose **Keep current analysis configuration** in the wizard and finish in Settings.
+  - **ChatGPT sign-in** — choose **Sign in with ChatGPT**, copy the one-time code and select **Open OpenAI authorisation**. Enter the code only on the official OpenAI page. Settings connects automatically after approval.
+  - **API Key** — select a model, enter the key in Settings, then choose **Test connection** and **Save connection**. API usage is billed separately.
+  - Anthropic and Google also use API keys. For MaxAI only, local loopback Ollama and LM Studio support optional keys. DeepSeek and OpenCode are retained for legacy compatibility only.
 - Set the Hub’s daily and monthly API limits under **Settings → Model connections**. Defaults are $3 per UTC day and $30 per UTC calendar month. Zero blocks paid requests. ChatGPT sign-in and local models use no budget. Unpriced API routes are blocked.
 - **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
 - **Update schedule:** enable live/intraday anchors (default 600 s, 210-day retention), performance (1800 s) or research & daily reconciliation as desired.
@@ -141,6 +150,8 @@ If Max Connect is linked, choose **Settings → Connected AI → Disconnect** wh
 Wait for the first sync to publish a snapshot before upgrading. The upgrade script checks that the new web server can deliver a readable Overview summary before marking the upgrade complete.
 
 Use the [target tag script](../../deploy/local/README.md) when moving from Pi login to native Python login or migrating an older bootstrap file or LaunchAgent from `TRADING_MAX_DATA_ROOT` to `TRADING_MAX_STATE_ROOT`. Otherwise use `deploy/local/upgrade.sh <vMAJOR.MINOR.PATCH>` (`v1.97.19+`) for tag-verified, locked in-place upgrades with online and quiescent backups under `~/Backups/Trading Max` (or `TRADING_MAX_BACKUP_ROOT`), automatic rollback on compatible failures, `--recover` and `--restore-backup`. Standalone scheduled backups were removed in `v1.97.16`. See [deploy/local/README.md](../../deploy/local/README.md) for the full procedure and uninstall steps (always pass `--state-root` for custom roots).
+
+Before the next upgrade, check `<state-root>/runtime/upgrade-journal.json` for the matching `transaction_id`, `previous_commit`, `target_commit`, `updated_at` and `phase`. Keep the journal private. It contains a token. A `rolled_back` phase can also mean the upgrade stopped before checkout. Confirm the running version and [runtime readiness](#first-sync-and-local-verification) after restart. If the phase is `stopped_incompatible`, keep services stopped and follow [rollback and state restore](../../deploy/local/README.md#rollback-and-state-restore).
 
 ## Removing a former Tauri desktop App
 
