@@ -93,6 +93,32 @@ async function axe(page: Page) {
 test.describe("reconstruction market data", () => {
   test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Set PLAYWRIGHT_BASE_URL to an isolated local web build.");
 
+  for (const [trigger, save] of [["Connect account: Invest", "Save connection"], ["Connect Alpaca", "Save and enable"]]) {
+    test(`${trigger} keeps actions separate at 320px and 200% text`, async ({ page }) => {
+      await page.setViewportSize({ width: 320, height: 844 });
+      await open(page, () => overview([]));
+      await page.getByRole("button", { name: trigger, exact: true }).click();
+      await page.addStyleTag({ content: ":root { font-size: 200% !important }" });
+      const dialog = page.getByRole("dialog");
+      const labels = dialog.getByText("Test connection", { exact: true })
+        .or(dialog.getByText(save, { exact: true })).filter({ visible: true });
+      await expect(labels).toHaveText(["Test connection", save]);
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const [first, second] = await labels.evaluateAll(nodes => nodes.map(node => {
+        const { left, top, right, bottom } = node.closest("button")!.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const text = range.getBoundingClientRect();
+        const fits = text.width > 0 && text.left >= left - 1 && text.right <= right + 1
+          && text.top >= top - 1 && text.bottom <= bottom + 1;
+        return { left, top, right, bottom, fits };
+      }));
+      expect(first.fits, "Test connection").toBe(true);
+      expect(second.fits, save).toBe(true);
+      expect(first.bottom <= second.top || first.right <= second.left).toBe(true);
+    });
+  }
+
   for (const scheme of ["dark", "light"] as const) {
     test(`offers missing-key recovery and keeps Save gated in ${scheme}`, async ({ page }) => {
       await page.addInitScript((value) => localStorage.setItem("mantine-color-scheme-value", value), scheme);
