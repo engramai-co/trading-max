@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -774,11 +775,12 @@ def test_account_refresh_worker_stall_assistant_restart_loop_and_rule_isolation(
             "conv-private-999",
             "How much is in my ISA",
             "Private balance answer",
-            "4321",
-            "9001",
             "broker.http_500",
         ):
             assert forbidden not in combined_wire
+
+        for pid in (4321, 9001, 9002, 9003):
+            assert re.search(rf"\b{pid}\b", combined_wire) is None
 
         def broken_rule(_instant: datetime) -> Any:
             raise RuntimeError("synthetic private stack trace secret")
