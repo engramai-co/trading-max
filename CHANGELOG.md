@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.7] - 2026-12-31
+
+### Fixed
+
+- Use the selected account's published valuation dates for MaxAI benchmark comparisons and period returns. Include all selected benchmarks in the conversation and brief labels.
+
 ## [1.107.6] - 2026-12-31
 
 ### Fixed
