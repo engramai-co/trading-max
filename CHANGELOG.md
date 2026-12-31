@@ -4,6 +4,15 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.5] - 2026-12-31
+
+### Fixed
+
+- Keep in-app navigation available on missing pages and keep the mobile account chart in place as balances load.
+- Restore focus after closing a source preview only if the reader has not already focused another control.
+- Recheck a denied device session and remove its cached views and drafts on confirmed revocation. Transient errors preserve the browser's saved work.
+- Defer chart and note editing code outside their views and measure initial CSS under both supported build manifest layouts.
+
 ## [1.103.4] - 2026-12-31
 
 ### Fixed
