@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.0] - 2026-12-31
+
+### Added
+
+- Add a read-only iPhone client for the private Hub. It reads portfolio summaries from one snapshot at a time and uses the existing HTTPS web origin for enrollment and reads. Other connection modes and browser authentication are unchanged.
+- Support separate source archives for the iPhone client and the operations dashboard. The manual package check builds without signing or distributing the app.
+
 ## [1.106.0] - 2026-12-31
 
 ### Added
