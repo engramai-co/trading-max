@@ -10,6 +10,26 @@ const overview = {
 };
 
 describe("fetchDashboardLens", () => {
+  it("preserves the selected account, range and snapshot without URLSearchParams.size", async () => {
+    class LegacyParams extends URLSearchParams {}
+    Object.defineProperty(LegacyParams.prototype, "size", { value: undefined });
+    vi.stubGlobal("URLSearchParams", LegacyParams);
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(overview)));
+    vi.stubGlobal("fetch", fetch);
+
+    await fetchDashboardLens("account-analysis", "B", { detail: "summary" });
+    await fetchDashboardLens("analytics", undefined, { range: "3M", scope: "isa" });
+    await fetchDashboardLens("overview", undefined, { scope: "isa" }, undefined, overview.runId);
+    await fetchDashboardLens("overview");
+
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      "/api/backend/dashboard/lens/account-analysis?account=B&detail=summary",
+      "/api/backend/dashboard/lens/analytics?range=3M&scope=isa",
+      "/api/backend/dashboard/lens/overview?runId=synthetic-overview&scope=isa",
+      "/api/backend/dashboard/lens/overview",
+    ]);
+  });
+
   it.each(["overview", "holdings-positions"] as const)("requests nullable weights for %s", async (view) => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ ...overview, view }));
     vi.stubGlobal("fetch", fetch);
