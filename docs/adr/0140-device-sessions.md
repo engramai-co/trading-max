@@ -111,3 +111,14 @@ The [Swift reader](../../apps/ios/HubReader.swift) takes an existing device
 session and an injected transport. Its [contract check](../../apps/ios/tests/ReadContract.swift)
 uses synthetic Hub bodies and verifies both request headers and a single
 snapshot ID across the two summaries.
+
+The [native entry point](../../apps/web/app/api/ios/[...path]/route.ts)
+uses the existing private HTTPS web origin. It requires a recognised
+non-loopback tailnet host, complete host discovery and the iOS marker.
+It refuses browser origins, fetch metadata and cookies. The marker
+distinguishes native traffic but is not authentication. Admission still
+depends on the private network. Only fixed iPhone enrollment and five
+GETs reach the configured loopback Hub. Reads use the presented bearer,
+never the web service token. The browser session switch is independent.
+Neither hop follows redirects. The phone UI is read-only, while the
+device credential has the standard rights described above.
