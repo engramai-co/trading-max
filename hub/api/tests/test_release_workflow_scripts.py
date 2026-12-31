@@ -622,8 +622,8 @@ def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
         "fail-fast": False,
         "matrix": {
             "project": ["desktop", "mobile"],
-            "shard": [1, 2, 3],
-            "exclude": [{"project": "desktop", "shard": 3}],
+            "shard": [1, 2, 3, 4],
+            "exclude": [{"project": "desktop", "shard": 4}],
         },
     }
     nightly = yaml.safe_load((ROOT / ".github/workflows/browser-nightly.yml").read_text())
