@@ -228,7 +228,13 @@ test.describe("dashboard readings", () => {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ json: path.endsWith("/dashboard/lens/analytics") ? fixture(firstRun) : supportingData(path, firstRun) });
     });
-    await page.goto("/analytics?view=returns&range=1M&scope=isa");
+    await page.addInitScript(() => { Reflect.deleteProperty(URLSearchParams.prototype, "size"); });
+  const queryProbe = page.waitForRequest(req => new URL(req.url()).pathname === "/api/backend/dashboard/lens/analytics");
+  await page.goto("/analytics?view=returns&range=1M&scope=isa");
+  expect(await page.evaluate(() => "size" in new URLSearchParams("x=1"))).toBe(false);
+  const observed = Object.fromEntries(new URL((await queryProbe).url()).searchParams);
+  console.log("SYNTHETIC query analytics", JSON.stringify(observed));
+  expect(observed).toEqual({range:"1M", scope:"isa", detail:"summary"});
     await expect(page.locator("[data-tm-chart-ready=true]").first()).toBeVisible();
     const request = page.waitForRequest((event) => {
       const url = new URL(event.url());

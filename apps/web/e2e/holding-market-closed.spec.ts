@@ -368,7 +368,13 @@ test("retained ISA peek isolates same-ETF quotes across accounts and publication
     await expect(peek).not.toContainText("£115.50");
   }
 
+  await page.addInitScript(() => { Reflect.deleteProperty(URLSearchParams.prototype, "size"); });
+  const queryProbe = page.waitForRequest(req => new URL(req.url()).pathname === "/api/backend/dashboard/lens/holdings-positions");
   await page.goto(`/holdings?account=B&snapshotId=${retainedRunId}&evidence=list_holdings`);
+  expect(await page.evaluate(() => "size" in new URLSearchParams("x=1"))).toBe(false);
+  const observed = Object.fromEntries(new URL((await queryProbe).url()).searchParams);
+  console.log("SYNTHETIC query holdings-positions", JSON.stringify(observed));
+  expect(observed).toEqual({runId: retainedRunId, account: "B", detail: "summary"});
   const accountSelect = page.getByRole("combobox", { name: "Choose account" });
   await expect(accountSelect).toHaveText("Long-term ISA");
   const retainedIsaRows = rows.filter({ hasText: "SYNETF" });
