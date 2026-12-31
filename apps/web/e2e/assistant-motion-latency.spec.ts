@@ -941,6 +941,18 @@ for (const { rootFontSize, scale } of [
     expect(retryProbe.excessBlankPx).toBeLessThanOrEqual(1);
 
     let streamIdx = 2;
+    await transcript.evaluate(view => {
+      const states: string[] = [];
+      const begin = performance.now();
+      const probe = (what: string) => {
+        const last = view.querySelectorAll<HTMLElement>(".mx-turn-assistant").item(view.querySelectorAll(".mx-turn-assistant").length - 1);
+        states.push([Math.round(performance.now()-begin), what, view.scrollTop, view.clientHeight, view.scrollHeight, last?.dataset.turnStatus, last?.querySelector<HTMLElement>("[data-turn-body]")?.style.minHeight, document.querySelector<HTMLButtonElement>(".mx-assistant-jump")?.disabled].join(":"));
+        if (states.length > 32) states.shift();
+      };
+      Object.assign(window, { __probe: probe, __result: states });
+      view.addEventListener("scroll", () => probe("scroll"), {passive:true});
+      probe("start");
+    });
     let expectedTurns = 1;
     for (let i = 0; i < 6; i++) {
       const overflowing = await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 80);
@@ -982,7 +994,9 @@ for (const { rootFontSize, scale } of [
     expect(await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 40)).toBe(true);
 
     const jumpButton = panel.locator(".mx-assistant-jump");
-    if (await jumpButton.isEnabled()) {
+    const clicking = await jumpButton.isEnabled();
+    try {
+    if (clicking) {
       await jumpButton.click();
     } else {
       await transcript.evaluate(node => {
@@ -993,6 +1007,13 @@ for (const { rootFontSize, scale } of [
       transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop),
     ).toBeLessThanOrEqual(4);
 
+    } finally {
+      console.log("DIAGNOSTIC", clicking ? "button" : "direct", await page.evaluate(() => {
+        const trace = window as unknown as {__probe: (s:string)=>void; __result: string[]};
+        trace.__probe("end");
+        return trace.__result.join("/");
+      }));
+    }
     await input.fill("贴底跟随验证回合");
     await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
     await panel.locator(".mx-assistant-send").click();

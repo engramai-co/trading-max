@@ -744,6 +744,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const release = () => {
       const anchorTurnId = releaseIds[0];
       if (anchorTurnId) {
+        (window as unknown as {__probe?: (s:string)=>void}).__probe?.("capture");
         pendingSettleAnchorRef.current = captureReadingAnchor(
           scroller.current,
           anchorTurnId,
@@ -778,10 +779,12 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     streamingFollowEligibleRef.current = isStreamingFollowEligible;
     const anchor = pendingSettleAnchorRef.current;
     if (anchor) {
+      (window as unknown as {__probe?: (s:string)=>void}).__probe?.("commit");
       if (anchor === "bottom") {
         if (scroller.current) followTranscript(scroller.current);
       } else {
         restoreReadingAnchor(scroller.current, anchor);
+        (window as unknown as {__probe?: (s:string)=>void}).__probe?.("restore");
       }
       pendingSettleAnchorRef.current = null;
       if (scroller.current) lastScrollTopRef.current = scroller.current.scrollTop;
@@ -1344,6 +1347,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       retryPauseFollowRef.current = false;
       setRetryHandoffHold(false);
       focusAssistantControl(scroller.current);
+        (window as unknown as {__probe?: (s:string)=>void}).__probe?.("click");
     }}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
