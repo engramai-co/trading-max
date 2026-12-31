@@ -23,10 +23,7 @@ async function openColdTechnical(page: Page, suffix = "") {
     document.documentElement.style.setProperty("--chart-1", `rgb(${stock.join(",")})`);
     document.documentElement.style.setProperty("--chart-2", `rgb(${benchmark.join(",")})`);
   }, { stock: stockStroke, benchmark: benchmarkStroke });
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    requestIdleCallback(() => resolve(), { timeout: 1_000 });
-  }));
-  await page.waitForLoadState("networkidle");
+  await expect(page.locator("#research-seasonality")).toHaveAttribute("data-print-ready", "true");
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await expect(page.locator("#research-seasonality [data-tm-chart-ready]")).toHaveCount(0);
 }
@@ -53,7 +50,9 @@ test("the first cold phone print includes the selected benchmark stroke", async 
       .map((date, index) => ({ date, close: 100 + index * 5 }));
     return route.fulfill({ json: { ticker: "SPY", currency: "USD", actualInterval: "1d", points } });
   });
+  const prices = page.waitForResponse("**/api/backend/research/SPY/prices?**");
   await openColdTechnical(page, "&seasonBenchmark=SPY");
+  await (await prices).finished();
 
   const pdf = await printSeasonality(page, { format: "A4" });
   expect(seasonalityStrokeWidth(pdf, benchmarkStroke)).toBeGreaterThan(100);
@@ -98,15 +97,17 @@ test("cold phone print waits for the displayed summary's seasonality revision", 
     revision = replacement;
     await expect(page.locator(".mx-tech-number strong")).toHaveText("88");
     await lensRequested;
+    await expect(page.locator("#research-seasonality")).toHaveAttribute("data-print-ready", "false");
     const pdf = await printResearchPdf(page, { format: "A4" });
     expect(pdf.text).toContain("Monthly seasonality");
+    expect(pdf.text).toContain("Seasonality data was not ready at print time.");
+    expect(pdf.text).not.toMatch(/2025\s+[-+−]\d+\.\d+%/);
     expect(pdf.text).not.toContain("Within-year price paths");
 
-    const response = page.waitForResponse((response) => isReplacement(response.url()));
     release();
-    await (await response).finished();
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(page.locator("#research-seasonality")).toHaveAttribute("data-print-ready", "true");
     const updated = await printSeasonality(page, { format: "A4" });
+    expect(updated.text).not.toContain("Seasonality data was not ready at print time.");
     expect(updated.text).toMatch(/2025\s+\+44\.4%/);
   } finally {
     release();
