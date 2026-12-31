@@ -166,6 +166,11 @@ def benchmark_line(read: RoleTools, args: dict[str, str], benchmark: str) -> Rea
             f"{span} 投资组合 {ret:+.2%} · {returns}",
             f"{span} portfolio {ret:+.2%} · {returns}",
         )
+    elif benchmark == "ALL":
+        zh, en = (
+            "无法比较组合与全部基准的同期回报。",
+            "Matched returns for the portfolio and all benchmarks are unavailable.",
+        )
     else:
         zh, en = (
             f"{benchmark} 与组合缺少可比的同期回报。",

@@ -42,8 +42,10 @@ New slots start above previously issued IDs, so repeating a prior reference
 cannot accidentally resolve to a value for another account or period.
 
 Daily returns and benchmark comparisons use the selected start and end dates
-as a pair. Benchmark comparisons first restrict the portfolio to that inclusive
-window, then align shared dates and cite the actual endpoints. Follow-ups
+as a pair. Period TWR and benchmark comparisons use only dates published
+by the selected investment ledgers. Money balances carried onto dates from
+other ledgers do not count as observations. Within the window, comparisons
+align shared dates and cite the actual endpoints. Follow-ups
 require a benchmark and either a preset range or both dates. An explicit
 preset without dates clears the page dates even on the first turn when both
 ranges are `ALL`. One-day TWR uses the last two published daily endpoints. With only one endpoint the return is unavailable.
