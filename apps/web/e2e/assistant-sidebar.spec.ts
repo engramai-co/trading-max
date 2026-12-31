@@ -1,4 +1,4 @@
-import { captureCitation, previewCitation } from "./citation-preview";
+import { captureCitation, dismissCitation, previewCitation } from "./citation-preview";
 import historicalEvents from "../tests/fixtures/historical-events.json";
 import historicalDividend from "../tests/fixtures/historical-dividend.json";
 import AxeBuilder from "@axe-core/playwright";
@@ -757,9 +757,9 @@ test("a calendar follow-up cites its Tokyo release and the published earnings ro
   await expect(reply).toContainText(/Consumer prices \(cancelled\).*4 Feb 2026.*08:30/);
   await expect(reply).toContainText("GDP (provisional) · 2026-03 – 2026-04");
   await expect(await previewCitation(page, reply.getByRole("button",{name:/^Calendar /}).first())).toHaveAttribute("href","https://example.org/calendar");
-  await page.keyboard.press("Escape");
+  await dismissCitation(page);
   await expect(await previewCitation(page, reply.getByRole("button",{name:/^Financials /}))).toHaveAttribute("href",/snapshotId=saved.*calendarEventId=ev_report/);
-  await page.keyboard.press("Escape");
+  await dismissCitation(page);
   if (shots) await page.screenshot({path:join(shots,info.project.name+"-calendar-followup.png")});
 });
 
