@@ -893,6 +893,27 @@ def test_cache_without_an_exchange_fetches_a_day_once_that_day_is_over(tmp_path)
     assert len(calls) == 2
 
 
+def test_cached_exchange_cannot_attest_a_new_symbol_only_close(tmp_path) -> None:
+    now = datetime.fromisoformat("2026-12-21T16:00:00+00:00")
+    metadata = {"symbol": "SYN.L", "exchangeName": "LSE"}
+
+    def fetch(symbol: str, start: date, end: date) -> pd.DataFrame:
+        frame = pd.DataFrame({"Close": 125.0}, index=pd.bdate_range(start, end))
+        frame.attrs["provider_venue"] = metadata.copy()
+        return frame
+
+    cache = CachedDailyHistory(tmp_path, fetch=fetch, now=lambda: now)
+    window = ("SYN.L", date(2026, 12, 1), date(2026, 12, 21))
+    assert cache(*window).index[-1] == pd.Timestamp("2026-12-18")
+    now += timedelta(hours=1)
+    del metadata["exchangeName"]
+    assert cache(*window).index[-1] == pd.Timestamp("2026-12-18")
+    assert cache.read_cached(*window).index[-1] == pd.Timestamp("2026-12-18")
+    metadata["exchangeName"] = "LSE"
+    now += timedelta(hours=6)
+    assert cache(*window).index[-1] == pd.Timestamp("2026-12-21")
+
+
 def test_cache_asks_again_for_a_closed_session_whose_bar_was_late(tmp_path) -> None:
     fetched: list[datetime] = []
     published = {"through": date(2026, 11, 3)}

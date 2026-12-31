@@ -256,14 +256,15 @@ class CachedDailyHistory:
         if frame.attrs:
             claims.extend(row_claims(symbol, frame.attrs))
             claims.extend(frame.attrs.get("venue_claims", ()))
-        frame.attrs["venue_claims"] = tuple(dict.fromkeys(claims))
+        venue_claims = tuple(dict.fromkeys(claims))
         provider = frame.attrs.get("provider_venue") or previous.get("provider_venue") or {}
-        frame.attrs["provider_venue"] = provider
-        venue = frame_venue(frame.attrs, symbol)
+        venue = frame_venue(
+            {**frame.attrs, "venue_claims": venue_claims, "provider_venue": provider}, symbol
+        )
         if venue.conflict:
             raise VenueConflict("incompatible decision history")
         identity = {
-            "venue_claims": frame.attrs["venue_claims"],
+            "venue_claims": venue_claims,
             "exchange": str(frame.attrs.get("exchange") or previous.get("exchange") or ""),
             "calendar": venue.calendar,
             "provider_venue": yahoo_venue_metadata(provider),
