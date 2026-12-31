@@ -5,9 +5,8 @@ from typing import Literal
 
 from pydantic import Field, field_serializer
 
-from trading_max.domain.contracts import DomainModel
-from trading_max.reference.indices import issuer_benchmark_id
-from trading_max.reference.security_master import SecurityListingRecord
+from trading_max.domain.contracts import DomainModel, SecurityListingRecord
+from trading_max.domain.indices import issuer_benchmark_id
 
 
 class FundEvidence(DomainModel):
