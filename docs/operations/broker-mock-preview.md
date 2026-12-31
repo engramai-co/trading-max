@@ -184,4 +184,12 @@ gh workflow run upgrade-rehearsal.yml --ref main -f tag="$TARGET_TAG"
 
 Add `-f full=true` for three runners. Each builds a previous release, runs foreground onboarding against blank state, then prepares a separate synthetic portfolio. Two use the preceding release with short and full histories. The third starts two releases back. Each tests normal settings, legacy state-root migration, custom ports, paths with spaces and a failed build followed by recovery, with device sessions both off and on.
 
+For a failure after a real schema migration, run the following case separately.
+
+```bash
+gh workflow run upgrade-rehearsal.yml --ref main -f tag=v1.104.0 -f migration=true
+```
+
+This case forces a failure after the v1.104.0 Overview check succeeds. It requires migration 0039 and its index, a blocked v1.103.5 restart, and an explicit restore from the quiescent backup. It checks the preserved failed state, the original snapshot pointer and portfolio export, then retries the same upgrade without fault injection. Record both transaction IDs from the job summary.
+
 Before network isolation the workflow checks annotated tags, main ancestry, publication and the three asset names and sizes, then installs locked dependencies. The isolated runs trust those local tags. Each successful transaction must pass the upgrade script's readiness, worker and Overview checks, keep both backup pointers and manifests, and reproduce the full portfolio export. Count distinct passing cases in the job summaries. Recovery times include the failed attempt. Real installation, broker confirmation and login services require separate checks.

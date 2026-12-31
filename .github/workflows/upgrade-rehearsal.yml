@@ -11,6 +11,10 @@ on:
         description: Run all 30 upgrades instead of one recovery and retry
         type: boolean
         default: false
+      migration:
+        description: Test v1.104.0 migration, blocked restart, restore and retry instead (requires full=false)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -90,10 +94,11 @@ jobs:
           TARGET: ${{ inputs.tag }}
           TRACK: ${{ matrix.track }}
           FULL: ${{ inputs.full }}
+          MIGRATION: ${{ inputs.migration }}
           HOST: ${{ runner.environment }}
         run: |
           sudo unshare --net bash -ec 'ip link set lo up; exec "$@"' isolated \
             runuser -u "$(id -un)" -- env -i PATH="$PATH" HOME="$WORKSTATION" \
             UV_CACHE_DIR="$WORKSTATION/.uv-cache" UV_PYTHON_INSTALL_DIR="$WORKSTATION/.python" \
             RUNNER_ENVIRONMENT="$HOST" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
-            bash tools/rehearse_upgrade.sh "$TARGET" "$TRACK" "$FULL"
+            bash tools/rehearse_upgrade.sh "$TARGET" "$TRACK" "$FULL" "$MIGRATION"
