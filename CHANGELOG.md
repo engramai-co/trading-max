@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.4] - 2026-12-31
+
+### Fixed
+
+- Require a fresh exchange identifier before using today's closing price in decision reviews. A response that only echoes the symbol now keeps the last verified close until the provider confirms the venue.
+- Clarified the limits of incremental cash history reads and calendar coverage. Added regression tests for the complete broker pagination path, event revisions, London daylight saving changes and retained attribution snapshots.
+
 ## [1.103.3] - 2026-12-31
 
 ### Fixed
