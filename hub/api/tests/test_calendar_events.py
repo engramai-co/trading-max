@@ -595,7 +595,12 @@ def test_macro_uses_last_success_before_cancellation_tiebreak(order):
 
     def status():
         issues = []
-        (result,) = events._macros({"sources": sources}, row["date"], row["date"], issues)
+        payload = {"sources": sources}
+        day = row["date"]
+        (result,) = events._macros(payload, day, day, issues)
+        records, source_issues = events._macro_table(payload)
+        assert list(events._macros_windowed(payload, records, day, day, None)) == [result]
+        assert list(source_issues) == issues
         assert issues == ["ons-cancelled_refresh_failed"]
         return result["status"]
 

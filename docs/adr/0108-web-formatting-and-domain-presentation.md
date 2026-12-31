@@ -22,10 +22,18 @@ Dense chart axes format thousands of timestamps per render using a handful of `I
 3. **Domain display invariants**:
    - **Closed MSCI global-market sessions** (`apps/web/e2e/sectors.spec.ts`): label a finished day using its MSCI trading date alone, omitting the London publication clock because end-of-day prints are published on the following calendar day in `Europe/London`.
    - **Grouped company allocation tail** (`apps/web/e2e/allocation-composition.spec.ts`): the grouped `Other companies` slice renders no inline `<li>` items so look-through portfolios do not duplicate thousands of tail company rows into the DOM alongside the paginated underlying-holdings table.
-   - **Held fund hover previews** (`apps/web/e2e/etf-lenses.spec.ts`): display the broker snapshot's price and session move (matching the ledger row) while drawing the sparkline from the market session's intraday bars.
+   - **Held fund hover previews** in [Overview](../../apps/web/workspace/overview-holdings.tsx) show the ledger’s broker price and session move without requesting intraday bars. The [Holdings 1D preview](../../apps/web/workspace/security-peek.tsx) keeps those broker figures and draws a sparkline when at least two market session bars are available.
    - **Index coverage depth grades** (`apps/web/e2e/index-research.spec.ts`): keep internal L-grade classifications (such as `L2`) out of user-facing UI; display only the available sections and matched exposure.
    - **Decision review timeline and AI lens** (`apps/web/e2e/decision-review.spec.ts`): tapping a decision within the currently loaded account and `reviewWindow` keeps the timeline mounted and pins its reading in a closable strip; switching account or review window reloads the review and timeline so the opened decision card holds the reading and takes focus. Loading `/review` does not automatically request the on-demand `decision_review` AI lens.
-   - **CFD CSV import on empty workspaces** (`apps/web/workspace/settings.tsx`): importing CFD activity CSV files into an unconfigured/empty workspace retains the first-sync gate rather than manufacturing account NAV history; only a ready workspace allows preparing a `CFD` recomputation scope.
+   - After a **new CFD CSV import**, [Settings](../../apps/web/workspace/settings-preferences.tsx) lets the reader request a CFD review refresh. First sync is a separate step. The [standalone CFD stage](../../hub/backend/src/trading_max/application/cfd_stages.py) requires the selected accounts’ daily NAV from a published snapshot.
+
+## Daily portfolio data
+
+- [Daily NAV and cumulative security P&L](0141-historical-holding-attribution.md) use UTC dates. Subtract two valid cumulative net P&L marks for the same scope to measure the interval gain or loss after external flows. A carried value cannot establish a fresh observation.
+- [Daily returns](../../hub/api/trading_max_api/agent/insights.py) pair observations after filtering for Invest, ISA or broker total. Include the preceding close for the first interval of a month. Preserve both dates across gaps. A single mark cannot establish a return. CFD and household lack time-weighted returns.
+- [Day attribution](../../hub/backend/src/trading_max/analytics/day_attribution.py) starts at each account’s first reconciled observation of the London weekday. Weekends stay on Friday. The opening observation has zero measured change. The five-weekday aggregate cannot supply individual daily contributions for a month.
+- A holding’s session move alone cannot establish account P&L. [Review links](0085-review-decision-identity-and-routing.md) require account, date, side and ticker, plus an ordinal for repeated matches.
+- [Reader time](0099-workspace-calendar-and-timezone-fallbacks.md) determines “Today” and timestamp labels. Keep published dates unchanged. At 23:00 UTC on Sunday 29 March 2026, London attribution advances to Monday 30 March while the UTC ledger stays on Sunday. After the autumn clock change, both advance to Monday 26 October at 00:00 UTC.
 
 ## Consequences
 

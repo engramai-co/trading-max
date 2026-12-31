@@ -4083,6 +4083,7 @@ _inspect_processes_py() {
     "$default_sr" "$macos_flag" <<'PY'
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
@@ -4451,10 +4452,15 @@ def is_plausible_single_abs_path(cand: str) -> bool:
     if " " not in cand and "\t" not in cand:
         return True
     p = Path(cand)
-    if p.exists() or p.is_symlink():
-        return True
-    if not p.parent.exists():
-        return False
+    try:
+        if p.exists() or p.is_symlink():
+            return True
+        if not p.parent.exists():
+            return False
+    except OSError as exc:
+        if exc.errno == errno.ENAMETOOLONG:
+            return False
+        raise
     tokens = cand.split()
     acc = ""
     for tok in tokens[:-1]:

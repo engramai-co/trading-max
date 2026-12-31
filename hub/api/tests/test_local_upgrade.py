@@ -6356,6 +6356,25 @@ assert not check_uvicorn_tokens(["--factory", "other.app:create_app"])
     subprocess.run([sys.executable, "-I", "-c", constants + parser + cases], check=True)
 
 
+def test_writer_scan_ignores_long_arguments_mentioning_a_script(tmp_path: Path) -> None:
+    source = (ROOT / "deploy/local/upgrade.sh").read_text()
+    imports = source[: source.index("mode_arg = sys.argv[1]")].rsplit("<<'PY'", 1)[1]
+    parser = source[source.index("SHELL_NAMES =") : source.index("def path_in_dir")]
+    namespace = {}
+    exec(imports + parser, namespace)  # noqa: S102
+    classify = namespace["classify_tm_process"]
+
+    args = "x" * 8192 + " /example/deploy/local/start.sh"
+    assert classify({"args": f"/bin/bash /example/other.sh {args}"}) is None
+
+    worker = tmp_path / "Trading Max/deploy/local/run-worker.sh"
+    worker.parent.mkdir(parents=True)
+    worker.touch()
+    parsed = classify({"args": f"/bin/bash {worker} {args}"})
+    assert parsed["kind"] == "local_script"
+    assert parsed["script_path"] == str(worker)
+
+
 def test_bridge_recognizes_and_stops_legacy_and_new_process_names(upgrade_env: dict) -> None:
     """Process inspection recognizes and stops both -m services.api.trading_max_api and -m trading_max_api writers."""
     checkout = upgrade_env["checkout"]

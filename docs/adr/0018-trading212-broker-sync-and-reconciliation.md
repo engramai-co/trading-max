@@ -61,10 +61,11 @@ A transport failure opening or reading a signed download raises a retryable
 ### Cash history pagination
 
 [Trading 212](https://docs.trading212.com/api/historical-events/transactions)
-returns up to 50 transactions per page with a `nextPagePath` cursor. It does
-not specify where late entries appear. Incremental sync keeps new references
-through the first page containing a cached reference. This assumes any new
-movement absent from the CSV appears by that page. `complete_history` extends
+returns up to 50 transactions per page. A [full read](https://docs.trading212.com/api#pagination)
+follows each `nextPagePath` until it is null. The API gives no ordering
+guarantee for late entries. Incremental sync keeps new references through
+the first page containing a cached reference. This assumes any new movement
+absent from the CSV appears by that page. `complete_history` extends
 CSV coverage. It also rechecks API history for retained currency conflicts on
 cash-only accounts.
 

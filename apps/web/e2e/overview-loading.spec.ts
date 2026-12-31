@@ -1174,6 +1174,7 @@ test.describe("Overview loading and recovery", () => {
     const [layoutKey] = await layoutKeys(page);
 
     await page.goto("/settings?tab=accounts");
+    await expect(page.locator("[data-assistant-trigger]")).toBeAttached();
     const other = await context.newPage();
     await other.route("**/legacy-notifier", (route) => route.fulfill({ contentType: "text/html", body: "<title>Legacy</title>" }));
     try {
