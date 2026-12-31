@@ -17,7 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { useCopy } from "./foundation";
 import { OverlayPopupContainer } from "./overlay";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 const pickerFieldClass = "flex min-w-0 items-center gap-1";
 const pickerChipsClass = "tm-picker-chips relative flex items-center gap-1 py-1 ps-2 pe-1.5";

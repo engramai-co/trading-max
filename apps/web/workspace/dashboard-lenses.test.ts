@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fetchDashboardLens } from "@/lib/dashboard-lenses";
-import { ApiError, isReadTimeout } from "@/workspace/data";
+import { fetchDashboardLens } from "./dashboard-lenses";
+import { ApiError, isReadTimeout } from "./data";
 
 afterEach(() => vi.unstubAllGlobals());
 

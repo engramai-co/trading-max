@@ -31,10 +31,10 @@ const { state } = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
-vi.mock("@/lib/dashboard-lenses", () => ({
+vi.mock("./dashboard-lenses", () => ({
   useDashboardLens: () => state.lens,
 }));
-vi.mock("@/lib/portfolio-history-query", () => ({
+vi.mock("./portfolio-history-query", () => ({
   usePortfolioHistory: () => state.history,
 }));
 vi.mock("@/ui/charts/use-echarts", () => ({

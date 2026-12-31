@@ -25,7 +25,7 @@ const holding: Holding = {
 const closed = '<span class="mx-muted"><span aria-hidden="true">休市</span><span class="sr-only">该上市交易所休市</span></span>';
 const zero = { ...holding, ticker: "FLT", dayChangeClosedOn: undefined, dayChangeDate: day, dayChangeGbp: 0, dayChangePct: 0 };
 
-vi.mock("@/lib/dashboard-lenses", () => ({
+vi.mock("./dashboard-lenses", () => ({
   useDashboardLens: () => ({ data: { holdings: positions } }),
 }));
 vi.mock("./route-state", () => ({ useRouteState: () => ({ params: new URLSearchParams(), update: vi.fn() }) }));

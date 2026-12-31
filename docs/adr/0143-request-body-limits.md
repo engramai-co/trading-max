@@ -19,8 +19,8 @@ CFD CSV writes, including settings, research and MaxAI. Browser events keep thei
 The [standalone HTTP guard](../../deploy/local/standalone-http-guard.cjs) checks
 declared lengths and counts chunked uploads before Next.js can clone them.
 [Web handlers](../../apps/web/lib/backend-proxy.ts) and the
-[Hub ASGI middleware](../../hub/api/trading_max_api/app.py) check both declared
-and received bytes. Stop at the first excess chunk and return 413.
+[Hub ASGI middleware](../../hub/api/trading_max_api/asgi_middleware.py) check both
+declared and received bytes. Stop at the first excess chunk and return 413.
 
 ## Consequences
 

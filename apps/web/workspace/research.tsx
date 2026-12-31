@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { api, isReadTimeout, jsonRequest, readApi } from "@/workspace/data";
 import { Tip,
   Empty,

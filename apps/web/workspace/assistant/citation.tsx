@@ -8,7 +8,7 @@ import { useLocale } from "@/components/locale-provider";
 import { useFinePointer } from "@/ui/pointer";
 import { useBreakpoint } from "@/lib/hooks";
 import Link from "../link";
-import { isImeComposing } from "../shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 import { OverlayPopupContainer } from "../overlay";
 import { citationPreview, sourceLabel, type Evidence } from "./evidence";
 import { CitationReturnFocus, focusAssistantControl } from "./focus";

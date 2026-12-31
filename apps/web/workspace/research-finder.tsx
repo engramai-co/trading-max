@@ -15,7 +15,7 @@ import { Instrument, Notice, Pending, useCopy } from "./foundation";
 import Link from "./link";
 import { researchIndexHref, matchIndices, useIndexCatalog } from "./market-indices-data";
 import { useRouteState } from "./route-state";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 export function useSearchHandover(open: (text: string) => void) {
   const { params, update } = useRouteState("replace");

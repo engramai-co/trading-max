@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "./dashboard-lenses";
 import type { DashboardLens } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { TimelineChart, timelinePlotHeight } from "./timeline-chart";
@@ -37,7 +37,7 @@ import { EstimateTag, HistoryCoverage, HistoryHelp, PeriodSpan, estimateCoverage
 import { DayDrivers, dayDrivers, driverOpenings } from "./day-drivers";
 import { portfolioPerformanceHref, portfolioRange, selectPortfolioHistory } from "@/lib/portfolio/history";
 import { portfolioMoney } from "@/lib/portfolio/money";
-import { usePortfolioHistory } from "@/lib/portfolio-history-query";
+import { usePortfolioHistory } from "./portfolio-history-query";
 import { ReadingBoundary, useReadingBoundary } from "@/ui/charts/reading";
 import { useUnavailablePublicationRetry } from "@/ui/publication-provider";
 import { fetchLocalWorkspaceStatus, LOCAL_ONBOARDING_QUERY_KEY, parseLocalWorkspaceStatus } from "./local-onboarding-query";

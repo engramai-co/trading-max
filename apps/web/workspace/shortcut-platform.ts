@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { isImeComposing, type KeyboardCompositionEvent } from "@/lib/ime";
 
 export function altDigitModifier(userAgent: string): "⌥" | "Alt" | null {
   if (/CrOS|Android|Linux/i.test(userAgent)) return null;
@@ -13,25 +14,6 @@ const unchanging = () => () => {};
 
 export function useAltDigitModifier() {
   return useSyncExternalStore(unchanging, () => altDigitModifier(navigator.userAgent), () => null);
-}
-
-type KeyboardCompositionEvent = {
-  isComposing?: boolean;
-  keyCode?: number;
-  nativeEvent?: {
-    isComposing?: boolean;
-    keyCode?: number;
-  };
-};
-
-export function isImeComposing(event: KeyboardCompositionEvent): boolean {
-  const native = event.nativeEvent;
-  return Boolean(
-    native?.isComposing ||
-    event.isComposing ||
-    native?.keyCode === 229 ||
-    event.keyCode === 229,
-  );
 }
 
 export function isSearchShortcut(event: KeyboardCompositionEvent & Pick<KeyboardEvent,

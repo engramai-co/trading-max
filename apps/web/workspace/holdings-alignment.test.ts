@@ -11,7 +11,7 @@ import { HoldingsWorkspace } from "./holdings";
 const { route, query, compact } = vi.hoisted(() => ({
   route: vi.fn(), query: vi.fn(), compact: vi.fn(),
 }));
-vi.mock("@/lib/dashboard-lenses", () => ({ useDashboardLens: query }));
+vi.mock("./dashboard-lenses", () => ({ useDashboardLens: query }));
 vi.mock("./route-state", () => ({ useRouteState: route }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("./holdings-layout", () => ({ useCompactRecords: compact }));

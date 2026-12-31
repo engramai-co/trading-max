@@ -78,6 +78,20 @@ class InstrumentId(DomainModel):
         return value.strip()
 
 
+class SecurityListingRecord(DomainModel):
+    """One exchange listing observed for an economic issuer."""
+
+    ticker: str = Field(min_length=1)
+    exchange: str = ""
+    mic: str = ""
+    isin: str = ""
+    figi: str = ""
+    composite_figi: str = ""
+    share_class_figi: str = ""
+    source: str
+    as_of: str = ""
+
+
 class ArtifactQuality(DomainModel):
     status: Literal["verified", "warning", "unverified", "failed"] = "verified"
     coverage: str | None = None
