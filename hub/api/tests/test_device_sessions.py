@@ -141,6 +141,7 @@ def test_restore_and_interrupted_retry_clear_sessions(tmp_path):
                 "",
                 "",
             ],
+            input=b"ready\n",
             check=False,
             timeout=15,
         )
