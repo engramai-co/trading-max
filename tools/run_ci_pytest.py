@@ -15,7 +15,7 @@ from zlib import crc32
 
 import pytest
 
-UPGRADE_SHARD_SEED = 2098
+UPGRADE_SHARD_SEED = 19999
 
 
 @dataclass
