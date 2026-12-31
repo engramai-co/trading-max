@@ -1144,10 +1144,13 @@ test.describe("market index layer", () => {
     await mockIndices(page);
     await page.goto("/sectors");
     const map = page.getByTestId("global-map");
-    const hongKong = map.locator('[data-market="hk"]');
+    await expect(page.locator('.mx-global-row[data-market="us"]')).toBeVisible();
+    const hongKong = map.getByRole("link", { name: /香港|Hong Kong/ });
     await hongKong.focus();
+    await expect(hongKong).toBeFocused();
     const inspection = page.locator("#mx-global-inspection");
     await expect(inspection).toBeVisible();
+    await expect(inspection).toHaveAccessibleName(/香港|Hong Kong/);
     await page.setViewportSize({ width: 800, height: 900 });
     await expect.poll(async () => {
       const host = await map.boundingBox();

@@ -46,7 +46,7 @@ function isStringRaw(tag) {
 }
 
 function moduleArgumentParts(node) {
-  const expression = ts.skipParentheses(node);
+  const expression = ts.skipOuterExpressions(node);
   if (ts.isStringLiteralLike(expression)) return [expression.text];
   if (ts.isTaggedTemplateExpression(expression) && isStringRaw(expression.tag)) {
     return templateParts(expression.template, true);
@@ -371,9 +371,12 @@ function isTransportReference(node) {
   if (ts.isIdentifier(node)) return transportGlobals.has(node.text);
   if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return false;
   const key = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
-  if (!ts.isIdentifier(node.expression) || !(ts.isIdentifier(key) || ts.isStringLiteralLike(key))) return false;
-  if (node.expression.text === "navigator") return key.text === "sendBeacon";
-  return ["globalThis", "window", "self"].includes(node.expression.text) && transportGlobals.has(key.text);
+  if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key)) return false;
+  const receiver = ts.skipOuterExpressions(node.expression);
+  if (["bind", "call", "apply"].includes(key.text)) return isTransportReference(receiver);
+  if (!ts.isIdentifier(receiver)) return false;
+  if (receiver.text === "navigator") return key.text === "sendBeacon";
+  return ["globalThis", "window", "self"].includes(receiver.text) && transportGlobals.has(key.text);
 }
 
 export function findPortfolioViolations(sources) {
@@ -416,10 +419,10 @@ export function findPortfolioViolations(sources) {
         if (node.moduleSpecifier && !onlyTypes(node)) follow(node.moduleSpecifier);
       } else if (ts.isImportEqualsDeclaration(node) && !node.isTypeOnly && ts.isExternalModuleReference(node.moduleReference)) {
         follow(node.moduleReference.expression);
-      } else if (ts.isVariableDeclaration(node) && node.initializer && isTransportReference(ts.skipParentheses(node.initializer))) {
+      } else if (ts.isVariableDeclaration(node) && node.initializer && isTransportReference(ts.skipOuterExpressions(node.initializer))) {
         violations.add(`Transport in pure portfolio dependency: ${path}`);
       } else if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-        const callee = ts.skipParentheses(node.expression);
+        const callee = ts.skipOuterExpressions(node.expression);
         if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === "require")) {
           if (node.arguments?.length) follow(node.arguments[0]);
         } else if (isTransportReference(callee)) {
