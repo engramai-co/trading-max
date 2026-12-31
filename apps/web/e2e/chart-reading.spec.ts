@@ -160,7 +160,17 @@ test.describe("primary chart reading", () => {
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({ path: join(folder, `technical-${info.project.name}-${width}-${colorScheme}.png`) });
       }
+    });
 
+    test(`chart records and fullscreen work in ${colorScheme}`, async ({ page, isMobile }, info) => {
+      const { width, folder } = await prepareChart(page);
+      await page.goto("/research?ticker=AAPL&view=technical");
+      const chartPanel = page.locator(".mx-tech-chart");
+      await expect(chartPanel.locator("[data-tm-chart-ready]")).toBeVisible();
+      await chartPanel.getByRole("checkbox", { name: "SMA" }).click();
+      await expect(chartPanel.locator("[data-chart-reading]")).toContainText("SMA 20");
+      await chartPanel.getByRole("checkbox", { name: "Events" }).click();
+      await expect(chartPanel.getByRole("region", { name: "Event timeline" })).toHaveCount(0);
       const records = chartPanel.getByRole("button", { name: "Price & indicator records" });
       await expect(chartPanel.getByRole("table")).toHaveCount(0);
       if (isMobile) await tapRecordsBottom(records);
