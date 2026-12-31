@@ -36,7 +36,7 @@ import { flushSync } from "react-dom";
 import { useLocale } from "@/components/locale-provider";
 import { cn } from "@/lib/utils";
 import { useFinePointer } from "@/ui/pointer";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "./dashboard-lenses";
 import type { LookthroughData, LookthroughPosition } from "@/lib/types";
 import { EvidenceTable } from "./evidence-table";
 import { AllocationComposition, type AllocationSlice } from "./allocation-composition";

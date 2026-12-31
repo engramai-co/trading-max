@@ -10,7 +10,7 @@ The Hub publishes new live snapshots every few minutes and may expire older snap
 
 ## Decision
 
-1. **Prepared history server cache and prewarming** (`apps/web/lib/history-server.ts`, `apps/web/lib/history-prewarm.ts`, `apps/web/lib/portfolio-history-query.ts`; tested in `apps/web/lib/history-server.test.ts`):
+1. **Prepared history server cache and prewarming** (`apps/web/lib/history-server.ts`, `apps/web/lib/history-prewarm.ts`, `apps/web/workspace/portfolio-history-query.ts`; tested in `apps/web/lib/history-server.test.ts`):
    - Because prepared history is keyed by immutable `runId`, a background poller (`startHistoryPrewarm`) prepares the default landing selections (`1D`/`total` for Overview, `3M`/`total` for Performance) as soon as a new `latestRunId` appears so the first reader after each run does not wait for cold computation.
    - Bound each cache (`liveCache`, `retainedCache`) to `ENTRIES = 8` and `32 MiB` (enough for prewarmed defaults plus active range/account switching). Because snapshot retention can expire between requests, cache hits still confirm existence via `HEAD /v1/dashboard/history?run_id=...` and evict the run on `404`.
    - Pass `openings` on history queries so "what moved" attribution strips receive exact P&L values from unthinned observations.

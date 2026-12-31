@@ -8,7 +8,7 @@ import { searchInputHints } from "@/components/ui/search-input";
 import { highlightParts, type SearchResult } from "./command-search";
 import { StatusMessage, useCopy } from "./foundation";
 import { WorkspaceDialog } from "./overlay";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 export type CommandResult = Omit<SearchResult, "group"> & {
   group: SearchResult["group"] | "holdings" | "securities";

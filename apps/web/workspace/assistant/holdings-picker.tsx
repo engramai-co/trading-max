@@ -4,7 +4,7 @@ import { AtSign } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
-import { useDashboardLens } from "@/lib/dashboard-lenses";
+import { useDashboardLens } from "../dashboard-lenses";
 import { useCopy } from "../foundation";
 
 export function HoldingsPicker({disabled, onSelect}: {disabled: boolean; onSelect: (ticker: string) => void}) {

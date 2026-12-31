@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { altDigitModifier, isImeComposing, isSearchShortcut } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
+import { altDigitModifier, isSearchShortcut } from "./shortcut-platform";
 
 const agents = {
   macSafari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",

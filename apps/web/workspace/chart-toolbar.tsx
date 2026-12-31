@@ -1,7 +1,7 @@
 "use client";
 
 import { Toolbar } from "@base-ui/react/toolbar";
-import { isImeComposing } from "./shortcut-platform";
+import { isImeComposing } from "@/lib/ime";
 
 export function ChartToolbar(props: Toolbar.Root.Props) {
   return <Toolbar.Root
