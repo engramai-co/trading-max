@@ -175,7 +175,7 @@ export function TimelineChart({
         <div className="mx-money-timeline-heading absolute inset-x-0 pointer-events-none" style={{ top: moneyLayout.drawdownHeading }}>{drawdownHeading}</div>
       </> : layers.slice(1).map((layer, index) => (
         <h3 data-chart-heading key={layer.label} className="pointer-events-none absolute left-0 text-xs font-medium"
-          style={{ top: option.grid[index + 1].top - 28 }}>{layer.label}</h3>
+          style={{ bottom: `calc(100% - ${option.grid[index + 1].top - 12}px)` }}>{layer.label}</h3>
       ))}
       readout={readout}
       height={plotHeight}
