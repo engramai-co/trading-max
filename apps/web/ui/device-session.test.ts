@@ -27,6 +27,7 @@ it("silently registers once, polls within 30 seconds and drops the local copy on
   clearDeviceCache(client);
   expect(client.getQueryData(["portfolio"])).toBeUndefined();
   expect(client.getQueryData(query.queryKey)).toBeNull();
+  expect(await client.fetchQuery(query)).toBeNull();
   expect(local.getItem(snapshotCacheStorageKey)).toBeNull();
   expect(local.getItem("mx-overview-layout-v3:test")).toBeNull();
   expect(local.getItem("trading_max-locale")).toBe("value");
