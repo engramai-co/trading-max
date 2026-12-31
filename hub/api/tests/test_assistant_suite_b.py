@@ -283,6 +283,20 @@ def _calibration_payload() -> dict:
     return {"schema_version": 1, "cases": [*cases, cases[0] | {"split": "holdout"}]}
 
 
+@pytest.mark.parametrize(
+    "tuning",
+    [
+        {"id": "en-good", "question": "Different question?"},
+        {"id": "tuning", "question": "  SYNTHETIC   Question? "},
+    ],
+)
+def test_calibration_rejects_tuning_overlap(tuning) -> None:
+    data = _calibration_payload()
+    data["cases"].append(data["cases"][0] | tuning | {"split": "tuning"})
+    with pytest.raises(ValueError, match="tuning"):
+        sb.export_calibration(sb.StandardSet.model_validate(data))
+
+
 def test_calibration_thresholds_by_language_and_blind_labels() -> None:
     standard = sb.StandardSet.model_validate(_calibration_payload())
     packet, mapping = sb.export_calibration(standard)
@@ -306,8 +320,14 @@ def test_calibration_thresholds_by_language_and_blind_labels() -> None:
             verdict.update(PASS)
         elif case["id"] == "zh-good":
             verdict.update(FAIL)
-    rejected, _ = _import(mapping, verdicts)
+    rejected, review = _import(mapping, verdicts)
     assert rejected["passed"] is False
+    assert {row["id"] for row in review if row["review_reason"] == "grade_disagreement"} == {
+        "zh-good",
+        "zh-numeric",
+        "zh-scope",
+    }
+    assert any(row["review_reason"] == "random_sample" for row in review)
     english, chinese = (rejected["by_language"][language] for language in ("en", "zh"))
     assert english["passed"] and english["kappa"] == dict.fromkeys(sb.KEY_ITEMS, 1)
     assert chinese["numeric_scope_false_accepts"] == 2

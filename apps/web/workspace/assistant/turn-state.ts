@@ -20,6 +20,7 @@ type InterruptedStatus = Exclude<TurnStatus, "streaming" | "completed">;
 export type TurnRecord = {
   userMessageId: string;
   attemptId: number;
+  requestId?: string;
   prompt: string;
   requestContext: Record<string, unknown>;
   turnContext: TurnContext;
@@ -58,6 +59,11 @@ export function isRetryableStatus(status: TurnStatus): status is InterruptedStat
     status === "disconnected" ||
     status === "rate_limited"
   );
+}
+
+export function retryRequestId(record: TurnRecord, replaceUserMessageId?: string) {
+  return replaceUserMessageId === record.userMessageId && isRetryableStatus(record.status)
+    ? record.requestId : undefined;
 }
 
 export function failureCode(message: string, httpStatus?: number): string {
@@ -108,6 +114,7 @@ export function beginTurnAttempt(
   params: {
     userMessageId: string;
     attemptId: number;
+    requestId?: string;
     prompt: string;
     requestContext: Record<string, unknown>;
     turnContext: TurnContext;
@@ -123,6 +130,7 @@ export function beginTurnAttempt(
       [params.userMessageId]: {
         userMessageId: params.userMessageId,
         attemptId: params.attemptId,
+        requestId: params.requestId,
         prompt: params.prompt,
         requestContext: params.requestContext,
         turnContext: params.turnContext,

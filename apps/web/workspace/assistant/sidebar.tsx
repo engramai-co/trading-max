@@ -70,6 +70,7 @@ import {
   failureCode,
   isRetryableStatus,
   pairConversationTurns,
+  retryRequestId,
   settleTurnAttempt,
   shouldRestoreDraftOnStop,
   stopTurnAttempt,
@@ -133,6 +134,7 @@ type AttemptState = {
   sawAbort: boolean;
   errorCode?: string;
   httpStatus?: number;
+  recoveredMessages?: UIMessage[];
   snapshotId?: string;
   draftRevision: number;
   stopped: boolean;
@@ -150,7 +152,7 @@ function needsApproval(message: UIMessage | null | undefined) {
   return message?.role === "assistant" && message.parts.some(part => isToolUIPart(part) && part.state === "approval-requested");
 }
 
-class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
+export class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
   private attempt: AttemptState | null = null;
 
   constructor(
@@ -231,7 +233,28 @@ class TurnTrackingTransport extends DefaultChatTransport<UIMessage> {
     options: Parameters<DefaultChatTransport<UIMessage>["sendMessages"]>[0],
   ) {
     const attempt = this.attempt;
-    const stream = await super.sendMessages(options);
+    const stream = await super.sendMessages(options).catch(async (error: unknown) => {
+      if (attempt?.httpStatus !== 409 || !(error instanceof Error) ||
+          failureCode(error.message, 409) !== "assistant_request_completed") throw error;
+      const path = "/assistant/conversations/" + encodeURIComponent(options.chatId);
+      const signal = options.abortSignal ?? new AbortController().signal;
+      attempt.httpStatus = undefined;
+      const { messages } = await readApi<{ messages: UIMessage[] }>(path, signal).catch(cause => {
+        if (signal.aborted) throw cause;
+        throw new Error("assistant_history_unavailable", { cause });
+      });
+      const index = messages.findIndex(message => message.role === "user" && message.id === attempt.userMessageId);
+      const prompt = options.messages.at(-1)?.parts[0];
+      const saved = messages[index]?.parts[0];
+      const outcome = readTurnOutcome(assistantMessageForUserTurn(messages, attempt.userMessageId));
+      if (prompt?.type !== "text" || saved?.type !== "text" || prompt.text !== saved.text ||
+          !outcome || outcome === "interrupted" || outcome === "failed") {
+        throw new Error("assistant_history_unavailable");
+      }
+      attempt.snapshotId = extractTurnContext(messages[index])?.snapshotId;
+      attempt.recoveredMessages = [...options.messages.slice(0, -1), ...messages.slice(index)];
+      return new ReadableStream<UIMessageChunk>({ start(controller) { controller.close(); } });
+    });
     if (!attempt) return stream;
     if (options.abortSignal?.aborted) {
       await stream.cancel().catch(() => undefined);
@@ -573,7 +596,8 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     onFinish: ({ messages: completed, isAbort, isError, isDisconnect, finishReason }) => {
       const attempt = transport.finishAttempt();
       if (!attempt) return;
-      const assistantMessage = assistantMessageForUserTurn(completed, attempt.userMessageId);
+      if (attempt.recoveredMessages) setMessages(attempt.recoveredMessages);
+      const assistantMessage = assistantMessageForUserTurn(attempt.recoveredMessages ?? completed, attempt.userMessageId);
       const outcome = readTurnOutcome(assistantMessage);
       if (!outcome && !isAbort && !isError && attempt.sawFinish && needsApproval(assistantMessage)) {
         waitingApproval.current = attempt;
@@ -850,11 +874,13 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     turnContext: TurnContext;
     boundCard: RoleCard | null;
     replaceUserMessageId?: string;
+    requestId?: string;
     frozenAssistant?: UIMessage | null;
   }) {
     clearError();
     const userMessageId = params.replaceUserMessageId ?? makeConversationId();
     const attemptId = ++nextAttemptRef.current;
+    const requestId = params.requestId ?? makeConversationId();
     setToolDurations(current => {
       if (!current.has(userMessageId)) return current;
       const next = new Map(current);
@@ -900,6 +926,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
     const nextStore = beginTurnAttempt(turnStoreRef.current, {
       userMessageId,
       attemptId,
+      requestId,
       prompt: params.text,
       requestContext: params.requestContext,
       turnContext: params.turnContext,
@@ -914,7 +941,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       ...(params.replaceUserMessageId ? { messageId: userMessageId } : {}),
       role: "user",
       parts: [{ type: "text", text: params.text }],
-    }, { body: { context: params.requestContext } });
+    }, { body: { context: params.requestContext, requestId } });
     return userMessageId;
   }
 
@@ -1057,6 +1084,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       turnContext: useCurrentData ? withoutPublication(currentTarget.turnContext) : record.turnContext,
       boundCard: useCurrentData ? null : record.card,
       replaceUserMessageId,
+      requestId: retryRequestId(record, replaceUserMessageId),
       frozenAssistant: !useCurrentData && record.frozenAssistant &&
         (hasAnswerBlocks(record.frozenAssistant) || verifiedInterruptedLines(record.frozenAssistant, locale, timeZone).length)
         ? record.frozenAssistant : undefined,

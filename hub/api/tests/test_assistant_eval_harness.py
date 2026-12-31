@@ -359,7 +359,7 @@ def test_paid_output_cap_required_and_codex_subscription_allowed(
         cred_reads += 1
         raise AssertionError("credential store must not be touched for rejected adapter")
 
-    monkeypatch.setattr(sa.ea, "default_credential_store", fail_creds)
+    monkeypatch.setattr(ea, "default_credential_store", fail_creds)
     with pytest.raises(SystemExit) as exc_info:
         sa.main(
             [
@@ -683,8 +683,8 @@ def test_no_hidden_http_retries_under_budget_cap(monkeypatch: pytest.MonkeyPatch
         seen_retries.append(max_retries)
         return FunctionModel(lambda _m, _i: "Clear answer.")
 
-    monkeypatch.setattr(sa.ea, "default_credential_store", lambda: _FakeCredStore())
-    monkeypatch.setattr(sa.ea, "build_model", fake_build)
+    monkeypatch.setattr(ea, "default_credential_store", lambda: _FakeCredStore())
+    monkeypatch.setattr(ea, "build_model", fake_build)
     monkeypatch.setattr(
         sa,
         "run_suite_a_turn",

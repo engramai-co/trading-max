@@ -2771,6 +2771,11 @@ export interface components {
              */
             reasoning: ("minimal" | "low" | "medium" | "high" | "xhigh") | null;
             /**
+             * Requestid
+             * @default null
+             */
+            requestId: string | null;
+            /**
              * Routeid
              * @default null
              */
@@ -13368,6 +13373,13 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description The conversation is busy or the request already completed. For assistant_request_completed, reload the conversation. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

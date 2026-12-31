@@ -515,6 +515,7 @@ def test_post_bodies_describe_actions_chat_and_raw_csv():
         "messages",
         "trigger",
         "messageId",
+        "requestId",
         "context",
         "routeId",
         "reasoning",

@@ -14,6 +14,7 @@ export function spendError(code: string | null | undefined, t: ReturnType<typeof
 export function errorLabel(code: string, t: ReturnType<typeof useCopy>) {
   const spending = spendError(code, t);
   if (spending) return spending;
+  if (code === "assistant_history_unavailable") return t("无法加载已保存的回复。", "Could not load the saved reply.");
   if (code === "assistant_busy" || code === "provider_rate_limited") return t("服务繁忙，稍后重试。", "The service is busy. Try again shortly.");
   if (code === "assistant_consent_required" || code === "assistant_disabled") return t("请在设置中启用 {name} 并确认数据共享。", "Enable {name} and confirm data sharing in Settings.").replace("{name}", ASSISTANT_NAME);
   if (code === "provider_auth_failed" || code === "provider_not_configured") return t("请在设置中检查模型连接。", "Check the model connection in Settings.");

@@ -9,6 +9,8 @@ stream.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 import time
@@ -311,6 +313,7 @@ class _TurnCommitter:
     on_verified_block: Callable[[str, str], None] | None = None
     turn_message_id: str = field(default_factory=lambda: f"msg_{uuid4().hex}")
     attempt_id: str = field(default_factory=lambda: f"att_{uuid4().hex}")
+    replay_key: str | None = None
     seq: int = 0
     _rejected: dict[tuple[Any, ...] | None, SentenceVerification] = field(default_factory=dict)
     _tool_gaps: set[tuple[str, ToolReadKey | None]] = field(default_factory=set)
@@ -556,9 +559,10 @@ class _TurnCommitter:
                 )
             )
         if terminal is not None:
-            messages.append(
-                ModelResponse(parts=[], metadata=self._v2_meta(outcome=terminal.model_dump()))
-            )
+            meta = self._v2_meta(outcome=terminal.model_dump())
+            if self.replay_key and terminal.outcome in {"answered", "partial", "unable"}:
+                meta["replay_key"] = self.replay_key
+            messages.append(ModelResponse(parts=[], metadata=meta))
         boundary = len(self.persisted.messages)
         self.persisted.messages.extend(messages)
         if usage is not None:
@@ -1308,6 +1312,30 @@ def _page_context_bindings(context: ChatContext) -> tuple[ToolBindings, dict[str
     return bindings, meta
 
 
+def _request_key(body: dict[str, Any], context: ChatContext) -> str | None:
+    request_id = body.get("requestId")
+    if request_id is None:
+        return None
+    if not isinstance(request_id, str) or not CONVERSATION_ID.fullmatch(request_id):
+        raise HTTPException(422, detail={"code": "assistant_request_id_invalid"})
+    match body:
+        case {
+            "trigger": "submit-message",
+            "messages": [{"role": "user", "id": str(uid), "parts": parts}],
+        }:
+            identity = [
+                body["id"],
+                request_id,
+                uid,
+                parts,
+                body.get("routeId"),
+                body.get("reasoning"),
+                context.model_dump(mode="json", exclude={"snapshot_id"}),
+            ]
+            return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+    return None
+
+
 def _turn_metadata(messages: Sequence[ModelMessage], body: dict[str, Any]) -> dict[str, Any] | None:
     message_id = body.get("messageId")
     msgs = body.get("messages")
@@ -1472,9 +1500,12 @@ class AssistantService:
         ):
             raise HTTPException(status_code=422, detail={"code": "assistant_reasoning_invalid"})
         context = _context(body)
+        key = _request_key(body, context)
         self.claim(conversation_id)
         try:
-            return await self._run(request, conversation_id, context, body)
+            if key and await self.store.request_completed(key):
+                raise HTTPException(409, detail={"code": "assistant_request_completed"})
+            return await self._run(request, conversation_id, context, body, key)
         except BaseException:
             self.release(conversation_id)
             raise
@@ -1485,6 +1516,7 @@ class AssistantService:
         conversation_id: str,
         context: ChatContext,
         body: dict[str, Any],
+        request_key: str | None,
     ) -> Response:
         started = time.monotonic()
         trace = TurnTrace(self.instrumentation)
@@ -1566,6 +1598,7 @@ class AssistantService:
                     table=turn_state.facts if turn_state is not None else FactTable(),
                     turn_scope=(turn_context or {}).get("scope"),
                     timezone=zone,
+                    replay_key=request_key,
                     route_capability=route_cap,
                     provider_url=raw_base_url if isinstance(raw_base_url, str) else None,
                     tool_read_keys=turn_state.tool_read_keys if turn_state is not None else {},
@@ -1738,7 +1771,11 @@ def _dump_ui_messages(messages: Sequence[ModelMessage]) -> list[dict[str, Any]]:
             parts = [_serialize_turn_outcome(meta["outcome"])]
         else:
             parts = item["parts"]
-        clean = {k: v for k, v in meta.items() if k not in {"block", "outcome", "turn_message_id"}}
+        clean = {
+            k: v
+            for k, v in meta.items()
+            if k not in {"block", "outcome", "turn_message_id", "replay_key"}
+        }
         entry = by_turn.get(turn_id)
         if entry is None:
             entry = {"id": turn_id, "role": "assistant", "metadata": clean, "parts": []}
