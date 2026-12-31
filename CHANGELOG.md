@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.5] - 2026-12-31
+
+### Fixed
+
+- Preserve the selected account, date range and historical snapshot when loading the dashboard on Safari and iOS Safari 16.4 through 16.6.
+
 ## [1.107.4] - 2026-12-31
 
 ### Changed

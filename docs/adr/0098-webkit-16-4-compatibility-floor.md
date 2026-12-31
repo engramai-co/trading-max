@@ -10,6 +10,7 @@ Safari/iOS Safari 16.4 lacks `AbortSignal.any`, emits late IME `keyCode === 229`
 
 ## Decision
 
+- Build the [dashboard query](../../apps/web/workspace/dashboard-lenses.ts) from the serialized search string. Safari 16.4 lacks `URLSearchParams.size`, so checking that property can discard the selected account, range and snapshot.
 - In `withTimeoutSignal`, use `AbortSignal.any` when available. Otherwise forward cancellation through a one-shot listener. Clear timers and remove the listener on completion, preserving the distinction between caller cancellation and `readApi` timeout ([abort.ts](../../apps/web/workspace/abort.ts), [data.ts](../../apps/web/workspace/data.ts)).
 - Use [isImeComposing](../../apps/web/lib/ime.ts) to ignore late IME confirmations (`keyCode === 229`) in numeric inputs, form Enter handlers and keyboard shortcuts.
 - Track the soft keyboard via `visualViewport`. The [command palette](../../apps/web/workspace/command-palette.tsx) releases its offsets when `scale !== 1`. The assistant releases them when `Math.abs(scale - 1) > 0.01` or rounded keyboard cover is at most 1 px. Clamp negative rubber-band overscroll on sticky headers ([overlay.tsx](../../apps/web/workspace/overlay.tsx), [shell.tsx](../../apps/web/workspace/shell.tsx)).
