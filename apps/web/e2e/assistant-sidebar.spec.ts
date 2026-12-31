@@ -2798,10 +2798,31 @@ test("a saved account citation shows only the retained balances and discloses ex
   await expect(main.locator("[data-cited-account]")).toBeFocused({timeout:3000});
 
   expired = true;
+  const begin = Date.now();
+  const log = (phase: string, more = "") => console.log("RELOAD", Date.now() - begin, phase, more);
+  page.on("pageerror", error => log("exception", error.name));
+  page.on("requestfailed", req => log("failed", req.resourceType()));
+  page.on("framenavigated", frame => { if (frame === page.mainFrame()) log("document"); });
+  page.on("response", res => {
+    const url = new URL(res.url());
+    if (url.pathname.endsWith("/dashboard/lens/overview")) log("overview", String(res.status()) + " retained=" + String(url.searchParams.get("runId") === saved));
+  });
+  const probe = () => page.evaluate(() => JSON.stringify({
+    en: document.documentElement.dataset.locale === "en",
+    stored: localStorage.getItem("trading_max-locale") === "en",
+    ready: document.readyState,
+    hasStatus: !!document.querySelector("[data-cited-account][role=status]"),
+    scripts: performance.getEntriesByType("resource").filter(x => x.name.includes(".js")).length
+  })).catch(() => "page unavailable");
   await page.reload();
-  await expect(main).toContainText("Cited publication unavailable");
-  await expect(main).not.toContainText("£9,876.54");
-  await expect(main).not.toContainText("£21.50");
+  log("reload", await probe());
+  try {
+    await expect(main).toContainText("Cited publication unavailable");
+    await expect(main).not.toContainText("£9,876.54");
+    await expect(main).not.toContainText("£21.50");
+  } finally {
+    log("result", await probe());
+  }
 });
 
 test("a saved research field reports unavailable inside its preview without opening live data", async ({page}) => {

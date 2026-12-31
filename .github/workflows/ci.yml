@@ -626,19 +626,16 @@ jobs:
             bash tools/run_ci_preview.sh "${{ matrix.project }}" "${{ matrix.shard }}" "${{ github.event_name }}"
 
   e2e-observation:
-    if: github.event_name != 'pull_request'
-    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 4 || 3 }})
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e_only && github.ref == 'refs/heads/codex/dec31-workloadau'
+    name: Reload check (${{ matrix.pass }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    continue-on-error: ${{ !inputs.e2e_only }}
     strategy:
       fail-fast: false
       matrix:
-        project: [desktop, mobile]
-        shard: [1, 2, 3, 4]
-        exclude:
-          - project: desktop
-            shard: 4
+        project: [mobile]
+        shard: [1]
+        pass: [1, 2]
     steps: *browser-steps
 
   admin:
