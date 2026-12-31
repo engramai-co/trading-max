@@ -2798,8 +2798,16 @@ test("a saved account citation shows only the retained balances and discloses ex
   await expect(main.locator("[data-cited-account]")).toBeFocused({timeout:3000});
 
   expired = true;
-  await page.reload();
-  await expect(main).toContainText("Cited publication unavailable");
+  await Promise.all([
+    page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/backend/dashboard/lens/overview" &&
+        url.searchParams.get("runId") === saved && response.status() === 404;
+    }),
+    page.reload(),
+  ]);
+  await expect(page.locator("html")).toHaveAttribute("data-locale", "en");
+  await expect(main.locator('[data-cited-account][role="status"]')).toHaveText("Cited publication unavailable");
   await expect(main).not.toContainText("£9,876.54");
   await expect(main).not.toContainText("£21.50");
 });
