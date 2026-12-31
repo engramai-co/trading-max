@@ -396,6 +396,41 @@ def test_benchmark_cites_published_dates_for_the_selected_account(
         assert (citation["start"], citation["end"]) == (first, "2026-02-02")
 
 
+@pytest.mark.parametrize("weekend", ["", "2026-01-31,100,0,1\n"])
+def test_weekly_twr_uses_only_the_selected_account_calendar(tmp_path, monkeypatch, weekend):
+    monkeypatch.setattr("tools.assistant_fixture.AS_OF", "2026-02-07T12:00:00Z")
+    store = ArtifactStore(tmp_path)
+    opening = "Date,SyntheticNAVGBP,ExternalFlowGBP,TWRWealth\n2026-01-30,100,0,1\n"
+    values = [110, 110, 115, 120, 132, 132]
+    invest = "".join(f"2026-02-0{day},{v},0,{v / 100}\n" for day, v in enumerate(values, 2))
+    isa = "".join(f"2026-02-0{day},100,0,1\n" for day in range(2, 8))
+    points = [
+        {"observed_at": "2026-02-02T12:00:00Z", "invest_value_gbp": 110, "total_value_gbp": 210},
+        {"observed_at": "2026-02-06T12:00:00Z", "invest_value_gbp": 132, "total_value_gbp": 232},
+    ]
+    publish_fixture(
+        store,
+        with_cfd=False,
+        extra_files={
+            tools.HISTORY_KEYS[0]: opening + invest,
+            tools.HISTORY_KEYS[1]: opening + weekend + isa,
+        },
+        extra_artifacts={tools.HISTORY_KEYS[3]: {"points": points}},
+    )
+    deps = AssistantDepsFactory(store).for_run()
+    result = _call(deps, tools.period_performance, tools.PeriodArgs(scope="invest", range="1W"))
+    data = result["data"]
+    assert (data["window_start"], data["window_end"]) == ("2026-02-02", "2026-02-06")
+    assert (data["opening_value_gbp"], data["ending_value_gbp"]) == (110, 132)
+    assert data["period_pnl_gbp"] == 22
+    assert data["twr"]["fraction"] == pytest.approx(0.2)
+    mint_slots(deps, "period_performance", result)
+    slots = deps.turn_state.facts.slots.values()
+    citations = [slot.evidence.arguments for slot in slots if slot.field.startswith("twr.")]
+    assert len(citations) == 3
+    assert {(c["start"], c["end"]) for c in citations} == {("2026-02-02", "2026-02-07")}
+
+
 def test_one_day_twr_ignores_calendar_days_from_another_ledger(publication, monkeypatch):
     store, manifest, deps = publication
     original = store.read_text

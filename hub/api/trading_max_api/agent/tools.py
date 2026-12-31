@@ -1599,11 +1599,7 @@ def period_performance(ctx: Context, args: PeriodArgs) -> Json:
     prepared = prepare_history(source, {"range": args.range, "scope": scope})
     history, money = prepared["history"], prepared["money"]
     points = history["points"]
-    endpoints = (
-        _published_days(read, daily, keys)
-        if args.range == "1D" and scope not in {"cfd", "household"}
-        else daily
-    )
+    endpoints = _published_days(read, daily, keys) if scope not in {"cfd", "household"} else daily
     twr = _period_twr(endpoints, scope, args.range)
     if not points and twr["status"] != "ok":
         return read.missing("period_observations_missing", keys=keys)
