@@ -12,6 +12,7 @@ test.beforeEach(async ({ page }) => {
 for (const locale of ["zh", "en"] as const) for (const scheme of ["light", "dark"] as const) {
   test(`compare a saved version with new evidence without MaxAI · ${locale} · ${scheme}`, async ({ page }, info) => {
     test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
+    await page.clock.setFixedTime(new Date("2026-11-04T21:00:00Z"));
     const en = locale === "en";
     await page.addInitScript((scheme) => localStorage.setItem("mantine-color-scheme-value", scheme), scheme);
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
@@ -103,6 +104,7 @@ test("a locked assumption is saved with the version and kept out of a MaxAI draf
 for (const locale of ["zh", "en"] as const) {
   test(`a partly checked restatement and an unchecked fiscal year say why · ${locale}`, async ({ page }, info) => {
     test.skip(!process.env.PLAYWRIGHT_BASE_URL, "Requires a local preview.");
+    await page.clock.setFixedTime(new Date("2026-11-04T21:00:00Z"));
     const en = locale === "en";
     if (info.project.name === "mobile") await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
