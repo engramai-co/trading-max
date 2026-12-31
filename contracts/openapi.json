@@ -11661,20 +11661,6 @@
           "total_items": {
             "title": "Total Items",
             "type": "integer"
-          },
-          "unavailable_days": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Unavailable Days"
           }
         },
         "required": [
@@ -14714,13 +14700,6 @@
           "runId": {
             "title": "Runid",
             "type": "string"
-          },
-          "unavailableDays": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Unavailabledays",
-            "type": "array"
           }
         },
         "required": [
@@ -34012,7 +33991,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.107.12"
+    "version": "2.0.0"
   },
   "openapi": "3.1.0",
   "paths": {
