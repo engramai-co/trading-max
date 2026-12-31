@@ -332,6 +332,7 @@ test.describe("option and rating charts read through the reading card", () => {
       ] } } });
     });
     await page.goto("/research?ticker=AAPL&view=analyst&analystView=ratings");
+    await expect(page.locator("#research-ratings h2").first()).toBeFocused();
     const history = page.getByRole("button", { name: "Historical rating distribution" });
     const months = page.getByRole("list", { name: "Analyst counts by rating category" });
     await expect(months).toBeHidden();
