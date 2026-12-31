@@ -179,11 +179,12 @@ export function SeasonalitySection({ ticker, revision, preview, summaryReady, su
     };
   }, [canPrint, near]);
 
-  return <div id="research-seasonality" className="print:block print:data-print-unavailable:hidden print:[&>.mx-panel+.mx-panel]:[margin-block-start:var(--spacing-mx-md)]" ref={box} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
+  return <div id="research-seasonality" className="print:block print:data-print-unavailable:hidden print:[&>.mx-panel+.mx-panel]:[margin-block-start:var(--spacing-mx-md)]" ref={box} data-print-ready={canPrint} data-print-unavailable={near && !!lens.data && !canPrint || undefined}>
     <QueryReadStatus key={ticker} label={t("月度季节性", "Monthly seasonality")} failed={near && lens.isError && !lens.data} ready={near && !!lens.data} error={lens.error} />
     {(near || (printing && canPrint)) && lens.data ? <Seasonality data={lens.data} revision={revision} printing={printing} />
       : <Panel title={t("月度季节性", "Monthly seasonality")}>
-        {near && lens.isError ? <QueryError retry={lens.refetch} error={lens.error} /> : <Pending shape="chart" height={300} quiet />}
+        {near && lens.isError ? <QueryError retry={lens.refetch} error={lens.error} /> : <Pending shape="chart" height={300} quiet className="print:hidden" />}
+        {!canPrint && <p className="hidden print:block">{t("打印时尚未取得本期季节性数据。", "Seasonality data was not ready at print time.")}</p>}
       </Panel>}
   </div>;
 }
