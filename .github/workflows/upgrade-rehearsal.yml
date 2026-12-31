@@ -1,0 +1,87 @@
+name: Local upgrade rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published target tag
+        type: string
+        required: true
+      full:
+        description: Run all 30 upgrades instead of one recovery and retry
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    if: github.repository == 'engramai-co/trading-max'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        track: ${{ fromJSON(inputs.full && '["fresh","previous","older"]' || '["previous"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Verify public releases and cache locked dependencies
+        env:
+          TARGET: ${{ inputs.tag }}
+          TRACK: ${{ matrix.track }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $TARGET =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $(git show "refs/tags/$TARGET:VERSION") == "${TARGET#v}" ]]
+          git merge-base --is-ancestor "refs/tags/$TARGET^{commit}" origin/main
+          mapfile -t revisions < <(git log --first-parent -3 --format=%H "refs/tags/$TARGET" -- VERSION)
+          index=1
+          if [[ $TRACK == older ]]; then index=2; fi
+          HOME="$(mktemp -d "$RUNNER_TEMP/workstation-XXXXXX")"
+          export HOME UV_CACHE_DIR="$HOME/.uv-cache" UV_PYTHON_INSTALL_DIR="$HOME/.python"
+          echo "WORKSTATION=$HOME" >> "$GITHUB_ENV"
+          [[ $(git rev-parse "refs/tags/$TARGET^{commit}") == "${revisions[0]}" ]]
+          git clone --shared --no-checkout "$GITHUB_WORKSPACE" "$HOME/app"
+          cd "$HOME/app"
+          git remote set-url origin https://github.com/engramai-co/trading-max.git
+          uv python install 3.12
+          for commit in "${revisions[0]}" "${revisions[$index]}"; do
+            tag="v$(git show "$commit:VERSION")"
+            [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ $(git cat-file -t "refs/tags/$tag") == tag ]]
+            [[ $(git rev-parse "refs/tags/$tag^{commit}") == "$commit" ]]
+            curl -fsS --retry 2 "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$tag" |
+              jq -e --arg tag "$tag" '
+                .tag_name == $tag and .draft == false and .prerelease == false and
+                (.assets | length == 3) and
+                ([.assets[] | select(.state == "uploaded" and .size > 0) | .name] | sort) ==
+                (["tar.gz", "sha256", "spdx.json"] | map("trading-max-" + $tag + "." + .) | sort)'
+            git switch --detach "$commit"
+            uv sync --all-packages --frozen
+            npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+          done
+          uv pip install --no-deps time-machine==2.19.0
+      - name: Rehearse with only loopback networking
+        env:
+          TARGET: ${{ inputs.tag }}
+          TRACK: ${{ matrix.track }}
+          FULL: ${{ inputs.full }}
+          HOST: ${{ runner.environment }}
+        run: |
+          sudo unshare --net bash -ec 'ip link set lo up; exec "$@"' isolated \
+            runuser -u "$(id -un)" -- env -i PATH="$PATH" HOME="$WORKSTATION" \
+            UV_CACHE_DIR="$WORKSTATION/.uv-cache" UV_PYTHON_INSTALL_DIR="$WORKSTATION/.python" \
+            RUNNER_ENVIRONMENT="$HOST" GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" \
+            bash tools/rehearse_upgrade.sh "$TARGET" "$TRACK" "$FULL"
