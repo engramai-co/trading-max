@@ -2751,10 +2751,17 @@ test("a saved account citation shows only the retained balances and discloses ex
   const saved = "retained-invest";
   const current = "current-invest";
   let expired = false;
+  let release!: () => void;
+  let received!: () => void;
+  const delay = new Promise<void>(done => { release = done; });
+  const requested = new Promise<void>(done => { received = done; });
   await page.route("**/api/backend/dashboard/lens/overview?**", route => {
     const url = new URL(route.request().url());
     const historic = url.searchParams.get("runId") === saved;
-    if (historic && expired) return route.fulfill({status:404,json:{detail:"snapshot not found"}});
+    if (historic && expired) {
+      received();
+      return delay.then(() => route.fulfill({status:404,json:{detail:"snapshot not found"}}));
+    }
     const data = backendFixture(url) as DashboardLens;
     const totalValueGbp = historic ? 21.5 : 9876.54;
     return route.fulfill({json:{...data, runId:historic ? saved : current,
@@ -2797,8 +2804,23 @@ test("a saved account citation shows only the retained balances and discloses ex
   await expect(main.locator("[data-cited-account]")).toBeFocused({timeout:3000});
 
   expired = true;
-  await page.reload();
-  await expect(main).toContainText("Cited publication unavailable");
+  const expiredResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname.endsWith("/dashboard/lens/overview") && url.searchParams.get("runId") === saved && response.status() === 404;
+  });
+  try {
+    await page.reload();
+    await requested;
+    await expect(page.locator("html")).toHaveAttribute("data-locale", "en");
+    await expect(main).toContainText("Cited account balances");
+    await expect(main).not.toContainText("£9,876.54");
+    await expect(main).not.toContainText("£21.50");
+  } finally {
+    release();
+  }
+  await expiredResponse;
+  await expect(main.locator('[data-cited-account][role="status"]')).toHaveText("Cited publication unavailable");
+  await expect(page.locator("html")).toHaveAttribute("data-locale", "en");
   await expect(main).not.toContainText("£9,876.54");
   await expect(main).not.toContainText("£21.50");
 });
