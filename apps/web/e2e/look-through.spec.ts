@@ -112,6 +112,24 @@ test.describe("look-through companies", () => {
       await expect(count).toHaveCSS("font-size", font);
       await expect(count).toHaveCSS("line-height", line);
     }
+
+    await page.setViewportSize({ width: 320, height: 844 });
+    await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+    await expect(count).toHaveCSS("font-size", "24px");
+    expect(await count.evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const number = range.getBoundingClientRect();
+      const badge = el.getBoundingClientRect();
+      return number.height > 0 && number.top >= badge.top - 1 && number.bottom <= badge.bottom + 1;
+    })).toBe(true);
+    await page.getByRole("button", { name: "Clear filters" }).press("Enter");
+    await expect(filters).toBeFocused();
+    await page.getByRole("button", { name: "Show all 60" }).press("Enter");
+    const last = page.getByRole("button", { name: /SYN60/ });
+    await last.press("Enter");
+    await page.getByRole("button", { name: "Close underlying exposure" }).tap();
+    await expect(last).toBeFocused();
   });
 
   test("the phone exposure sheet keeps its figure size at both root text scales", async ({ page }) => {
