@@ -1,0 +1,212 @@
+name: macOS runtime rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      attest:
+        description: Record a public GitHub attestation for the rehearsal manifest
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    if: &trusted >-
+      github.repository == 'engramai-co/trading-max' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_sha == github.sha
+    runs-on: macos-15
+    timeout-minutes: 35
+    outputs:
+      manifest_sha: ${{ steps.package.outputs.manifest_sha }}
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - &host
+        name: Require GitHub-hosted Apple silicon
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(uname -m)" = arm64
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: '3.12'
+      - &select
+        name: Resolve the protected release independently
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v$(cat VERSION)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(git rev-parse "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          test "v$(git show "$commit:VERSION")" = "$tag"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
+          gh release verify "$tag"
+          printf 'TAG=%s\nCOMMIT=%s\nSTEM=trading-max-%s-macos-arm64\n' "$tag" "$commit" "$tag" >> "$GITHUB_ENV"
+      - name: Verify all three published assets and source provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - "$TAG" <<'PY'
+          import json, sys
+          from pathlib import Path
+          from tools import publish_release as publisher, runtime_manifest as runtime
+
+          tag = sys.argv[1]
+          release_id, assets = runtime.release_evidence(tag, json.loads(Path("release.json").read_bytes()))
+          root = Path.cwd()
+          files = publisher.ReleaseArtifacts(*(
+              publisher._download_release_asset_by_id(runtime.REPO, release_id, assets[name], root, cwd=root)
+              for name in publisher.expected_asset_names(tag)
+          ))
+          publisher._validate_local_artifacts(tag, files)
+          PY
+          archive="trading-max-$TAG.tar.gz"
+          test "$(git get-tar-commit-id < <(gzip -dc "$archive"))" = "$COMMIT"
+          gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-release.yml" \
+            --source-ref refs/heads/main --source-digest "$COMMIT" --signer-digest "$COMMIT"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: '0.14.0'
+          enable-cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '22.22.2'
+          package-manager-cache: false
+      - name: Build from the verified source archive
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+          UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/interpreters
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/source" package
+          tar -xzf "trading-max-$TAG.tar.gz" -C "$RUNNER_TEMP/source" --strip-components 1
+          cd "$RUNNER_TEMP/source"
+          test "v$(cat VERSION)" = "$TAG"
+          uv python install 3.12 --no-bin
+          uv sync --managed-python --python 3.12 --all-packages --frozen --no-dev --no-editable
+          (cd apps/web && npm ci --ignore-scripts --no-audit --no-fund && npm run build)
+          .venv/bin/python -I "$GITHUB_WORKSPACE/tools/stage_macos_runtime.py" "$GITHUB_WORKSPACE/runtime" "$COMMIT"
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56
+        with:
+          path: runtime
+          format: spdx-json
+          output-file: package/${{ env.STEM }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Record the original archive and inventory
+        id: package
+        run: |
+          COPYFILE_DISABLE=1 tar -czf "package/$STEM.tar.gz" -C runtime .
+          python -m tools.runtime_manifest package --tag "$TAG" --commit "$COMMIT" --release release.json > manifest.json
+          echo "manifest_sha=$(shasum -a 256 manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: runtime-rehearsal-${{ github.run_attempt }}
+          path: |
+            package/
+            manifest.json
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  relocate:
+    needs: build
+    if: *trusted
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    outputs:
+      manifest: ${{ steps.check.outputs.manifest }}
+    steps:
+      - *host
+      - *checkout
+      - *python
+      - *select
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: runtime-rehearsal-${{ github.run_attempt }}
+          path: received
+      - name: Compare both files before extraction and test rejection
+        id: check
+        env:
+          MANIFEST_SHA: ${{ needs.build.outputs.manifest_sha }}
+        run: |
+          set -euo pipefail
+          test "$(shasum -a 256 received/manifest.json | cut -d' ' -f1)" = "$MANIFEST_SHA"
+          compare() {
+            python -m tools.runtime_manifest received/package --tag "$TAG" --commit "$COMMIT" \
+              --release release.json --check received/manifest.json
+          }
+          compare
+          echo "manifest=$(cat received/manifest.json)" >> "$GITHUB_OUTPUT"
+          archive="received/package/$STEM.tar.gz"
+          python -m tarfile -e "$archive" "$RUNNER_TEMP/relocated runtime" --filter data
+          printf ' ' >> "$archive"
+          if compare 2> rejection; then exit 1; fi
+          grep -F 'Runtime manifest mismatch' rejection
+      - name: Inspect native dependencies and load relocated modules
+        run: |
+          env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP" /bin/bash tools/check_macos_runtime.sh \
+            "$RUNNER_TEMP/relocated runtime" "$TAG" "$COMMIT"
+
+  attest:
+    needs: relocate
+    if: >-
+      inputs.attest && github.repository == 'engramai-co/trading-max' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.workflow_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Materialize the checked manifest only
+        env:
+          MANIFEST: ${{ needs.relocate.outputs.manifest }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -n "$MANIFEST"
+          printf '%s\n' "$MANIFEST" > manifest.json
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        id: sign
+        with:
+          subject-path: manifest.json
+          create-storage-record: false
+      - name: Verify the protected workflow and reject changed bytes
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          verify() {
+            gh attestation verify manifest.json --bundle "$BUNDLE" --repo "$GITHUB_REPOSITORY" \
+              --deny-self-hosted-runners --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/$1" \
+              --signer-digest "$GITHUB_SHA"
+          }
+          verify runtime-rehearsal.yml
+          if verify publish-release.yml; then exit 1; fi
+          printf ' ' >> manifest.json
+          if verify runtime-rehearsal.yml; then exit 1; fi

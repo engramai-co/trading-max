@@ -56,12 +56,10 @@ def check_runtime(runtime: Path, tag: str, commit: str) -> None:
         raise ValueError("Build stamp does not match the approved version and commit")
 
 
-def candidate_manifest(
-    directory: Path, tag: str, commit: str, release: dict, *, expected: bytes | None = None
-) -> bytes:
+def release_evidence(
+    tag: str, release: dict
+) -> tuple[int, dict[str, publish_release.ReleaseAsset]]:
     publish_release.validate_tag(tag)
-    if not COMMIT_SHA_RE.fullmatch(commit):
-        raise ValueError("Expected a full commit SHA")
     if (
         release.get("html_url") != f"https://github.com/{REPO}/releases/tag/{tag}"
         or release.get("immutable") is not True
@@ -86,6 +84,15 @@ def candidate_manifest(
         ):
             raise ValueError(f"Missing or invalid release digest for {asset.name}")
 
+    return release_id, assets
+
+
+def candidate_manifest(
+    directory: Path, tag: str, commit: str, release: dict, *, expected: bytes | None = None
+) -> bytes:
+    if not COMMIT_SHA_RE.fullmatch(commit):
+        raise ValueError("Expected a full commit SHA")
+    release_id, assets = release_evidence(tag, release)
     stem = f"trading-max-{tag}-{PLATFORM}"
     runtime = directory / f"{stem}.tar.gz"
     sbom = directory / f"{stem}.spdx.json"

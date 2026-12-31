@@ -191,3 +191,24 @@ Keep both evidence files outside the package directories. A match binds the
 build stamp, source release, archive and inventory bytes. It cannot establish
 signer identity, native architecture, inventory coverage or safe extraction.
 This check never installs a package or authorizes deployment.
+
+## Rehearse on hosted Apple silicon
+
+After the [manual workflow](../../.github/workflows/runtime-rehearsal.yml)
+lands on protected `main`, run `gh workflow run runtime-rehearsal.yml --ref main`.
+It selects the tag from `VERSION`. Missing immutable release evidence or
+source provenance from the regular main publisher stops the run. Do not
+change repository settings to make the rehearsal pass.
+
+Two fresh Macs build and check a one-day Actions artifact. The second Mac
+compares its manifest with a fresh release response, tests an altered archive,
+checks native libraries and loads Python and Node modules from a new path.
+It starts no services. Deployment and rollback stay unchanged.
+
+Signing defaults to off. Adding `-f attest=true` permanently records a
+[public attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+for the rehearsal manifest. Only the separate signer has OIDC and attestation
+write permissions. Its [verification](https://cli.github.com/manual/gh_attestation_verify)
+binds the protected main workflow SHA. The manifest binds the published source
+commit, which can be older. The signer also tests a different workflow name
+and changed manifest bytes.
