@@ -95,6 +95,8 @@ export function Citation({ evidence, observation, onNavigate, container, onOpenL
     if (next || !restoreAfterDismiss.current) return;
     const restore = restoreAfterDismiss.current;
     restoreAfterDismiss.current = null;
+    const active = document.activeElement;
+    if (restore === "keyboard" && active && active !== document.body && active !== record.current) return;
     dismiss(restore);
   }}>
     <PopoverTrigger ref={trigger} id={id} type="button" className={citationTriggerClass}

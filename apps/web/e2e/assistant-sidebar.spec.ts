@@ -2733,6 +2733,15 @@ test("citation previews expose verified data on hover, focus and touch", async (
     await citation.tap();
     await expect(performance).toBeHidden();
     await expect(page.getByRole("button", {name:"Close sidebar"})).toBeFocused();
+  } else {
+    await citation.press("Enter");
+    await expect(performance).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(performance.getByRole("link")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await composer.focus();
+    await expect(page.locator(".mx-citation-preview")).toHaveCount(0);
+    await expect(composer).toBeFocused();
   }
 });
 
