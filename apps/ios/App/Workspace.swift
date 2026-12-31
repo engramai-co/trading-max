@@ -17,6 +17,7 @@ final class Workspace: ObservableObject {
     private var connection: (reader: HubReader, session: HubReader.Session)?
     private var pending: Device?
     private var generation = 0
+    private var marketRequest = 0
 
     init(keychain: any SessionStore = DeviceKeychain(), send: @escaping HubReader.Transport = HubTransport.send) {
         self.keychain = keychain
@@ -145,14 +146,18 @@ final class Workspace: ObservableObject {
     func loadMarkets() async {
         guard let connection else { return }
         let attempt = generation
+        marketRequest += 1
+        let request = marketRequest
+        let result: [IndexQuote]
         do {
-            let result = try await connection.reader.markets(connection.session)
-            if attempt == generation && !Task.isCancelled { quotes = result }
+            result = try await connection.reader.markets(connection.session)
         } catch HubReader.Failure.http(401) {
             if attempt == generation { await forget(revoked: true) }
+            return
         } catch {
-            if attempt == generation && !Task.isCancelled { quotes = [] }
+            result = []
         }
+        if attempt == generation && request == marketRequest && !Task.isCancelled { quotes = result }
     }
 }
 

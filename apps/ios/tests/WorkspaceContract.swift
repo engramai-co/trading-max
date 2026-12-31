@@ -26,14 +26,17 @@ private actor MemoryStore: SessionStore {
 
 private actor PrivateWeb {
     let replies: [String: String]
-    var nextStatus: Int?
+    var nextReply: (status: Int, delayed: Bool)?
     var registrations = 0
     var reads = 0
     var paused: CheckedContinuation<Void, Never>?
 
     init(_ replies: [String: String]) { self.replies = replies }
-    func respond(_ status: Int) { nextStatus = status }
-    func resume() { paused?.resume() }
+    func respond(_ status: Int, delayed: Bool = false) { nextReply = (status, delayed) }
+    func resume() {
+        paused?.resume()
+        paused = nil
+    }
 
     func send(_ request: URLRequest) async -> HubReader.Reply {
         let url = request.url!
@@ -48,14 +51,16 @@ private actor PrivateWeb {
         }
         reads += 1
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-secret")
-        if let status = nextStatus {
-            nextStatus = nil
-            if status != 200 { return (status, Data(), nil) }
-            await withCheckedContinuation { paused = $0 }
+        let reply = nextReply
+        nextReply = nil
+        if let reply {
+            if reply.delayed { await withCheckedContinuation { paused = $0 } }
+            if reply.status != 200 { return (reply.status, Data(), nil) }
         }
         if path == "/v1/indices" {
             precondition(url.query == "scope=global")
-            return (200, Data(#"{"scope":"global","quotes":[{"index":{"id":"test","name":"Example","kind":"equity"},"level":100}]}"#.utf8), nil)
+            let level = reply?.delayed == true ? 99 : 100
+            return (200, Data(#"{"scope":"global","quotes":[{"index":{"id":"test","name":"Example","kind":"equity"},"level":\#(level)}]}"#.utf8), nil)
         }
         return (200, Data(replies[path]!.utf8), replies[path + ".tag"])
     }
@@ -125,12 +130,18 @@ func verifyWorkspace(_ replies: [String: String]) async {
     await web.respond(404)
     await app.refresh()
     guard case .portfolio = app.screen else { preconditionFailure("Did not recover") }
-    await web.respond(200)
-    let delayed = Task { await app.refresh() }
-    while await web.paused == nil { await Task.yield() }
-    app.lock()
-    await web.resume()
-    await delayed.value
+
+    func deliverLateReply(_ status: Int, _ request: @escaping @MainActor () async -> Void,
+                          after action: () async -> Void) async {
+        guard case .portfolio = app.screen else { preconditionFailure("Expected a portfolio") }
+        await web.respond(status, delayed: true)
+        let initial = Task { await request() }
+        while await web.paused == nil { await Task.yield() }
+        await action()
+        await web.resume()
+        await initial.value
+    }
+    await deliverLateReply(200, app.refresh, after: app.lock)
     guard case .locked = app.screen else { preconditionFailure("Unlocked after late reply") }
     await app.unlock()
     await app.checkSession()
@@ -149,4 +160,17 @@ func verifyWorkspace(_ replies: [String: String]) async {
     await retry.connect(hub + ":8443")
     let registrations = await web.registrations
     precondition(registrations == count + 3)
+
+    await app.connect(hub)
+    for status in [200, 503] {
+        await deliverLateReply(status, app.loadMarkets, after: app.loadMarkets)
+        precondition(app.quotes?.first?.level == 100, "Late market response replaced the refresh")
+    }
+    await deliverLateReply(200, app.loadMarkets, after: app.lock)
+    precondition(app.quotes == nil)
+    await app.unlock()
+    await deliverLateReply(401, app.loadMarkets, after: app.loadMarkets)
+    guard case .revoked = app.screen else { preconditionFailure("Ignored market revocation") }
+    let saved = await store.load()
+    precondition(saved == nil && app.quotes == nil)
 }
