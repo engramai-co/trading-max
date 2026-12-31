@@ -1,4 +1,4 @@
-import { previewCitation } from "./citation-preview";
+import { dismissCitation, previewCitation } from "./citation-preview";
 import earlyClose from "../tests/fixtures/market-early-close.json";
 import listingRefusal from "../tests/fixtures/listing-prices-unavailable.json";
 import AxeBuilder from "@axe-core/playwright";
@@ -426,10 +426,10 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       await expect(line).toContainText(phrase);
       await previewCitation(page, line.getByRole("button"));
       await expect(preview.locator(".mx-citation-fact")).toContainText(phrase);
-      await page.keyboard.press("Escape");
-      await expect(preview).toBeHidden();
+      await dismissCitation(page);
     }
     await composer.fill("Which sessions followed?");
+    await expect(page.getByRole("button", {name:language === "zh" ? "发送" : "Send", exact:true})).toBeEnabled();
     const next = page.waitForRequest(r => new URL(r.url()).pathname.endsWith("/assistant/chat"));
     await composer.press("Enter");
     expect((await next).postDataJSON().context).toEqual(handoff);
