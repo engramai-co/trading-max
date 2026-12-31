@@ -110,6 +110,14 @@ publish while the full browser suite runs.
   the affected project after comparing both platforms. The default local
   config includes both tags.
 
+Desktop shards use Chromium’s headless shell. Mobile shards need WebKit
+and the same Chromium shell for native PDF tests. Linux reports system
+packages and browser downloads in separate steps. On Azure runners, the install
+step gives the image’s existing HTTPS Ubuntu mirrors priority over the
+Azure mirror. A fast index request does not predict package download
+speed. The Azure mirror remains a fallback. A private mount leaves the
+runner’s mirror list and signing keys unchanged.
+
 Check the install, build and test step durations separately in each Mac job.
 The test log lists individual attempts and durations. A pass on retry still
 fails the job. To check the mobile market error and MaxAI keyboard handoff

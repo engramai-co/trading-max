@@ -331,6 +331,9 @@ jobs:
         run: >-
           uv run python tools/run_ci_pytest.py
           --label "Backend tests (eval)"
+          --shard-index 1
+          --shard-count 1
+          --parallel-pair
           --durations=25
           -- hub/api/tests/test_assistant_suite_a.py
           hub/api/tests/test_assistant_suite_b.py
@@ -580,12 +583,34 @@ jobs:
       - *upgrade-uv
       - *upgrade-python
       - *upgrade-sync
-      - name: Install browser dependencies
+      - name: Install preview dependencies
         run: |
           uv pip install --no-deps time-machine==2.19.0
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-          apps/web/node_modules/.bin/playwright install --with-deps chromium webkit
-          sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
+      - name: Install browser system dependencies
+        run: |
+          mirrors=/etc/apt/apt-mirrors.txt
+          install='
+            apps/web/node_modules/.bin/playwright install-deps chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
+            sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
+          '
+          if [[ -f "$mirrors" ]] && grep -qF 'http://azure.archive.ubuntu.com/ubuntu/' "$mirrors" &&
+            grep -qF 'https://archive.ubuntu.com/ubuntu/' "$mirrors"; then
+            echo 'Prefer the Ubuntu archive for this install, keeping Azure as a fallback.'
+            sudo unshare --mount --propagation private bash -ec '
+              copy=$(mktemp)
+              sed "/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1\$/priority:4/" "$1" > "$copy"
+              chmod 644 "$copy"
+              mount --bind "$copy" "$1"
+              rm "$copy"
+              shift
+              exec "$@"
+            ' apt "$mirrors" runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" bash -ec "$install"
+          else
+            bash -ec "$install"
+          fi
+      - name: Install browser binaries
+        run: apps/web/node_modules/.bin/playwright install --only-shell chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
       - name: Build and test with only loopback networking
         run: |
           sudo unshare --net bash -ec '

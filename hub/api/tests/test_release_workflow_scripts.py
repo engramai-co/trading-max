@@ -541,6 +541,53 @@ def test_workflow_concurrency_groups_avoid_cancelling_main_and_release_runs():
     }
 
 
+@pytest.mark.parametrize("host", ["azure", "aws", "no_archive", "no_list"])
+def test_browser_packages_prefer_the_hosted_ubuntu_archive_only_for_azure(tmp_path, host):
+    script = step_script("ci.yml", "Install browser system dependencies")
+    script = script.replace("/etc/apt/apt-mirrors.txt", "apt-mirrors.txt")
+    script = script.replace("${{ matrix.project == 'mobile' && 'webkit' || '' }}", "webkit")
+    first = "us-east-2.ec2" if host == "aws" else "azure"
+    original = f"http://{first}.archive.ubuntu.com/ubuntu/\tpriority:1\n"
+    if host != "no_archive":
+        original += "https://archive.ubuntu.com/ubuntu/\tpriority:2\n"
+    original += "https://security.ubuntu.com/ubuntu/\tpriority:3\n"
+    source = tmp_path / "apt-mirrors.txt"
+    if host != "no_list":
+        source.write_text(original)
+    commands = {
+        "sudo": 'exec "$@"',
+        "unshare": '[[ "$1 $2 $3" == "--mount --propagation private" ]]; shift 3; exec "$@"',
+        "mount": '[[ "$1 $3" == "--bind apt-mirrors.txt" ]]; cat "$2" > mounted',
+        "runuser": '[[ "$1 $3" == "-u --" ]]; shift 3; exec "$@"',
+        "apps/web/node_modules/.bin/playwright": 'echo "$@"',
+        "apt-get": 'echo "$@"; exit 42',
+    }
+    for name, command in commands.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/bash\nset -e\n{command}\n")
+        path.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", "-ec", script],
+        cwd=tmp_path,
+        env={**os.environ, "PATH": f"{tmp_path}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 42, result.stderr
+    assert result.stdout.splitlines()[-2:] == [
+        "install-deps chromium webkit",
+        "install -y fonts-inter fonts-noto-cjk poppler-utils",
+    ]
+    if host != "no_list":
+        assert source.read_text() == original
+    mounted = tmp_path / "mounted"
+    if host == "azure":
+        assert mounted.read_text() == original.replace("priority:1", "priority:4")
+    else:
+        assert not mounted.exists()
+
+
 def test_ci_required_covers_every_pr_job_and_only_allows_path_skips():
     ci = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     jobs = ci["jobs"]
@@ -744,7 +791,12 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         step for step in eval_job["steps"] if step.get("name") == "Core API test suite"
     )
     assert other_core == {**core_suite_step, "env": {"CORE_SHARD": "2"}}
-    eval_text = "\n".join(step.get("run", "") for step in eval_job["steps"])
+    eval_step = next(
+        step for step in eval_job["steps"] if step.get("name") == "Assistant eval gate test suite"
+    )
+    assert eval_step["if"] == core_suite_step["if"]
+    eval_text = eval_step["run"]
+    assert "--shard-index 1 --shard-count 1 --parallel-pair" in eval_text
     assert "tools/run_ci_pytest.py" in eval_text
     assert "--durations=25" in eval_text
     assert "hub/api/tests/test_assistant_suite_a.py" in eval_text
