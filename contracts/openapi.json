@@ -2358,6 +2358,19 @@
             "default": null,
             "title": "Reasoning"
           },
+          "requestId": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Requestid"
+          },
           "routeId": {
             "anyOf": [
               {
@@ -34763,6 +34776,9 @@
               }
             },
             "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` and `data-turn-outcome` chunks."
+          },
+          "409": {
+            "description": "The conversation is busy or the request already completed. For assistant_request_completed, reload the conversation."
           },
           "422": {
             "content": {

@@ -75,6 +75,7 @@ class AssistantChatRequest(ApiModel, extra="allow"):
     trigger: Literal["submit-message", "regenerate-message"]
     messages: list[AssistantChatMessage]
     message_id: str | None = None
+    request_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     context: ChatContext | None = None
     route_id: str | None = None
     reasoning: AssistantReasoning | None = None
@@ -102,7 +103,10 @@ class AssistantChatStream(StreamingResponse):
         200: {
             "model": MaxAIBlockEvent | TurnOutcomeEvent | dict[str, Any],
             "description": "Vercel AI SDK UI message stream (SSE) including `data-maxai-block` and `data-turn-outcome` chunks.",
-        }
+        },
+        409: {
+            "description": "The conversation is busy or the request already completed. For assistant_request_completed, reload the conversation."
+        },
     },
 )
 async def assistant_chat(

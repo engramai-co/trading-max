@@ -738,7 +738,9 @@ def test_upstream_error_text_never_reaches_the_client(tmp_path):
 def test_an_approval_resumes_in_a_fresh_process(tmp_path):
     stream, _ = answer_after_tool("save_note", '{"text":"hi"}')
     app, _ = make_app(tmp_path, stream)
-    first = TestClient(app).post("/v1/assistant/chat", json=user_turn("chat4", "u1", "save hi"))
+    first = TestClient(app).post(
+        "/v1/assistant/chat", json={**user_turn("chat4", "u1", "save hi"), "requestId": "save"}
+    )
     request = next(c for c in events(first.text) if c["type"] == "tool-approval-request")
     call = next(c for c in events(first.text) if c["type"] == "tool-input-available")
 
@@ -746,6 +748,7 @@ def test_an_approval_resumes_in_a_fresh_process(tmp_path):
     approve = {
         "trigger": "submit-message",
         "id": "chat4",
+        "requestId": "save",
         "messages": [
             {
                 "id": "a1",

@@ -6,6 +6,7 @@ import {
   beginTurnAttempt,
   failureCode,
   pairConversationTurns,
+  retryRequestId,
   settleTurnAttempt,
   shouldRestoreDraftOnStop,
   stopTurnAttempt,
@@ -194,6 +195,20 @@ describe("recoverable interruption and per-turn terminal state", () => {
     expect(turnAnnouncementText(completed.announcement!, en)).toBe(
       "Response ready.",
     );
+  });
+
+  it("reuses the request only for an interrupted replacement of the same user turn", () => {
+    const started = beginTurnAttempt(INITIAL_TURN_STORE, {
+      userMessageId: "u1", attemptId: 1, requestId: "original", prompt: "Question",
+      requestContext: {}, turnContext: { page: "analytics" }, card: null,
+    });
+    const disconnected = settleTurnAttempt(started, {
+      attemptId: 1, assistantMessage: null, isAbort: false, isDisconnect: true, isError: true,
+      sawFinish: false, sawAbort: false, snapshotId: "pinned",
+    }).store.turns.u1;
+    expect(retryRequestId(disconnected, "u1")).toBe("original");
+    expect(retryRequestId(disconnected, undefined)).toBeUndefined();
+    expect(retryRequestId({ ...disconnected, status: "completed" }, "u1")).toBeUndefined();
   });
 
   it("keeps the original publication and verified lines through a rate-limited retry", () => {

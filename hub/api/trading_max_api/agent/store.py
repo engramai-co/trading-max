@@ -256,6 +256,18 @@ class SqliteConversationStore(ConversationStore):
     async def read_entry(self, entry_id: str) -> ConversationEntry:
         return await asyncio.to_thread(self._db_read_entry, entry_id)
 
+    async def request_completed(self, key: str) -> bool:
+        return await asyncio.to_thread(self._db_request_completed, key)
+
+    def _db_request_completed(self, key: str) -> bool:
+        with self._database.read() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM assistant_conversation_entries WHERE json_valid(entry_json) "
+                "AND json_extract(entry_json, '$.message.metadata.replay_key') = ? LIMIT 1",
+                (key,),
+            ).fetchone()
+        return row is not None
+
     async def read_history(
         self, head_id: str | None, *, limit: int | None = None
     ) -> list[ConversationEntry]:
