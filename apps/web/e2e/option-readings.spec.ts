@@ -241,9 +241,46 @@ test.describe("option and rating charts read through the reading card", () => {
     test("fees round-trip through copy and cut", async ({ page }) => {
       const fee = await openPayoffEditor(page);
       const premium = page.getByRole("textbox", { name: /^Assumed premium/ });
+      page.on("console", message => {
+        if (message.text().startsWith("SYNTHETIC")) console.log(message.text());
+      });
+      await fee.evaluate((field: HTMLInputElement) => {
+        const h = window as typeof window & { releaseFixtureTimers: () => void };
+        const set = window.setTimeout;
+        const clear = window.clearTimeout;
+        const queued = new Map<number, () => void>();
+        let held = 0;
+        window.setTimeout = ((action: TimerHandler, ms?: number, ...args: unknown[]) => {
+          if (document.activeElement === field && field.value === "1234" && ms === 0 && typeof action === "function") {
+            const id = set(() => {}, 29000);
+            held++;
+            queued.set(id, () => action(...args));
+            return id;
+          }
+          return set(action, ms, ...args);
+        }) as typeof window.setTimeout;
+        window.clearTimeout = (id) => {
+          if (typeof id === "number") queued.delete(id);
+          clear(id);
+        };
+        h.releaseFixtureTimers = () => {
+          window.setTimeout = set;
+          window.clearTimeout = clear;
+          for (const [id, action] of queued) {
+            clear(id);
+            action();
+          }
+          console.log("SYNTHETIC held", held, "released", queued.size);
+        };
+        field.addEventListener("copy", () => console.log("SYNTHETIC full", field.selectionStart === 0 && field.selectionEnd === 4), {once:true});
+        field.addEventListener("paste", e => console.log("SYNTHETIC previous", e.clipboardData?.getData("text/plain") === "1,25"), {once:true});
+      });
       await fee.fill("1234");
       await expect(fee).toHaveValue("1234");
+      await fee.blur();
+      await fee.focus();
       await fee.press("ControlOrMeta+A");
+      await page.evaluate(() => (window as typeof window & { releaseFixtureTimers: () => void }).releaseFixtureTimers());
       await fee.press("ControlOrMeta+C");
       await fee.fill("0");
       await fee.press("ControlOrMeta+A");
