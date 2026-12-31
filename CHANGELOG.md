@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.11] - 2026-12-31
+
+### Fixed
+
+- Show a note in printed research when monthly seasonality data for the displayed summary has not arrived. Keep prior revisions out of the PDF.
+
 ## [1.107.10] - 2026-12-31
 
 ### Fixed
