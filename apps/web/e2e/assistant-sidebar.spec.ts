@@ -1569,7 +1569,7 @@ test("mixed historical event replies retain their published dates and citations"
         expect(Object.fromEntries(args)).toMatchObject({snapshotId:historicalEvents.snapshot_id,
           calendarEventId:row.evidence_id, event:kind === "ex_dividend" ? "exDividend" : kind, ticker:row.ticker});
       }
-      await page.keyboard.press("Escape");
+      await dismissCitation(page);
     }
     if (process.env.ASSISTANT_SCREENSHOTS) await page.screenshot({path:join(process.env.ASSISTANT_SCREENSHOTS,info.project.name+"-historical-dates-"+index+".png")});
   }
@@ -2845,7 +2845,7 @@ for (const [locale, word, open, metrics] of [
     for (const [index, metric] of metrics.entries()) {
       await expect(sources.nth(index)).toHaveAccessibleName(new RegExp("^" + word + ".*" + metric),{timeout:3000});
       await expect(await previewCitation(page, sources.nth(index))).toHaveAccessibleName(new RegExp("^" + open + ".*" + metric));
-      await page.keyboard.press("Escape");
+      await dismissCitation(page);
     }
   });
 }
