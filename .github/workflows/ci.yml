@@ -589,29 +589,23 @@ jobs:
           npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
       - name: Install browser system dependencies
         run: |
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          azure=
-          if [[ -f "$sources" ]]; then
-            azure=$(sed -nE 's#^URIs: (https?://azure\.archive\.ubuntu\.com/ubuntu)/?$#\1#p' "$sources" | head -n 1)
-          fi
-          probe() {
-            curl -qfs --max-time 6 --range 0-2097151 -o /dev/null \
-              "$1/dists/$(lsb_release -cs)/universe/binary-amd64/Packages.xz"
-          }
+          mirrors=/etc/apt/apt-mirrors.txt
           install='
             apps/web/node_modules/.bin/playwright install-deps chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
             sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
           '
-          if [[ -n "$azure" ]] && ! probe "$azure" && probe https://archive.ubuntu.com/ubuntu; then
-            echo 'Using the Ubuntu archive for browser packages in a private mount namespace.'
+          if [[ -f "$mirrors" ]] && grep -qF 'http://azure.archive.ubuntu.com/ubuntu/' "$mirrors" &&
+            grep -qF 'https://archive.ubuntu.com/ubuntu/' "$mirrors"; then
+            echo 'Prefer the Ubuntu archive for this install, keeping Azure as a fallback.'
             sudo unshare --mount --propagation private bash -ec '
               copy=$(mktemp)
-              sed -E "s#^URIs: https?://azure\.archive\.ubuntu\.com/ubuntu/?\$#URIs: https://archive.ubuntu.com/ubuntu#" "$1" > "$copy"
+              sed "/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1\$/priority:4/" "$1" > "$copy"
+              chmod 644 "$copy"
               mount --bind "$copy" "$1"
               rm "$copy"
               shift
               exec "$@"
-            ' apt "$sources" runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" bash -ec "$install"
+            ' apt "$mirrors" runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" bash -ec "$install"
           else
             bash -ec "$install"
           fi
