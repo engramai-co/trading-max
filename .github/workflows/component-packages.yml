@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Run both revocation paths on a simulated iPhone
+      - name: Prepare the simulator and build the simulator tests
         shell: bash
         run: |
           set -euo pipefail
@@ -26,7 +26,7 @@ jobs:
             | select(.key | capture("SimRuntime[.]iOS-(?<major>[0-9]+)") | (.major | tonumber) >= 17)
             | .value[] | select(.name | startswith("iPhone ")) | .udid
           )')"
-          set -euo pipefail
+          xcrun simctl bootstatus "$iphone" -b
           root="$(mktemp -d "$RUNNER_TEMP/phone-revocation.XXXXXX")"
           cp -R apps/ios "$root/ios"
           entry="$root/ios/App/TradingMax.swift"
@@ -37,10 +37,16 @@ jobs:
           cat tools/PhoneRevocationFixture.swift >> "$entry"
           cp tools/PhoneRevocationTests.swift "$root/ios/App/UITests/SamplePortfolioTests.swift"
           cd "$root/ios"
-          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax \
-            -destination "platform=iOS Simulator,id=$iphone" \
-            -derivedDataPath "$root/DerivedData" -resultBundlePath "$root/phone.xcresult" \
-            -parallel-testing-enabled NO -only-testing:TradingMaxUITests/PhoneRevocationTests test | tee "$root/result.txt"
+          printf 'IOS_SIMULATOR=%s\nIOS_ROOT=%s\n' "$iphone" "$root" >> "$GITHUB_ENV"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$iphone" -derivedDataPath "$root/DerivedData" build-for-testing
+      - name: Run both 60-second checks on the booted simulator
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$IOS_ROOT"
+          cd "$root/ios"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$root/DerivedData" -resultBundlePath "$root/phone.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -parallel-testing-enabled NO -only-testing:TradingMaxUITests/PhoneRevocationTests test-without-building | tee "$root/result.txt"
           for view in Overview Holdings; do
             grep -Fq "phone tab=$view phase=visible" "$root/result.txt"
             grep -Fq "phone tab=$view phase=hidden" "$root/result.txt"
