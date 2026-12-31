@@ -229,12 +229,16 @@ def test_yahoo_budget_precision_retention_and_security_filter():
     dated = headline({**story["content"], "pubDate": "2026-11-17"})
     assert dated["date"] == "2026-11-17" and dated["instant"] is None
     assert refresh_news(first, ["TEST"], NOW + timedelta(hours=2), Budget(), lambda _: []) == first
-    later = refresh_news(
-        first, ["TEST"], NOW + timedelta(hours=8), Budget(), lambda _: [{"title": "undated"}]
-    )
+    expired = NOW + timedelta(days=366)
+    later = refresh_news(first, ["TEST"], expired, Budget(), lambda _: [{"title": "undated"}])
     assert later["securities"]["TEST"]["items"] == row["items"]
     assert later["securities"]["TEST"]["as_of"] == row["as_of"]
     assert later["securities"]["TEST"]["error"]
+    assert refresh_news(later, ["TEST"], expired, Budget(), lambda _: []) == later
+    retry = expired + timedelta(hours=6)
+    merged = refresh_news(later, ["TEST"], retry, Budget(), lambda _: [])
+    assert merged["securities"]["TEST"]["items"] == []
+    assert merged["securities"]["TEST"]["as_of"] == retry.isoformat()
     cached = {
         "TEST": {
             "asOf": NOW.isoformat(),
@@ -253,7 +257,7 @@ def test_yahoo_budget_precision_retention_and_security_filter():
         {}, ["TEST"], NOW, Budget(), lambda _: pytest.fail("duplicate fetch"), financials=cached
     )
     assert (
-        reused["securities"]["TEST"]["items"][0]["title"] == "Cached headline" and len(calls) == 2
+        reused["securities"]["TEST"]["items"][0]["title"] == "Cached headline" and len(calls) == 3
     )
 
 

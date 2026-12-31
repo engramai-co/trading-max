@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
 from trading_max.analytics.day_attribution import (
     AccountDayAttribution,
     PositionContribution,
@@ -171,6 +172,25 @@ def test_london_midnight_decides_the_day_in_summer_time():
         None, {"A": _account("2026-09-01T23:30:00Z", ("NVDA", "1", "150.00"))}
     )
     assert attribution.day.isoformat() == "2026-09-02"
+
+
+@pytest.mark.parametrize(
+    ("before", "midnight", "friday", "monday"),
+    [
+        ("2026-03-29T22:59:59Z", "2026-03-29T23:00:00Z", "2026-03-27", "2026-03-30"),
+        ("2026-10-25T23:59:59Z", "2026-10-26T00:00:00Z", "2026-10-23", "2026-10-26"),
+    ],
+)
+def test_london_midnight_after_dst_change_opens_only_accounts_observed_on_monday(
+    before, midnight, friday, monday
+):
+    weekend, _ = update_day_attribution(None, _two_accounts(before, "100", before, "50"))
+    assert weekend.day.isoformat() == friday
+    _, day = update_day_attribution(_saved(weekend), _two_accounts(midnight, "110", before, "50"))
+    assert day.day.isoformat() == monday
+    assert set(day.accounts) == {"A"}
+    assert day.accounts["A"].since == day.accounts["A"].as_of == datetime.fromisoformat(midnight)
+    assert _contributions(day) == {"NVDA": Decimal("0")}
 
 
 def test_unreconciled_positions_neither_open_nor_attribute_an_account():

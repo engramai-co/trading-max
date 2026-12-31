@@ -221,6 +221,16 @@ def test_cfd_stage_publishes_typed_realised_proxy_artifacts(tmp_path: Path) -> N
     assert any("excludes open-position MTM" in warning for warning in nav_ref.quality.warnings)
 
 
+def test_isolated_cfd_import_requires_account_nav_from_first_sync(tmp_path: Path) -> None:
+    state_root = tmp_path / "state"
+    artifacts = ContentAddressedArtifactStore(tmp_path / "artifacts")
+    CfdImportStore(state_root).import_bytes("synthetic.csv", _stage_csv())
+
+    with pytest.raises(StageExecutionError) as exc:
+        CfdAccountStage(state_root, artifacts).run(_context(scope="cfd"))
+    assert exc.value.code == "account.cfd_nav_dependency_missing"
+
+
 def test_isolated_cfd_stage_reuses_latest_immutable_account_nav(tmp_path: Path) -> None:
     state_root = tmp_path / "state"
     artifacts = ContentAddressedArtifactStore(state_root / "artifacts")

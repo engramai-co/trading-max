@@ -1605,6 +1605,16 @@ def daily_csv_result(bound, text):
     )
 
 
+@pytest.mark.parametrize("rows", ["", "2026-03-30,100,100,,1\n"])
+def test_daily_returns_need_two_observations(bound, rows):
+    reading = daily_csv_result(
+        bound, "Date,SyntheticNAVGBP,ExternalFlowGBP,DailyReturn,TWRWealth\n" + rows
+    )
+    assert reading["status"] == "unavailable"
+    assert reading["quality"]["reason_code"] == "daily_twr_endpoints_missing"
+    assert reading["data"] is None
+
+
 def test_withdrawal_and_redeposit_do_not_rank_undefined_daily_returns(bound):
     reading = daily_csv_result(
         bound,
