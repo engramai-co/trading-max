@@ -15,8 +15,12 @@ export type NoteDraft = {
 
 export type NoteDraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-const DRAFT_PREFIX = "tm-research-note-draft:";
+export const noteDraftPrefix = "tm-research-note-draft:";
 const memoryDrafts = new Map<string, string | null>();
+
+export function clearMemoryNoteDrafts() {
+  memoryDrafts.clear();
+}
 
 export function emptyNoteDraft(): NoteDraft {
   return {
@@ -57,7 +61,7 @@ export function isNoteDraftDirty(draft: NoteDraft, baseline: NoteDraft): boolean
 }
 
 export function noteDraftKey(ticker: string, noteId?: string): string {
-  return `${DRAFT_PREFIX}${encodeURIComponent(ticker.trim().toUpperCase())}:${encodeURIComponent(noteId || "new")}`;
+  return `${noteDraftPrefix}${encodeURIComponent(ticker.trim().toUpperCase())}:${encodeURIComponent(noteId || "new")}`;
 }
 
 function browserStorage(): NoteDraftStorage | null {

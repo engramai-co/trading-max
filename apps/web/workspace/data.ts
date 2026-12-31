@@ -112,12 +112,17 @@ export function isReadTimeout(error: unknown) {
   return error instanceof Error && (error.name === "TimeoutError" ||
     error instanceof ApiError && (error.status === 408 || error.status === 504));
 }
+export const sessionCheckEvent = "tm-session-check";
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch("/api/backend" + path, {
     cache: "no-store",
     ...init,
   });
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(sessionCheckEvent));
+    }
     const payload = await response.json().catch(() => null);
     const detail = object(payload).detail;
     throw new ApiError(
