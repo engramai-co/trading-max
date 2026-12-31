@@ -35,6 +35,7 @@ import { useAssistant, type RoleCard } from "./context";
 import {
   captureReadingAnchor,
   focusAssistantControl,
+  focusTranscriptOnJump,
   handoffCompletedStatusFocus,
   handoffRetryFocus,
   restoreReadingAnchor,
@@ -1343,7 +1344,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
       userScrolledUpRef.current = false;
       retryPauseFollowRef.current = false;
       setRetryHandoffHold(false);
-      focusAssistantControl(scroller.current);
+      focusTranscriptOnJump(scroller.current, pendingSettleAnchorRef);
     }}>
       <ArrowDown size={16} aria-hidden="true" />{t("跳到最新消息", "Jump to latest")}
     </ThreadPrimitive.ScrollToBottom>
