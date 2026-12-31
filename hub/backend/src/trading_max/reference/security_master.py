@@ -22,7 +22,7 @@ from typing import Literal, Protocol
 
 from pydantic import Field
 
-from trading_max.domain import DomainModel
+from trading_max.domain.contracts import DomainModel, SecurityListingRecord
 
 from .venues import listing_mic, local_venue_symbol, shared_venue
 
@@ -69,20 +69,6 @@ class SecurityDescriptor(DomainModel):
     share_class_figi: str = ""
     country: str | None = None
     industry: str | None = None
-
-
-class SecurityListingRecord(DomainModel):
-    """One exchange listing observed for an economic issuer."""
-
-    ticker: str = Field(min_length=1)
-    exchange: str = ""
-    mic: str = ""
-    isin: str = ""
-    figi: str = ""
-    composite_figi: str = ""
-    share_class_figi: str = ""
-    source: str
-    as_of: str = ""
 
 
 class SecurityEntityRecord(DomainModel):
