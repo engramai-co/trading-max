@@ -646,7 +646,7 @@ function ReviewHighlights({
           const body = (
             <>
               <span className="[grid-area:title] [font-size:12px] leading-[1.9] text-muted-foreground phone-viewport:text-(length:--mx-text-label) phone-viewport:leading-[1.5] phone-viewport:font-medium">{card.title}</span>
-              <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:min-w-0 phone-viewport:max-w-full phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
+              <span className="mx-highlight-figure contents phone-viewport:ml-auto phone-viewport:flex phone-viewport:flex-wrap phone-viewport:justify-end phone-viewport:min-w-0 phone-viewport:max-w-full phone-viewport:items-center phone-viewport:gap-(--mx-space-items)">
                 <strong className="[grid-area:subject] [font-size:13px] font-[550] [overflow-wrap:anywhere] group-hover/highlight:text-link phone-viewport:text-right phone-viewport:font-semibold">{card.label}</strong>
                 <span className={cn(
                   "[grid-area:value] shrink-0 whitespace-nowrap [font-size:24px] leading-[1.4] tracking-[-0.6px]",

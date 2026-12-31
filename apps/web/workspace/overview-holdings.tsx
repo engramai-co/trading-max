@@ -92,14 +92,14 @@ const ledgerLink = cn(
 );
 const ledgerDot = "mx-ledger-dot size-2 shrink-0 rounded-full bg-(--mx-dot) data-rest:bg-allocation-rest";
 const ledgerDate = "mx-ledger-date [display:var(--mx-ledger-date-display,inline-block)] me-[var(--mx-ledger-date-gap,6px)]";
-const ledgerPhoneGroup = "mx-ledger-phone-group phone-viewport:[.mx-ledger-phone-group+&]:mt-(--mx-space-items)";
+const ledgerPhoneGroup = "mx-ledger-phone-group phone-viewport:@container/ledger phone-viewport:[.mx-ledger-phone-group+&]:mt-(--mx-space-items)";
 const ledgerListHeading = cn(
   "mx-ledger-list-heading phone-viewport:m-[0_0_var(--mx-space-tight)_18px] phone-viewport:flex phone-viewport:items-baseline phone-viewport:justify-between phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:text-muted-foreground",
   "phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:m-0 phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:text-[length:var(--mx-text-body)] phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:font-semibold phone-viewport:[&_:is(h3,.mx-ledger-group-name)]:text-foreground",
 );
 const ledgerPhoneColumns = "phone-viewport:ml-[18px] phone-viewport:grid phone-viewport:grid-cols-4 phone-viewport:gap-(--mx-space-group)";
 const ledgerListHead = cn(
-  "mx-ledger-list-head", ledgerPhoneColumns,
+  "mx-ledger-list-head", ledgerPhoneColumns, "phone-viewport:@max-[15.5rem]/ledger:hidden",
   "phone-viewport:[border-bottom:1px_solid_var(--border)] phone-viewport:pb-(--mx-space-group) phone-viewport:text-[length:var(--mx-text-label)] phone-viewport:leading-[1.5] phone-viewport:text-muted-foreground",
   "phone-viewport:[&_span]:break-keep phone-viewport:[&_span]:wrap-anywhere",
 );
@@ -111,7 +111,8 @@ const ledgerItemHead = cn(
   "phone-viewport:[&>:is(.mx-instrument,span:not(.mx-ledger-dot))]:flex-1 phone-viewport:[&>:is(.mx-instrument,span:not(.mx-ledger-dot))]:min-w-0",
   "phone-viewport:[&>strong]:text-[length:var(--mx-text-body)] phone-viewport:[&>strong]:font-semibold phone-viewport:[&>strong]:tabular-nums",
 );
-const ledgerReadings = cn(ledgerPhoneColumns, "phone-viewport:mt-(--mx-space-tight) phone-viewport:mb-0");
+const ledgerReadings = cn(ledgerPhoneColumns, "phone-viewport:mt-(--mx-space-tight) phone-viewport:mb-0 phone-viewport:@max-[15.5rem]/ledger:grid-cols-2");
+const ledgerTerm = "sr-only @max-[15.5rem]/ledger:not-sr-only wrap-anywhere text-(length:--mx-text-label) text-muted-foreground";
 const ledgerReading = "phone-viewport:m-0 phone-viewport:flex phone-viewport:flex-wrap phone-viewport:items-baseline phone-viewport:gap-x-[4px] phone-viewport:gap-y-[2px] phone-viewport:text-[length:var(--mx-text-body)] phone-viewport:whitespace-nowrap phone-viewport:tabular-nums";
 
 function point(angle: number, radius: number) {
@@ -334,7 +335,7 @@ export function OverviewHoldings({
                           </Link>
                           <dl className={ledgerReadings}>
                             {columns.map(({ key, label }) => <div key={key}>
-                              <dt className="sr-only">{key === "day" ? dayLabel(row.dayDate ?? ledger.columnDay) : label}</dt>
+                              <dt className={ledgerTerm}>{key === "day" ? dayLabel(row.dayDate ?? ledger.columnDay) : label}</dt>
                               <dd className={ledgerReading}>
                                 {key === "day" && row.dayDate && <Tag tone="warn">{dayLabel(row.dayDate)}</Tag>}
                                 {cells[key]}
@@ -422,10 +423,10 @@ function LedgerSizingSample() {
           <ol role="list" className={ledgerList}>{samples.map((tagged, index) => <li key={index} className={ledgerItem} data-probe-tagged={tagged || undefined}>
             <span className={ledgerItemHead}><i className={ledgerDot} />{instrument}<strong>0</strong></span>
             <dl className={ledgerReadings}>
-              <div><dt className="sr-only">0</dt><dd className={ledgerReading}>
+              <div><dt className={ledgerTerm}>0</dt><dd className={ledgerReading}>
                 {tagged && <Tag tone="warn">{t("11月19日", "19 Nov")}</Tag>}<span>+1.00%</span>
               </dd></div>
-              {Array.from({ length: 3 }, (_, cell) => <div key={cell}><dt className="sr-only">0</dt><dd className={ledgerReading}>0</dd></div>)}
+              {Array.from({ length: 3 }, (_, cell) => <div key={cell}><dt className={ledgerTerm}>0</dt><dd className={ledgerReading}>0</dd></div>)}
             </dl>
           </li>)}</ol>
         </div>)}
