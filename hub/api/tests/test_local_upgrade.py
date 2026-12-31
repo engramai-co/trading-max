@@ -124,13 +124,24 @@ def _configure_isolated_repo(repo: Path) -> None:
 
 def _free_ports(count: int = 2) -> list[int]:
     """Bind simultaneous loopback sockets so the OS assigns distinct free ports."""
+    claims = os.environ.get("TRADING_MAX_CI_PORT_CLAIMS")
     sockets: list[socket.socket] = []
+    ports: list[int] = []
     try:
-        for _ in range(count):
+        while len(ports) < count:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.bind(("127.0.0.1", 0))
             sockets.append(sock)
-        return [int(sock.getsockname()[1]) for sock in sockets]
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+            if claims:
+                try:
+                    (Path(claims) / f"port-{port}").touch(exist_ok=False)
+                except FileExistsError:
+                    if len(sockets) >= count + 16:
+                        raise RuntimeError("Could not claim distinct upgrade ports") from None
+                    continue
+            ports.append(port)
+        return ports
     finally:
         for sock in sockets:
             sock.close()

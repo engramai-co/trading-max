@@ -842,7 +842,7 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
     assert "continue-on-error" not in macos
     mac_command = macos["steps"][-1]["run"]
     assert "tools/run_ci_pytest.py" in mac_command
-    assert "--shard-index ${{ matrix.shard }} --shard-count 4" in mac_command
+    assert "--shard-index ${{ matrix.shard }} --shard-count 4 --parallel-pair" in mac_command
     assert mac_command.endswith("-- hub/api/tests/test_local_upgrade.py")
 
     aggregator = jobs["backend"]
@@ -1052,13 +1052,32 @@ def test_run_ci_pytest_shards_partition_deterministically_and_writes_step_summar
     assert "test_boom" in fail_summary_text
 
 
+def test_upgrade_ports_retry_claimed_numbers_only_in_paired_runs(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from .test_local_upgrade import _free_ports
+
+    probe = Mock()
+    probe.getsockname.side_effect = [("127.0.0.1", n) for n in (51000, 51000, 51001, 51000)]
+    monkeypatch.setattr("socket.socket", Mock(return_value=probe))
+    monkeypatch.setenv("TRADING_MAX_CI_PORT_CLAIMS", str(tmp_path))
+    assert _free_ports(1) == [51000]
+    assert _free_ports(1) == [51001]
+    monkeypatch.delenv("TRADING_MAX_CI_PORT_CLAIMS")
+    assert _free_ports(1) == [51000]
+    assert probe.close.call_count == 4
+
+
 @pytest.mark.parametrize("failure", [-1, 0, 2])
 def test_ci_parallel_pair_propagates_either_failure_and_both_summaries(tmp_path, failure):
     sample = tmp_path / "test_pair.py"
     sample.write_text(
+        "import os\n"
+        "from pathlib import Path\n"
         "import pytest\n"
         "@pytest.mark.parametrize('n', range(8))\n"
         "def test_lane(n, tmp_path):\n"
+        "    assert Path(os.environ['TRADING_MAX_CI_PORT_CLAIMS']).resolve() == tmp_path.parents[2]\n"
         "    assert n % 2 == 0\n"
         f"    assert n != {failure}\n"
     )
@@ -1101,13 +1120,12 @@ def test_new_upgrade_cases_preserve_existing_shard_assignments(count):
         for shard in range(1, count + 1):
             positions = run_ci_pytest.select_shard_positions(nodeids, shard, count)
             assert positions == sorted(positions)
-            if count == 3:
-                pair = [
-                    pos
-                    for index in (shard, shard + count)
-                    for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * 2)
-                ]
-                assert sorted(pair) == positions
+            pair = [
+                pos
+                for index in (shard, shard + count)
+                for pos in run_ci_pytest.select_shard_positions(nodeids, index, count * 2)
+            ]
+            assert sorted(pair) == positions
             shards.append([nodeids[i] for i in positions])
         assert Counter(case for shard in shards for case in shard) == Counter(nodeids)
         return shards
