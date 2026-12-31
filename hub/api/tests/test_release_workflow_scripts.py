@@ -744,7 +744,12 @@ def test_ci_splits_backend_jobs_and_preserves_backend_pytest_aggregator():
         step for step in eval_job["steps"] if step.get("name") == "Core API test suite"
     )
     assert other_core == {**core_suite_step, "env": {"CORE_SHARD": "2"}}
-    eval_text = "\n".join(step.get("run", "") for step in eval_job["steps"])
+    eval_step = next(
+        step for step in eval_job["steps"] if step.get("name") == "Assistant eval gate test suite"
+    )
+    assert eval_step["if"] == core_suite_step["if"]
+    eval_text = eval_step["run"]
+    assert "--shard-index 1 --shard-count 1 --parallel-pair" in eval_text
     assert "tools/run_ci_pytest.py" in eval_text
     assert "--durations=25" in eval_text
     assert "hub/api/tests/test_assistant_suite_a.py" in eval_text
