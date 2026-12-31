@@ -79,6 +79,10 @@ Only finite, positive nominal closes can value a holding or advance its last clo
 - **Target downside deviation for Sortino** — [`hub/backend/src/trading_max/analytics/performance.py`](../../hub/backend/src/trading_max/analytics/performance.py) (`calculate_performance`) computes downside deviation relative to zero excess return (the risk-free MAR) once at least `2` intervals exist, using `sqrt(sum(min(excess_i, 0.0)**2) / len(excess))` (population denominator `N`, not `N - 1`), so repeated equal losses (e.g. `-2%`, `-2%`, `-2%`) retain positive risk.
 - **No revival of suppressed return chains** — When the cash-flow-aware NAV producer emits a `PerformanceStatus` other than `''` or `'eligible'`, [`hub/backend/src/trading_max/application/performance_stages.py`](../../hub/backend/src/trading_max/application/performance_stages.py) (`_series`) computes `net_external_flows` across all rows first; if `_performance_suppressed(rows)` is true, it truncates `rows` to the final row and blanks `TWRWealth`.
 
+### Offline journal and monthly checks
+
+Keep the [Invest and ISA journal](../architecture/portfolio-and-broker.md#offline-invest-and-isa-journal) outside the live NAV pipeline. Replay its opening evidence and original transactions through each statement cutoff. Keep closing balances and independent marks outside the replay inputs so neither can force agreement. Check every native balance before attributing a GBP difference to prices. Two synthetic closes exercise the comparison and isolated recovery, without establishing elapsed observation time or approving a change of source.
+
 ## Consequences
 
 - Persistent FX caches hold only finalized UTC daily closes. Native ledgers remain available during provider outages and report missing conversions through `missing_event_ids`.

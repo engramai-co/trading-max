@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.105.0] - 2026-12-31
+
+### Added
+
+- Compare the offline Invest and ISA journal against two consecutive monthly statements or at least fourteen consecutive days of observations. The comparison requires aligned cutoffs and independent prices, reports mismatches separately for each account, and leaves the live portfolio reader unchanged.
+
 ## [1.104.0] - 2026-12-31
 
 ### Fixed
