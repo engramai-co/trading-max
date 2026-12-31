@@ -1645,7 +1645,9 @@ finally:
 PY
   local holder_pid="$!"
   local i=0
-  while [[ ! -f "$ready_file" ]]; do
+  local status=""
+  until [[ -f "$ready_file" ]] && IFS= read -r status <"$ready_file"; do
+    status=""
     if ! kill -0 "$holder_pid" 2>/dev/null; then
       break
     fi
@@ -1656,10 +1658,6 @@ PY
     fi
     sleep 0.05
   done
-  local status=""
-  if [[ -f "$ready_file" ]]; then
-    status="$(tr -d '[:space:]' <"$ready_file" 2>/dev/null || true)"
-  fi
   if [[ "$status" != "OK" ]]; then
     local err_msg=""
     if [[ -f "$err_file" ]]; then
