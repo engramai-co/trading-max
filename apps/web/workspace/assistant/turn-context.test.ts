@@ -43,6 +43,14 @@ describe("per-turn assistant context resolution and formatting", () => {
     );
   });
 
+  it("distinguishes all benchmarks from the full period without changing the selection", () => {
+    const selection = { page: "analytics", scope: "invest", range: "ALL", benchmark: "ALL" };
+    const { requestContext, turnContext } = resolveTurnTarget(null, "analytics", "", "Europe/London", selection);
+    expect(formatTurnContext(turnContext, "zh", "Europe/London", NOW)).toBe("收益与风险 · 投资账户 · 全部 · 全部基准");
+    expect(formatTurnContext(turnContext, "en", "Europe/London", NOW)).toBe("Performance · Invest · All · All benchmarks");
+    expect(requestContext).toMatchObject(selection);
+  });
+
   it("resolves and formats page scope, range, research lens, ticker, and selected date windows", () => {
     const analytics = resolveTurnTarget(null, "analytics", "scope=invest&range=1D&benchmark=VOO", "Europe/London",
       { page: "analytics", scope: "isa", range: "3M", benchmark: "QQQ" });
