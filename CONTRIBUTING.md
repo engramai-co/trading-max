@@ -125,6 +125,14 @@ uv run python tools/check_changelog_entry.py --expected "$(tr -d '[:space:]' < V
 
 CI runs the four macOS upgrade shards when the local installer, upgrade tests, sharding or GitHub configuration changes, when the scope is uncertain, or on a full manual run. Ubuntu covers cross-platform cases.
 
+Run `gh workflow run source-install.yml --ref main` to check the
+[source installation](docs/installation/local-installation.md) on three GitHub-hosted
+Macs. Each job uses a fresh home and a null keyring. Timing covers checkout, tool
+setup, the full non-interactive install, `doctor` and the foreground server's
+Settings page and setup JSON. Expect a healthy worker and `not_ready` before the
+first snapshot. Verify login services, browser use, provider sign-in, first sync
+and broker totals in person on a Mac.
+
 For a release, verify both workflows on the same candidate commit. These runs cover the five Linux browser shards and both Mac-specific layout groups without repeating backend checks or macOS upgrades. Neither can publish. A failed or flaky test fails its shard.
 
 ```bash
