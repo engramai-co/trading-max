@@ -473,16 +473,23 @@ test("Markets loading milestone waits for the US heat and contribution data", as
     return route.fulfill({ json: backendFixture(new URL(route.request().url()), true) });
   });
   const read = () => page.evaluate(() => (window as Window & { __loadingBenchmark?: { result: Sample } }).__loadingBenchmark?.result);
+  const map = page.getByRole("group", { name: /全球市场地图|World market map/ });
+  const us = map.getByRole("link").and(page.locator('[data-market="us"]'));
   try {
+    const contribution = page.waitForRequest("**/api/backend/indices/global-contribution");
     await page.goto("/sectors");
-    await expect(page.locator('.mx-global-map [data-market="us"] .tm-world-shape')).toBeVisible();
+    await contribution;
+    await expect(map).toHaveCount(1);
+    await expect(us).toHaveCount(1);
+    await expect(us.locator(".tm-world-shape")).toBeVisible();
     await expect.poll(async () => (await read())?.firstContent).toBeGreaterThan(0);
     expect((await read())?.charts).toBeNull();
   } finally {
     release();
   }
-  await expect(page.locator('.mx-global-map [data-market="us"]')).toHaveAttribute("data-tone", "up");
-  await expect(page.locator('.mx-global-rows [data-market="us"] .mx-global-bar i')).toBeVisible();
+  await expect(us).toHaveAttribute("data-tone", "up");
+  await expect(page.locator('.mx-global-rows [data-market="us"] .mx-global-bar[data-tone="up"] > i')).toBeVisible();
+  await expect(page.locator(".mx-global-map")).toHaveCount(1);
   await expect.poll(async () => (await read())?.charts).toBeGreaterThan(0);
 });
 
