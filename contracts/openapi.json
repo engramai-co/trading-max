@@ -1242,6 +1242,19 @@
               }
             ]
           },
+          "recoveryPointAgeSeconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Age of the last verified backup capture at evaluatedAt.",
+            "title": "Recoverypointageseconds"
+          },
           "retentionDays": {
             "default": 90,
             "minimum": 1.0,

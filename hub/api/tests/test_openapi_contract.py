@@ -303,6 +303,7 @@ def test_openapi_models_read_only_admin_diagnostics_contract() -> None:
         "evaluatedAt",
         "evaluationStatus",
         "backupConfigured",
+        "recoveryPointAgeSeconds",
         "retentionDays",
         "cursor",
         "activeIssues",

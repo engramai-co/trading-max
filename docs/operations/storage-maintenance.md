@@ -32,6 +32,16 @@ keeps the last complete result and retries after an hour. The dashboard marks
 directory readings over eight hours old. No paths, file contents or names
 are sent. This measurement does not run the budget census or delete files.
 
+## Verified recovery points
+
+`/admin/v1/state` reports `recoveryPointAgeSeconds` at `evaluatedAt`. The
+backup policy provider must supply the capture time of a verified copy and
+its successful completion time. A missing or out-of-order pair keeps the
+previous capture aging in memory. After restart the provider must report
+the latest verified pair again. Disabled backups and unknown captures
+return `null`. The default installation has no scheduled backup provider.
+Directory sizes and local upgrade copies do not establish recovery coverage.
+
 ## Installation budget census
 
 Default budget: `5,000,000,000` bytes (override with `TRADING_MAX_STORAGE_BUDGET_BYTES`, minimum `100_000_000`). Measures both `fileBytes` and `allocatedBytes`, deduplicates hard links by `(st_dev, st_ino)` and skips directory symlinks. Includes live state, retained releases, `backups`, `legacyBackups` (`--legacy-backups`, default `~/Backups/Trading Max`), `logs` (`--logs-root`, default `~/Library/Logs/Trading Max`) and unclassified service files.

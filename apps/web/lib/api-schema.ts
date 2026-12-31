@@ -2343,6 +2343,11 @@ export interface components {
             installationSize?: components["schemas"]["InstallationSize"] | null;
             performance?: components["schemas"]["Performance"] | null;
             /**
+             * Recoverypointageseconds
+             * @description Age of the last verified backup capture at evaluatedAt.
+             */
+            recoveryPointAgeSeconds?: number | null;
+            /**
              * Retentiondays
              * @default 90
              */
