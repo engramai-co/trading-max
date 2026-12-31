@@ -28,10 +28,13 @@ always select full checks. Run the four macOS upgrades for local deployment,
 upgrade tests, sharding, GitHub configuration, unrecognized top-level paths
 and uncertain baselines. Manual CI and `ci:full` select them too.
 
-Linux runs core API tests, assistant evaluations and upgrades in pairs of
-isolated pytest processes. For job i of N, the processes take shards i and
-i + N out of 2N. The single evaluation step covers both halves. Either
-failure fails the job. The macOS workers stay sequential.
+Linux runs core API tests and assistant evaluations in pairs of isolated
+pytest processes. Linux and macOS run upgrades the same way. For job i of N,
+the processes take shards i and i + N out of 2N. The single evaluation step
+covers both halves. Either failure fails the job. Before releasing a probe
+socket, upgrade tests claim its port by exclusively creating a file in the
+pair’s temporary directory. Claims last until both processes finish so the
+other process cannot reuse a port during a service restart.
 
 Main preserves all thirteen named jobs for tag recovery. It always reruns
 repository and package checks, database compatibility, admin, operations,
@@ -60,10 +63,10 @@ Publication always rebuilds and verifies the release assets.
 
 For upgrades, the [pytest runner](../../tools/run_ci_pytest.py) uses CRC32 of
 each full node ID, including parameters, to select one of three Linux or
-four Mac shards. We chose the seed by replaying historical test durations
-to reduce the longest shard. Keep it fixed so adding a case leaves others
-in place. Core API tests alternate by sorted ID across the core and eval
-jobs. Every selected shard must pass. Default manual CI runs every suite.
+four Mac shards. Use the same seed for both platforms. We replayed test
+durations across six Linux and eight Mac processes to reduce the longest
+wait in each pair. Keep the seed fixed as cases are added. Core API tests
+alternate by sorted ID across the core and eval jobs. Every selected shard must pass. Default manual CI runs every suite.
 The opt-in `e2e_only` manual run has its own concurrency group, no release
 path and no PR gate.
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hub.api.tests.deployment_isolation_drill import rehearse
 from tools import deployment_isolation as isolation
 
 
@@ -123,3 +124,17 @@ def test_state_canary_requires_a_readable_service_file_and_denied_runner_open(
 def test_state_canary_refuses_symlinks(canary):
     canary.symlink_to(canary.parent)
     assert isolation.main(["service", "service", "--check-canary"]) == 1
+
+
+def test_service_preserves_the_marker_and_pointer_across_cutover(tmp_path, capsys):
+    service = tmp_path / "service"
+    rehearse(service, "install")
+    marker = capsys.readouterr().out.strip()
+    assert marker
+    with pytest.raises(AssertionError, match="wrong identity"):
+        rehearse(service, "runner")
+    rehearse(service, "switch")
+    assert capsys.readouterr().out.strip() == marker
+    assert len(list((service / "Services/trading-max/releases").iterdir())) == 2
+    rehearse(service, "verify")
+    assert capsys.readouterr().out.strip() == marker

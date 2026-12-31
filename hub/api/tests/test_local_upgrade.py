@@ -124,13 +124,24 @@ def _configure_isolated_repo(repo: Path) -> None:
 
 def _free_ports(count: int = 2) -> list[int]:
     """Bind simultaneous loopback sockets so the OS assigns distinct free ports."""
+    claims = os.environ.get("TRADING_MAX_CI_PORT_CLAIMS")
     sockets: list[socket.socket] = []
+    ports: list[int] = []
     try:
-        for _ in range(count):
+        while len(ports) < count:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.bind(("127.0.0.1", 0))
             sockets.append(sock)
-        return [int(sock.getsockname()[1]) for sock in sockets]
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+            if claims:
+                try:
+                    (Path(claims) / f"port-{port}").touch(exist_ok=False)
+                except FileExistsError:
+                    if len(sockets) >= count + 16:
+                        raise RuntimeError("Could not claim distinct upgrade ports") from None
+                    continue
+            ports.append(port)
+        return ports
     finally:
         for sock in sockets:
             sock.close()
@@ -3899,7 +3910,8 @@ def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
         check=True,
         timeout=90,
     )
-    _wait_ready(api_port, web_port)
+    previous, _ = _wait_ready(api_port, web_port)
+    previous_pid = int(previous["worker"]["pid"])
 
     _git("checkout", "--detach", "refs/tags/v1.97.17", cwd=checkout)
     (checkout / "VERSION").write_text("1.97.28\n", encoding="utf-8")
@@ -3920,12 +3932,12 @@ def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
         "now = datetime.now(UTC)\n"
         'with sqlite3.connect(os.path.join(sr, "trading_max.db")) as conn:\n'
         "    conn.execute(\n"
-        '        "UPDATE worker_heartbeats SET status = ?, last_seen_at = ?, started_at = ?, pid = 999999",\n'
-        '        ("idle", now.isoformat(), (now - timedelta(seconds=30)).isoformat()),\n'
+        '        "UPDATE worker_heartbeats SET status = ?, last_seen_at = ?, started_at = ? WHERE pid = ?",\n'
+        '        ("idle", now.isoformat(), (now - timedelta(seconds=30)).isoformat(), PREVIOUS_PID),\n'
         "    )\n"
         "    conn.commit()\n"
         "'\n"
-        "exec /bin/sleep 60\n",
+        "exec /bin/sleep 60\n".replace("PREVIOUS_PID", str(previous_pid)),
         encoding="utf-8",
     )
     _git(
@@ -3953,7 +3965,7 @@ def test_verify_services_rejects_live_sleep_worker_with_stale_recent_heartbeat(
         timeout=90,
     )
     assert fail_worker.returncode != 0
-    assert "worker heartbeat" in fail_worker.stderr
+    assert "worker heartbeat" in fail_worker.stderr, fail_worker.stderr
     assert "Rollback to v1.97.17 succeeded" in fail_worker.stderr
     assert (checkout / "VERSION").read_text(encoding="utf-8").strip() == "1.97.17"
     ready_rb, web_rb = _wait_ready(api_port, web_port)

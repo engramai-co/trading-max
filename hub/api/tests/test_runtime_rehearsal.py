@@ -60,6 +60,13 @@ def test_signing_is_opt_in_and_never_runs_candidate_code():
     for name in ("build", "relocate"):
         assert jobs[name]["runs-on"] == "macos-15"
         assert set(jobs[name]["permissions"].values()) == {"read"}
+    isolation = jobs["isolation"]
+    assert isolation["runs-on"] == "ubuntu-24.04"
+    assert isolation.get("permissions", workflow["permissions"]) == {"contents": "read"}
+    assert "needs" not in isolation
+    assert [step["uses"].split("@")[0] for step in isolation["steps"] if "uses" in step] == [
+        "actions/checkout"
+    ]
     signer = jobs["attest"]
     assert signer["needs"] == "relocate" and jobs["relocate"]["needs"] == "build"
     assert "inputs.attest" in signer["if"]

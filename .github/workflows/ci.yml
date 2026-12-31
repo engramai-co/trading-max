@@ -466,6 +466,7 @@ jobs:
           --durations=25
           --shard-index ${{ matrix.shard }}
           --shard-count 4
+          --parallel-pair
           -- hub/api/tests/test_local_upgrade.py
 
   backend:

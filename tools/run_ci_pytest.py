@@ -15,7 +15,7 @@ from zlib import crc32
 
 import pytest
 
-UPGRADE_SHARD_SEED = 2098
+UPGRADE_SHARD_SEED = 19999
 
 
 @dataclass
@@ -295,7 +295,11 @@ def run_pair(parsed: argparse.Namespace, args: list[str], summary: Path | None) 
             ]
             with (lane / "log").open("wb") as log:
                 return subprocess.run(  # noqa: S603
-                    command, stdout=log, stderr=subprocess.STDOUT, check=False
+                    command,
+                    env={**os.environ, "TRADING_MAX_CI_PORT_CLAIMS": tmp},
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    check=False,
                 ).returncode
 
         with ThreadPoolExecutor(max_workers=2) as pool:

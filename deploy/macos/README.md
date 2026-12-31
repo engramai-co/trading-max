@@ -68,6 +68,14 @@ The service must be able to open its regular marker both times. Only a
 permission denial passes the runner check. Neither account reads the contents.
 Remove the marker as the service user after the rehearsal.
 
+The [hosted rehearsal](#rehearse-on-hosted-apple-silicon) also runs an independent
+Linux `isolation` job. In one offline container, UID 12001 opens a synthetic
+marker, switches between empty release directories and restores the original
+`app` link. UID 12002 must be denied both the marker and the link before and
+after the switch and rollback. The service checks the marker's device and
+inode across both probes. This tests filesystem permissions only. The Mac
+login checks and live deployment rehearsal remain required.
+
 Before any authorized change to production, record the following in private.
 
 1. Verify the runner process UID, no elevation or writable service tools, and
