@@ -940,6 +940,7 @@ for (const { rootFontSize, scale } of [
     expect(retryProbe.finalHeight).toBeLessThan(retryProbe.heightBefore - 20);
     expect(retryProbe.excessBlankPx).toBeLessThanOrEqual(1);
 
+    await page.evaluate(() => { Object.assign(window, { armed: true }); });
     let streamIdx = 2;
     let expectedTurns = 1;
     for (let i = 0; i < 6; i++) {
@@ -981,17 +982,21 @@ for (const { rootFontSize, scale } of [
     }
     expect(await transcript.evaluate(node => node.scrollHeight > node.clientHeight + 40)).toBe(true);
 
+    await page.waitForFunction(() => typeof (window as unknown as {releaseReading?: unknown}).releaseReading === "function");
     const jumpButton = panel.locator(".mx-assistant-jump");
-    if (await jumpButton.isEnabled()) {
-      await jumpButton.click();
-    } else {
-      await transcript.evaluate(node => {
-        node.scrollTop = node.scrollHeight;
-      });
-    }
-    await expect.poll(() =>
-      transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop),
-    ).toBeLessThanOrEqual(4);
+    await expect(jumpButton).toBeEnabled();
+    const distance = () => transcript.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+    const initial = await distance();
+    await jumpButton.click();
+    await expect.poll(distance).toBeLessThanOrEqual(4);
+    const clicked = await distance();
+    await page.evaluate(() => (window as unknown as {releaseReading: () => void}).releaseReading());
+    await expect.poll(() => panel.locator(".mx-turn-assistant").last().locator("[data-turn-body]").evaluate(node => (node as HTMLElement).style.minHeight)).toBe("");
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    const ended = await distance();
+    console.log("SYNTHETIC dimensions", initial, clicked, ended);
+    expect(initial).toBeGreaterThan(40);
+    expect(ended).toBeLessThanOrEqual(4);
 
     await input.fill("贴底跟随验证回合");
     await expect(panel.locator(".mx-assistant-send")).toBeEnabled();
