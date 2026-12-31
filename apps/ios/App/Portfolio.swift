@@ -10,7 +10,7 @@ struct Overview: View {
             if let account {
                 Section {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Invest and ISA").foregroundStyle(.secondary)
+                        Text("Portfolio value").foregroundStyle(.secondary)
                         Text(account.totalValueGbp, format: pounds).font(.largeTitle.bold())
                     }
                     .accessibilityElement(children: .combine)

@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 final class Workspace: ObservableObject {
     enum Screen {
-        case locked, connect, revoked, invalidAddress, cannotConnect, loading, unavailable
+        case locked, connect, revoked, invalidAddress, cannotConnect, cannotSave, loading, unavailable
         case portfolio(HubReader.Portfolio)
     }
 
@@ -14,6 +14,7 @@ final class Workspace: ObservableObject {
     private let keychain: any SessionStore
     private let send: HubReader.Transport
     private var connection: (reader: HubReader, session: HubReader.Session)?
+    private var pending: Device?
     private var generation = 0
 
     init(keychain: any SessionStore = DeviceKeychain(), send: @escaping HubReader.Transport = HubTransport.send) {
@@ -24,6 +25,7 @@ final class Workspace: ObservableObject {
     func lock() {
         generation += 1
         connection = nil
+        pending = nil
         quotes = nil
         refreshing = false
         screen = .locked
@@ -44,20 +46,31 @@ final class Workspace: ObservableObject {
     }
 
     func connect(_ address: String) async {
+        if case .loading = screen { return }
         guard let hub = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let reader = try? HubReader(hub: hub, viaWeb: true, send: send)
         else { screen = .invalidAddress; return }
         let attempt = generation
         screen = .loading
         do {
-            let session = try await reader.enroll()
+            let device: Device
+            if let pending, pending.hub.host?.lowercased() == hub.host?.lowercased(),
+               (pending.hub.port ?? 443) == (hub.port ?? 443) {
+                device = pending
+            } else {
+                pending = nil
+                let session = try await reader.enroll()
+                guard attempt == generation else { return }
+                device = Device(hub: hub, session: session)
+                pending = device
+            }
+            try await keychain.save(device)
             guard attempt == generation else { return }
-            try await keychain.save(Device(hub: hub, session: session))
-            guard attempt == generation else { return }
-            connection = (reader, session)
+            pending = nil
+            connection = (reader, device.session)
             await refresh()
         } catch {
-            if attempt == generation { screen = .cannotConnect }
+            if attempt == generation { screen = pending == nil ? .cannotConnect : .cannotSave }
         }
     }
 

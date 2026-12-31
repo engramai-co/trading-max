@@ -93,7 +93,8 @@ struct ReaderView: View {
                             switch workspace.screen {
                             case .revoked: Text("Your session ended. Connect again to register this iPhone.")
                             case .invalidAddress: Text("Enter the private HTTPS web address without a path or credentials.")
-                            case .cannotConnect: Text("Couldn’t connect. Check the address and make sure your iPhone has a passcode.")
+                            case .cannotConnect: Text("Couldn’t connect. Check the Hub address.")
+                            case .cannotSave: Text("Couldn’t save the session in Keychain. Check your iPhone passcode and try again.")
                             default: EmptyView()
                             }
                         }

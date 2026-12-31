@@ -2,8 +2,17 @@ import Foundation
 
 private actor MemoryStore: SessionStore {
     var device: Device?
+    private var failures: Int
+
+    init(failures: Int = 0) { self.failures = failures }
     func load() -> Device? { device }
-    func save(_ device: Device) { self.device = device }
+    func save(_ device: Device) throws {
+        if failures > 0 {
+            failures -= 1
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        self.device = device
+    }
     func clear() { device = nil }
 }
 
@@ -11,6 +20,7 @@ private actor PrivateWeb {
     let replies: [String: String]
     var nextStatus: Int?
     var registrations = 0
+    var reads = 0
     var paused: CheckedContinuation<Void, Never>?
 
     init(_ replies: [String: String]) { self.replies = replies }
@@ -28,6 +38,7 @@ private actor PrivateWeb {
             registrations += 1
             return (201, Data(replies["registration"]!.utf8), nil)
         }
+        reads += 1
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-secret")
         if let status = nextStatus {
             nextStatus = nil
@@ -44,7 +55,7 @@ private actor PrivateWeb {
 
 @MainActor
 func verifyWorkspace(_ replies: [String: String]) async {
-    let store = MemoryStore()
+    let store = MemoryStore(failures: 2)
     let web = PrivateWeb(replies)
     let app = Workspace(keychain: store) { await web.send($0) }
     let hub = "https://hub.example.test"
@@ -52,6 +63,9 @@ func verifyWorkspace(_ replies: [String: String]) async {
         await app.connect(invalid)
         guard case .invalidAddress = app.screen else { preconditionFailure("Accepted an unexpected root") }
     }
+    let untrusted = Workspace(keychain: store) { _ in throw URLError(.serverCertificateUntrusted) }
+    await untrusted.connect(hub)
+    guard case .cannotConnect = untrusted.screen else { preconditionFailure("Accepted an untrusted Hub") }
     let redirect = URL(string: "https://other.example.test/api/ios/v1/snapshots/latest")!
     let source = URL(string: hub + "/api/ios/v1/snapshots/latest")!
     let session = URLSession(configuration: .ephemeral)
@@ -59,6 +73,14 @@ func verifyWorkspace(_ replies: [String: String]) async {
     HubTransport().urlSession(session, task: session.dataTask(with: source), willPerformHTTPRedirection: response,
                               newRequest: URLRequest(url: redirect)) { precondition($0 == nil) }
     session.invalidateAndCancel()
+    for address in [hub, hub + ":443/"] {
+        await app.connect(address)
+        guard case .cannotSave = app.screen else { preconditionFailure("Expected a Keychain retry") }
+        let device = await store.load()
+        let count = await web.registrations
+        let reads = await web.reads
+        precondition(device == nil && count == 1 && reads == 0)
+    }
     await app.connect(hub)
     await app.loadMarkets()
     precondition(app.quotes?.first?.level == 100)
@@ -85,4 +107,12 @@ func verifyWorkspace(_ replies: [String: String]) async {
     let device = await store.load()
     let count = await web.registrations
     precondition(device == nil && count == 1)
+
+    let retry = Workspace(keychain: MemoryStore(failures: 3)) { await web.send($0) }
+    await retry.connect(hub)
+    await retry.connect(hub + ":8443")
+    retry.lock()
+    await retry.connect(hub + ":8443")
+    let registrations = await web.registrations
+    precondition(registrations == count + 3)
 }

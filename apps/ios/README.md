@@ -1,8 +1,8 @@
 # Trading Max for iPhone
 
 Open [TradingMax.xcodeproj](TradingMax.xcodeproj/project.pbxproj) in Xcode with
-Swift 6. The internal app targets iPhone on iOS 16.4 or later. It reads Invest
-and ISA totals, searchable positions and global indices. Pull to refresh.
+Swift 6. The internal app targets iPhone on iOS 16.4 or later. It shows the
+portfolio value, searchable positions and global indices. Pull to refresh.
 Expanding a position shows its cost, quantity, profit or loss and weight
 when available. There are no trading, settings, broker sync or push controls.
 
@@ -17,7 +17,10 @@ No direct Hub fallback or HTTP redirect is allowed.
 
 Connect registers the phone once via `POST /api/ios/v1/device-sessions`.
 The [Keychain item](App/Device.swift) binds the origin to that session,
-requires a passcode and user presence and stays on this device. The app sends
+requires a passcode and user presence and stays on this device. If saving
+fails, retrying the same origin reuses the pending session in memory. No
+portfolio is requested until saving succeeds. Locking or connecting to a
+different origin discards the pending session. The app sends
 the iOS marker and the device bearer on reads. [ADR-0140](../../docs/adr/0140-device-sessions.md)
 grants every device the same rights. The app and native route restrict the
 operations available here.
