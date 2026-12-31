@@ -25,6 +25,7 @@ Fresh local installations start scheduled collection disabled. Three Settings sc
 - **Account state & intraday history (`live` / `intraday`):** broker-value anchor every `600` s (210-day retention).
 - **Performance calculations (`performance`):** daily NAV/performance replay every `1800` s (`skip_sync=True`).
 - **Research & daily reconciliation (`research`):** runs at `full_refresh_times` (default `06:30, 12:00, 17:30, 22:30` `Europe/London`). At `daily_reconciliation_time` (default `22:30`, required to be in `full_refresh_times`), the scheduler submits scope **`all`** (`skip_sync=False`, `trigger="reconciliation"`).
+  When London (`XLON`) or New York (`XNYS`) closes early, the scheduler adds one research refresh per affected market an hour after its close. Each reuses the broker snapshot (`skip_sync=True`) and can trigger [automatic analysis](durable-job-runtime.md#snapshot-publication-and-crash-recovery). Fixed runs take priority. An extra run expires at the next fixed slot or four hours after the close, whichever comes first.
 
 Manual scopes: `all`, `accounts`, `research`, `cfd`, plus `live`/`intraday`/`performance`.
 

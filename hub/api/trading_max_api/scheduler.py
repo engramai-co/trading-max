@@ -1,4 +1,4 @@
-"""Schedule idempotent full-refresh jobs at configured local times."""
+"""Schedule research refreshes and daily broker reconciliation."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from collections.abc import Callable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Protocol
 from zoneinfo import ZoneInfo
+
+from trading_max.research.calendar import exchange_session_windows
 
 from .job_errors import JobConflict
 from .models import JobRecord, NightlySchedule
@@ -105,7 +107,7 @@ class NightlyScheduler:
                 return record
         return None
 
-    def _latest_due_slot(self, now: datetime) -> datetime | None:
+    def _latest_due_slot(self, now: datetime) -> datetime:
         due = [slot for slot in self._slots_for_day(now.date()) if slot <= now]
         if due:
             return due[-1]
@@ -117,8 +119,27 @@ class NightlyScheduler:
             return upcoming[0]
         return self._slots_for_day(now.date() + timedelta(days=1))[0]
 
+    def _next_run(self, now: datetime) -> datetime:
+        latest = self._latest_due_slot(now)
+        if self._attempt_for(latest) is None:
+            return latest
+        upcoming = self._next_future_slot(now)
+        if self.reconciliation_time is None:
+            return upcoming
+
+        today = now.astimezone(UTC).date()
+        through = upcoming.astimezone(UTC).date()
+        for venue in ("XLON", "XNYS"):
+            for session in exchange_session_windows(venue, today, through):
+                if not session.early_close or now >= session.close_at + timedelta(hours=4):
+                    continue
+                slot = (session.close_at + timedelta(hours=1)).astimezone(self.zone)
+                if latest < slot < upcoming and (slot > now or self._attempt_for(slot) is None):
+                    upcoming = slot
+        return upcoming
+
     def first_due_at(self, enrolled_at: datetime) -> datetime:
-        """Return the first scheduled UTC slot strictly after ``enrolled_at``."""
+        """Use the first configured slot after enrollment for freshness deadlines."""
 
         return self._next_future_slot(enrolled_at.astimezone(self.zone)).astimezone(UTC)
 
@@ -150,11 +171,7 @@ class NightlyScheduler:
             )
 
         now = self._now().astimezone(self.zone)
-        latest_due = self._latest_due_slot(now)
-        if latest_due is not None and self._attempt_for(latest_due) is None:
-            next_run = now
-        else:
-            next_run = self._next_future_slot(now)
+        next_run = max(now, self._next_run(now))
         return NightlySchedule(
             enabled=True,
             timezone=self.timezone_name,
@@ -168,8 +185,8 @@ class NightlyScheduler:
         if not self.enabled:
             return 3600.0
         now = self._now().astimezone(self.zone)
-        scheduled = self._latest_due_slot(now)
-        if scheduled is not None and self._attempt_for(scheduled) is None:
+        scheduled = self._next_run(now)
+        if scheduled <= now:
             try:
                 legacy = self.reconciliation_time is None
                 reconciliation = self.reconciliation_time == scheduled.time()
@@ -187,8 +204,7 @@ class NightlyScheduler:
                 return 30.0
             return 30.0
 
-        next_run = self._next_future_slot(now)
-        return max(1.0, min((next_run - now).total_seconds(), 3600.0))
+        return max(1.0, min((scheduled - now).total_seconds(), 3600.0))
 
     def _run(self) -> None:
         while not self._stop.is_set():
