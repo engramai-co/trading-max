@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.10] - 2026-12-31
+
+### Fixed
+
+- Keep phone holdings, review amounts and settings actions within the screen at enlarged text sizes. The signed amount can wrap without losing its first character.
+
 ## [1.107.9] - 2026-12-31
 
 ### Fixed
