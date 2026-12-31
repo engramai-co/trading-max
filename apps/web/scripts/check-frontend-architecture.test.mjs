@@ -14,13 +14,17 @@ import {
 const calculation = "lib/portfolio/calculate.ts";
 
 test("follows dynamic portfolio dependencies through shared re-exports to transport code", () => {
-  for (const request of ['fetch("/synthetic")', 'globalThis.fetch("/synthetic")', 'new WebSocket(url)', 'window["fetch"]("/synthetic")']) {
+  for (const request of [
+    'fetch("/synthetic")', 'globalThis.fetch("/synthetic")', 'new WebSocket(url)', 'window["fetch"]("/synthetic")',
+    'globalThis.fetch.bind(globalThis)', 'fetch.call(globalThis, url)', 'fetch.apply(globalThis, [url])',
+    '(fetch as typeof fetch)(url)',
+  ]) {
     const sources = new Map([
       [calculation, 'export async function load() { return import("@/lib/" + "bridge"); }'],
       ["lib/bridge.ts", 'export * from "./transport";'],
       ["lib/transport.ts", `export const request = () => ${request};`],
     ]);
-    assert.deepEqual(findPortfolioViolations(sources), ["Transport in pure portfolio dependency: lib/transport.ts"]);
+    assert.deepEqual(findPortfolioViolations(sources), ["Transport in pure portfolio dependency: lib/transport.ts"], request);
   }
 });
 
@@ -48,7 +52,8 @@ test("allows pure portfolio cycles and type-only dependencies", () => {
       'import type { State } from "@/workspace/data";',
       'export { type Request } from "../transport";',
       'type Result = typeof import("external");',
-      'export const load = () => import("../pure");',
+      'export const load = () => import("../pure" as const);',
+      'export const maximum = (values: number[]) => Math.max.apply(null, values);',
     ].join("\n")],
     ["lib/pure/index.ts", 'export * from "../portfolio/calculate";'],
   ]);
@@ -63,6 +68,7 @@ test("forbids static, type-only, re-exported, dynamic and CommonJS UI imports", 
     ['export { Modal as Dialog } from "@mantine/core";', "@mantine/core"],
     ['export * from "@phosphor-icons/web";', "@phosphor-icons/web"],
     ['import(`@mantine/notifications`);', "@mantine/notifications"],
+    ['import("@mantine/core" as const);', "@mantine/core"],
     ['type Mod = typeof import("@mantine/notifications");', "@mantine/notifications"],
     ['require("@mantine/core");', "@mantine/core"],
     ['require(`@phosphor-icons/react/dist/ssr`);', "@phosphor-icons/react/dist/ssr"],
