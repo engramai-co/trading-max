@@ -1097,7 +1097,8 @@ test.describe("market index layer", () => {
     const inspection = page.locator("#mx-global-inspection");
     const row = page.locator('.mx-global-row[data-market="jp"]');
     await expect(row).toBeVisible();
-    await japan.locator(".mx-global-label-phone .mx-global-hit").tap();
+    const japanHit = japan.locator(".mx-global-label-phone .mx-global-hit");
+    await japanHit.tap();
     const openJapan = inspection.locator("a");
     await expect(openJapan).toBeVisible();
     await expect(inspection).toHaveAttribute("data-below-map", "true");
@@ -1126,7 +1127,9 @@ test.describe("market index layer", () => {
     }
     await test.step("One tap on Japan's contribution row opens the market", async () => {
       await expect(inspection).toHaveAttribute("data-below-map", "true");
+      await japanHit.tap();
       await row.scrollIntoViewIfNeeded();
+      await expect(japan).toHaveAttribute("aria-expanded", "true");
       const documentTop = () => row.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
       const beforePress = await documentTop();
       await row.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true });
