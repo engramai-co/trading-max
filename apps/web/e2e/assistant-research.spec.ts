@@ -360,6 +360,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       const folder=process.env.ASSISTANT_SCREENSHOTS;
       if (folder) await page.screenshot({scale:"css",path:join(folder,[info.project.name,language,theme,name].join("-")+".png")});
     };
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"start",Date.now());
     await page.goto("/research?ticker=SYNT");
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     await expect(page.locator(".mx-tech-preview-grid")).toBeVisible();
@@ -368,6 +369,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     const panel = page.locator(".mx-assistant-opening");
     await expect(panel.locator(".mx-reading-line button.mx-reading-source")).toHaveCount(2);
     await expect(panel.locator("h3")).toContainText("SYNT");
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"position",Date.now());
     await shot("position");
     await page.goto("/research?ticker=SYNT&view=technical");
     const track = page.locator(".mx-track-moment");
@@ -384,6 +386,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await expect(card.locator(".mx-reading-line button.mx-reading-source")).toHaveCount(2);
     await expect(plot).toHaveCSS("overflow-y", "visible");
     expect((await new AxeBuilder({page}).include(isMobile ? ".mx-reading-sheet" : ".mx-anchored-reading").analyze()).violations).toEqual([]);
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"moment",Date.now());
     await shot("moment");
     await card.getByRole("button").first().click();
     await expect(card).toHaveCount(0);
@@ -410,6 +413,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       return route.fulfill({headers:{"content-type":"text/event-stream","x-vercel-ai-ui-message-stream":"v1"},
         body:chunks.map(c=>"data: "+JSON.stringify(c)+"\n\n").join("")+"data: [DONE]\n\n"});
     });
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"submission",Date.now());
     const submitted = page.waitForRequest(request => new URL(request.url()).pathname.endsWith("/assistant/chat"));
     await composer.press("Enter");
     const request = await submitted;
@@ -419,6 +423,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       snapshotId:snapshot, object:{ticker:"SYNT", published_series_id:series, date:day}});
     expect(handoff.object.start <= day && day <= handoff.object.end).toBe(true);
     await expect(page.locator(".mx-turn-assistant")).toContainText("3.2%");
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"answer",Date.now());
     const moves = language === "zh" ? ["下跌不到 0.1%", "上涨不到 0.1%"] : ["down less than 0.1%", "up less than 0.1%"];
     const preview = page.locator(".mx-citation-preview[data-open]");
     for (const [index, phrase] of moves.entries()) {
@@ -434,6 +439,7 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await composer.press("Enter");
     expect((await next).postDataJSON().context).toEqual(handoff);
     await page.getByRole("button",{name:language === "zh" ? "关闭侧栏" : "Close sidebar"}).click();
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"estimates",Date.now());
     await page.getByRole("tab",{name:language === "zh" ? /预期/ : /Estimates/}).click();
     const digest=page.locator(".mx-earnings-brief");
     await expect(digest.locator(".mx-digest-toggle")).toHaveAttribute("aria-expanded","false");
@@ -441,14 +447,17 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await expect(digest.locator("time")).toHaveAttribute("datetime","2026-01-20");
     await expect(digest).toContainText("FY2025 Q4");
     await shot("earnings-collapsed");
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"earnings",Date.now());
     await digest.locator(".mx-digest-toggle").click();
     await expect(digest.locator(".mx-reading-line button.mx-reading-source")).toHaveCount(2);
     expect((await new AxeBuilder({page}).include(".mx-earnings-brief").analyze()).violations).toEqual([]);
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"axe",Date.now());
     await shot("earnings");
     await page.goto("/research?ticker=SYNT&view=fundamentals");
     await expect(digest.locator(".mx-digest-toggle")).toHaveAttribute("aria-expanded","true");
     await expect(digest).toBeVisible();
     expect(await digest.evaluate(el => el === el.parentElement?.firstElementChild)).toBe(true);
+    console.log("STEP",info.workerIndex,info.repeatEachIndex,language,theme,"financials",Date.now());
     await shot("financials");
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(isMobile?390:1440);
   });
