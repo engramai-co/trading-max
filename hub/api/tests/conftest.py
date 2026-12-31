@@ -223,6 +223,10 @@ def typed_fixture():
 
 @pytest.fixture
 def research_root(tmp_path: Path) -> Path:
+    return make_research_root(tmp_path)
+
+
+def make_research_root(tmp_path: Path) -> Path:
     root = tmp_path / "research"
     report = root / "accounts" / "outputs" / "three-account-report"
     yahoo = report / "yahoo_nav"

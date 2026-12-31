@@ -148,6 +148,15 @@ export BACKUP_DIR="/path/to/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<t
 
 Keychain credentials are untouched by state backups or restores.
 
+### Synthetic recovery drill
+
+Run `gh workflow run recovery-drill.yml --ref main` on GitHub. Two offline
+Linux containers under different non-root UIDs exercise the upgrade script's
+backup, validation and swap routines. Only synthetic data crosses the local
+pipe. The drill checks ownership, session reset, balances, history and the
+admin age calculated from the drill's verified capture. It does not test
+macOS login services, Keychain or an off-site storage provider.
+
 ## Uninstall
 
 Remove only this checkout's macOS login services (preserving state, databases, snapshots, backups and Keychain credentials). Always name the state root. Without `--state-root` the command falls back to `TRADING_MAX_STATE_ROOT`; with neither, it only checks the checkout and also removes services that serve another state root from the same checkout.

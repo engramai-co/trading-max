@@ -3,12 +3,14 @@ import runpy
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from trading_max.infrastructure import SnapshotStore, SqliteDatabase
 from trading_max_api.artifacts import ArtifactStore
 
+from .conftest import seed_typed_snapshot_from_fixture
 from .test_device_sessions import enroll, hub
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -21,6 +23,10 @@ def _script(marker: str) -> str:
 
 @pytest.fixture
 def state(tmp_path):
+    return create_state(tmp_path)
+
+
+def create_state(tmp_path):
     (tmp_path / "tm_fp_lib.py").write_text(_script("_write_fingerprint_lib() {"))
     root = tmp_path / "state"
     (root / "secrets").mkdir(parents=True)
@@ -172,9 +178,19 @@ def _swap(tmp_path, info, *, target=None):
     assert swap.returncode == 0, swap.stderr
 
 
-def test_copied_backup_recovers_accounts_in_a_fresh_home(
-    tmp_path, state, typed_fixture, research_root, monkeypatch
-):
+def account_history(client, headers):
+    summary = client.get("/v2/dashboard/lens/overview?detail=summary", headers=headers).json()
+    accounts = {a["code"]: a["totalValueGbp"] for a in summary["accounts"]}
+    assert (accounts["A"], accounts["B"], summary["totalValueGbp"]) == (1200, 800, 2000)
+    return {
+        scope: client.get(f"/v1/dashboard/history?range=ALL&scope={scope}", headers=headers).json()[
+            "nav"
+        ]
+        for scope in ("total", "invest", "isa")
+    }
+
+
+def capture_accounts(tmp_path, state, research_root):
     for code, values in (("a", (1100, 1150, 1200)), ("b", (700, 750, 800))):
         next(research_root.rglob(f"daily_nav_{code}.csv")).write_text(
             "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP\n"
@@ -183,41 +199,42 @@ def test_copied_backup_recovers_accounts_in_a_fresh_home(
                 for day, nav in zip(("2026-07-30", "2026-07-31", "2026-08-01"), values, strict=True)
             )
         )
-    typed_fixture(research_root, ArtifactStore(state.root))
-
-    def read(client, headers):
-        summary = client.get("/v2/dashboard/lens/overview?detail=summary", headers=headers).json()
-        accounts = {a["code"]: a["totalValueGbp"] for a in summary["accounts"]}
-        assert (accounts["A"], accounts["B"], summary["totalValueGbp"]) == (1200, 800, 2000)
-        return {
-            scope: client.get(
-                f"/v1/dashboard/history?range=ALL&scope={scope}", headers=headers
-            ).json()["nav"]
-            for scope in ("total", "invest", "isa")
-        }
+    seed_typed_snapshot_from_fixture(research_root, ArtifactStore(state.root))
 
     with hub(state.root) as client:
         _, old = enroll(client)
-        expected = read(client, old)
+        expected = account_history(client, old)
         assert [row["total"] for row in expected["total"]] == [1800, 1900, 2000]
         assert all(len(rows) == 3 for rows in expected.values())
 
+    captured = datetime.now(UTC)
     backup = _backup(tmp_path)
     assert backup.returncode == 0, backup.stderr
+    return captured, old, expected
+
+
+def restore_accounts(home, target, old, expected):
+    (home / "tm_fp_lib.py").write_text(_script("_write_fingerprint_lib() {"))
+    refused = _validate(home)
+    assert refused.returncode != 0 and "does not match target state root" in refused.stderr
+    validation = _validate(home, target=target)
+    assert validation.returncode == 0, validation.stderr
+    _swap(home, json.loads(validation.stdout), target=target)
+    shutil.rmtree(target / "runtime/history-query-cache-v1")
+    with hub(target) as client:
+        assert client.get("/v1/profile", headers=old).status_code == 401
+        _, new = enroll(client, "ios")
+        assert account_history(client, new) == expected
+
+
+def test_copied_backup_recovers_accounts_in_a_fresh_home(
+    tmp_path, state, research_root, monkeypatch
+):
+    _, old, expected = capture_accounts(tmp_path, state, research_root)
     home = tmp_path / "recipient"
     home.mkdir(mode=0o700)
     monkeypatch.setenv("HOME", str(home))
     shutil.copytree(tmp_path / "backups", home / "backups")
-    (home / "tm_fp_lib.py").write_text(_script("_write_fingerprint_lib() {"))
     state.root.rename(tmp_path / "offline")
     state.root.mkdir(mode=0o700)
-    refused = _validate(home)
-    assert refused.returncode != 0 and "does not match target state root" in refused.stderr
-    validation = _validate(home, target=state.root)
-    assert validation.returncode == 0, validation.stderr
-    _swap(home, json.loads(validation.stdout), target=state.root)
-    shutil.rmtree(state.root / "runtime/history-query-cache-v1")
-    with hub(state.root) as client:
-        assert client.get("/v1/profile", headers=old).status_code == 401
-        _, new = enroll(client, "ios")
-        assert read(client, new) == expected
+    restore_accounts(home, state.root, old, expected)
