@@ -167,3 +167,27 @@ Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. `--
 - **Per-deploy bounds:** counts **successful deletions only** up to `TRADING_MAX_RELEASE_CLEANUP_MAX_DELETE` per deploy (default `20`), within a wall-clock budget of `TRADING_MAX_RELEASE_CLEANUP_BUDGET_SECONDS` seconds (default `60`) and a per-pass failure cap (`10`) to prevent spinning on systemic errors. The deadline is also checked during the initial `releases/` scan; if scanning does not finish within the budget, cleanup ends the pass without deleting anything so the next deploy can retry. Failed staged removals log a warning and cleanup continues to subsequent items; remaining eligible directories are deferred to subsequent deploys.
 
 See [storage maintenance](../../docs/operations/storage-maintenance.md) for the installation census and shared dependency pool, and [ADR-0118](../../docs/adr/0118-macos-release-directory-cleanup.md) for the retention contract and threat model.
+
+## Compare a staged runtime offline
+
+Use the [manifest tool](../../tools/runtime_manifest.py) only in an isolated
+rehearsal. Keep the candidate read-only. Supply the approved tag, its full
+commit and an immutable published GitHub Release JSON response independently.
+The response must include SHA-256 digests for all three public source assets.
+
+For tag `vX.Y.Z`, stage `trading-max-vX.Y.Z-macos-arm64.tar.gz` and
+`trading-max-vX.Y.Z-macos-arm64.spdx.json`. The tar root must contain
+`VERSION`, the release manager's `.build-info.json`, and regular files at
+`.node-runtime/node`, `.venv/bin/python` and `apps/web/.next/standalone/server.js`.
+Use the trusted checkout to record a baseline from the original build and
+compare the transferred files with it.
+
+```bash
+python3.12 -m tools.runtime_manifest "$build" --tag "$tag" --commit "$commit" --release "$snapshot" > "$manifest"
+python3.12 -m tools.runtime_manifest "$candidate" --tag "$tag" --commit "$commit" --release "$snapshot" --check "$manifest"
+```
+
+Keep both evidence files outside the package directories. A match binds the
+build stamp, source release, archive and inventory bytes. It cannot establish
+signer identity, native architecture, inventory coverage or safe extraction.
+This check never installs a package or authorizes deployment.
