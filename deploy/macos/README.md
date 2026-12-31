@@ -56,6 +56,18 @@ directories. The second checks the `tm-runner` identity, privileged groups and
 directory access. Neither command opens files in those directories, contacts
 a service or changes permissions. Check custom paths separately.
 
+For a file access check, create a new marker in the synthetic state directory
+as the service user. Stop if the marker already exists.
+
+```bash
+(umask 077; set -C; printf 'synthetic\n' > "$HOME/Library/Application Support/Trading Max/.deployment-isolation-canary")
+```
+
+Repeat the commands with `--check-canary` in service, runner, service order.
+The service must be able to open its regular marker both times. Only a
+permission denial passes the runner check. Neither account reads the contents.
+Remove the marker as the service user after the rehearsal.
+
 Before any authorized change to production, record the following in private.
 
 1. Verify the runner process UID, no elevation or writable service tools, and

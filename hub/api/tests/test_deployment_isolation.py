@@ -84,3 +84,42 @@ def test_missing_directory_is_not_proof_of_denial(home, monkeypatch):
     as_runner(monkeypatch)
     (home / "Library").rmdir()
     assert isolation.main(["runner", "service"]) == 1
+
+
+@pytest.fixture
+def canary(home):
+    state = home / "Library/Application Support/Trading Max"
+    state.mkdir(parents=True)
+    state.parent.chmod(0o755)
+    state.chmod(0o700)
+    return state / ".deployment-isolation-canary"
+
+
+def test_state_canary_requires_a_readable_service_file_and_denied_runner_open(
+    canary, monkeypatch, capsys
+):
+    service = ["service", "service", "--check-canary"]
+    runner = ["runner", "service", "--check-canary"]
+    assert isolation.main(service) == 1
+    canary.write_text("synthetic state marker")
+    assert isolation.main(service) == 0
+    assert "state canary" in capsys.readouterr().out
+    as_runner(monkeypatch)
+    assert isolation.main(runner) == 1
+    assert "runner can open" in capsys.readouterr().err
+    canary.unlink()
+    assert isolation.main(runner) == 1
+    canary.touch()
+
+    def denied(path, flags):
+        assert path == canary
+        assert flags & os.O_NOFOLLOW
+        raise PermissionError
+
+    monkeypatch.setattr(isolation.os, "open", denied)
+    assert isolation.main(runner) == 0
+
+
+def test_state_canary_refuses_symlinks(canary):
+    canary.symlink_to(canary.parent)
+    assert isolation.main(["service", "service", "--check-canary"]) == 1
