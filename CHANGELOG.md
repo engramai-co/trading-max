@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.12] - 2027-01-01
+
+### Fixed
+
+- Refresh research one hour after London or New York closes early, using the existing broker snapshot. Keep regular research times and daily reconciliation. Each market has its own extra slot, which expires at the next regular run or four hours after the close.
+
 ## [1.107.11] - 2026-12-31
 
 ### Fixed
