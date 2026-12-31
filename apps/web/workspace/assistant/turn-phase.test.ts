@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   captureReadingAnchor,
+  focusTranscriptOnJump,
   handoffCompletedStatusFocus,
   handoffRetryFocus,
   isControlVisibleInContainer,
@@ -1575,6 +1576,26 @@ describe("retry focus handoff and reading anchor", () => {
       scroller as unknown as HTMLElement,
     );
     expect(doc.activeElement).toBe(composer);
+  });
+
+  it("keeps Jump to latest at the bottom when settlement restores a previously captured anchor", () => {
+    const { doc } = installSyntheticDom();
+    const viewport = doc.body.appendChild(doc.createElement("div"));
+    viewport.layoutHeight = viewport.clientHeight = 300;
+    viewport.scrollHeight = 900;
+    const turn = viewport.appendChild(doc.createElement("li"));
+    turn.setAttribute("data-exchange-id", "u1");
+    turn.layoutHeight = 900;
+    const scroller = viewport as unknown as HTMLElement;
+    const pending = { current: captureReadingAnchor(scroller, "u1") };
+    expect(pending.current?.node).toBe(turn);
+
+    focusTranscriptOnJump(scroller, pending);
+    viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+    restoreReadingAnchor(scroller, pending.current);
+
+    expect(viewport.scrollTop).toBe(600);
+    expect(doc.activeElement).toBe(viewport);
   });
 
   it("compensates scrollTop before paint when a turn above the reading anchor grows on settlement", () => {
