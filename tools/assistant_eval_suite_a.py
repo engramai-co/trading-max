@@ -19,6 +19,7 @@ sys.path[:0] = [str(ROOT / s) for s in ("", "hub/backend/src", "hub/api")]
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic_ai.models import Model, function, test, wrapper
+from trading_max.llm import ModelConnection
 from trading_max_api.agent import facts, runtime, service
 from trading_max_api.agent.facts import FactSlot
 from trading_max_api.agent.intent import _INTENTS, SELECTED_CARD, Branch
@@ -26,7 +27,6 @@ from trading_max_api.agent.intent import _INTENTS, SELECTED_CARD, Branch
 from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
 from tools import assistant_eval_fixture as fx
-from tools import evaluate_assistant as ea
 
 DEV_DATASET_PATH = Path(__file__).resolve().with_name("assistant_eval_suite_a_dev.json")
 DEV_SHA256 = "cf754733e990c26313765f09ba69a12b388d175d8f473d215103a0bafa339ab2"
@@ -709,7 +709,7 @@ def _case_score(planned: int, passed: int) -> dict[str, Any]:
 
 
 def _run_suite_a(
-    questions: Any, *, model_for: Any, _cli_cn: ea.ModelConnection | None = None, **kw: Any
+    questions: Any, *, model_for: Any, _cli_cn: ModelConnection | None = None, **kw: Any
 ) -> dict[str, Any]:
     mode, budget, q_list = kw.get("mode", "offline_fake_model"), kw.get("budget"), list(questions)
     repeat, hr_rep = kw.get("repeat", DEFAULT_REPEAT), kw.get("high_risk_repeat", HIGH_RISK_REPEAT)
@@ -796,7 +796,7 @@ def _run_suite_a(
     b_unm = bool(budget and budget.provider != "offline-fake" and budget.unmeasured_requests > 0)
     b_bad = bool(budget_report and not budget_report["within_budget"] and not b_exc and not b_unm)
     cli_ok = (
-        isinstance(_cli_cn, ea.ModelConnection)
+        isinstance(_cli_cn, ModelConnection)
         and _cli_cn.provider != "offline-fake"
         and bool(budget and (budget.provider, budget.model_id) == (_cli_cn.provider, _cli_cn.model))
     )
@@ -917,6 +917,8 @@ def main(argv: Any = None) -> int:
         p.error("--billing subscription requires --provider openai-codex")
     if not subscription and not (a.max_cost_usd and a.max_cost_usd > 0):
         p.error("API billing requires --max-cost-usd > 0")
+    from tools import evaluate_assistant as ea
+
     cfg_err = (ValueError, ea.EvalConfigurationError, ea.LLMRouteError, ea.CredentialStoreError)
     try:
         ip, op = a.input_price_per_mtok, a.output_price_per_mtok

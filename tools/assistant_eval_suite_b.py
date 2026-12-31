@@ -328,6 +328,14 @@ def export_calibration(standard: StandardSet) -> tuple[dict[str, Any], dict[str,
     cases = [case for case in standard.cases if case.split == "validation"]
     if not cases or len({case.id for case in cases}) != len(cases):
         raise ValueError("calibration needs nonempty validation cases with unique ids")
+    tuning = [case for case in standard.cases if case.split == "tuning"]
+    tuned_ids = {case.id for case in tuning}
+    tuned_questions = {" ".join(case.question.casefold().split()) for case in tuning}
+    if any(
+        case.id in tuned_ids or " ".join(case.question.casefold().split()) in tuned_questions
+        for case in cases
+    ):
+        raise ValueError("validation must not reuse tuning IDs or questions")
     records, entries = [], []
     for case in cases:
         entry_id = str(uuid4())
@@ -393,13 +401,20 @@ def _outcome(verdict: JudgeEntry | None, failures: list[str], issue: str | None)
 
 
 def _review_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    passed = [index for index, row in enumerate(rows) if row["passed"]]
+    passed = [i for i, row in enumerate(rows) if row["passed"] and not row.get("disagreements")]
     sample = set(Random(REVIEW_SEED).sample(passed, ceil(len(passed) / 10)))  # noqa: S311
-    return [
-        {**row, "review_reason": "random_sample" if row["passed"] else row["status"]}
-        for index, row in enumerate(rows)
-        if not row["passed"] or index in sample
-    ]
+    queue = []
+    for index, row in enumerate(rows):
+        if row.get("disagreements"):
+            reason = "grade_disagreement"
+        elif not row["passed"]:
+            reason = row["status"]
+        elif index in sample:
+            reason = "random_sample"
+        else:
+            continue
+        queue.append({**row, "review_reason": reason})
+    return queue
 
 
 def _kappa(labels: list[int], predictions: list[int]) -> float | None:
@@ -493,6 +508,11 @@ def import_judge(
             label, language = _calibration_label(entry, judge_family), entry["language"]
             scored[language].append((label, verdict))
             row |= {"language": language, "human": label.model_dump(mode="json")}
+            row["disagreements"] = [
+                key
+                for key in KEY_ITEMS
+                if verdict and getattr(verdict, key) != getattr(label.critical, key)
+            ]
         else:
             row["attempt_index"] = entry["attempt_index"]
         rows.append(row)

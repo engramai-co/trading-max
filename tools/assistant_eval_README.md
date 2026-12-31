@@ -8,7 +8,12 @@ They check the chat transcript, tool receipts, figures, citations, language,
 access and advice boundaries. Where a receipt has no matching numeric fact
 slot, the tests also check the scripted claim against the receipt and verify
 that chat withholds the unverified number. These cases leave the sealed
-datasets unchanged. Use the offline CI command below to run them.
+datasets unchanged. Replay the open scenarios and judge calibration checks
+without loading the benchmark datasets with this command.
+
+```bash
+uv run --offline --frozen pytest hub/api/tests/test_assistant_suite_b.py -k 'offline or calibration'
+```
 
 ## MaxAI-Bench v3 Suite A (MX-20 — active gate)
 
@@ -86,7 +91,11 @@ The judge copy uses case-insensitive word-list masking for model names. It can m
 
 For calibration, use `export-judge --calibrate /path/outside/repo/standard-set.json` with the same output options. The [`StandardSet` schema](assistant_eval_suite_b.py) uses `schema_version: 1` and a `cases` array with `id`, `split`, `language`, `question`, `page_context`, `evidence`, `answer`, `candidate` and `labels`. Use evidence summaries with required facts, prohibited claims, and the expected disposition. A model answer names its provider and model in `candidate` and carries the independent `anthropic` and `google` labels. A constructed answer uses `candidate: null` and a `constructed` label. Each label carries `grade` (`good`, `acceptable`, or `unacceptable`), the three binary `critical` grades, and `error_tags`. Use `numeric` and `scope` for those error classes.
 
-Import as above. Calibration exports validation cases with the same rubric, using the opposite-family human label or the constructed label. English and Simplified Chinese must each have zero numeric or scope false accepts, at most 5% false accepts, at most 10% false rejects, and Cohen's κ of at least 0.80 for each critical item. Undefined metrics and incomplete verdicts fail calibration. The standard set itself is MX-22.
+Keep every answer to a question in the same split, including translations and paraphrases. Export rejects validation IDs or questions reused from tuning in the same file, ignoring case and repeated whitespace in question text. Check semantic overlap and separate files manually.
+
+Import as above. Calibration exports validation cases with the same rubric, using the opposite-family human label or the constructed label. Each scored case lists the critical items where the grades differ in `disagreements`. Review includes every such case (`grade_disagreement`), including false accepts, plus all remaining failures, ungraded cases and a seeded 10% sample of the remaining passes.
+
+English and Simplified Chinese must each have zero numeric or scope false accepts, at most 5% false accepts, at most 10% false rejects, and Cohen's κ of at least 0.80 for each critical item. Undefined metrics and incomplete verdicts fail calibration. The standard set itself is MX-22.
 
 ## Shared pre-request budget control
 

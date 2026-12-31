@@ -23,6 +23,7 @@ from tools import assistant_eval_bench as bench
 from tools import assistant_eval_chat as chat
 from tools import assistant_eval_fixture as fx
 from tools import assistant_eval_suite_a as sa
+from tools import evaluate_assistant as ea
 
 
 def _question_by_id(ds: sa.SuiteADataset, qid: str) -> sa.SuiteAQuestion:
@@ -1555,12 +1556,12 @@ def test_suite_a_development_fact_answers(qid: str) -> None:
 
 
 def test_real_adapter_recognizes_managed_google_client_and_rejects_test_model():
-    connection = sa.ea.ModelConnection(
+    connection = ea.ModelConnection(
         "google", "gemini-3.8-flash", REMOTE_BASE_URLS["google"], api_key="synthetic-secret"
     )
 
     async def check():
-        async with sa.ea.build_model(connection) as model:
+        async with ea.build_model(connection) as model:
             assert sa._is_real_adapter(model)
         assert not sa._is_real_adapter(sa.test.TestModel())
 
@@ -1643,7 +1644,7 @@ def test_run_suite_a_authoritative_full_quota_gate(
         def get(self, _ref: str) -> str:
             return "synthetic-secret"
 
-    monkeypatch.setattr(sa.ea, "default_credential_store", lambda: _FakeCredStore())
+    monkeypatch.setattr(ea, "default_credential_store", lambda: _FakeCredStore())
     passing_turn = sa.run_suite_a_turn(
         dev_ds.questions[0],
         model_for=_model_from(chat.OfflineTranscript((), "OK")),
@@ -1667,7 +1668,7 @@ def test_run_suite_a_authoritative_full_quota_gate(
 
             cli_mp.setattr(sa, "run_suite_a_turn", real_adapter_turn)
             cli_mp.setattr(sa, "grade_trajectory", lambda _q, _t: [])
-            cli_mp.setattr(sa.ea, "default_data_root", lambda: tmp_path)
+            cli_mp.setattr(ea, "default_data_root", lambda: tmp_path)
             cli_rc = sa.main(
                 [
                     "--real",
@@ -1694,7 +1695,7 @@ def test_run_suite_a_authoritative_full_quota_gate(
     with monkeypatch.context() as fake_cli_mp:
         fake_json = tmp_path / "cli-fake-adapter.json"
         fake_cli_mp.setattr(
-            sa.ea,
+            ea,
             "build_model",
             lambda _cn, **_kw: FunctionModel(lambda _m, _i: "Fake model via CLI."),
         )
@@ -1780,7 +1781,7 @@ def test_run_suite_a_authoritative_full_quota_gate(
             ["param_constraint_failed"] if q.category in {"concept", "clarification"} else []
         ),
     )
-    cn = sa.ea._connection("openai", "gpt-6-luna", None, _FakeCredStore())
+    cn = ea._connection("openai", "gpt-6-luna", None, _FakeCredStore())
     monkeypatch.setattr(
         sa,
         "run_suite_a_turn",
@@ -1799,7 +1800,7 @@ def test_run_suite_a_authoritative_full_quota_gate(
     )
     rep_low_p3 = sa._run_suite_a(
         all_qs,
-        model_for=lambda _q, _ws: sa.ea.build_model(cn, max_retries=0),
+        model_for=lambda _q, _ws: ea.build_model(cn, max_retries=0),
         mode="real_model",
         budget=cli_low_pass_ledger,
         dev_dataset=dev_ds,
