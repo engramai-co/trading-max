@@ -33,10 +33,10 @@ const options = () =>
   );
 
 describe("shared performance timeline", () => {
-  it("renders the comparison drawdown heading above its grid outside the canvas", () => {
+  it("anchors the comparison heading by its bottom edge above the drawdown grid", () => {
     const chart = createElement(TimelineChart, { dates, layers: [layers[0], layers[2]], label: "Returns" });
     const html = renderToStaticMarkup(createElement(LocaleProvider, null, chart));
-    expect(html).toMatch(/<h3[^>]*data-chart-heading[^>]*top:264px[^>]*>Drawdown<\/h3>/);
+    expect(html).toMatch(/<h3[^>]*data-chart-heading[^>]*bottom:calc\(100% - 280px\)[^>]*>Drawdown<\/h3>/);
   });
 
   it("keeps a short single chart's axis labels inside its canvas", () => {

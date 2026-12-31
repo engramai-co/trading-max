@@ -97,6 +97,26 @@ for (const { label, path, selector, indexFamily } of [
   });
 }
 
+test("the drawdown heading fits between the Returns grids at 320px and 200% text", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/analytics?view=returns");
+  const heading = page.locator(".mx-plot > [data-chart-heading]");
+  await expect(heading).toHaveText("Period drawdown");
+  const position = () => heading.evaluate((el: HTMLElement) => ({
+    top: el.offsetTop,
+    bottom: el.offsetTop + el.offsetHeight,
+    fontSize: parseFloat(getComputedStyle(el).fontSize),
+  }));
+  expect(await position()).toEqual({ top: 264, bottom: 280, fontSize: 12 });
+  await enlargeText(page);
+  await expectInsidePage(heading);
+  await expectSingleLine(heading);
+  const enlarged = await position();
+  expect(enlarged.fontSize).toBe(24);
+  expect(enlarged.top).toBeGreaterThan(242);
+  expect(enlarged.bottom).toBe(280);
+});
+
 test("Research section switcher fits at 200% text", async ({ page, isMobile }) => {
   test.skip(isMobile, "A desktop reading width exercises the floating switcher.");
   await page.goto("/research?ticker=NVDA&view=technical");
