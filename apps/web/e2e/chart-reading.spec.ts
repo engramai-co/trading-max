@@ -74,15 +74,18 @@ test.describe("primary chart reading", () => {
   });
 
   for (const colorScheme of ["light", "dark"] as const) {
-    test(`fixed chart and technical chart work in ${colorScheme}`, async ({ page, isMobile }, info) => {
+    async function prepareChart(page: Page) {
       await page.addInitScript((scheme) => localStorage.setItem("mantine-color-scheme-value", scheme), colorScheme);
       await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
       await mockPrices(page);
-      const width = page.viewportSize()!.width;
-      const folder = process.env.CHART_QA_DIR;
+      return { width: page.viewportSize()!.width, folder: process.env.CHART_QA_DIR };
+    }
+
+    test(`fixed chart works in ${colorScheme}`, async ({ page }, info) => {
+      const { width, folder } = await prepareChart(page);
       for (const ticker of ["AAPL", "BE", "NVDA"]) {
         await page.goto(`/research?ticker=${ticker}&view=overview`);
-      await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
+        await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", colorScheme);
         const overview = page.locator(".mx-price-diagnosis-preview");
         const preview = overview.getByRole("group", { name: `${ticker} · Three-month candlestick chart` });
         await expect(preview).toHaveAttribute("data-tm-chart-ready", "true");
@@ -92,6 +95,10 @@ test.describe("primary chart reading", () => {
         await expect(overview.getByRole("link", { name: "Price & technicals" })).toHaveAttribute("href", /priceRange=3M&priceStyle=candles/);
         if (folder && ticker === "AAPL") await overview.screenshot({ path: join(folder, `overview-${info.project.name}-${width}-${colorScheme}.png`) });
       }
+    });
+
+    test(`technical chart works in ${colorScheme}`, async ({ page, isMobile }, info) => {
+      const { width, folder } = await prepareChart(page);
       await page.goto("/research?ticker=AAPL&view=technical");
       const chartPanel = page.locator(".mx-tech-chart");
       const chart = chartPanel.locator("[data-tm-chart-ready]");
