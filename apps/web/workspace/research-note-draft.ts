@@ -1,4 +1,5 @@
 import type { components } from "@/lib/api-schema";
+import { memoryNoteDrafts, noteDraftPrefix } from "./research-note-cache";
 
 type Note = components["schemas"]["ResearchNote"];
 type NoteInput = components["schemas"]["ResearchNoteInput"];
@@ -14,13 +15,6 @@ export type NoteDraft = {
 };
 
 export type NoteDraftStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-export const noteDraftPrefix = "tm-research-note-draft:";
-const memoryDrafts = new Map<string, string | null>();
-
-export function clearMemoryNoteDrafts() {
-  memoryDrafts.clear();
-}
 
 export function emptyNoteDraft(): NoteDraft {
   return {
@@ -74,7 +68,7 @@ function browserStorage(): NoteDraftStorage | null {
 
 function readStored(key: string, storage?: NoteDraftStorage): string | null {
   if (storage) return storage.getItem(key);
-  if (memoryDrafts.has(key)) return memoryDrafts.get(key) ?? null;
+  if (memoryNoteDrafts.has(key)) return memoryNoteDrafts.get(key) ?? null;
   try {
     return browserStorage()?.getItem(key) ?? null;
   } catch {
@@ -91,11 +85,11 @@ function writeStored(key: string, value: string, storage?: NoteDraftStorage): vo
     const target = browserStorage();
     if (target) {
       target.setItem(key, value);
-      memoryDrafts.delete(key);
+      memoryNoteDrafts.delete(key);
       return;
     }
   } catch {}
-  memoryDrafts.set(key, value);
+  memoryNoteDrafts.set(key, value);
 }
 
 function removeStored(key: string, storage?: NoteDraftStorage): void {
@@ -103,12 +97,12 @@ function removeStored(key: string, storage?: NoteDraftStorage): void {
     storage.removeItem(key);
     return;
   }
-  memoryDrafts.set(key, null);
+  memoryNoteDrafts.set(key, null);
   const target = browserStorage();
   if (!target) return;
   try {
     target.removeItem(key);
-    memoryDrafts.delete(key);
+    memoryNoteDrafts.delete(key);
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
   }

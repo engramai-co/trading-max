@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createElement, type CSSProperties, type ReactElement } from "react";
 import { cn } from "@/lib/utils";
 import { useLocale } from "@/components/locale-provider";
 import { readingTree, type Reading, type ReadingLocale, type ReadingNode, type ReadingVariant } from "./chart-readout";
@@ -48,8 +48,4 @@ export function ReadingCard({ reading, variant = "card" }: { reading: Reading; v
   return <ReadingView reading={reading} variant={variant} locale={locale} />;
 }
 
-export function DataBasis({ children }: { children: ReactNode }) {
-  const { locale } = useLocale();
-  return <p className="mx-help-basis [&_strong]:font-semibold"><strong>{locale === "zh" ? "数据口径" : "Data basis"}</strong>{" "}{children}</p>;
-}
-
+export { DataBasis } from "./data-basis";

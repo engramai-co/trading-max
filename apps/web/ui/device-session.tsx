@@ -9,7 +9,7 @@ import { OVERVIEW_LAYOUT_ACTIVE_KEY, OVERVIEW_LAYOUT_PREFIX } from "@/lib/overvi
 import { snapshotCacheStorageKey } from "@/lib/snapshot-cache";
 import { withTimeoutSignal } from "@/workspace/abort";
 import { sessionCheckEvent } from "@/workspace/data";
-import { clearMemoryNoteDrafts, noteDraftPrefix } from "@/workspace/research-note-draft";
+import { memoryNoteDrafts, noteDraftPrefix } from "@/workspace/research-note-cache";
 
 const sessionKey = ["device-sessions"] as const;
 const path = "/api/backend/device-sessions";
@@ -51,7 +51,7 @@ export function deviceSessionQuery(enroll: boolean) {
 export function clearDeviceCache(client: QueryClient) {
   client.removeQueries({ predicate: query => query.queryKey[0] !== sessionKey[0] });
   client.getMutationCache().clear();
-  clearMemoryNoteDrafts();
+  memoryNoteDrafts.clear();
   for (const name of ["localStorage", "sessionStorage"] as const) {
     try {
       const storage = globalThis[name];
