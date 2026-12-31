@@ -6,6 +6,18 @@ portfolio value, searchable positions and global indices. Pull to refresh.
 Expanding a position shows its cost, quantity, profit or loss and weight
 when available. There are no trading, settings, broker sync or push controls.
 
+## Offline reviewer demo
+
+1. On an iPhone with no saved Hub session, enable Airplane Mode and turn off
+   Wi-Fi. Open Trading Max and tap **Explore sample portfolio**.
+2. Check **Sample data** stays visible across all three tabs. Overview shows
+   £10,000. In Holdings, search for **JNR** and expand Juniper Rail. In
+   Markets, check the percentage and point changes.
+3. Tap **Done** to return to the welcome screen.
+
+The demo uses fixed fictional figures. It never contacts a Hub, registers a
+device or saves data. Refresh and device controls require a connected Hub.
+
 ## Connection and privacy
 
 Use the private HTTPS **web origin** with no path or credentials. Keep the

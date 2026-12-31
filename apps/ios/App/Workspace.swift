@@ -6,6 +6,7 @@ final class Workspace: ObservableObject {
     enum Screen {
         case locked, connect, revoked, invalidAddress, cannotConnect, cannotSave, loading, unavailable
         case portfolio(HubReader.Portfolio)
+        case sample(SamplePortfolio)
     }
 
     @Published private(set) var screen = Screen.locked
@@ -22,7 +23,18 @@ final class Workspace: ObservableObject {
         self.send = send
     }
 
+    func showSample() {
+        guard case .connect = screen else { return }
+        screen = .sample(SamplePortfolio())
+    }
+
+    func closeSample() {
+        guard case .sample = screen else { return }
+        screen = .connect
+    }
+
     func lock() {
+        if case .sample = screen { return closeSample() }
         generation += 1
         connection = nil
         pending = nil
@@ -32,6 +44,7 @@ final class Workspace: ObservableObject {
     }
 
     func unlock() async {
+        guard case .locked = screen else { return }
         screen = .loading
         let attempt = generation
         do {
@@ -47,6 +60,7 @@ final class Workspace: ObservableObject {
 
     func connect(_ address: String) async {
         if case .loading = screen { return }
+        if case .sample = screen { return }
         guard let hub = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
               let reader = try? HubReader(hub: hub, viaWeb: true, send: send)
         else { screen = .invalidAddress; return }
@@ -140,4 +154,33 @@ final class Workspace: ObservableObject {
             if attempt == generation && !Task.isCancelled { quotes = [] }
         }
     }
+}
+
+struct SamplePortfolio {
+    let account = CitedAccountBalance(asOf: nil, cashGbp: 500, investedGbp: 9500, realizedPnlGbp: 120,
+                                      scope: "broker_total", totalValueGbp: 10000, unrealizedPnlGbp: 500)
+    let holdings = [
+        ObservedHolding(
+            account: "A", allocationPct: 0.6, costGbp: 5000, currentPrice: 60, currentValueGbp: 6000,
+            dayChangeClosedOn: nil, dayChangeDate: nil, dayChangeGbp: nil, dayChangePct: nil,
+            dilutedCostCurrency: "GBP", dilutedCostGbp: nil, dilutedCostPerShareGbp: nil,
+            dilutedCostPerShareNative: nil, fundIsin: nil, fxImpactGbp: nil, isFund: false,
+            listingMarket: "LSE", name: "Juniper Rail", pnlGbp: 1000, pnlPct: 0.2,
+            priceCurrency: "GBP", quantity: 100, researchTicker: nil, snapshotFxRateNativePerGbp: 1, ticker: "JNR"
+        ),
+        ObservedHolding(
+            account: "B", allocationPct: 0.35, costGbp: 4000, currentPrice: 35, currentValueGbp: 3500,
+            dayChangeClosedOn: nil, dayChangeDate: nil, dayChangeGbp: nil, dayChangePct: nil,
+            dilutedCostCurrency: "GBP", dilutedCostGbp: nil, dilutedCostPerShareGbp: nil,
+            dilutedCostPerShareNative: nil, fundIsin: nil, fxImpactGbp: nil, isFund: false,
+            listingMarket: "LSE", name: "Willow Power", pnlGbp: -500, pnlPct: -0.125,
+            priceCurrency: "GBP", quantity: 100, researchTicker: nil, snapshotFxRateNativePerGbp: 1, ticker: "WLP"
+        )
+    ]
+    let quotes = [
+        IndexQuote(index: IndexIdentity(id: "sample-equity", name: "Sample 100", kind: "equity"),
+                   level: 2500, change: 0.0125, sessionDate: nil),
+        IndexQuote(index: IndexIdentity(id: "sample-volatility", name: "Sample Volatility", kind: "volatility"),
+                   level: 17, change: -0.5, sessionDate: nil)
+    ]
 }

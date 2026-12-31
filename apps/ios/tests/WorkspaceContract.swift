@@ -3,17 +3,25 @@ import Foundation
 private actor MemoryStore: SessionStore {
     var device: Device?
     private var failures: Int
+    var accesses = 0
 
     init(failures: Int = 0) { self.failures = failures }
-    func load() -> Device? { device }
+    func load() -> Device? {
+        accesses += 1
+        return device
+    }
     func save(_ device: Device) throws {
+        accesses += 1
         if failures > 0 {
             failures -= 1
             throw CocoaError(.fileWriteNoPermission)
         }
         self.device = device
     }
-    func clear() { device = nil }
+    func clear() {
+        accesses += 1
+        device = nil
+    }
 }
 
 private actor PrivateWeb {
@@ -59,6 +67,29 @@ func verifyWorkspace(_ replies: [String: String]) async {
     let web = PrivateWeb(replies)
     let app = Workspace(keychain: store) { await web.send($0) }
     let hub = "https://hub.example.test"
+    app.showSample()
+    guard case .locked = app.screen else { preconditionFailure("Bypassed lock") }
+    await app.unlock()
+    app.showSample()
+    await app.unlock()
+    await app.connect(hub)
+    await app.loadMarkets()
+    await app.checkSession()
+    await app.refresh()
+    guard case let .sample(sample) = app.screen else { preconditionFailure("Left sample") }
+    precondition(sample.account.totalValueGbp == 10000 && sample.holdings.count == 2)
+    precondition(sample.quotes.map(\.index.kind) == ["equity", "volatility"])
+    app.closeSample()
+    guard case .connect = app.screen else { preconditionFailure("Did not leave sample") }
+    app.showSample()
+    app.lock()
+    guard case .connect = app.screen else { preconditionFailure("Locked a sample") }
+    let accesses = await store.accesses
+    let registrationsBeforeConnect = await web.registrations
+    let readsBeforeConnect = await web.reads
+    precondition(accesses == 1 && app.quotes == nil)
+    precondition(registrationsBeforeConnect == 0 && readsBeforeConnect == 0)
+
     for invalid in ["http://hub.example.test", hub + "/other", hub + "?k=v", "https://user@hub.example.test"] {
         await app.connect(invalid)
         guard case .invalidAddress = app.screen else { preconditionFailure("Accepted an unexpected root") }
@@ -82,6 +113,9 @@ func verifyWorkspace(_ replies: [String: String]) async {
         precondition(device == nil && count == 1 && reads == 0)
     }
     await app.connect(hub)
+    app.showSample()
+    app.closeSample()
+    guard case .portfolio = app.screen else { preconditionFailure("Replaced a personal portfolio") }
     await app.loadMarkets()
     precondition(app.quotes?.first?.level == 100)
     await web.respond(503)
