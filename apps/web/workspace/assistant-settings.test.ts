@@ -1,5 +1,7 @@
 import { runInNewContext } from "node:vm";
-import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssistantSettings, UserProfile } from "@/lib/types";
 import {
@@ -17,6 +19,7 @@ import {
   parseAssistantSettingsChange,
   serializeAssistantSettingsChange,
 } from "./assistant-settings";
+import { AssistantProvider } from "./assistant/context";
 import { workspaceProfileKey, workspaceProfileQuery } from "./profile";
 import { publishAssistantSettings } from "./settings-assistant";
 
@@ -229,6 +232,34 @@ describe("assistant settings change notifications", () => {
       expect(client.getQueryData<UserProfile>(workspaceProfileKey)).toEqual(fullProfile);
     } finally {
       unsubscribe();
+      client.clear();
+    }
+  });
+
+  it.each([undefined, true, false])("reconciles a missed cross-tab hide on mount with profile visibility %s", assistantVisible => {
+    const prefix = OVERVIEW_LAYOUT_VERSION_PREFIX + "a".repeat(64) + ":";
+    const key = prefix + "total:en:phone";
+    const layout = { rows: { stocks: 4, funds: 1 }, ledger: 320 };
+    const saved = { ...layout, brief: 82, briefVisible: true };
+    const storage = memoryStorage({
+      [OVERVIEW_LAYOUT_ACTIVE_KEY]: prefix,
+      [key]: JSON.stringify(saved),
+      [assistantSettingsChange]: JSON.stringify({ revision: 2, visible: false }),
+    });
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { HTMLIFrameElement: class {} }));
+    vi.stubGlobal("document", new EventTarget());
+    const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
+    if (assistantVisible !== undefined) client.setQueryData(workspaceProfileKey, { assistantVisible });
+    const root = createRoot({
+      nodeType: 1, tagName: "DIV", addEventListener: vi.fn(), ownerDocument: document,
+    } as unknown as Element);
+    try {
+      act(() => root.render(createElement(QueryClientProvider, { client }, createElement(AssistantProvider, null, null))));
+      expect(parseOverviewLayout(storage.getItem(key))).toEqual(assistantVisible === false ? layout : saved);
+    } finally {
+      act(() => root.unmount());
       client.clear();
     }
   });

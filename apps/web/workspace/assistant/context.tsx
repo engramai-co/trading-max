@@ -220,6 +220,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     queryKey: assistantSettingsKey, queryFn: ({ signal }) => api("/settings/assistant", { signal }), enabled: false,
   });
   const visible = profile.data?.assistantVisible === true;
+  useEffect(() => {
+    if (profile.data?.assistantVisible === false) clearOverviewBriefLayout(overviewScope);
+  }, [profile.data?.assistantVisible, overviewScope]);
   const effectiveOpen = visible && open;
   if (!visible && open) setOpen(false);
   if (!visible && handoff) setHandoff(null);

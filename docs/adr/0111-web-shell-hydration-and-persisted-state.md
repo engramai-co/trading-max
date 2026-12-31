@@ -23,6 +23,7 @@ The web shell prevents theme flashes and Overview layout shifts before React hyd
    - Cap persisted ledger height at `min(200_000, 2_000 + 400 * rowCount)` to accommodate wrapped rows at enlarged text sizes plus fixed heading and donut space.
    - Save `rows.chart: false` when position weights are unavailable so both the first paint and the hydrated placeholder omit the donut, even if the measured height is invalid. Older records default to the layout with a chart.
    - Prune stored layout records to the current workspace's 30 supported keys (`3 accounts × 2 locales × 5 breakpoints`).
+   - Clear the saved brief height and visibility flag on any page when the workspace profile explicitly hides MaxAI. This covers cross-tab changes missed before hydration without replaying stale settings from storage.
    - During `v2:` → `v3:` migration, migrate row counts only (`{ rows }`) so the current DOM probe recalculates pixel dimensions for updated spacing, and forward `v2:` generation tombstones to `v3:` so older open tabs carrying `v2:` `sessionStorage` rows cannot resurrect a confirmed clear.
    - Measure live row geometry via `ResizeObserver` on a hidden probe table containing two ordinary rows, one date-badged row, and one header per asset-class group so reservation matches actual font scaling and browser subpixel table-border rounding.
 
