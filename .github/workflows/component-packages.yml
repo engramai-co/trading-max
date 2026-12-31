@@ -63,7 +63,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && matrix.component == 'ios'
         run: |
           cd "$PACKAGE_ROOT/apps/ios"
-          iphone="$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.name | startswith("iPhone "))][0].udid')"
+          iphone="$(xcrun simctl list devices available -j | jq -er 'first(
+            .devices | to_entries[]
+            | select(.key | capture("SimRuntime[.]iOS-(?<major>[0-9]+)") | (.major | tonumber) >= 17)
+            | .value[] | select(.name | startswith("iPhone ")) | .udid
+          )')"
           xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$iphone" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" -parallel-testing-enabled NO -only-testing:TradingMaxUITests test
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
