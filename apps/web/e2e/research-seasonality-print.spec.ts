@@ -61,6 +61,8 @@ test("the first cold phone print includes the selected benchmark stroke", async 
 test("cold phone print waits for the displayed summary's seasonality revision", async ({ page }) => {
   let revision = "synthetic-first";
   const replacement = "synthetic-next";
+  const first = Promise.withResolvers<void>();
+  const intercepted = Promise.withResolvers<void>();
   const { promise: paused, resolve: release } = Promise.withResolvers<void>();
   await page.route("**/api/backend/research/shell*", async (route) => {
     const response = await route.fetch();
@@ -74,6 +76,10 @@ test("cold phone print waits for the displayed summary's seasonality revision", 
     const url = new URL(route.request().url());
     const runId = url.searchParams.get("revision");
     const detail = url.searchParams.get("detail");
+    if (runId === "synthetic-first" && detail === "seasonality") {
+      intercepted.resolve();
+      await first.promise;
+    }
     if (runId === replacement && detail === "seasonality") await paused;
     url.searchParams.delete("revision");
     const response = await route.fetch({ url: url.href });
@@ -88,7 +94,21 @@ test("cold phone print waits for the displayed summary's seasonality revision", 
     await route.fulfill({ response, json: lens });
   });
 
-  await openColdTechnical(page);
+  await page.goto(technical);
+  const pending = "Seasonality data was not ready at print time.";
+  try {
+    await expect(page.locator(".mx-tech-number strong")).toHaveText("77");
+    await intercepted.promise;
+    await expect(page.locator("#research-seasonality [data-tm-chart-ready]")).toHaveCount(0);
+    const pdf = await printResearchPdf(page, { format: "A4" });
+    expect(pdf.text).toContain("Monthly seasonality");
+    expect(pdf.text).not.toContain("Within-year price paths");
+    expect(pdf.text).not.toMatch(/2025\s+[-+−]\d+\.\d+%/);
+    console.log("PENDING PRINT EXPLAINED", pdf.text.includes(pending));
+  } finally {
+    first.resolve();
+  }
+  await expect(page.locator("#research-seasonality")).toHaveAttribute("data-print-ready", "true");
   await expect(page.locator(".mx-tech-number strong")).toHaveText("77");
   await printSeasonality(page, { format: "A4" });
   const isReplacement = (url: string) => url.includes(`detail=seasonality&revision=${replacement}`);
