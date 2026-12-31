@@ -5,7 +5,7 @@ import { expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/locale-provider";
 import { dashboardLensLatestKey, portfolioHistoryKey } from "@/lib/dashboard-query";
 import { prepareHistory } from "@/lib/portfolio/prepared";
-import { PerformanceContent } from "./performance";
+import { PerformanceContent, restorePeriodFocus } from "./performance";
 
 const selection = { scope: "total", range: "1Y" } as const;
 const current = "range=" + selection.range;
@@ -78,4 +78,22 @@ it("drops cited P&L and offers retry when current history fails after leaving th
   const switching = render(client, current, "range=1M");
   expect(switching).toContain("−£13");
   expect(switching).toContain("mx-prior-range");
+});
+
+it("restores the period cell without starting a competing focus scroll", () => {
+  const cell = { isConnected: true, focus: vi.fn(), scrollIntoView: vi.fn() };
+  const toolbar = { focus: vi.fn() };
+  restorePeriodFocus(cell, toolbar);
+  expect(cell.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(cell.scrollIntoView).toHaveBeenCalledWith({ behavior: "instant", block: "center", inline: "nearest" });
+  expect(toolbar.focus).not.toHaveBeenCalled();
+});
+
+it("keeps focus in the toolbar when the original period is gone", () => {
+  const cell = { isConnected: false, focus: vi.fn(), scrollIntoView: vi.fn() };
+  const toolbar = { focus: vi.fn() };
+  restorePeriodFocus(cell, toolbar);
+  expect(toolbar.focus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(cell.focus).not.toHaveBeenCalled();
+  expect(cell.scrollIntoView).not.toHaveBeenCalled();
 });
