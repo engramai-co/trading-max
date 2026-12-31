@@ -46,6 +46,7 @@ Overview shows the largest holding moves below period P&L. 1D and 5D count share
 ## Return comparison and risk
 
 - **Return comparison** uses reconciled daily history to compare time-weighted returns (adjusted for external flows) against benchmarks.
+- In **Periodic returns (TWR)**, select a period to move focus to the chart. **Restore previous range** brings the original cell back into view and returns keyboard focus to it.
 - **Risk profile** shows drawdown and risk ratios; insufficient valid observations leave ratios unavailable rather than zero.
 
 ## Markets and sectors
