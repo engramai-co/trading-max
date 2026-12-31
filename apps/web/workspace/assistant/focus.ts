@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { createContext, type RefObject } from "react";
 
 export const CitationReturnFocus = createContext<(source: HTMLElement | null, touch: boolean) => HTMLElement | null>(source => source);
 
@@ -49,6 +49,14 @@ export function focusAssistantControl(...candidates: (HTMLElement | null | undef
     if (document.activeElement === control) return true;
   }
   return false;
+}
+
+export function focusTranscriptOnJump(
+  viewport: HTMLElement | null,
+  pendingAnchor: RefObject<ReadingAnchorSnapshot | "bottom" | null>,
+) {
+  if (pendingAnchor.current !== "bottom") pendingAnchor.current = null;
+  focusAssistantControl(viewport);
 }
 
 export function handoffRetryFocus(

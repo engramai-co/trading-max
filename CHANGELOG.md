@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.9] - 2026-12-31
+
+### Fixed
+
+- Keep MaxAI at the latest message after an explicit jump, even when the previous reading position was about to be restored. The assistant remains hidden by default.
+
 ## [1.107.8] - 2026-12-31
 
 ### Fixed
