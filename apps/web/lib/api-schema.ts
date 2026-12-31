@@ -5497,8 +5497,6 @@ export interface components {
             period: string;
             /** Total Items */
             total_items: number;
-            /** Unavailable Days */
-            unavailable_days?: string[] | null;
         };
         /** FigureChange */
         FigureChange: {
@@ -6497,8 +6495,6 @@ export interface components {
             rangeAttribution?: components["schemas"]["WindowAttribution"] | null;
             /** Runid */
             runId: string;
-            /** Unavailabledays */
-            unavailableDays?: string[];
         };
         /** Holding */
         Holding: {

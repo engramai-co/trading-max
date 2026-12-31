@@ -2293,18 +2293,21 @@ def test_long_period_without_the_ledger_replay_is_unavailable(tmp_path):
     assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
 
 
-def test_retained_snapshot_does_not_borrow_a_later_ledger_replay(tmp_path):
+@pytest.mark.parametrize("has_replay", [False, True], ids=["before-replay", "with-replay"])
+def test_retained_attribution_only_uses_its_own_ledger_replay(tmp_path, has_replay):
     app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
-    run_id = _with_window(app.state.store, "2026-10-30", securities=False).run_id
-    _with_window(app.state.store, "2026-10-30")
+    run_id = _with_window(app.state.store, "2026-10-30", securities=has_replay).run_id
+    _with_window(app.state.store, "2026-10-30", securities=not has_replay)
     client = TestClient(app)
     history = client.get(
         "/v1/dashboard/history", params={"scope": "invest", "range": "ALL", "run_id": run_id}
     )
     assert history.status_code == 200
     assert history.headers["X-History-Retained"] == "1"
-    assert "rangeAttribution" not in history.json()
-    assert "unavailableDays" not in history.json()
+    snapshot = history.json()
+    assert snapshot["runId"] == run_id
+    assert snapshot["nav"][-1]["invest"] == 170
+    assert "unavailableDays" not in snapshot
     split = client.get(
         f"/v1/snapshots/{run_id}/insights/holding-fx",
         params={"scope": "invest", "period": "ALL"},
@@ -2312,8 +2315,15 @@ def test_retained_snapshot_does_not_borrow_a_later_ledger_replay(tmp_path):
     assert split.status_code == 200
     reading = split.json()
     assert reading["snapshot_id"] == run_id
-    assert reading["data"] is None
-    assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
+    if has_replay:
+        assert snapshot["rangeAttribution"]["accounts"]["A"]["cashIncomeGbp"] == 2
+        assert reading["data"]["accounts"]["invest"]["contribution_gbp"] == 30
+        assert "unavailable_days" not in reading["data"]
+    else:
+        assert "rangeAttribution" not in snapshot
+        assert reading["status"] == "unavailable"
+        assert reading["data"] is None
+        assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
 
 
 def test_period_opens_where_its_chart_does():

@@ -22,4 +22,6 @@ When the ledger, cash and share counts match the verified cash-flow history, [a 
 
 In a [single-share example](../../hub/api/tests/test_nav_range_attribution.py) with no trades or cash flows, the previous close is £100, the first intraday chart point is £101 and the final value is £102. The chart gains £1 and the holding contributes £2. The −£1 residual reflects the different openings and folds into `Other` under [ADR-0070](0070-overview-return-attribution.md). The relative difference can be arbitrarily large when the chart change is near zero.
 
-The split into local price and FX effects stays limited to 1D and 5D. Range attribution is unavailable until the first replay after an upgrade. `unavailable_days` stays in the API contract but is no longer filled.
+For chart periods, the split into local price and FX effects stays limited to 1D and 5D. A retained snapshot uses only its own ledger replay. Without one, its history remains readable and long-range attribution stays unavailable even after a later run publishes a replay.
+
+Ledger replay no longer counts missing daily snapshots. We removed `HistorySnapshot.unavailableDays` and `FXSplit.unavailable_days` from the [HTTP contract](../api/README.md#holding-attribution-migration). Both were response fields. Stored snapshots need no migration.

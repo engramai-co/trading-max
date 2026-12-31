@@ -54,6 +54,17 @@ def test_openapi_snapshot_contains_public_contract_surface() -> None:
         assert schema_name in schemas
 
 
+def test_attribution_contract_omits_retired_day_lists() -> None:
+    schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
+    history = schemas["HistorySnapshot"]["properties"]
+    split = schemas["FXSplit"]["properties"]
+    assert "unavailableDays" not in history
+    assert "rangeAttribution" in history
+    assert "unavailable_days" not in split
+    assert {"items", "accounts"} <= split.keys()
+    assert "quality" in schemas["Reading_FXSplit_"]["required"]
+
+
 def test_automation_and_analysis_only_accept_current_fields() -> None:
     schemas = json.loads(CONTRACT.read_text(encoding="utf-8"))["components"]["schemas"]
     assert not any(
