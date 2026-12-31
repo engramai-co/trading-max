@@ -1607,3 +1607,53 @@ test.describe("market index layer", () => {
     await expect(unroundedComms).toHaveAccessibleName(/^Communication Services \+0\.43%$/);
   });
 });
+
+const contexts: Record<string,[string,string,string]>={"overview en": ["/", ".mx-overview-lead-label", "en"], "overview zh": ["/", ".mx-overview-lead-label", "zh"], "holdings en": ["/holdings", ".mx-holdings-summary", "en"], "holdings zh": ["/holdings", ".mx-holdings-summary", "zh"], "returns en": ["/analytics?view=returns", "[data-chart-heading]", "en"], "returns zh": ["/analytics?view=returns", "[data-chart-heading]", "zh"], "review en": ["/review?account=A", ".mx-review-money dd", "en"], "review zh": ["/review?account=A", ".mx-review-money dd", "zh"], "accounts en": ["/settings?tab=accounts", ".mx-settings-page button", "en"], "accounts zh": ["/settings?tab=accounts", ".mx-settings-page button", "zh"], "automation en": ["/settings?tab=automation", ".mx-settings-page button", "en"], "automation zh": ["/settings?tab=automation", ".mx-settings-page button", "zh"], "models en": ["/settings?tab=models", ".mx-settings-page button", "en"], "models zh": ["/settings?tab=models", ".mx-settings-page button", "zh"], "markets en": ["/sectors?market=global", ".mx-global-row", "en"], "markets zh": ["/sectors?market=global", ".mx-global-row", "zh"]};
+for(const [title,[path,selector,locale]] of Object.entries(contexts)){
+  test(title,async({page})=>{
+    await page.addInitScript(language=>localStorage.setItem("trading_max-locale",language),locale);
+    await page.setViewportSize({width:320,height:844});
+    if (path.includes("market=global")) await mockIndices(page);
+    await page.goto(path);
+    await expect(page.locator(selector).first()).toBeVisible();
+    for(const [width,font] of [[320,100],[390,100],[320,200],[390,200]]){
+      await page.setViewportSize({width,height:844});
+      await page.addStyleTag({content:":root {font-size:"+font+"%!important}"});
+      await page.evaluate(()=>document.fonts.ready.then(()=>true));
+      await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+      const measured = await page.evaluate(()=>{
+        const overflow=document.documentElement.scrollWidth-document.documentElement.clientWidth;
+        const ledger = document.querySelector(".mx-overview-holdings .mx-ledger-item dl");
+        const columns=ledger?new Set(Array.from(ledger.children).map(n=>n.getBoundingClientRect().left)).size:null;
+        const amount=document.querySelector(".mx-highlight-figure > .mx-down");
+        const bounds=(n:Element)=>{
+          const r=document.createRange();
+          r.selectNodeContents(n);
+          return Array.from(r.getClientRects()).filter(c=>c.width>0).map(c=>[Math.round(c.left),Math.round(c.right)]);
+        }
+        const agency=document.querySelector('main a[href="/research"][data-slot="button"]');
+        const stack=agency?Math.round(agency.getBoundingClientRect().top-agency.parentElement!.children[0].getBoundingClientRect().top):null;
+        const normal=amount?bounds(amount):[];
+        if(amount){
+          const text=amount.textContent;
+          amount.textContent="−£12,345,678.90";
+          const stress=bounds(amount);
+          amount.textContent=text;
+          return {overflow,columns,normal,stress,stack};
+        }
+        return {overflow,columns,normal,stress:[],stack};
+      });
+      console.log("MEASURED",title,width,font,JSON.stringify(measured));
+      expect.soft(measured.overflow).toBeLessThanOrEqual(1);
+      if(title.startsWith("overview"))expect.soft(measured.columns).toBe(font===100?4:2);
+      if(title.startsWith("review")){
+        expect.soft(measured.normal.length).toBe(1);
+        expect.soft(measured.stress.length).toBeGreaterThan(0);
+        for(const [l,r] of [...measured.normal,...measured.stress]){
+          expect.soft(l).toBeGreaterThanOrEqual(0);
+          expect.soft(r).toBeLessThanOrEqual(width);
+        }
+      }
+    }
+  });
+}

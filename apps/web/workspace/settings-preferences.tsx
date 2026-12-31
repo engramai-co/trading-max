@@ -415,7 +415,7 @@ export function CfdImports({
                   />
                   <Button
                     type="button"
-                    className="col-start-2 justify-self-start max-[767px]:col-start-1"
+                    className="col-start-2 max-w-full justify-self-start whitespace-normal max-[767px]:col-start-1"
                     disabled={!file}
                     loading={importing}
                     loadingLabel={t("导入中…", "Importing…")}
