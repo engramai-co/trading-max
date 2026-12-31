@@ -136,6 +136,8 @@ export BACKUP_DIR="/path/to/Backups/Trading Max/upgrade-<timestamp>-<from>-to-<t
    Requires the committed backup manifest; refuses `.partial-*`, symlinks, mismatched transactions, foreign LaunchAgents, active writers, corrupt databases (including secondary SQLite files) or digest mismatches. Records a swap intent for safe retry, moves the failed state to `${STATE_ROOT}.before-restore-<timestamp>`, appends `runtime/upgrade-history.jsonl` and closes the upgrade journal.
    After replica verification the script clears device sessions before closing the journals. If interrupted, keep services stopped and repeat the same command. Even after session deletion, retry finishes the pending swap and keeps the original `.before-restore-*` copy.
 
+   For a recovery drill in another home, copy the entire backup and its hidden sibling `.<backup>.manifest.json` together into a private directory. Use the same absolute state path recorded at capture. A different default home path fails validation. Keep the bootstrap and manifest intact. Use an isolated host if the original path is in use or belongs to another user. After restart, enroll a new device and compare account totals and full history with the pre-backup values.
+
    For a manual database restore or rollback, keep services stopped, verify the restored database, then run `PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; BEGIN IMMEDIATE; DELETE FROM device_sessions; COMMIT;` against the restored `trading_max.db` if the table exists. Restart only after commit. Ordinary restarts and code-only rollbacks preserve sessions.
 3. Restart and verify `/ready`:
    ```bash

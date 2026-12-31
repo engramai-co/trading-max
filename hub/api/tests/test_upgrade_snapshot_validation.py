@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 from trading_max.infrastructure import SnapshotStore, SqliteDatabase
+from trading_max_api.artifacts import ArtifactStore
+
+from .test_device_sessions import enroll, hub
 
 ROOT = Path(__file__).resolve().parents[3]
 UPGRADE = (ROOT / "deploy/local/upgrade.sh").read_text()
@@ -26,9 +29,9 @@ def state(tmp_path):
     return SnapshotStore(root)
 
 
-def _run(tmp_path, marker, *args, stdin=""):
+def _run(tmp_path, marker, *args, stdin="", target=None):
     return subprocess.run(
-        [sys.executable, "-c", _script(marker), ROOT, tmp_path / "state", *args],
+        [sys.executable, "-c", _script(marker), ROOT, target or tmp_path / "state", *args],
         input=stdin,
         cwd=tmp_path,
         text=True,
@@ -61,7 +64,7 @@ def test_backup_refuses_to_scan_without_journal_acknowledgement(tmp_path, state)
     assert not (tmp_path / "backups").exists()
 
 
-def _validate(tmp_path):
+def _validate(tmp_path, *, target=None):
     standalone = ("0", "", "", "HEAD", "0")
     no_recorded_fingerprints = ("",) * 4
     no_swap_or_journals = ("",) * 3
@@ -73,6 +76,7 @@ def _validate(tmp_path):
         *no_recorded_fingerprints,
         tmp_path,
         *no_swap_or_journals,
+        target=target,
     )
 
 
@@ -142,6 +146,11 @@ def test_restore_backup_reopens_same_snapshot(tmp_path, state, published):
     info = json.loads(validation.stdout)
     assert not (Path(info["backup_dir"]) / ".publication.lock").exists()
     _publish(state)
+    _swap(tmp_path, info)
+    assert SnapshotStore(state.root).latest() == expected
+
+
+def _swap(tmp_path, info, *, target=None):
     swap = _run(
         tmp_path,
         'cat >"$swap_script"',
@@ -158,6 +167,57 @@ def test_restore_backup_reopens_same_snapshot(tmp_path, state, published):
         "",
         "",
         "",
+        target=target,
     )
     assert swap.returncode == 0, swap.stderr
-    assert SnapshotStore(state.root).latest() == expected
+
+
+def test_copied_backup_recovers_accounts_in_a_fresh_home(
+    tmp_path, state, typed_fixture, research_root, monkeypatch
+):
+    for code, values in (("a", (1100, 1150, 1200)), ("b", (700, 750, 800))):
+        next(research_root.rglob(f"daily_nav_{code}.csv")).write_text(
+            "Date,CashGBP,MarketValueGBP,SyntheticNAVGBP\n"
+            + "".join(
+                f"{day},100,{nav - 100},{nav}\n"
+                for day, nav in zip(("2026-07-30", "2026-07-31", "2026-08-01"), values, strict=True)
+            )
+        )
+    typed_fixture(research_root, ArtifactStore(state.root))
+
+    def read(client, headers):
+        summary = client.get("/v2/dashboard/lens/overview?detail=summary", headers=headers).json()
+        accounts = {a["code"]: a["totalValueGbp"] for a in summary["accounts"]}
+        assert (accounts["A"], accounts["B"], summary["totalValueGbp"]) == (1200, 800, 2000)
+        return {
+            scope: client.get(
+                f"/v1/dashboard/history?range=ALL&scope={scope}", headers=headers
+            ).json()["nav"]
+            for scope in ("total", "invest", "isa")
+        }
+
+    with hub(state.root) as client:
+        _, old = enroll(client)
+        expected = read(client, old)
+        assert [row["total"] for row in expected["total"]] == [1800, 1900, 2000]
+        assert all(len(rows) == 3 for rows in expected.values())
+
+    backup = _backup(tmp_path)
+    assert backup.returncode == 0, backup.stderr
+    home = tmp_path / "recipient"
+    home.mkdir(mode=0o700)
+    monkeypatch.setenv("HOME", str(home))
+    shutil.copytree(tmp_path / "backups", home / "backups")
+    (home / "tm_fp_lib.py").write_text(_script("_write_fingerprint_lib() {"))
+    state.root.rename(tmp_path / "offline")
+    state.root.mkdir(mode=0o700)
+    refused = _validate(home)
+    assert refused.returncode != 0 and "does not match target state root" in refused.stderr
+    validation = _validate(home, target=state.root)
+    assert validation.returncode == 0, validation.stderr
+    _swap(home, json.loads(validation.stdout), target=state.root)
+    shutil.rmtree(state.root / "runtime/history-query-cache-v1")
+    with hub(state.root) as client:
+        assert client.get("/v1/profile", headers=old).status_code == 401
+        _, new = enroll(client, "ios")
+        assert read(client, new) == expected
