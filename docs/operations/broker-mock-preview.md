@@ -110,9 +110,11 @@ publish while the full browser suite runs.
   the affected project after comparing both platforms. The default local
   config includes both tags.
 
-For a separate Firefox check, run
+For a separate browser and number formatting check, run
 `gh workflow run compatibility.yml --ref <branch>` on GitHub.
-[Web compatibility](../../.github/workflows/compatibility.yml) selects the
+[Web compatibility](../../.github/workflows/compatibility.yml) checks chart
+labels and currency formatting on Node.js 22, 24 and 26, and reports the
+ICU version for each. Its separate Firefox jobs select the
 latest stable patch of each of the two newest Firefox majors from
 [Mozilla’s release list](https://product-details.mozilla.org/1.0/firefox.json).
 Each Ubuntu job verifies the archive against Mozilla’s SHA-512 manifest

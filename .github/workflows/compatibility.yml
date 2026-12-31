@@ -7,6 +7,28 @@ permissions:
   contents: read
 
 jobs:
+  chart-units:
+    name: Chart units (Node ${{ matrix.node }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
+      - name: Check Chinese and English labels and currency formatting
+        run: |
+          node -p 'JSON.stringify({ node: process.version, icu: process.versions.icu })'
+          npm --prefix apps/web test -- workspace/charts.test.ts workspace/data.test.ts
+
   firefox-releases:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
