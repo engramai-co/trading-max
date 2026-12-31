@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.3] - 2026-12-31
+
+### Changed
+
+- Load ETF benchmark definitions without importing reference data providers. The same index definitions and listing records remain available to existing callers.
+- Separate API request handling and shared web utilities from workspace setup. Request limits, keyboard input handling and saved data formats stay the same.
+
 ## [1.107.2] - 2026-12-31
 
 ### Fixed
