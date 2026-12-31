@@ -26,7 +26,8 @@ liveness timestamps stay unique. Assertions target deterministic business data.
 
 Require both PR shards of each project to pass `@critical` on the first
 attempt. One retry is diagnostic only. A flaky result fails the job.
-Keep two desktop and three mobile shards. Main and default manual runs are
+Split the full Linux run into three desktop and four mobile shards. Keep
+the serial group on shard 2 of each project. Main and default manual runs are
 observational. Pair a browser-only manual run with the Mac layout groups
 on the same commit for pre-release coverage. Both fail a flaky test.
 `layouts_only` selects `@mac-mobile` and `@mac-desktop`. Scheduled and

@@ -35,7 +35,7 @@ that same version. Include queue time, retries and deployment delay.
 Compare releases of the same tier. A documentation-only merge with no
 version change exercises selection but does not measure release latency.
 
-Check the five browser observations separately from the release gate.
+Check the seven browser observations separately from the release gate.
 Keep first-attempt failures in the record even after a successful retry.
 For an interrupted release, follow the [recovery procedure](../../CONTRIBUTING.md#versioning-and-release-scope).
 Verify the published tag and all three assets before deploying.
