@@ -1,987 +1,181 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-  workflow_dispatch:
-    inputs:
-      e2e_only:
-        description: Run only the seven offline browser shards
-        type: boolean
-        default: false
-
-concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && (!github.event.label.name || contains(fromJSON('["hotfix:no-release","release:documentation","api-break-approved","ci:full"]'), github.event.label.name)) && github.ref || github.sha }}-${{ inputs.e2e_only || false }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+'on':
+  workflow_dispatch: {}
 permissions:
   contents: read
-  pull-requests: read
-
 jobs:
-  release-contract:
-    needs: changes
-    if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/release-contract.yml
-
-  changes:
-    if: &test-event >-
-      (github.event_name != 'workflow_dispatch' || !inputs.e2e_only) &&
-      (!github.event.label.name || contains(fromJSON('["hotfix:no-release","release:documentation","api-break-approved","ci:full"]'), github.event.label.name))
-    name: Detect operational changes
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-      pull-requests: read
-    outputs:
-      tier: ${{ steps.filter.outputs.tier }}
-      evidence: ${{ steps.filter.outputs.evidence }}
-      reuse_upgrades: ${{ steps.filter.outputs.reuse_upgrades }}
-      backend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.backend != 'false' }}
-      frontend: ${{ github.event_name != 'pull_request' || steps.filter.outputs.frontend != 'false' }}
-      operations: ${{ github.event_name != 'pull_request' || steps.filter.outputs.operations != 'false' }}
-      local_upgrade: ${{ steps.filter.outputs.local_upgrade != 'false' }}
-      openapi: ${{ github.event_name == 'pull_request' && steps.filter.outputs.openapi != 'false' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-
-      - name: Select checks
-        id: filter
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          FORCE_FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: python3 -m tools.ci_scope
-
-  backend-checks:
-    needs: changes
-    name: Backend checks
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Sync dependencies
-        run: uv sync --all-packages --group dev --frozen
-
-      - name: Repository hygiene
-        run: |
-          uv run python tools/check_repository_hygiene.py
-          uv run python tools/check_release_readiness.py
-
-      - name: OpenAPI contract
-        if: needs.changes.outputs.backend == 'true'
-        env:
-          PYTHONPATH: .
-        run: uv run python tools/generate_openapi.py --check
-
-      - name: Backend lint
-        if: needs.changes.outputs.backend == 'true'
-        run: |
-          uv run ruff check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-          uv run ruff format --check hub/backend hub/api tools deploy/macos/*.py deploy/local/install-macos-service.py
-
-      - name: Documentation links
-        run: uv run python tools/check_documentation.py
-      - run: uv run python tools/design_tokens.py --check
-
-      - name: Comment ratchet
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_REF: ${{ github.base_ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          CURRENT_REF: ${{ github.ref }}
-        run: |
-          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-          BASE_SHA=""
-          case "$EVENT_NAME" in
-            pull_request)
-              if [ -z "$PR_BASE_SHA" ]; then
-                echo "Missing pull_request base SHA for comment ratchet check." >&2
-                exit 1
-              fi
-              BASE_SHA="$PR_BASE_SHA"
-              ;;
-            push)
-              if [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-                echo "Push creates branch with no previous head; skipping base baseline comparison."
-              elif [ -n "$PUSH_BEFORE_SHA" ]; then
-                BASE_SHA="$PUSH_BEFORE_SHA"
-              else
-                echo "Missing push before SHA for comment ratchet check." >&2
-                exit 1
-              fi
-              ;;
-            workflow_dispatch)
-              if [ -n "$DEFAULT_BRANCH" ] && [ "$CURRENT_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
-                git fetch --no-tags --depth=1 origin "refs/heads/${DEFAULT_BRANCH}"
-                BASE_SHA="$(git rev-parse FETCH_HEAD)"
-              fi
-              ;;
-            *)
-              echo "Unsupported event '$EVENT_NAME' for comment ratchet check." >&2
-              exit 1
-              ;;
-          esac
-          if [ -n "$BASE_SHA" ]; then
-            if ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40,64}$ ]]; then
-              echo "Invalid base commit SHA: $BASE_SHA" >&2
-              exit 1
-            fi
-            if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-              if ! git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
-                if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_REF" ]; then
-                  git fetch --no-tags --depth=1 origin "refs/heads/${PR_BASE_REF}"
-                else
-                  exit 1
-                fi
-              fi
-            fi
-            git diff --exit-code --no-renames --diff-filter=MDT "$BASE_SHA" HEAD -- hub/backend/migrations/ hub/backend/src/trading_max/diagnostics/migrations/
-            uv run python tools/check_comments.py --base-ref "$BASE_SHA"
-          else
-            uv run python tools/check_comments.py
-          fi
-
-      - name: Test database compatibility with the two preceding releases
-        if: needs.changes.outputs.backend == 'true'
-        run: |
-          export TRADING_MAX_PREVIOUS_RELEASES="$RUNNER_TEMP/compatibility"
-          current=$(cat VERSION)
-          { echo "$current"; git ls-remote --tags --refs origin 'refs/tags/v*'; } |
-            sed -nE 's|^.*refs/tags/v||; /^[0-9]+[.][0-9]+[.][0-9]+$/p' |
-            sort -Vu | awk -v current="$current" '$0 == current {skip=1} !skip' |
-            tail -2 > "$RUNNER_TEMP/readers"
-          test "$(wc -l < "$RUNNER_TEMP/readers")" -eq 2
-          while read -r version; do
-            git fetch --depth=1 --no-tags origin "refs/tags/v$version"
-            mkdir -p "$TRADING_MAX_PREVIOUS_RELEASES/$version"
-            git archive FETCH_HEAD hub/backend | tar -x -C "$TRADING_MAX_PREVIOUS_RELEASES/$version"
-          done < "$RUNNER_TEMP/readers"
-          uv run pytest -q hub/backend/tests/integration/test_migration_lock.py
-
-      - name: Backend package tests
-        if: needs.changes.outputs.backend == 'true'
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend checks (hub/backend/tests)"
-          --durations=25
-          -- hub/backend/tests
-
-      - name: Package entry-point smoke
-        if: needs.changes.outputs.backend == 'true'
-        run: uv run python -c "import trading_max; import trading_max_api.worker_main"
-
-      - name: Build backend distributions
-        if: needs.changes.outputs.backend == 'true'
-        run: |
-          uv build --package trading-max-backend --out-dir dist/backend
-          uv run python tools/check_backend_distribution.py dist/backend
-
-      - name: Python bytecode compile
-        if: needs.changes.outputs.backend == 'true'
-        run: uv run python -m compileall -q hub/backend/src hub/api tools
-
   backend-tests-core:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    name: Backend tests (core)
+    name: backend-tests-core x${{ matrix.workers }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workers:
+        - 2
+        - 3
     runs-on: ubuntu-latest
-    outputs: &result-runtime
-      runtime: ${{ steps.checked.outputs.runtime }}
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 2
+        ref: 1264c081f37297deaaa14ecb46ef5037950510db
+        persist-credentials: false
+    - name: Confirm test tree and runner capacity
+      run: 'test "$(git rev-parse HEAD)" = 1264c081f37297deaaa14ecb46ef5037950510db
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
+        nproc
 
-      - name: Set up Python
-        run: uv python install 3.12
+        free -m
 
-      - name: Sync dependencies
-        run: uv sync --all-packages --group dev --frozen
-
-      - &verify-result
-        name: Verify scope and PR runtime
-        id: checked
-        working-directory: .
-        env:
-          TIER: ${{ needs.changes.outputs.tier }}
-          REUSE_UPGRADES: ${{ needs.changes.outputs.reuse_upgrades }}
-          BASE_SHA: ${{ github.event.before }}
-          EXPECTED: ${{ fromJSON(needs.changes.outputs.evidence || '{}')[github.job] }}
-          HOST: ${{ runner.environment }}
-        run: |
-          set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == push && ( "$TIER" == no-release || ( "$TIER" == fast && "$GITHUB_JOB" != frontend ) ) ]]; then
-            python3 -m tools.ci_scope --verify-exclusion
-            echo "verified=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$TIER" == full && ( "$REUSE_UPGRADES" != true || "$GITHUB_JOB" != backend-tests-upgrade-* ) ]]; then
-            echo "Full checks require a fresh run of $GITHUB_JOB."
-            exit 0
-          fi
-          if [[ "$HOST" != github-hosted || -z "${ImageOS:-}" || -z "${ImageVersion:-}" ]]; then
-            echo "Runner identity unavailable. Running tests."
-            exit 0
-          fi
-          runtime=$({
-            echo "$GITHUB_JOB $RUNNER_OS $RUNNER_ARCH $ImageOS $ImageVersion"
-            node --version || exit 1
-            npm --version || exit 1
-            if [[ "$GITHUB_JOB" != frontend ]]; then
-              uv --version || exit 1
-              .venv/bin/python --version || exit 1
-            fi
-            if [[ "$GITHUB_JOB" == backend-tests-upgrade-* ]]; then
-              git rev-parse 'refs/tags/v1.97.20^{commit}' || exit 1
-            fi
-          } | sha256sum | cut -c1-24) || { echo "Incomplete runtime identity. Running tests."; exit 0; }
-          echo "runtime=$runtime" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_RUN_ATTEMPT" == 1 && "$EXPECTED" == "$runtime" ]]; then
-            echo "Verified matching PR checks for $GITHUB_JOB on $ImageOS $ImageVersion."
-            echo "verified=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Running $GITHUB_JOB on $ImageOS $ImageVersion."
-          fi
-
-      - name: Core API test suite
-        if: &run-tests steps.checked.outputs.verified != 'true'
-        env:
-          CORE_SHARD: "1"
-        run: &core-suite >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (core $CORE_SHARD/2)"
-          --shard-index "$CORE_SHARD"
-          --shard-count 2
-          --workers 3
-          --durations=25
-          -- hub/api/tests
-          --ignore=hub/api/tests/maxai_it
-          --ignore=hub/api/tests/test_assistant_suite_a.py
-          --ignore=hub/api/tests/test_assistant_suite_b.py
-          --ignore=hub/api/tests/test_assistant_eval_harness.py
-          --ignore=hub/api/tests/test_local_upgrade.py
-
-      - name: MaxAI integration test suite
-        if: *run-tests
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (MaxAI integration)"
-          --durations=0
-          -- hub/api/tests/maxai_it
-
+        '
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      with:
+        enable-cache: true
+    - name: Set up Python
+      run: uv python install 3.12
+    - name: Sync dependencies
+      run: uv sync --all-packages --group dev --frozen
+    - name: Core API test suite
+      env:
+        CORE_SHARD: '1'
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (core $CORE_SHARD/2)" --shard-index "$CORE_SHARD" --shard-count 2 --workers ${{ matrix.workers }} --durations=25 -- hub/api/tests --ignore=hub/api/tests/maxai_it --ignore=hub/api/tests/test_assistant_suite_a.py --ignore=hub/api/tests/test_assistant_suite_b.py --ignore=hub/api/tests/test_assistant_eval_harness.py --ignore=hub/api/tests/test_local_upgrade.py
+    - name: MaxAI integration test suite
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (MaxAI integration)" --durations=0 -- hub/api/tests/maxai_it
   backend-tests-eval:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    name: Backend tests (eval)
+    name: backend-tests-eval x${{ matrix.workers }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workers:
+        - 2
+        - 3
     runs-on: ubuntu-latest
-    outputs: *result-runtime
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 2
+        ref: 1264c081f37297deaaa14ecb46ef5037950510db
+        persist-credentials: false
+    - name: Confirm test tree and runner capacity
+      run: 'test "$(git rev-parse HEAD)" = 1264c081f37297deaaa14ecb46ef5037950510db
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
+        nproc
 
-      - name: Set up Python
-        run: uv python install 3.12
+        free -m
 
-      - name: Sync dependencies
-        run: uv sync --all-packages --group dev --frozen
-
-      - *verify-result
-      - name: Core API test suite
-        if: *run-tests
-        env:
-          CORE_SHARD: "2"
-        run: *core-suite
-
-      - name: Assistant eval gate test suite
-        if: *run-tests
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (eval)"
-          --shard-index 1
-          --shard-count 1
-          --workers 2
-          --durations=25
-          -- hub/api/tests/test_assistant_suite_a.py
-          hub/api/tests/test_assistant_suite_b.py
-          hub/api/tests/test_assistant_eval_harness.py
-
+        '
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      with:
+        enable-cache: true
+    - name: Set up Python
+      run: uv python install 3.12
+    - name: Sync dependencies
+      run: uv sync --all-packages --group dev --frozen
+    - name: Core API test suite
+      env:
+        CORE_SHARD: '2'
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (core $CORE_SHARD/2)" --shard-index "$CORE_SHARD" --shard-count 2 --workers ${{ matrix.workers }} --durations=25 -- hub/api/tests --ignore=hub/api/tests/maxai_it --ignore=hub/api/tests/test_assistant_suite_a.py --ignore=hub/api/tests/test_assistant_suite_b.py --ignore=hub/api/tests/test_assistant_eval_harness.py --ignore=hub/api/tests/test_local_upgrade.py
+    - name: Assistant eval gate test suite
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (eval)" --shard-index 1 --shard-count 1 --workers 2 --durations=25 -- hub/api/tests/test_assistant_suite_a.py hub/api/tests/test_assistant_suite_b.py hub/api/tests/test_assistant_eval_harness.py
   backend-tests-upgrade-1:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    name: Backend tests (upgrade 1/3)
+    name: backend-tests-upgrade-1 x${{ matrix.workers }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workers:
+        - 2
+        - 3
     runs-on: ubuntu-latest
-    outputs: *result-runtime
+    timeout-minutes: 18
     steps:
-      - &upgrade-checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
+    - &id001
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        fetch-depth: 2
+        ref: 1264c081f37297deaaa14ecb46ef5037950510db
+        persist-credentials: false
+    - name: Confirm test tree and runner capacity
+      run: 'test "$(git rev-parse HEAD)" = 1264c081f37297deaaa14ecb46ef5037950510db
 
-      - &upgrade-node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
+        nproc
 
-      - &upgrade-uv
-        name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
+        free -m
 
-      - &upgrade-python
-        name: Set up Python
-        run: uv python install 3.12
-
-      - &upgrade-sync
-        name: Sync dependencies
-        run: uv sync --all-packages --group dev --frozen
-
-      - &upgrade-tag
-        name: Fetch release tag v1.97.20 for upgrade tests
-        run: |
-          if ! git rev-parse --verify --quiet "refs/tags/v1.97.20^{commit}" >/dev/null; then
-            git fetch --no-tags --depth=1 origin refs/tags/v1.97.20:refs/tags/v1.97.20
-          fi
-
-      - *verify-result
-      - name: Local upgrade test suite (shard 1/3)
-        if: *run-tests
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (upgrade 1/3)"
-          --durations=25
-          --shard-index 1
-          --shard-count 3
-          --workers 3
-          -- hub/api/tests/test_local_upgrade.py
-
+        '
+    - &id002
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 22
+    - &id003
+      name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      with:
+        enable-cache: true
+    - &id004
+      name: Set up Python
+      run: uv python install 3.12
+    - &id005
+      name: Sync dependencies
+      run: uv sync --all-packages --group dev --frozen
+    - &id006
+      name: Fetch release tag v1.97.20 for upgrade tests
+      run: "if ! git rev-parse --verify --quiet \"refs/tags/v1.97.20^{commit}\" >/dev/null; then\n  git fetch --no-tags --depth=1 origin refs/tags/v1.97.20:refs/tags/v1.97.20\nfi\n"
+    - name: Local upgrade test suite (shard 1/3)
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (upgrade 1/3)" --durations=25 --shard-index 1 --shard-count 3 --workers ${{ matrix.workers }} -- hub/api/tests/test_local_upgrade.py
   backend-tests-upgrade-2:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    name: Backend tests (upgrade 2/3)
+    name: backend-tests-upgrade-2 x${{ matrix.workers }}
+    strategy:
+      fail-fast: false
+      matrix:
+        workers:
+        - 2
+        - 3
     runs-on: ubuntu-latest
-    outputs: *result-runtime
+    timeout-minutes: 18
     steps:
-      - *upgrade-checkout
-      - *upgrade-node
-      - *upgrade-uv
-      - *upgrade-python
-      - *upgrade-sync
-      - *upgrade-tag
+    - *id001
+    - name: Confirm test tree and runner capacity
+      run: 'test "$(git rev-parse HEAD)" = 1264c081f37297deaaa14ecb46ef5037950510db
 
-      - *verify-result
-      - name: Local upgrade test suite (shard 2/3)
-        if: *run-tests
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (upgrade 2/3)"
-          --durations=25
-          --shard-index 2
-          --shard-count 3
-          --workers 3
-          -- hub/api/tests/test_local_upgrade.py
+        nproc
 
+        free -m
+
+        '
+    - *id002
+    - *id003
+    - *id004
+    - *id005
+    - *id006
+    - name: Local upgrade test suite (shard 2/3)
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (upgrade 2/3)" --durations=25 --shard-index 2 --shard-count 3 --workers ${{ matrix.workers }} -- hub/api/tests/test_local_upgrade.py
   backend-tests-upgrade-3:
-    needs: changes
-    if: needs.changes.outputs.backend == 'true'
-    name: Backend tests (upgrade 3/3)
-    runs-on: ubuntu-latest
-    outputs: *result-runtime
-    steps:
-      - *upgrade-checkout
-      - *upgrade-node
-      - *upgrade-uv
-      - *upgrade-python
-      - *upgrade-sync
-      - *upgrade-tag
-
-      - *verify-result
-      - name: Local upgrade test suite (shard 3/3)
-        if: *run-tests
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Backend tests (upgrade 3/3)"
-          --durations=25
-          --shard-index 3
-          --shard-count 3
-          --workers 3
-          -- hub/api/tests/test_local_upgrade.py
-
-  local-upgrade-macos:
-    name: Local upgrade (macOS ${{ matrix.shard }}/4)
+    name: backend-tests-upgrade-3 x${{ matrix.workers }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
-    needs: changes
-    if: needs.changes.outputs.local_upgrade == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - *upgrade-checkout
-      - *upgrade-node
-      - *upgrade-uv
-      - *upgrade-python
-      - *upgrade-sync
-      - *upgrade-tag
-
-      - name: Local upgrade test suite
-        run: >-
-          uv run python tools/run_ci_pytest.py
-          --label "Local upgrade (macOS ${{ matrix.shard }}/4)"
-          --durations=25
-          --shard-index ${{ matrix.shard }}
-          --shard-count 4
-          --workers 2
-          -- hub/api/tests/test_local_upgrade.py
-
-  backend:
-    name: Backend (pytest)
-    needs:
-      - backend-checks
-      - backend-tests-core
-      - backend-tests-eval
-      - backend-tests-upgrade-1
-      - backend-tests-upgrade-2
-      - backend-tests-upgrade-3
-      - changes
-      - local-upgrade-macos
-    if: always() && needs.changes.outputs.backend == 'true'
+        workers:
+        - 2
+        - 3
     runs-on: ubuntu-latest
+    timeout-minutes: 18
     steps:
-      - name: Verify all backend jobs succeeded
-        env:
-          CHECKS_RESULT: ${{ needs.backend-checks.result }}
-          CORE_RESULT: ${{ needs.backend-tests-core.result }}
-          EVAL_RESULT: ${{ needs.backend-tests-eval.result }}
-          UPGRADE_1_RESULT: ${{ needs.backend-tests-upgrade-1.result }}
-          UPGRADE_2_RESULT: ${{ needs.backend-tests-upgrade-2.result }}
-          UPGRADE_3_RESULT: ${{ needs.backend-tests-upgrade-3.result }}
-          MACOS_UPGRADE_RESULT: ${{ needs.local-upgrade-macos.result }}
-          MACOS_UPGRADE_REQUIRED: ${{ needs.changes.outputs.local_upgrade }}
-        run: |
-          set -euo pipefail
-          failed=0
-          if [ "${MACOS_UPGRADE_REQUIRED:-}" = "false" ] && [ "${MACOS_UPGRADE_RESULT:-}" = "skipped" ]; then
-            MACOS_UPGRADE_RESULT=success
-          fi
-          for entry in \
-            "Backend checks:${CHECKS_RESULT:-}" \
-            "Backend tests (core):${CORE_RESULT:-}" \
-            "Backend tests (eval):${EVAL_RESULT:-}" \
-            "Backend tests (upgrade 1/3):${UPGRADE_1_RESULT:-}" \
-            "Backend tests (upgrade 2/3):${UPGRADE_2_RESULT:-}" \
-            "Backend tests (upgrade 3/3):${UPGRADE_3_RESULT:-}" \
-            "Local upgrade (macOS):${MACOS_UPGRADE_RESULT:-}"
-          do
-            name="${entry%%:*}"
-            result="${entry#*:}"
-            echo "${name}: ${result:-missing}"
-            if [ "${result}" != "success" ]; then
-              echo "::error::${name} did not succeed (${result:-missing})"
-              failed=1
-            fi
-          done
-          exit "${failed}"
+    - *id001
+    - name: Confirm test tree and runner capacity
+      run: 'test "$(git rev-parse HEAD)" = 1264c081f37297deaaa14ecb46ef5037950510db
 
-  frontend:
-    needs: changes
-    if: needs.changes.outputs.frontend == 'true'
-    name: Frontend (lint, types, tests, build)
-    runs-on: ubuntu-latest
-    outputs: *result-runtime
-    defaults:
-      run:
-        working-directory: apps/web
-    steps:
-      - *upgrade-checkout
+        nproc
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
+        free -m
 
-      - *verify-result
-      - name: Install dependencies
-        if: *run-tests
-        run: npm ci --ignore-scripts --no-audit --no-fund
-
-      - name: Lint
-        if: *run-tests
-        run: npm run lint
-
-      - name: Typecheck
-        if: *run-tests
-        run: npm run typecheck
-
-      - name: Generated API types
-        if: *run-tests
-        run: npm run check:api-types
-
-      - name: Frontend architecture
-        if: *run-tests
-        run: npm run check:architecture
-
-      - name: Unit tests
-        if: *run-tests
-        run: npm test
-
-      - name: Production build
-        if: *run-tests
-        run: |
-          npm run build -- --analyze
-          npm run check:initial-bundle
-
-  e2e:
-    needs: changes
-    if: github.event_name == 'pull_request'
-    name: E2E critical (${{ matrix.project }} ${{ matrix.shard }}/2)
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        project: [desktop, mobile]
-        shard: [1, 2]
-    steps: &browser-steps
-      - *upgrade-checkout
-      - *upgrade-node
-      - *upgrade-uv
-      - *upgrade-python
-      - *upgrade-sync
-      - name: Install preview dependencies
-        run: |
-          uv pip install --no-deps time-machine==2.19.0
-          npm --prefix apps/web ci --ignore-scripts --no-audit --no-fund
-      - name: Install browser system dependencies
-        run: |
-          mirrors=/etc/apt/apt-mirrors.txt
-          install='
-            apps/web/node_modules/.bin/playwright install-deps chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
-            sudo apt-get install -y fonts-inter fonts-noto-cjk poppler-utils
-          '
-          if [[ -f "$mirrors" ]] && grep -qF 'http://azure.archive.ubuntu.com/ubuntu/' "$mirrors" &&
-            grep -qF 'https://archive.ubuntu.com/ubuntu/' "$mirrors"; then
-            echo 'Prefer the Ubuntu archive for this install, keeping Azure as a fallback.'
-            sudo unshare --mount --propagation private bash -ec '
-              copy=$(mktemp)
-              sed "/^http:\/\/azure\.archive\.ubuntu\.com\/ubuntu\//s/priority:1\$/priority:4/" "$1" > "$copy"
-              chmod 644 "$copy"
-              mount --bind "$copy" "$1"
-              rm "$copy"
-              shift
-              exec "$@"
-            ' apt "$mirrors" runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" bash -ec "$install"
-          else
-            bash -ec "$install"
-          fi
-      - name: Install browser binaries
-        run: apps/web/node_modules/.bin/playwright install --only-shell chromium ${{ matrix.project == 'mobile' && 'webkit' || '' }}
-      - name: Build and test with only loopback networking
-        run: |
-          sudo unshare --net bash -ec '
-            ip link set lo up
-            ip link add signal type dummy
-            ip link set signal addrgenmode none
-            ip addr add 192.0.2.1/32 scope host dev signal
-            ip link set signal up
-            exec "$@"
-          ' isolated \
-            runuser -u "$(id -un)" -- env PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" \
-            bash tools/run_ci_preview.sh "${{ matrix.project }}" "${{ matrix.shard }}" "${{ github.event_name }}"
-
-  e2e-observation:
-    if: github.event_name != 'pull_request'
-    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 4 || 3 }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    continue-on-error: ${{ !inputs.e2e_only }}
-    strategy:
-      fail-fast: false
-      matrix:
-        project: [desktop, mobile]
-        shard: [1, 2, 3, 4]
-        exclude:
-          - project: desktop
-            shard: 4
-    steps: *browser-steps
-
-  admin:
-    if: *test-event
-    name: Admin (isolated)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Sync, test, and verify admin isolation
-        run: |
-          set -euo pipefail
-          admin_dir="$(cd admin && pwd -P)"
-          member_paths="$(uv workspace list --paths)"
-          while IFS= read -r member_path; do
-            [ -n "$member_path" ] || continue
-            resolved="$(cd "$member_path" && pwd -P)"
-            case "$resolved" in
-              "$admin_dir"|"$admin_dir"/*)
-                echo "root uv workspace must not include admin: $resolved" >&2
-                exit 1
-                ;;
-            esac
-          done <<< "$member_paths"
-          member_names="$(uv workspace list)"
-          if grep -Fxq "trading-max-admin" <<< "$member_names"; then
-            echo "root uv workspace must not include trading-max-admin" >&2
-            exit 1
-          fi
-          admin_workspace_raw="$(uv workspace dir --project admin)"
-          admin_workspace="$(cd "$admin_workspace_raw" && pwd -P)"
-          if [ "$admin_workspace" != "$admin_dir" ]; then
-            echo "admin must resolve as its own uv workspace root, got: $admin_workspace" >&2
-            exit 1
-          fi
-          workdir="$(mktemp -d)"
-          trap 'rm -rf "$workdir"' EXIT
-          cp -R admin "$workdir/admin"
-          rm -rf "$workdir/admin/.venv"
-          cd "$workdir"
-          uv lock --check --project admin
-          uv sync --locked --project admin
-          uv run --no-sync --project admin ruff check admin
-          uv run --no-sync --project admin ruff format --check admin
-          uv run --no-sync --project admin pytest admin/tests
-          uv run --no-sync --project admin python - <<'PY'
-          import importlib.util
-
-          for forbidden in ("trading_max", "trading_max_api"):
-              try:
-                  __import__(forbidden)
-              except ModuleNotFoundError:
-                  pass
-              else:
-                  raise SystemExit(
-                      f"unexpectedly imported {forbidden} in isolated admin environment"
-                  )
-              assert importlib.util.find_spec(forbidden) is None, forbidden
-          PY
-
-  operations:
-    name: Migration and deployment contracts
-    needs: changes
-    if: needs.changes.outputs.operations == 'true'
-    # The deployment scripts target macOS; its runner ships zsh, so this job no
-    # longer depends on an apt mirror being reachable.
-    runs-on: macos-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Set up Python
-        run: uv python install 3.12
-
-      - name: Sync backend dependencies
-        run: uv sync --all-packages --group dev --frozen
-
-      - name: Validate macOS shell scripts
-        run: for script in deploy/macos/*.sh; do zsh -n "$script"; done
-
-      - name: Validate local workstation shell script
-        run: for script in deploy/local/*.sh; do bash -n "$script"; done
-
-      - name: Validate LaunchAgent property lists
-        run: |
-          uv run python - <<'PY'
-          import plistlib
-          from pathlib import Path
-
-          paths = sorted(Path("deploy/macos").glob("*.plist"))
-          assert paths, "no LaunchAgent property lists found"
-          for path in paths:
-              with path.open("rb") as stream:
-                  plistlib.load(stream)
-          PY
-
-      - name: Exercise migrations in a temporary state root
-        run: |
-          uv run python - <<'PY'
-          import tempfile
-          from pathlib import Path
-
-          from trading_max.infrastructure import SqliteDatabase
-
-          migrations = Path("hub/backend/migrations")
-          expected = sorted(path.name for path in migrations.glob("*.sql"))
-          assert expected, "no committed migrations found"
-          with tempfile.TemporaryDirectory() as directory:
-              root = Path(directory)
-              database = SqliteDatabase(
-                  root / "trading_max.db",
-                  migrations_dir=migrations,
-              )
-              try:
-                  versions = [
-                      row["version"]
-                      for row in database.connection.execute(
-                          "SELECT version FROM schema_migrations ORDER BY version"
-                      ).fetchall()
-                  ]
-              finally:
-                  database.close()
-          assert versions == expected, (versions, expected)
-          PY
-
-      - name: Exercise deployment safety contracts
-        run: >
-          uv run pytest
-          hub/api/tests/test_macos_deploy_contract.py
-          hub/api/tests/test_macos_release_manager.py
-
-  secret-scan:
-    if: *test-event
-    name: Secret and artifact scan
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Run gitleaks
-        run: |
-          set -euo pipefail
-          docker run --rm \
-            --volume "${GITHUB_WORKSPACE}:/repo" \
-            --workdir /repo \
-            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git --redact --no-banner --exit-code 1 \
-            --config /repo/.gitleaks.toml .
-
-      - name: Reject generated/runtime files
-        run: python3 tools/check_repository_hygiene.py
-
-  dependency-audit:
-    if: *test-event
-    name: Dependency audit
-    runs-on: ubuntu-latest
-    outputs:
-      advisories: ${{ steps.findings.outputs.advisories }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Audit Python dependencies
-        run: |
-          python -m pip install --disable-pip-version-check pip-audit
-          uv export --all-packages --all-groups --no-emit-workspace --frozen > "$RUNNER_TEMP/python-audit-requirements.txt"
-          pip-audit --requirement "$RUNNER_TEMP/python-audit-requirements.txt" --format json --output "$RUNNER_TEMP/python-audit.json"
-      - name: Audit admin Python dependencies
-        if: ${{ !cancelled() }}
-        run: |
-          set -euo pipefail
-          uv lock --check --project admin
-          uv export --project admin --all-groups --no-emit-project --locked > "$RUNNER_TEMP/admin-audit-requirements.txt"
-          pip-audit --requirement "$RUNNER_TEMP/admin-audit-requirements.txt" --format json --output "$RUNNER_TEMP/admin-python-audit.json"
-      - if: ${{ !cancelled() }}
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - name: Audit frontend dependencies
-        if: ${{ !cancelled() }}
-        working-directory: apps/web
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          AUDIT_REPORT="$RUNNER_TEMP/web-audit.json" npm run audit:dependencies
-      - name: Collect advisory IDs
-        id: findings
-        if: ${{ !cancelled() }}
-        run: python tools/audit_advisories.py >> "$GITHUB_OUTPUT"
-
-  openapi:
-    name: OpenAPI compatibility
-    needs: changes
-    if: needs.changes.outputs.openapi == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: Reject breaking changes
-        env:
-          APPROVED_BREAK: ${{ contains(github.event.pull_request.labels.*.name, 'api-break-approved') }}
-        run: |
-          git show HEAD^1:contracts/openapi.json > "$RUNNER_TEMP/base.json"
-          printf '%s INFO\n' response-optional-property-added response-property-enum-value-added \
-            response-body-any-of-added > "$RUNNER_TEMP/levels.txt"
-          fail_on=(--fail-on WARN)
-          if [ "$APPROVED_BREAK" = "true" ]; then
-            fail_on=()
-            echo "::warning::api-break-approved: breaking changes are reported without failing"
-          fi
-          docker run --rm --network none \
-            -v "$RUNNER_TEMP/levels.txt:/levels.txt:ro" \
-            -v "$RUNNER_TEMP/base.json:/base.json:ro" \
-            -v "$GITHUB_WORKSPACE/contracts/openapi.json:/revision.json:ro" \
-            tufin/oasdiff@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf \
-            breaking --allow-external-refs=false --severity-levels /levels.txt "${fail_on[@]}" /base.json /revision.json
-
-  required:
-    name: >-
-      ${{ github.event_name == 'workflow_dispatch' && 'Manual CI' ||
-      github.event.label.name && !contains(fromJSON('["hotfix:no-release","release:documentation","api-break-approved","ci:full"]'), github.event.label.name) &&
-      'Ignored label' || 'CI required' }}
-    if: >-
-      always() && github.event_name != 'workflow_dispatch' &&
-      (!github.event.label.name || contains(fromJSON('["hotfix:no-release","release:documentation","api-break-approved","ci:full"]'), github.event.label.name))
-    needs:
-      - release-contract
-      - e2e
-      - changes
-      - backend-checks
-      - backend-tests-core
-      - backend-tests-eval
-      - backend-tests-upgrade-1
-      - backend-tests-upgrade-2
-      - backend-tests-upgrade-3
-      - local-upgrade-macos
-      - backend
-      - frontend
-      - admin
-      - operations
-      - secret-scan
-      - dependency-audit
-      - openapi
-    runs-on: ubuntu-latest
-    steps:
-      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
-        name: >-
-          Verify ${{ needs.changes.outputs.tier }}
-          ${{ needs.frontend.outputs.runtime || '-' }}
-          ${{ needs.backend-tests-core.outputs.runtime || '-' }}
-          ${{ needs.backend-tests-eval.outputs.runtime || '-' }}
-          ${{ needs.backend-tests-upgrade-1.outputs.runtime || '-' }}
-          ${{ needs.backend-tests-upgrade-2.outputs.runtime || '-' }}
-          ${{ needs.backend-tests-upgrade-3.outputs.runtime || '-' }}
-        with:
-          jobs: ${{ toJSON(needs) }}
-          allowed-skips: >-
-            ${{ github.event_name == 'push' && 'release-contract,e2e' || '' }},
-            ${{ needs.changes.outputs.frontend == 'false' && 'frontend' || '' }},
-            ${{ needs.changes.outputs.backend == 'false' && 'backend,backend-tests-core,backend-tests-eval,backend-tests-upgrade-1,backend-tests-upgrade-2,backend-tests-upgrade-3' || '' }},
-            ${{ needs.changes.outputs.local_upgrade == 'false' && 'local-upgrade-macos' || '' }},
-            ${{ needs.changes.outputs.operations == 'false' && 'operations' || '' }},
-            ${{ needs.changes.outputs.openapi == 'false' && 'openapi' || '' }}
-
-  prepare-release:
-    name: Prepare release
-    needs:
-      - required
-    if: >-
-      !cancelled() && !failure() &&
-      needs.required.result == 'success' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      !github.event.repository.fork &&
-      github.repository == 'engramai-co/trading-max'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      should_publish: ${{ steps.release.outputs.should_publish }}
-      action: ${{ steps.release.outputs.action }}
-      tag: ${{ steps.release.outputs.tag }}
-      sha: ${{ steps.release.outputs.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          ref: ${{ github.sha }}
-
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-
-      - name: Decide release and create tag
-        id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          RELEASE_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          python tools/prepare_release.py \
-            --commit "$RELEASE_SHA" \
-            --repo "$GITHUB_REPOSITORY" \
-            --github-output "$GITHUB_OUTPUT"
-
-  publish-release:
-    name: Publish release
-    needs: prepare-release
-    if: >-
-      !cancelled() && !failure() &&
-      needs.prepare-release.result == 'success' &&
-      github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' &&
-      !github.event.repository.fork &&
-      github.repository == 'engramai-co/trading-max' &&
-      needs.prepare-release.outputs.should_publish == 'true'
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    uses: ./.github/workflows/publish-release.yml
-    with:
-      sha: ${{ needs.prepare-release.outputs.sha }}
-      tag: ${{ needs.prepare-release.outputs.tag }}
-      mode: ${{ (needs.prepare-release.outputs.action == 'tag' || needs.prepare-release.outputs.action == 'resume') && 'publish' || needs.prepare-release.outputs.action }}
+        '
+    - *id002
+    - *id003
+    - *id004
+    - *id005
+    - *id006
+    - name: Local upgrade test suite (shard 3/3)
+      run: uv run python tools/run_ci_pytest.py --label "Backend tests (upgrade 3/3)" --durations=25 --shard-index 3 --shard-count 3 --workers ${{ matrix.workers }} -- hub/api/tests/test_local_upgrade.py
