@@ -158,6 +158,7 @@ const CITED_OBSERVATION: Words = ["引用记录", "Cited observation"];
 const OTHER_EXPOSURE: Words = ["其他", "Other"];
 const UNRESOLVED_EXPOSURE: Words = ["未穿透", "Unresolved"];
 const ALL_PERIOD: Words = ["全部", "All"];
+const ALL_BENCHMARKS: Words = ["全部基准", "All benchmarks"];
 const DIAGNOSIS_LABELS: Record<string, Words> = {
   job: ["更新任务", "Update job"],
   stale: ["数据过期", "Stale data"],
@@ -346,7 +347,7 @@ export function formatTurnContext(
     push(pick(HORIZON_LABELS[horizon], locale));
   }
 
-  if (ctx.benchmark) push(ctx.benchmark);
+  if (ctx.benchmark) push(ctx.benchmark === "ALL" ? pick(ALL_BENCHMARKS, locale) : ctx.benchmark);
 
   return parts.join(" · ");
 }
