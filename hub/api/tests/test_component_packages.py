@@ -1,0 +1,90 @@
+import re
+import tarfile
+import tomllib
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tools.prepare_release import highest_semver_tag, run_git
+from tools.release_scope import release_required
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def test_component_tags_do_not_start_hub_releases():
+    workflows = ROOT / ".github/workflows"
+    ci = yaml.safe_load((workflows / "ci.yml").read_text())
+    assert ci[True]["push"] == {"branches": ["main"]}
+    assert highest_semver_tag(["ios-v4.0.0", "admin-v5.0.0", "v1.0.0"])[1] == "v1.0.0"
+    assert not release_required(["apps/ios/Reader.xcconfig", "admin/pyproject.toml"])
+    assert release_required(["apps/ios/HubModels.swift", "contracts/openapi.json"])
+    packages = yaml.safe_load((workflows / "component-packages.yml").read_text())
+    assert packages[True] == {"push": {"tags": ["admin-v*", "ios-v*"]}}
+    assert packages["permissions"] == {"contents": "read"}
+    steps = packages["jobs"]["package"]["steps"]
+    actions = [step["uses"] for step in steps if "uses" in step]
+    assert all(re.fullmatch(r".+@[a-f0-9]{40}", action) for action in actions)
+    assert actions[-1].startswith("actions/upload-artifact@")
+    assert steps[0]["with"]["persist-credentials"] is False
+
+
+@pytest.mark.parametrize("component", ["admin", "ios"])
+def test_package_only_contains_the_tagged_component(tmp_path, component):
+    from tools.package_component import package
+
+    run_git(tmp_path, "init", "-q")
+    for name in ("LICENSE", "NOTICE", "admin", "apps/ios"):
+        for path in run_git(ROOT, "ls-files", "--", name).stdout.splitlines():
+            dest = tmp_path / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes((ROOT / path).read_bytes())
+    (tmp_path / "VERSION").write_text("9.9.9")
+    run_git(tmp_path, "add", ".")
+    run_git(
+        tmp_path,
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-qm",
+        "Synthetic component sources",
+    )
+    (tmp_path / "admin/src/private.log").write_text("untracked")
+    if component == "admin":
+        version = tomllib.loads((tmp_path / "admin/pyproject.toml").read_text())["project"][
+            "version"
+        ]
+        tag = f"admin-v{version}"
+        expected = [
+            "admin/deploy/activate",
+            "admin/src/trading_max_admin/styles.css",
+            "admin/uv.lock",
+        ]
+        prefix = "admin/"
+    else:
+        version = (tmp_path / "apps/ios/Reader.xcconfig").read_text().split("=")[1].strip()
+        tag = f"ios-v{version}"
+        expected = [
+            "apps/ios/HubModels.swift",
+            "apps/ios/HubReader.swift",
+            "apps/ios/Reader.xcconfig",
+        ]
+        prefix = "apps/ios/"
+    target = package(tmp_path, tag, tmp_path)
+    assert target.name == f"trading-max-{tag}.tar.gz"
+    with tarfile.open(target) as archive:
+        names = {m.name.split("/", 1)[1] for m in archive if m.isfile()}
+    assert set(expected) <= names
+    assert all(name in {"LICENSE", "NOTICE"} or name.startswith(prefix) for name in names)
+    assert "admin/src/private.log" not in names
+    for bad in (
+        "v1.2.3",
+        "ios-v00.1.0",
+        "ios-v0.1.0-beta",
+        "admin-v1.2.3/evil",
+        f"{component}-v9.9.9",
+    ):
+        with pytest.raises(ValueError):
+            package(tmp_path, bad, tmp_path)

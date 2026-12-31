@@ -1,3 +1,8 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from trading_max_api.app import create_app
@@ -93,3 +98,40 @@ def test_ios_types_match_checked_openapi():
     from tools.generate_ios_types import OUTPUT, render
 
     assert OUTPUT.read_text() == render()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Requires the Apple Swift toolchain")
+def test_swift_reader_accepts_hub_responses(devices, tmp_path):
+    client, _, _, phone, _ = devices
+    manifest = client.get(LATEST, headers=phone)
+    run = manifest.json()["runId"]
+    active = client.get(SESSIONS, headers=phone)
+    current = next(s for s in active.json()["sessions"] if s["id"] == active.json()["currentId"])
+    replies = {
+        LATEST: manifest.text,
+        "runId": run,
+        "registration": json.dumps({**current, "token": "synthetic-secret"}),
+        SESSIONS: active.text,
+    }
+    for view in VIEWS:
+        path = f"/v2/dashboard/lens/{view}"
+        result = client.get(path, params={"detail": "summary", "run_id": run}, headers=phone)
+        assert result.status_code == 200
+        replies[path] = result.text
+        replies[path + ".tag"] = result.headers["etag"]
+    ios = Path(__file__).resolve().parents[3] / "apps/ios"
+    executable = tmp_path / "read-contract"
+    subprocess.run(
+        [
+            "/usr/bin/xcrun",
+            "swiftc",
+            "HubModels.swift",
+            "HubReader.swift",
+            "tests/ReadContract.swift",
+            "-o",
+            executable,
+        ],
+        cwd=ios,
+        check=True,
+    )
+    subprocess.run([executable], input=json.dumps(replies), text=True, check=True)

@@ -1,0 +1,41 @@
+name: Component source packages
+
+on:
+  push:
+    tags: ["admin-v*", "ios-v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: ${{ !github.event.deleted }}
+    runs-on: ${{ startsWith(github.ref_name, 'ios-v') && 'macos-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.12"
+          enable-cache: false
+      - name: Validate component version and archive the tagged sources
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          uv run --no-project python -m tools.package_component "$GITHUB_REF_NAME" "$RUNNER_TEMP"
+      - name: Check isolated admin package
+        if: startsWith(github.ref_name, 'admin-v')
+        run: uv run --locked --project admin pytest admin/tests
+      - name: Verify iOS reader against the synthetic Hub and simulator SDK
+        if: startsWith(github.ref_name, 'ios-v')
+        run: |
+          uv run --frozen pytest hub/api/tests/test_ios_read_contract.py
+          cd apps/ios
+          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -target "$(uname -m)-apple-ios16.4-simulator" -typecheck HubModels.swift HubReader.swift tests/ReadContract.swift
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: trading-max-${{ github.ref_name }}
+          path: ${{ runner.temp }}/trading-max-${{ github.ref_name }}.tar.gz
+          if-no-files-found: error

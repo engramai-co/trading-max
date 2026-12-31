@@ -107,3 +107,7 @@ busy storage, restart and recovery from a backup predating revocation.
 The [offline browser test](../../apps/web/e2e/device-sessions.spec.ts)
 uses a separate session-enabled web server in CI to check silent enrollment,
 independent revocation and cache cleanup in two browser contexts.
+The [Swift reader](../../apps/ios/HubReader.swift) takes an existing device
+session and an injected transport. Its [contract check](../../apps/ios/tests/ReadContract.swift)
+uses synthetic Hub bodies and verifies both request headers and a single
+snapshot ID across the two summaries.

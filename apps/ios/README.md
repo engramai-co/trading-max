@@ -43,9 +43,24 @@ latest ID again. A 503 can mean no publication yet or unavailable storage.
 Keep the session and retry later. Existing v1 readers retain their response
 shape and allocation requirements.
 
+## Swift reader
+
+[HubReader.swift](HubReader.swift) enrolls and validates a device at a
+private HTTPS Hub using an injected transport. Pass the last complete pair
+for conditional reads. The reader checks both views and IDs, retries a
+missing snapshot once and leaves session storage to the caller. The
+synthetic check uses in-memory Hub responses without contacting a server.
+
+The [component workflow](../../.github/workflows/component-packages.yml)
+checks `ios-vX.Y.Z` against [Reader.xcconfig](Reader.xcconfig). It tests
+the reader on macOS and type-checks it with the iOS simulator SDK. It
+produces Swift source and color assets. Simulator execution, a signed app
+target and distribution still require separate work.
+
 ## Verify
 
 Run `uv run --frozen python tools/generate_ios_types.py` to regenerate.
 The [API tests](../../hub/api/tests/test_ios_read_contract.py) check for
 drift in CI and exercise both rollout modes against an in-memory HTTP client.
-Run `swiftc -typecheck apps/ios/HubModels.swift` with Swift installed.
+Run `uv run --frozen pytest hub/api/tests/test_ios_read_contract.py` on macOS
+with Xcode installed to compile and exercise the Swift reader.
