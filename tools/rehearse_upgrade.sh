@@ -63,9 +63,10 @@ EOF
   case $scenario in
     legacy)
       sed -i 's/^TRADING_MAX_STATE_ROOT=/TRADING_MAX_DATA_ROOT=/' "$bootstrap"
+      [[ $(grep -E '^TRADING_MAX_(STATE|DATA)_ROOT=' "$bootstrap") == "TRADING_MAX_DATA_ROOT=$TRADING_MAX_STATE_ROOT" ]]
       git show "refs/tags/$target:deploy/local/upgrade.sh" > "$trial/upgrade.sh"
       export TRADING_MAX_APP_ROOT="$PWD"
-      upgrade=(/bin/bash "$trial/upgrade.sh")
+      upgrade=(env -u TRADING_MAX_STATE_ROOT /bin/bash "$trial/upgrade.sh" --state-root "$TRADING_MAX_STATE_ROOT")
       ;;
     ports)
       sed -i '/^TRADING_MAX_API_PORT=/s/8421/8791/; /^PORTFOLIO_BACKEND_URL=/s/8421/8791/; /^TRADING_MAX_ALLOWED_ORIGINS=/s/3413/3791/g' "$bootstrap"
@@ -91,6 +92,9 @@ EOF
   local started_upgrade=$SECONDS
   "${upgrade[@]}" --trust-local-tag "$target"
   [[ $(git rev-parse HEAD) == "$target_sha" ]]
+  if [[ $scenario == legacy ]]; then
+    [[ $(grep -E '^TRADING_MAX_(STATE|DATA)_ROOT=' "$bootstrap") == "TRADING_MAX_STATE_ROOT=$TRADING_MAX_STATE_ROOT" ]]
+  fi
   jq -e --arg old "$source_sha" --arg new "$target_sha" '
     .phase == "completed" and .mode == "foreground" and .transaction_id and
     .previous_commit == $old and .target_commit == $new' "$journal"
