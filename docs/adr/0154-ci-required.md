@@ -63,10 +63,10 @@ Publication always rebuilds and verifies the release assets.
 
 For upgrades, the [pytest runner](../../tools/run_ci_pytest.py) uses CRC32 of
 each full node ID, including parameters, to select one of three Linux or
-four Mac shards. We chose the seed by replaying historical test durations
-to reduce the longest shard. Keep it fixed so adding a case leaves others
-in place. Core API tests alternate by sorted ID across the core and eval
-jobs. Every selected shard must pass. Default manual CI runs every suite.
+four Mac shards. Use the same seed for both platforms. We replayed test
+durations across six Linux and eight Mac processes to reduce the longest
+wait in each pair. Keep the seed fixed as cases are added. Core API tests
+alternate by sorted ID across the core and eval jobs. Every selected shard must pass. Default manual CI runs every suite.
 The opt-in `e2e_only` manual run has its own concurrency group, no release
 path and no PR gate.
 
