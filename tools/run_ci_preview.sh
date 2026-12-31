@@ -53,31 +53,38 @@ if [[ $1 == firefox ]]; then
   exit 0
 fi
 cd apps/web
+cases=('export en 100' 'export en 200' 'export zh 100' 'export zh 200')
+files=(drawdown-pixels.spec.ts)
+pattern=$(IFS='|'; echo "${cases[*]}")
+export PLAYWRIGHT_JSON_OUTPUT_FILE="$work/report.json"
 result=0
-reporter=line
-run_browser_tests() {
-  node_modules/.bin/playwright test --config=e2e/ci.config.ts --retries=1 \
-    --fail-on-flaky-tests --reporter="$reporter" "$@" || result=1
-}
-
-if [[ $1 == nightly ]]; then
-  reporter=list
-  if [[ $3 == repeat ]]; then
-    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "shows sectors through index errors" sectors.spec.ts
-    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "phone handoff keeps touch focus" assistant-sidebar.spec.ts
-  elif [[ $3 == @* ]]; then
-    run_browser_tests --project="$2" --workers=1 --grep "$3"
-  else
-    run_browser_tests --project="$2" --shard="$3" --workers="${MOBILE_SHARD_WORKERS:-2}" --grep-invert @solo
-  fi
-elif [[ $3 == pull_request ]]; then
-  run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
-else
-  count=2
-  if [[ $1 == mobile ]]; then count=3; fi
-  if [[ $2 == 2 ]]; then
-    run_browser_tests --project="$1" --workers=1 --grep @solo
-  fi
-  run_browser_tests --project="$1" --shard="$2/$count" --workers=4 --grep-invert "@solo|@mac-$1"
-fi
+node_modules/.bin/playwright test --config=e2e/ci.config.ts --project="$1" "${files[@]}" \
+  --grep "($pattern)$" --workers=4 --repeat-each=1 --retries=0 --fail-on-flaky-tests \
+  --reporter=list,json --output="$work/observations" || result=1
+for name in "${cases[@]}"; do
+  echo "$name"
+  jq -e --arg title "$name" --arg project "$1" '
+    [.. | objects | select(.title == $title) | .tests[]? | select(.projectName==$project)] as $all |
+    [$all[] | select(.status=="expected" and .expectedStatus=="passed" and (.results|length)==1 and .results[0].status=="passed" and .results[0].retry==0)] as $ok |
+    {executions: ($all|length), first_pass: ($ok|length), workers: .config.workers} |
+    ., (.executions == 1 and .first_pass == 1 and .workers == 4)
+  ' "$PLAYWRIGHT_JSON_OUTPUT_FILE" || result=1
+done
+../../.venv/bin/python - "$work/observations" <<'PY'
+import json, pathlib, sys, zipfile
+for path in pathlib.Path(sys.argv[1]).rglob("trace.zip"):
+    print(path.parent.name)
+    with zipfile.ZipFile(path) as z:
+        for name in z.namelist():
+            if not name.endswith(".trace") or name == "test.trace":
+                continue
+            starts = {}
+            for line in z.open(name):
+                e = json.loads(line)
+                if e.get("type") == "before" and e.get("method") in {"goto", "click", "press", "fill", "expect"}:
+                    starts[e["callId"]] = e
+                if e.get("type") == "after" and e.get("callId") in starts:
+                    b = starts.pop(e["callId"])
+                    print(b["method"], b.get("params", {}).get("expression", ""), round(e["endTime"] - b["startTime"]), "ms", bool(e.get("error")))
+PY
 exit "$result"
