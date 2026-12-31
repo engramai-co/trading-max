@@ -5,6 +5,7 @@ final class SamplePortfolioTests: XCTestCase {
     func testExploreWithoutConnecting() {
         continueAfterFailure = false
         let app = XCUIApplication()
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
         app.launch()
 
         let explore = app.buttons["Explore sample portfolio"]
@@ -14,26 +15,56 @@ final class SamplePortfolioTests: XCTestCase {
         XCTAssertTrue(connect.exists && !connect.isEnabled)
         explore.tap()
 
-        func checkSample(_ text: String) {
-            let label = NSPredicate(format: "label CONTAINS %@", text)
-            let row = app.descendants(matching: .any).matching(label).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), text)
+        let elements = app.descendants(matching: .any)
+
+        func named(_ name: String) -> XCUIElementQuery {
+            elements.matching(NSPredicate(format: "label CONTAINS %@", name))
+        }
+
+        func displaying(_ text: String) -> NSPredicate {
+            let token = #"(?s)(?:.*[,\s])?"# + NSRegularExpression.escapedPattern(for: text) + #"(?:[,\s].*)?"#
+            return NSPredicate(format: "label MATCHES %@ OR value == %@", token, text)
+        }
+
+        func checkSample(_ name: String, _ value: String) {
+            let row = named(name).matching(displaying(value)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "\(name) \(value)")
             XCTAssertTrue(marker.isHittable)
             XCTAssertFalse(app.buttons["Device"].exists)
             XCTAssertFalse(connect.exists)
         }
 
-        checkSample("Portfolio value")
-        app.tabBars.buttons["Holdings"].tap()
-        checkSample("Juniper Rail")
+        checkSample("Portfolio value", "£10,000.00")
         app.tabBars.buttons["Markets"].tap()
-        checkSample("Sample 100")
-        checkSample("Sample Volatility")
+        checkSample("Sample 100", "+1.25%")
+        checkSample("Sample Volatility", "-0.50 pts")
+
+        app.tabBars.buttons["Holdings"].tap()
+        checkSample("Juniper Rail", "£6,000.00")
+        let willow = named("Willow Power").firstMatch
+        XCTAssertTrue(willow.exists)
+        let search = app.searchFields.firstMatch
+        if !search.exists || !search.isHittable { app.swipeDown() }
+        XCTAssertTrue(search.isHittable)
+        search.tap()
+        search.typeText("JNR\n")
+        XCTAssertEqual(search.value as? String, "JNR")
+        XCTAssertTrue(willow.waitForNonExistence(timeout: 5))
+
+        let cost = elements.matching(displaying("£5,000.00")).firstMatch
+        XCTAssertFalse(cost.exists)
+        let juniper = named("Juniper Rail").firstMatch
+        XCTAssertTrue(juniper.isHittable)
+        juniper.tap()
+        XCTAssertTrue(cost.waitForExistence(timeout: 5))
+        XCTAssertTrue(named("Cost").firstMatch.exists)
 
         app.buttons["Done"].tap()
         XCTAssertTrue(explore.waitForExistence(timeout: 5))
         XCTAssertTrue(connect.exists && !connect.isEnabled)
         XCTAssertFalse(marker.exists)
         XCTAssertFalse(app.tabBars.firstMatch.exists)
+        XCTAssertFalse(juniper.exists)
+        XCTAssertFalse(cost.exists)
     }
 }

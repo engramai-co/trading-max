@@ -11,8 +11,9 @@ when available. There are no trading, settings, broker sync or push controls.
 1. On an iPhone with no saved Hub session, enable Airplane Mode and turn off
    Wi-Fi. Open Trading Max and tap **Explore sample portfolio**.
 2. Check **Sample data** stays visible across all three tabs. Overview shows
-   £10,000. In Holdings, search for **JNR** and expand Juniper Rail. In
-   Markets, check the percentage and point changes.
+   £10,000. In Holdings, search for **JNR**. Willow Power should disappear.
+   Expand Juniper Rail and check its £5,000 cost. In Markets, check that
+   Sample 100 shows +1.25% and Sample Volatility shows -0.50 pts.
 3. Tap **Done** to return to the welcome screen.
 
 The demo uses fixed fictional figures. It never contacts a Hub, registers a
@@ -81,8 +82,9 @@ archived sources unsigned. It does not distribute an app.
 
 Manual runs on `main` also test the archived [sample journey](App/UITests/SamplePortfolioTests.swift)
 on a GitHub-hosted iPhone simulator with no Hub session. The test checks
-the sample marker and content on each tab, then returns to the welcome
-screen. Tag builds skip this test.
+the sample marker, portfolio total, signed index changes, ticker search
+and expanded cost. It verifies that closing the sample returns to the
+welcome screen and removes the holding. Tag builds skip this test.
 
 ## Device acceptance
 
