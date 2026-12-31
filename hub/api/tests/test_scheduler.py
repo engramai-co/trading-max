@@ -6,9 +6,119 @@ from types import SimpleNamespace
 
 import pytest
 from trading_max_api.artifacts import ArtifactStore
+from trading_max_api.config import DEFAULT_FULL_REFRESH_TIMES
 from trading_max_api.scheduler import NightlyScheduler
 from trading_max_api.typed_jobs import TypedJobManager
 from trading_max_api.watchlist import SecuritySearchService, WatchlistStore
+
+
+@pytest.fixture
+def research_jobs(tmp_path):
+    jobs = TypedJobManager(ArtifactStore(tmp_path), WatchlistStore(tmp_path))
+    yield jobs
+    jobs.close()
+
+
+def _schedule(jobs, now, *, reconciliation="22:30"):
+    return NightlyScheduler(
+        jobs,
+        enabled=True,
+        timezone="Europe/London",
+        local_times=DEFAULT_FULL_REFRESH_TIMES,
+        reconciliation_local_time=reconciliation,
+        now=lambda: now,
+    )
+
+
+def test_both_early_closes_add_research_once_across_restarts(research_jobs):
+    for hour, minute in ((12, 0), (13, 30), (17, 30), (19, 0), (22, 30)):
+        now = datetime(2026, 12, 24, hour, minute, tzinfo=UTC)
+        scheduler = _schedule(research_jobs, now)
+        scheduler._tick()
+        job = research_jobs.get(research_jobs.active_job_id)
+        assert job.scheduled_for == now
+        stages = {stage.name for stage in job.stages}
+        assert "market.snapshot" in stages
+        if hour == 22:
+            assert (job.scope, job.trigger, job.skip_sync) == ("all", "reconciliation", False)
+            assert "broker.sync" in stages
+        else:
+            assert (job.scope, job.trigger, job.skip_sync) == ("research", "research", True)
+            assert "broker.sync" not in stages
+        research_jobs.cancel(job.job_id)
+        _schedule(research_jobs, now)._tick()
+        assert research_jobs.active_job_id is None
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2026-12-23T12:00Z", "2026-12-23T17:30Z"),
+        ("2026-12-25T12:00Z", "2026-12-25T17:30Z"),
+        ("2026-12-31T12:00Z", "2026-12-31T13:30Z"),
+        ("2026-11-27T17:30Z", "2026-11-27T19:00Z"),
+        ("2025-07-03T16:30Z", "2025-07-03T18:00Z"),
+    ],
+)
+def test_next_research_uses_actual_exchange_sessions(research_jobs, now, expected):
+    scheduler = _schedule(research_jobs, datetime.fromisoformat(now))
+    scheduler._tick()
+    assert scheduler.status().next_run_at == datetime.fromisoformat(expected)
+    assert scheduler.local_times == DEFAULT_FULL_REFRESH_TIMES
+
+
+@pytest.mark.parametrize(
+    ("reconciliation", "expected", "trigger"),
+    [
+        ("13:30", "13:30", "reconciliation"),
+        ("13:31", "13:31", "reconciliation"),
+        ("22:30", "13:30", "research"),
+    ],
+)
+def test_busy_main_lane_keeps_regular_slots_and_prioritises_reconciliation(
+    research_jobs, reconciliation, expected, trigger
+):
+    now = datetime(2026, 12, 24, 13, 29, tzinfo=UTC)
+    scheduler = NightlyScheduler(
+        research_jobs,
+        enabled=True,
+        timezone="Europe/London",
+        local_times=("12:00", reconciliation),
+        reconciliation_local_time=reconciliation,
+        now=lambda: now,
+    )
+    scheduler._tick()
+    noon = research_jobs.get(research_jobs.active_job_id)
+    assert noon.scheduled_for == now.replace(hour=12, minute=0)
+    now = now.replace(minute=30)
+    assert scheduler._tick() == 30
+    assert research_jobs.active_job_id == noon.job_id
+    research_jobs.cancel(noon.job_id)
+    now = now.replace(minute=31)
+    scheduler._tick()
+    job = research_jobs.get(research_jobs.active_job_id)
+    assert job.scheduled_for == datetime.fromisoformat(f"2026-12-24T{expected}Z")
+    assert job.trigger == trigger and job.skip_sync == (trigger == "research")
+    research_jobs.cancel(job.job_id)
+    scheduler._tick()
+    assert research_jobs.active_job_id is None
+
+
+def test_disabled_and_expired_early_closes_do_not_run(research_jobs):
+    now = datetime(2026, 12, 24, 13, 30, tzinfo=UTC)
+    scheduler = _schedule(research_jobs, now)
+    scheduler._tick()
+    noon = research_jobs.get(research_jobs.active_job_id)
+    assert noon.scheduled_for == now.replace(hour=12, minute=0)
+    research_jobs.cancel(noon.job_id)
+    scheduler.configure(enabled=False)
+    scheduler._tick()
+    assert scheduler.status().next_run_at is None
+    _schedule(research_jobs, now, reconciliation=None)._tick()
+    expired = _schedule(research_jobs, now.replace(hour=16))
+    expired._tick()
+    assert expired.status().next_run_at == now.replace(hour=17)
+    assert research_jobs.active_job_id is None
 
 
 def test_missed_full_refresh_slot_is_submitted_once(
