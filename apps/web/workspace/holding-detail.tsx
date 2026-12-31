@@ -142,7 +142,7 @@ export function HoldingDetail({ holding, account, positionAsOf, runId, today, no
       <PositionDisclosure label={t("报价与计算", "Quote and calculation")}>
         <Facts rows={calculation} />
       </PositionDisclosure>
-      {researchHref && <div className="mx-position-actions flex flex-wrap gap-mx-sm [&>a]:grow phone-viewport:[&>a]:h-[44px]">
+      {researchHref && <div className="mx-position-actions flex flex-wrap gap-mx-sm [&>a]:grow phone-viewport:[&>a]:min-h-11 phone-viewport:[&>a]:shrink phone-viewport:[&>a]:whitespace-normal">
         <Link href={researchHref} data-slot="button" className={buttonVariants()}>
           {t("查看研究", "View research")}
           <ArrowRight size={16} aria-hidden="true" />
