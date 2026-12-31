@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       e2e_only:
-        description: Run only the five offline browser shards
+        description: Run only the seven offline browser shards
         type: boolean
         default: false
 
@@ -627,7 +627,7 @@ jobs:
 
   e2e-observation:
     if: github.event_name != 'pull_request'
-    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 3 || 2 }})
+    name: E2E observation (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.project == 'mobile' && 4 || 3 }})
     runs-on: ubuntu-latest
     timeout-minutes: 25
     continue-on-error: ${{ !inputs.e2e_only }}
@@ -635,10 +635,10 @@ jobs:
       fail-fast: false
       matrix:
         project: [desktop, mobile]
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
         exclude:
           - project: desktop
-            shard: 3
+            shard: 4
     steps: *browser-steps
 
   admin:

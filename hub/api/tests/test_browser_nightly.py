@@ -71,7 +71,16 @@ def test_browser_selection_preserves_first_attempt_gate_and_single_worker_groups
     assert commands("mobile", "1", "pull_request") == [
         "--project=mobile --shard=1/2 --workers=4 --grep @critical"
     ]
+    job = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["e2e-observation"]
+    assert job["strategy"]["matrix"] == {
+        "project": ["desktop", "mobile"],
+        "shard": [1, 2, 3, 4],
+        "exclude": [{"project": "desktop", "shard": 4}],
+    }
+    assert commands("desktop", "3", "workflow_dispatch") == [
+        "--project=desktop --shard=3/3 --workers=4 --grep-invert @solo|@mac-desktop"
+    ]
     assert commands("mobile", "2", "push") == [
         "--project=mobile --workers=1 --grep @solo",
-        "--project=mobile --shard=2/3 --workers=4 --grep-invert @solo|@mac-mobile",
+        "--project=mobile --shard=2/4 --workers=4 --grep-invert @solo|@mac-mobile",
     ]

@@ -4,7 +4,7 @@ Accepted.
 
 Require only `CI required` from GitHub Actions. On a PR this includes the
 release contract and all four offline [critical browser shards](0172-ci-preview.md).
-On a main push the same gate precedes tagging. The five observational
+On a main push the same gate precedes tagging. The seven observational
 browser shards run independently. Failure, cancellation and unexpected
 skips block the gate. A label change starts checks only for
 `hotfix:no-release`, `release:documentation`, `api-break-approved` or
