@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from pydantic import Field, ValidationError
+from pydantic import ValidationError
 
 from .artifacts import ArtifactStore
 from .dashboard_models import NavPoint, WindowAttribution
@@ -56,7 +56,6 @@ class HistorySnapshot(ApiModel):
     nav: list[NavPoint]
     intraday_nav: list[NavPoint]
     range_attribution: WindowAttribution | None = None
-    unavailable_days: list[str] = Field(default_factory=list)
 
 
 def _other_ledger_dates(

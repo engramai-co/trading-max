@@ -34,6 +34,15 @@ Both lens versions and the full dashboard return `null` for unavailable diluted 
 
 `/health` and `/ready` can return HTTP 200 with `degraded` or `not_ready`. Readiness requires a published snapshot, no `bootstrapError` and a healthy worker (main and `-live` lanes). It does not prove broker totals were reconciled by the user. `trading-max doctor` checks source, bootstrap and schema offline without querying these routes.
 
+## Holding attribution migration
+
+Regenerate clients from [OpenAPI](../../contracts/openapi.json) and remove reads of `HistorySnapshot.unavailableDays` and `FXSplit.unavailable_days`. [Ledger replay](../adr/0141-historical-holding-attribution.md) no longer produces a list of missing days.
+
+- On `/v1/dashboard/history`, read `rangeAttribution.accounts` for `invest`, `isa` and `total` outside the `1D` and `1W` ranges. Treat a missing account or missing attribution as unavailable.
+- On `/v1/snapshots/{run_id}/insights/holding-fx`, check `status` and `quality.issues` before using `data.items` and `data.accounts`. A `partial` result can include GBP contributions without separate price and FX effects. When `data` is `null`, check `quality.reason_code`.
+
+You can still read retained snapshots without republishing them. If a snapshot lacks a securities replay, its NAV history remains available. A long-period holding query can return `position_attribution_unavailable` even when the chart shows balances.
+
 ## Write authorisation
 
 Mutating routes require the server-side write token generated at setup (`production` mode enforces it alongside loopback binding, allowed origins, Fetch Metadata, request-size limits and rate limits). Browsers send writes through the Next.js server proxy; the token never reaches client JavaScript. Integration credentials are tested before saving and stored in the OS credential manager; responses return metadata only, never secrets.

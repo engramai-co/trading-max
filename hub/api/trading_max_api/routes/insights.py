@@ -89,7 +89,6 @@ class FXSplit(Page[PositionEffects]):
     currency: str
     period: str
     accounts: dict[str, AccountEffects]
-    unavailable_days: list[str] | None = None
 
 
 class ExposureRow(BaseModel):
