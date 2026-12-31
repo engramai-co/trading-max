@@ -20,12 +20,19 @@ def test_component_tags_do_not_start_hub_releases():
     assert not release_required(["apps/ios/Reader.xcconfig", "admin/pyproject.toml"])
     assert release_required(["apps/ios/HubModels.swift", "contracts/openapi.json"])
     packages = yaml.safe_load((workflows / "component-packages.yml").read_text())
-    assert packages[True] == {"push": {"tags": ["admin-v*", "ios-v*"]}}
+    assert packages[True] == {
+        "push": {"tags": ["admin-v*", "ios-v*"]},
+        "workflow_dispatch": None,
+    }
     assert packages["permissions"] == {"contents": "read"}
-    steps = packages["jobs"]["package"]["steps"]
+    job = packages["jobs"]["package"]
+    assert "github.ref == 'refs/heads/main'" in job["if"]
+    assert '["admin","ios"]' in job["strategy"]["matrix"]["component"]
+    steps = job["steps"]
     actions = [step["uses"] for step in steps if "uses" in step]
     assert all(re.fullmatch(r".+@[a-f0-9]{40}", action) for action in actions)
     assert actions[-1].startswith("actions/upload-artifact@")
+    assert steps[-1]["if"] == "github.event_name == 'push'"
     assert steps[0]["with"]["persist-credentials"] is False
 
 
@@ -82,16 +89,27 @@ def test_package_only_contains_the_tagged_component(tmp_path, component):
         prefix = "apps/ios/"
     target = package(tmp_path, tag, tmp_path)
     assert target.name == f"trading-max-{tag}.tar.gz"
+    (tmp_path / "apps/ios/Reader.xcconfig").write_text("MARKETING_VERSION = 9.9.9")
+    (tmp_path / "admin/pyproject.toml").write_text('[project]\nversion = "9.9.9"')
+    preview = tmp_path / "preview"
+    preview.mkdir()
+    dry_run = package(tmp_path, component, preview, dry_run=True)
+    assert dry_run.name == target.name
+    assert dry_run.read_bytes() == target.read_bytes()
+    with pytest.raises(ValueError):
+        package(tmp_path, tag, preview, dry_run=True)
     with tarfile.open(target) as archive:
         names = {m.name.split("/", 1)[1] for m in archive if m.isfile()}
     assert set(expected) <= names
     assert all(name in {"LICENSE", "NOTICE"} or name.startswith(prefix) for name in names)
     assert "admin/src/private.log" not in names
     for bad in (
+        component,
         "v1.2.3",
         "ios-v00.1.0",
         "ios-v0.1.0-beta",
         "admin-v1.2.3/evil",
+        f"{component}-v0.0.0",
         f"{component}-v9.9.9",
     ):
         with pytest.raises(ValueError):

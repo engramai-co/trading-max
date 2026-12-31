@@ -3,14 +3,23 @@ name: Component source packages
 on:
   push:
     tags: ["admin-v*", "ios-v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   package:
-    if: ${{ !github.event.deleted }}
-    runs-on: ${{ startsWith(github.ref_name, 'ios-v') && 'macos-latest' || 'ubuntu-latest' }}
+    if: >-
+      (github.event_name == 'push' && !github.event.deleted) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    strategy:
+      fail-fast: false
+      matrix:
+        component: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["admin","ios"]' ||
+                       startsWith(github.ref_name, 'ios-v') && '["ios"]' || '["admin"]') }}
+    runs-on: ${{ matrix.component == 'ios' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -20,22 +29,35 @@ jobs:
         with:
           python-version: "3.12"
           enable-cache: false
-      - name: Validate component version and archive the tagged sources
+      - name: Validate component version and unpack the archive
+        env:
+          COMPONENT: ${{ matrix.component }}
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          uv run --no-project python -m tools.package_component "$GITHUB_REF_NAME" "$RUNNER_TEMP"
+          set -- "$GITHUB_REF_NAME"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            set -- --dry-run "$COMPONENT"
+          fi
+          archive="$(uv run --no-project python -m tools.package_component "$@" "$RUNNER_TEMP")"
+          echo "Checking ${archive##*/} at $GITHUB_SHA"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          echo "PACKAGE_ROOT=${archive%.tar.gz}" >> "$GITHUB_ENV"
       - name: Check isolated admin package
-        if: startsWith(github.ref_name, 'admin-v')
-        run: uv run --locked --project admin pytest admin/tests
-      - name: Verify iOS reader against the synthetic Hub and simulator SDK
-        if: startsWith(github.ref_name, 'ios-v')
+        if: matrix.component == 'admin'
         run: |
+          cp -R admin/tests "$PACKAGE_ROOT/admin/"
+          cd "$PACKAGE_ROOT/admin"
+          uv run --locked pytest tests
+      - name: Verify iOS reader against the synthetic Hub and simulator SDK
+        if: matrix.component == 'ios'
+        run: |
+          uv run --frozen python tools/generate_openapi.py --check
           uv run --frozen pytest hub/api/tests/test_ios_read_contract.py
-          tar -xzf "$RUNNER_TEMP/trading-max-$GITHUB_REF_NAME.tar.gz" -C "$RUNNER_TEMP"
-          cd "$RUNNER_TEMP/trading-max-$GITHUB_REF_NAME/apps/ios"
+          cd "$PACKAGE_ROOT/apps/ios"
           xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        if: github.event_name == 'push'
         with:
           name: trading-max-${{ github.ref_name }}
           path: ${{ runner.temp }}/trading-max-${{ github.ref_name }}.tar.gz
