@@ -36,7 +36,7 @@ import { AssistantEntry, AssistantPanel } from "./assistant/shell";
 import { useAssistant } from "./assistant/context";
 import { useWorkspaceProfile } from "./profile";
 import { Tip, useCopy } from "./foundation";
-import { isImeComposing } from "./shortcut-platform";
+import { isSearchShortcut } from "./shortcut-platform";
 
 import { researchShellKey } from "@/lib/dashboard-query";
 import { useBuildNavigation } from "@/ui/publication-provider";
@@ -208,7 +208,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
   const active = navigation.find((n) => n.href === pathname);
   useEffect(() => {
     function handle(event: KeyboardEvent) {
-      if (!isImeComposing(event) && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (isSearchShortcut(event)) {
         event.preventDefault();
         if (!event.repeat) {
           if (!searchOpen) {

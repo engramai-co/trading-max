@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { altDigitModifier, isImeComposing } from "./shortcut-platform";
+import { altDigitModifier, isImeComposing, isSearchShortcut } from "./shortcut-platform";
 
 const agents = {
   macSafari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
@@ -42,5 +42,27 @@ describe("IME composition guard", () => {
     expect(isImeComposing({ nativeEvent: { isComposing: false, keyCode: 13 } })).toBe(false);
     expect(isImeComposing({ isComposing: false, keyCode: 27 })).toBe(false);
     expect(isImeComposing({ nativeEvent: { isComposing: false, keyCode: 27 } })).toBe(false);
+  });
+});
+
+describe("workspace search shortcut", () => {
+  const ctrlK = { key: "k", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false };
+
+  it("accepts Control+K and Command+K, including Caps Lock", () => {
+    expect(isSearchShortcut(ctrlK)).toBe(true);
+    expect(isSearchShortcut({ ...ctrlK, key: "K", ctrlKey: false, metaKey: true })).toBe(true);
+  });
+
+  it.each([
+    { altKey: true },
+    { shiftKey: true, key: "K" },
+    { metaKey: true },
+    { defaultPrevented: true },
+    { isComposing: true },
+    { keyCode: 229 },
+    { ctrlKey: false },
+    { key: "j" },
+  ])("leaves other keystrokes alone with %o", (changes) => {
+    expect(isSearchShortcut({ ...ctrlK, ...changes })).toBe(false);
   });
 });

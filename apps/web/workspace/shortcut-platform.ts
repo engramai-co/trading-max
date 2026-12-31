@@ -33,3 +33,10 @@ export function isImeComposing(event: KeyboardCompositionEvent): boolean {
     event.keyCode === 229,
   );
 }
+
+export function isSearchShortcut(event: KeyboardCompositionEvent & Pick<KeyboardEvent,
+  "key" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "defaultPrevented"
+>): boolean {
+  return !event.defaultPrevented && !event.altKey && !event.shiftKey && event.ctrlKey !== event.metaKey &&
+    !isImeComposing(event) && event.key.toLowerCase() === "k";
+}
