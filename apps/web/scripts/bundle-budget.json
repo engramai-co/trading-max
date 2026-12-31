@@ -5,6 +5,7 @@
     "/analytics": { "js": 394952, "css": 68897 },
     "/health": { "js": 310079, "css": 68897 },
     "/holdings": { "js": 400121, "css": 68897 },
+    "/missing-page": { "js": 310079, "css": 68897 },
     "/research": { "js": 487746, "css": 68897 },
     "/review": { "js": 455961, "css": 68897 },
     "/sectors": { "js": 426003, "css": 68897 },
