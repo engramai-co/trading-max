@@ -156,6 +156,7 @@ test("first-sync panel sits at the top of Accounts & data without health links o
   const panel = page.getByRole("tabpanel", { name: "Accounts & data" });
   const setup = panel.locator("#local-onboarding");
   await expect(setup).toBeVisible();
+  await expect(panel.getByRole("heading", { name: /Trading.212 accounts/ })).toBeVisible();
   const headings = await panel.locator("section.mx-panel h2").allTextContents();
   expect(headings[0]).toBe("Set up your local workspace");
   expect(headings[1]).toMatch(/Trading.212 accounts/);

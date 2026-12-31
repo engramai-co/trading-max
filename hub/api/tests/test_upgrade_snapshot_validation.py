@@ -151,12 +151,17 @@ def test_restore_backup_reopens_same_snapshot(tmp_path, state, published):
     assert validation.returncode == 0, validation.stderr
     info = json.loads(validation.stdout)
     assert not (Path(info["backup_dir"]) / ".publication.lock").exists()
-    _publish(state)
+    before = _publish(state)
+    unacknowledged = _swap(tmp_path, info, supervisor_signal="")
+    assert unacknowledged.returncode != 0
+    assert "restore supervisor exited" in unacknowledged.stderr
+    assert not (tmp_path / "swap").exists()
+    assert SnapshotStore(state.root).latest() == before
     _swap(tmp_path, info)
     assert SnapshotStore(state.root).latest() == expected
 
 
-def _swap(tmp_path, info, *, target=None):
+def _swap(tmp_path, info, *, target=None, supervisor_signal="ready\n"):
     swap = _run(
         tmp_path,
         'cat >"$swap_script"',
@@ -173,9 +178,12 @@ def _swap(tmp_path, info, *, target=None):
         "",
         "",
         "",
+        stdin=supervisor_signal,
         target=target,
     )
-    assert swap.returncode == 0, swap.stderr
+    if supervisor_signal:
+        assert swap.returncode == 0, swap.stderr
+    return swap
 
 
 def account_history(client, headers):

@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.106.1] - 2026-12-31
+
+### Fixed
+
+- Let the local restore process finish recording its worker before it checks the restored files. A retry after an interrupted directory swap could reject an in-progress journal write as an unexpected file. Existing files still receive the same integrity checks.
+
 ## [1.106.0] - 2026-12-31
 
 ### Added

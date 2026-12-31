@@ -1960,8 +1960,8 @@ signal.signal(signal.SIGINT, _on_sig)
 
 try:
     child_started_epoch = time.time()
-    backup_gate = subprocess.PIPE if role.startswith("backup-") else None
-    proc = subprocess.Popen(cmd, cwd=work_cwd, preexec_fn=os.setpgrp, stdin=backup_gate)
+    journal_gate = subprocess.PIPE if role.startswith("backup-") or role == "restore-swap" else None
+    proc = subprocess.Popen(cmd, cwd=work_cwd, preexec_fn=os.setpgrp, stdin=journal_gate)
     child_pgid = proc.pid
     child_entry = {
         "pid": proc.pid,
@@ -8599,6 +8599,9 @@ prev_commit = sys.argv[12]
 prev_label = sys.argv[13]
 target_tag = sys.argv[14]
 target_commit = sys.argv[15]
+
+if sys.stdin.buffer.readline() != b"ready\n":
+    raise SystemExit("restore supervisor exited before recording the child in the upgrade journals")
 
 parent = state_root.parent
 base_name = state_root.name
