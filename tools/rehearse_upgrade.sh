@@ -9,6 +9,9 @@ export TRADING_MAX_NODE_BINARY
 target=$1
 track=$2
 cd "$HOME/app"
+if [[ ${4:-false} == true ]]; then
+  [[ $3 == false && $target == v1.104.0 && $(<VERSION) == 1.103.5 ]]
+fi
 source_sha=$(git rev-parse HEAD)
 target_sha=$(git rev-parse "refs/tags/$target^{commit}")
 printf '### %s · %s → %s (%s)\n' "$track" "$source_sha" "$target" "$target_sha" >> "$GITHUB_STEP_SUMMARY"
@@ -38,6 +41,59 @@ check_export() {
   .venv/bin/python deploy/local/workspace.py export --state-root "$TRADING_MAX_STATE_ROOT" --output "$1"
   jq -e '(.accounts | length == 2 and all(.[]; (.total_value_gbp | tonumber) > 0)) and
     (.daily_values | length > 1) and (.transactions | length > 0)' "$1/portfolio.json"
+}
+
+check_schema() {
+  local root=${2:-$TRADING_MAX_STATE_ROOT}
+  cmp "$HOME/seed/latest.json" "$root/latest.json"
+  python3 -I - "$root/trading_max.db" "$1" <<'PY'
+import sqlite3
+import sys
+from pathlib import Path
+
+db = sqlite3.connect(Path(sys.argv[1]).as_uri() + "?mode=ro", uri=True)
+latest = db.execute("SELECT max(version) FROM schema_migrations").fetchone()[0]
+index = db.execute(
+    "SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_assistant_completed_request'"
+).fetchone()
+expected = sys.argv[2]
+if latest != expected or bool(index) != (expected == "0039_assistant_replay.sql"):
+    raise SystemExit(f"Unexpected migration {latest} or replay index {bool(index)}")
+PY
+}
+
+restore_after_migration() {
+  local trial=$1 journal=$2 backup transaction
+  check_schema 0038_watchlist_follow_up.sql
+  ln -s "$TRADING_MAX_NODE_BINARY" "$trial/probe.node"
+  cat > "$trial/probe" <<'SH'
+#!/bin/bash
+if [[ $1 != --input-type=module ]]; then exec "$0.node" "$@"; fi
+"$0.node" "$@" || exit $?
+touch "$0.passed"
+exit 1
+SH
+  chmod 700 "$trial/probe"
+  if TRADING_MAX_NODE_BINARY="$trial/probe" deploy/local/upgrade.sh --trust-local-tag "$target"; then
+    exit 1
+  fi
+  test -f "$trial/probe.passed"
+  [[ $(git rev-parse HEAD) == "$source_sha" ]]
+  jq -e --arg old "$source_sha" --arg new "$target_sha" '
+    .phase == "stopped_incompatible" and .setup_succeeded and .candidate_writers_started and
+    .previous_runtime_verified and .previous_verified_commit == $old and .target_commit == $new' "$journal"
+  check_schema 0039_assistant_replay.sql
+  local status=0
+  timeout 15 deploy/local/start.sh 2>"$trial/blocked" || status=$?
+  [[ $status == 65 ]]
+  grep -Fq 'phase=stopped_incompatible' "$trial/blocked"
+  backup=$(jq -er .backup_dir "$journal")
+  transaction=$(jq -er .transaction_id "$journal")
+  cmp "$HOME/seed/latest.json" "$backup/latest.json"
+  deploy/local/upgrade.sh --restore-backup "$backup"
+  jq -e --arg id "$transaction" '.phase == "restored" and .transaction_id == $id' "$journal"
+  check_schema 0038_watchlist_follow_up.sql
+  check_schema 0039_assistant_replay.sql "$TRADING_MAX_STATE_ROOT".before-restore-*
 }
 
 rehearse() (
@@ -76,22 +132,30 @@ EOF
   check_export "$trial/before"
   local journal="$TRADING_MAX_STATE_ROOT/runtime/upgrade-journal.json"
   printf "Starting %s with sessions=%s\n" "$scenario" "$sessions"
-  if [[ $scenario == recovery ]]; then
-    local started=$SECONDS
-    if npm_config_cache="$trial/empty" deploy/local/upgrade.sh --trust-local-tag "$target"; then
-      exit 1
+  if [[ $scenario == recovery || $scenario == migration ]]; then
+    local started=$SECONDS recovery=Rollback
+    if [[ $scenario == migration ]]; then
+      restore_after_migration "$trial" "$journal"
+      recovery="0039 applied · v1.103.5 start blocked · 0038 restored"
+    else
+      if npm_config_cache="$trial/empty" deploy/local/upgrade.sh --trust-local-tag "$target"; then
+        exit 1
+      fi
+      [[ $(git rev-parse HEAD) == "$source_sha" ]]
+      jq -e '.phase == "rolled_back" and (.last_error | startswith("build failed"))' "$journal"
     fi
-    [[ $(git rev-parse HEAD) == "$source_sha" ]]
-    jq -e '.phase == "rolled_back" and (.last_error | startswith("build failed"))' "$journal"
     local elapsed=$((SECONDS-started))
     check_export "$trial/restored"
     cmp "$trial/before/portfolio.json" "$trial/restored/portfolio.json"
-    printf '\n- Rollback · %s · %ss\n' "$(jq -r .transaction_id "$journal")" "$elapsed" >> "$GITHUB_STEP_SUMMARY"
+    printf '\n- %s · %s · %ss\n' "$recovery" "$(jq -r .transaction_id "$journal")" "$elapsed" >> "$GITHUB_STEP_SUMMARY"
     (( elapsed <= 300 ))
   fi
   local started_upgrade=$SECONDS
   "${upgrade[@]}" --trust-local-tag "$target"
   [[ $(git rev-parse HEAD) == "$target_sha" ]]
+  if [[ $scenario == migration ]]; then
+    check_schema 0039_assistant_replay.sql
+  fi
   if [[ $scenario == legacy ]]; then
     [[ $(grep -E '^TRADING_MAX_(STATE|DATA)_ROOT=' "$bootstrap") == "TRADING_MAX_STATE_ROOT=$TRADING_MAX_STATE_ROOT" ]]
   fi
@@ -111,7 +175,9 @@ EOF
   rm -rf app "$trial"
 )
 
-if [[ $3 == true ]]; then
+if [[ ${4:-false} == true ]]; then
+  rehearse migration 0
+elif [[ $3 == true ]]; then
   for scenario in recovery standard legacy ports paths; do
     for sessions in 0 1; do rehearse "$scenario" "$sessions"; done
   done
