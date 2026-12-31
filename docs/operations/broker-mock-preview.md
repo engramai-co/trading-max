@@ -93,6 +93,9 @@ manual results separately.
   Weight help and reach both fund actions without scrolling sideways.
 - In Research and Review, verify chart readings and print recovery across
   refreshes. In MaxAI, scroll a long answer and retry with the keyboard open.
+- At 320 CSS px with 200% text, check that Overview shows a label beside
+  each holding metric, Review keeps signed amounts whole, and Settings
+  actions fit the screen in English and Chinese.
 - Check 320 CSS px reflow and 200% text, then browser zoom at 200%. Repeat
   with VoiceOver in Safari on Mac, its Add to Dock app and the iPhone PWA.
   Check portrait and landscape, including the composer above the dock.

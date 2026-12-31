@@ -366,8 +366,8 @@ export function SettingsWorkspace({
                     localWorkspace={showLocalOnboarding}
                   />
                   <Panel title={t("公开市场数据", "Public market data")}>
-                    <div className={settingsRowClass}>
-                      <div className="min-w-0">
+                    <div className={settingsRowClass + " phone-viewport:flex-wrap"}>
+                      <div className="min-w-0 wrap-anywhere phone-viewport:grow phone-viewport:basis-16">
                         <h3 className={settingsRowHeadingClass}>
                           {t(
                             "Yahoo Finance 兼容数据源",
@@ -378,7 +378,7 @@ export function SettingsWorkspace({
                       <Link
                         href="/research"
                         data-slot="button"
-                        className={buttonVariants({ variant: "ghost" })}
+                        className={buttonVariants({ variant: "ghost", className: "max-w-full phone-viewport:whitespace-normal" })}
                       >
                         {t("查看研究", "View research")}
                         <ArrowRight size={16} aria-hidden="true" />
@@ -417,6 +417,7 @@ export function SettingsWorkspace({
                   !hasModelConnection && visibleProviders.length > 0 ? (
                     <Button
                       ref={modelSetupTriggerRef}
+                      className="max-w-full whitespace-normal"
                       type="button"
                       variant="secondary"
                       onClick={() => setOfferModelConnection(true)}
