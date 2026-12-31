@@ -331,6 +331,9 @@ jobs:
         run: >-
           uv run python tools/run_ci_pytest.py
           --label "Backend tests (eval)"
+          --shard-index 1
+          --shard-count 1
+          --parallel-pair
           --durations=25
           -- hub/api/tests/test_assistant_suite_a.py
           hub/api/tests/test_assistant_suite_b.py
