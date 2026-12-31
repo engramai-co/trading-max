@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.5] - 2026-12-31
+
+### Fixed
+
+- Keep the period drawdown heading above the chart when text is enlarged to 200%. The default text size and chart positions stay the same.
+
 ## [1.107.4] - 2026-12-31
 
 ### Fixed
