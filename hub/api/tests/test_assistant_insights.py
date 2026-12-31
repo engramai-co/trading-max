@@ -2267,6 +2267,7 @@ def test_long_periods_total_the_ledger_and_the_live_price(tmp_path, first_day):
         params={"scope": "invest", "period": "ALL"},
     )
     assert result.json()["data"] == reading["data"]
+    assert "unavailable_days" not in result.json()["data"]
 
 
 def test_a_holding_traded_since_the_ledger_keeps_its_ledger_profit(tmp_path):
@@ -2289,6 +2290,29 @@ def test_long_period_without_the_ledger_replay_is_unavailable(tmp_path):
     reading = ins.fx_data(
         AssistantDepsFactory(app.state.store).for_run(), ins.FXArgs(scope="invest", period="ALL")
     )
+    assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
+
+
+def test_retained_snapshot_does_not_borrow_a_later_ledger_replay(tmp_path):
+    app = create_app(Settings(data_root=tmp_path), credential_store=InMemoryCredentialStore())
+    run_id = _with_window(app.state.store, "2026-10-30", securities=False).run_id
+    _with_window(app.state.store, "2026-10-30")
+    client = TestClient(app)
+    history = client.get(
+        "/v1/dashboard/history", params={"scope": "invest", "range": "ALL", "run_id": run_id}
+    )
+    assert history.status_code == 200
+    assert history.headers["X-History-Retained"] == "1"
+    assert "rangeAttribution" not in history.json()
+    assert "unavailableDays" not in history.json()
+    split = client.get(
+        f"/v1/snapshots/{run_id}/insights/holding-fx",
+        params={"scope": "invest", "period": "ALL"},
+    )
+    assert split.status_code == 200
+    reading = split.json()
+    assert reading["snapshot_id"] == run_id
+    assert reading["data"] is None
     assert reading["quality"]["reason_code"] == "position_attribution_unavailable"
 
 
