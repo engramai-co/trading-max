@@ -1,4 +1,4 @@
-import { captureCitation, previewCitation } from "./citation-preview";
+import { captureCitation, dismissCitation, previewCitation } from "./citation-preview";
 import historicalEvents from "../tests/fixtures/historical-events.json";
 import historicalDividend from "../tests/fixtures/historical-dividend.json";
 import AxeBuilder from "@axe-core/playwright";
@@ -757,9 +757,9 @@ test("a calendar follow-up cites its Tokyo release and the published earnings ro
   await expect(reply).toContainText(/Consumer prices \(cancelled\).*4 Feb 2026.*08:30/);
   await expect(reply).toContainText("GDP (provisional) · 2026-03 – 2026-04");
   await expect(await previewCitation(page, reply.getByRole("button",{name:/^Calendar /}).first())).toHaveAttribute("href","https://example.org/calendar");
-  await page.keyboard.press("Escape");
+  await dismissCitation(page);
   await expect(await previewCitation(page, reply.getByRole("button",{name:/^Financials /}))).toHaveAttribute("href",/snapshotId=saved.*calendarEventId=ev_report/);
-  await page.keyboard.press("Escape");
+  await dismissCitation(page);
   if (shots) await page.screenshot({path:join(shots,info.project.name+"-calendar-followup.png")});
 });
 
@@ -1569,7 +1569,7 @@ test("mixed historical event replies retain their published dates and citations"
         expect(Object.fromEntries(args)).toMatchObject({snapshotId:historicalEvents.snapshot_id,
           calendarEventId:row.evidence_id, event:kind === "ex_dividend" ? "exDividend" : kind, ticker:row.ticker});
       }
-      await page.keyboard.press("Escape");
+      await dismissCitation(page);
     }
     if (process.env.ASSISTANT_SCREENSHOTS) await page.screenshot({path:join(process.env.ASSISTANT_SCREENSHOTS,info.project.name+"-historical-dates-"+index+".png")});
   }
@@ -2733,6 +2733,15 @@ test("citation previews expose verified data on hover, focus and touch", async (
     await citation.tap();
     await expect(performance).toBeHidden();
     await expect(page.getByRole("button", {name:"Close sidebar"})).toBeFocused();
+  } else {
+    await citation.press("Enter");
+    await expect(performance).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(performance.getByRole("link")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await composer.focus();
+    await expect(page.locator(".mx-citation-preview")).toHaveCount(0);
+    await expect(composer).toBeFocused();
   }
 });
 
@@ -2845,7 +2854,7 @@ for (const [locale, word, open, metrics] of [
     for (const [index, metric] of metrics.entries()) {
       await expect(sources.nth(index)).toHaveAccessibleName(new RegExp("^" + word + ".*" + metric),{timeout:3000});
       await expect(await previewCitation(page, sources.nth(index))).toHaveAccessibleName(new RegExp("^" + open + ".*" + metric));
-      await page.keyboard.press("Escape");
+      await dismissCitation(page);
     }
   });
 }

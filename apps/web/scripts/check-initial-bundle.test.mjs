@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
+import { entryCssByRoute } from "./record-bundle-baseline.mjs";
 import { bundleSizeViolations, initialBundleViolations } from "./check-initial-bundle.mjs";
 
 const budget = { routes: { "/": { js: 400000, css: 70000 } }, exceptions: [] };
@@ -16,6 +21,38 @@ test("checks JS and CSS independently at both gzip growth limits", () => {
 test("fails closed for missing route budgets and missing asset sizes", () => {
   assert.match(bundleSizeViolations([{ route: "/new" }], budget)[0], /missing budget/);
   assert.equal(bundleSizeViolations(sizes(undefined, 0), budget).length, 2);
+});
+
+test("measures entry CSS once per route in literal and compact client manifests", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "trading-max-bundle-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const app = join(dir, "server/app");
+  const manifest = "page_client-reference-manifest.js";
+  await mkdir(join(app, "settings"), { recursive: true });
+  await writeFile(join(app, manifest), `
+    globalThis.__RSC_MANIFEST = globalThis.__RSC_MANIFEST || {};
+    globalThis.__RSC_MANIFEST["/page"] = {"entryCSSFiles":{"layout":[{"path":"app.css"}]}};
+  `);
+  await writeFile(join(app, "settings", manifest), `
+    (() => {
+      const s = ["app.css"], l = [{path: s[0]}];
+      (globalThis.__RSC_MANIFEST ??= {})["/settings/page"] = {entryCSSFiles: {layout: l, page: l}};
+    })();
+  `);
+  const css = "body{color:red}";
+  await writeFile(join(dir, "app.css"), css);
+  const byRoute = await entryCssByRoute(dir);
+  const expected = { rawBytes: css.length, gzipBytes: gzipSync(css, { level: 9 }).length, chunkCount: 1 };
+  assert.deepEqual(byRoute.get("/"), expected);
+  assert.deepEqual(byRoute.get("/settings"), expected);
+
+  await writeFile(join(app, "settings", manifest), 'globalThis.__RSC_MANIFEST = {"/page": {entryCSSFiles: {}}};');
+  await assert.rejects(entryCssByRoute(dir), /settings: missing entryCSSFiles/);
+  await rm(join(app, "settings", manifest));
+  await writeFile(join(dir, "app.css"), "");
+  await assert.rejects(entryCssByRoute(dir), /Empty bundle asset/);
+  await rm(join(dir, "app.css"));
+  await assert.rejects(entryCssByRoute(dir), { code: "ENOENT" });
 });
 
 test("limits temporary exceptions by route, asset, bytes and expiry", () => {

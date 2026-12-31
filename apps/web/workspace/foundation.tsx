@@ -35,7 +35,7 @@ import { indicatorStart, sameIndicatorTarget, type IndicatorTarget } from "./sel
 import { isImeComposing, useAltDigitModifier } from "./shortcut-platform";
 import { LocalWorkspaceContext } from "./loading-context";
 import { scheduleLoadingStatus } from "./loading-state";
-import { DataBasis } from "./reading-card";
+import { DataBasis } from "./data-basis";
 
 export function useCopy() {
   const { locale } = useLocale();

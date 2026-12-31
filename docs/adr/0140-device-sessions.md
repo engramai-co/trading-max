@@ -41,8 +41,10 @@ credentials independent. No user directory or roles.
   This keeps the Hub's loopback origin checks and native API intact.
   Never relay arbitrary Cookie, Authorization or Set-Cookie headers.
 - The [active page](../../apps/web/ui/device-session.tsx) rechecks every
-  12 seconds and on resume. A 401 expires the cookie, covers the workspace
-  and clears cached portfolio and research data. Reopening can enroll
+  12 seconds, on resume and after a 401 from the workspace API. A 401 from
+  the session check expires the cookie, covers the workspace and clears
+  cached portfolio data and research drafts, including in-memory drafts.
+  Transient errors leave the cache intact. Reopening can enroll
   again. An offline or suspended device cannot be wiped remotely.
 - `GET /v1/device-sessions` lists active metadata and identifies this session.
   `DELETE /v1/device-sessions/{session_id}` commits revocation before 204.
@@ -102,3 +104,6 @@ restoring the legacy web mode.
 both clients, cross-site refusal, legacy cutover, expiry, missing and forged
 tokens, immediate denial after revocation with a working second device,
 busy storage, restart and recovery from a backup predating revocation.
+The [offline browser test](../../apps/web/e2e/device-sessions.spec.ts)
+uses a separate session-enabled web server in CI to check silent enrollment,
+independent revocation and cache cleanup in two browser contexts.

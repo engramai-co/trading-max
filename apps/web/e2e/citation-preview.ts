@@ -12,6 +12,10 @@ export async function captureCitation(page: Page, source: Locator, filename: str
   await expect(await previewCitation(page, source)).toBeVisible();
   await expect(page.locator(".mx-citation-preview[data-open]")).toHaveCSS("opacity", "1");
   await page.screenshot({path:join(output, filename + ".png"), scale:"css"});
+  await dismissCitation(page);
+}
+
+export async function dismissCitation(page: Page) {
   await page.keyboard.press("Escape");
   await expect(page.locator(".mx-citation-preview")).toHaveCount(0);
 }

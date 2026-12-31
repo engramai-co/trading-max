@@ -1,4 +1,4 @@
-import { captureCitation, previewCitation } from "./citation-preview";
+import { captureCitation, dismissCitation, previewCitation } from "./citation-preview";
 import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
@@ -2061,7 +2061,7 @@ test("earnings and rating source words open their own research sections", async 
     await page.goto("/review?account=A");
     await panel(page, "帮你最多").getByRole("button", {name:/SYNB/}).click();
     await expect(await previewCitation(page, page.getByRole("button", {name:/^Synthetic Wire /}))).toHaveAttribute("href", "https://example.org/synthetic");
-    await page.keyboard.press("Escape");
+    await dismissCitation(page);
     await (await previewCitation(page, page.getByRole("button", {name:new RegExp("^" + word + " ")}))).click();
     await expect(page).toHaveURL(new RegExp("ticker=SYNT.*analystView=" + section + ".*#research-" + section));
     await expect(page).toHaveURL(/snapshotId=older-publication/);

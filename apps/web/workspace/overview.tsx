@@ -82,9 +82,12 @@ const summaryReservation = [
   "phone-viewport:[:is([data-summary-reserved],html[data-mx-boot-history]_[data-layout-bootstrap])_.mx-overview-portfolio[data-waiting]_&]:overflow-clip",
 ].join(" ");
 
+const balanceMinimum = "min-h-[84px] phone-viewport:min-h-19";
+
 const summaryPending = cn(
   summaryReservation,
-  "min-h-[84px] phone-viewport:min-h-[72px] phone:[.mx-overview-read[data-short-range]_&]:[min-block-size:90px]",
+  balanceMinimum,
+  "phone:[.mx-overview-read[data-short-range]_&]:[min-block-size:90px]",
   "[&>.mx-loading-shape]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_28px/min(23%,230px)_44px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_12px/13%_18px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_100%_43px/13%_18px_no-repeat]",
   "phone-viewport:[&>.mx-loading-shape]:[background:linear-gradient(var(--mx-placeholder)_0_0)_0_2px/46%_20px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_34px/58%_13px_no-repeat,linear-gradient(var(--mx-placeholder)_0_0)_0_56px/43%_13px_no-repeat]",
 );
@@ -382,8 +385,9 @@ function OverviewContent({ localWorkspace }: { localWorkspace: boolean }) {
 }
 
 const overviewTotals = cn(
-  "mx-overview-totals grid min-h-[84px] grid-cols-[minmax(13rem,1fr)_minmax(0,max-content)] [align-items:start] gap-[28px]",
-  "phone-viewport:min-h-0 phone-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-tight)",
+  balanceMinimum,
+  "mx-overview-totals grid grid-cols-[minmax(13rem,1fr)_minmax(0,max-content)] [align-items:start] gap-[28px]",
+  "phone-viewport:grid-cols-1 phone-viewport:gap-(--mx-space-tight)",
   "phone-viewport:[&>.mx-metric-large]:flex phone-viewport:[&>.mx-metric-large]:flex-wrap phone-viewport:[&>.mx-metric-large]:items-baseline phone-viewport:[&>.mx-metric-large]:gap-x-(--mx-space-group) phone-viewport:[&>.mx-metric-large]:gap-y-0",
   "[&>.mx-metric_.mx-number]:text-[length:clamp(40px,4vw,54px)] [&>.mx-metric_.mx-number]:tracking-[-1.8px]",
   "phone-viewport:[&>.mx-metric-large_.mx-number]:leading-[1.12] phone-viewport:[&>.mx-metric-large_.mx-number]:font-semibold",

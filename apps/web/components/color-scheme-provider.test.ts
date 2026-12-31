@@ -383,10 +383,13 @@ describe("color-scheme script and provider", () => {
     function selected(node: typeof container): Array<string | null> {
       return node.getAttribute("aria-current") === "page" ? [node.getAttribute("href")] : node.childNodes.flatMap(selected);
     }
-    function visit(path: string, label: string, scheme: "light" | "dark") {
+    function renderPage(path: string, label: string) {
       window.location.pathname = path;
       const page = el(WorkspaceShell, { children: el("h1", { key: path }, label) });
       act(() => root.render(el(ColorSchemeProvider, { children: el(LocaleProvider, { children: page }) })));
+    }
+    function visit(path: string, label: string, scheme: "light" | "dark") {
+      renderPage(path, label);
       expect(document.title).toBe(label + " · Trading Max");
       expect(selected(container)).toEqual([path, path]);
       document.title = "Trading Max";
@@ -398,6 +401,8 @@ describe("color-scheme script and provider", () => {
     }
     visit("/", "组合总览", "light");
     visit("/holdings", "持仓与穿透", "light");
+    renderPage("/holdings-old", "页面不存在");
+    expect(selected(container)).toEqual([]);
     act(() => env.setPrefersDark(true));
     visit("/", "组合总览", "dark");
     visit("/analytics", "收益与风险", "dark");

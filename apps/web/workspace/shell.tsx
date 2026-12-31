@@ -205,9 +205,7 @@ export function WorkspaceShell({ children }: { children: React.ReactNode }) {
       group: 2,
     },
   ];
-  const active = navigation.find((n) =>
-    n.href === "/" ? pathname === "/" : pathname.startsWith(n.href),
-  );
+  const active = navigation.find((n) => n.href === pathname);
   useEffect(() => {
     function handle(event: KeyboardEvent) {
       if (!isImeComposing(event) && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {

@@ -8,6 +8,8 @@ import type { components } from "@/lib/api-schema";
 import { OVERVIEW_LAYOUT_ACTIVE_KEY, OVERVIEW_LAYOUT_PREFIX } from "@/lib/overview-layout-storage";
 import { snapshotCacheStorageKey } from "@/lib/snapshot-cache";
 import { withTimeoutSignal } from "@/workspace/abort";
+import { sessionCheckEvent } from "@/workspace/data";
+import { memoryNoteDrafts, noteDraftPrefix } from "@/workspace/research-note-cache";
 
 const sessionKey = ["device-sessions"] as const;
 const path = "/api/backend/device-sessions";
@@ -49,13 +51,15 @@ export function deviceSessionQuery(enroll: boolean) {
 export function clearDeviceCache(client: QueryClient) {
   client.removeQueries({ predicate: query => query.queryKey[0] !== sessionKey[0] });
   client.getMutationCache().clear();
+  memoryNoteDrafts.clear();
   for (const name of ["localStorage", "sessionStorage"] as const) {
     try {
       const storage = globalThis[name];
       for (let i = storage.length - 1; i >= 0; i--) {
         const key = storage.key(i);
         if (key && (key === snapshotCacheStorageKey || key === OVERVIEW_LAYOUT_ACTIVE_KEY ||
-          key.startsWith(OVERVIEW_LAYOUT_PREFIX) || key.startsWith("tm-research-"))) storage.removeItem(key);
+          key.startsWith(OVERVIEW_LAYOUT_PREFIX) || key.startsWith(noteDraftPrefix) ||
+          key.startsWith("tm-research-zoom:"))) storage.removeItem(key);
       }
     } catch {}
   }
@@ -71,9 +75,13 @@ export function DeviceSession({ enroll, children }: { enroll: boolean; children:
       clearDeviceCache(client);
       return;
     }
-    const resume = () => { void refetch({ cancelRefetch: false }); };
-    window.addEventListener("pageshow", resume);
-    return () => window.removeEventListener("pageshow", resume);
+    const check = () => { void refetch({ cancelRefetch: false }); };
+    window.addEventListener("pageshow", check);
+    window.addEventListener(sessionCheckEvent, check);
+    return () => {
+      window.removeEventListener("pageshow", check);
+      window.removeEventListener(sessionCheckEvent, check);
+    };
   }, [client, ended, refetch]);
   if (ended || (enroll && !data)) {
     const zh = locale === "zh";
