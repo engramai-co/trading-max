@@ -2,7 +2,7 @@ import { dismissCitation, previewCitation } from "./citation-preview";
 import earlyClose from "../tests/fixtures/market-early-close.json";
 import listingRefusal from "../tests/fixtures/listing-prices-unavailable.json";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { join } from "node:path";
 import { backendFixture } from "../tests/loading/fixtures";
 import { sentenceId } from "../workspace/company-profile";
@@ -351,7 +351,7 @@ test("Research index binds the selected index and series unless a key moment is 
 });
 
 for (const language of ["zh","en"]) for (const theme of ["light","dark"] as const) {
-  test(`research cards ${language} ${theme}`, async ({page,isMobile},info) => {
+  async function prepareCards(page: Page, info: TestInfo) {
     await page.addInitScript((scheme) => localStorage.setItem("mantine-color-scheme-value", scheme), theme);
     await page.emulateMedia({colorScheme:theme,reducedMotion:"reduce"});
     await page.addInitScript(lang => localStorage.setItem("trading_max-locale",lang),language);
@@ -360,6 +360,11 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
       const folder=process.env.ASSISTANT_SCREENSHOTS;
       if (folder) await page.screenshot({scale:"css",path:join(folder,[info.project.name,language,theme,name].join("-")+".png")});
     };
+    return { reads, shot };
+  }
+
+  test(`research position ${language} ${theme}`, async ({ page }, info) => {
+    const { reads, shot } = await prepareCards(page, info);
     await page.goto("/research?ticker=SYNT");
     await expect(page.locator("html")).toHaveAttribute("data-tm-color-scheme", theme);
     await expect(page.locator(".mx-tech-preview-grid")).toBeVisible();
@@ -369,6 +374,10 @@ for (const language of ["zh","en"]) for (const theme of ["light","dark"] as cons
     await expect(panel.locator(".mx-reading-line button.mx-reading-source")).toHaveCount(2);
     await expect(panel.locator("h3")).toContainText("SYNT");
     await shot("position");
+  });
+
+  test(`research cards ${language} ${theme}`, async ({page,isMobile},info) => {
+    const { reads, shot } = await prepareCards(page, info);
     await page.goto("/research?ticker=SYNT&view=technical");
     const track = page.locator(".mx-track-moment");
     await expect(track).toHaveCount(1);
