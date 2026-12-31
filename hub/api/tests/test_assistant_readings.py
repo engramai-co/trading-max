@@ -121,6 +121,22 @@ def test_role_endpoint_pins_versions_links_and_refuses_scope_expansion(tmp_path,
         RoleTools(deps, frozenset()).read(portfolio_overview, Scoped(scope="broker_total"))
 
 
+def test_daily_brief_names_all_benchmarks_when_returns_are_unavailable(tmp_path):
+    from trading_max_api.agent import tools
+
+    store = ArtifactStore(tmp_path)
+    publication(store, extra_artifacts={tools.TECHNICAL: {"benchmark_series": {}}})
+    role = role_registry()["daily"]
+    context = OverviewContext()
+    reader = role.reader(AssistantDepsFactory(store).for_run(), context)
+    market = next(line for line in role.facts(reader, context) if line.section == "market")
+    reader.attach_evidence([market])
+    assert "VOO" in market.zh and "VOO" in market.en
+    variant = market.variants["ALL"]
+    assert "全部基准" in variant.zh and "all benchmarks" in variant.en
+    assert variant.evidence.arguments["benchmark"] == "ALL"
+
+
 def job(at, version, trigger="reconciliation"):
     return JobRecord(
         job_id="job",

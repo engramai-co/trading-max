@@ -5,6 +5,8 @@ import { createElement as el, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "@/components/locale-provider";
+import { usePerformanceBenchmark } from "./benchmark";
+import { usePageRole } from "./context";
 import type { Reading } from "./evidence";
 import { OverviewBrief } from "./overview";
 
@@ -13,6 +15,7 @@ const { state } = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("./benchmark", () => ({ usePerformanceBenchmark: vi.fn(() => "VOO") }));
 vi.mock("./context", () => ({
   useAssistant: () => ({ ready: false, chatReady: true, open: false, close: vi.fn(), continueInSidebar: vi.fn() }),
   usePageRole: vi.fn(),
@@ -48,6 +51,14 @@ const sampleReading: Reading = {
     },
   ],
 };
+
+it("names all benchmarks in the follow-up and keeps the selection for chat", () => {
+  state.reading = sampleReading;
+  vi.mocked(usePerformanceBenchmark).mockReturnValueOnce("ALL");
+  const html = render(el(OverviewBrief, { snapshot: "run-1" }));
+  expect(html).toContain("与全部基准同期相比如何？");
+  expect(usePageRole).toHaveBeenLastCalledWith(expect.objectContaining({ context: { benchmark: "ALL" } }));
+});
 
 describe("OverviewBrief header scope", () => {
   it("labels All investment accounts alongside the timestamp when an individual account is selected", () => {

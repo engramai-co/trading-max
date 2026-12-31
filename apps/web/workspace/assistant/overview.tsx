@@ -38,7 +38,9 @@ export function OverviewBrief({ snapshot, scope = "total" }: { snapshot: string;
   const card = useMemo<RoleCard>(() => ({
     role, title, object: t("全部投资账户", "All investment accounts"), context: {benchmark}, reading,
     origin: {page:"overview", search:role === "weekly" ? "range=1W" : "range=1D", snapshotId:reading?.snapshotId ?? reading?.version ?? snapshot},
-    questions: [t("与 {benchmark} 同期相比如何？", "How did the portfolio compare with {benchmark}?").replace("{benchmark}", benchmark),
+    questions: [benchmark === "ALL"
+      ? t("与全部基准同期相比如何？", "How did the portfolio compare with all benchmarks?")
+      : t("与 {benchmark} 同期相比如何？", "How did the portfolio compare with {benchmark}?").replace("{benchmark}", benchmark),
       t("哪些持仓影响最大？", "Which holdings had the largest impact?"), t("下一份持仓财报是什么？", "Which holding reports next?")],
   }), [role, title, t, benchmark, reading, snapshot]);
   usePageRole(card);
