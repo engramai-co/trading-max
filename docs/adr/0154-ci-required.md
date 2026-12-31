@@ -28,10 +28,13 @@ always select full checks. Run the four macOS upgrades for local deployment,
 upgrade tests, sharding, GitHub configuration, unrecognized top-level paths
 and uncertain baselines. Manual CI and `ci:full` select them too.
 
-Linux runs core API tests, assistant evaluations and upgrades in pairs of
-isolated pytest processes. For job i of N, the processes take shards i and
-i + N out of 2N. The single evaluation step covers both halves. Either
-failure fails the job. The macOS workers stay sequential.
+Linux runs core API tests and assistant evaluations in pairs of isolated
+pytest processes. Linux and macOS run upgrades the same way. For job i of N,
+the processes take shards i and i + N out of 2N. The single evaluation step
+covers both halves. Either failure fails the job. Before releasing a probe
+socket, upgrade tests claim its port by exclusively creating a file in the
+pair’s temporary directory. Claims last until both processes finish so the
+other process cannot reuse a port during a service restart.
 
 Main preserves all thirteen named jobs for tag recovery. It always reruns
 repository and package checks, database compatibility, admin, operations,
