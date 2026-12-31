@@ -1242,6 +1242,19 @@
               }
             ]
           },
+          "recoveryPointAgeSeconds": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Age of the last verified backup capture at evaluatedAt.",
+            "title": "Recoverypointageseconds"
+          },
           "retentionDays": {
             "default": 90,
             "minimum": 1.0,
@@ -33999,7 +34012,7 @@
   },
   "info": {
     "title": "Trading Max Portfolio API",
-    "version": "1.105.0"
+    "version": "1.106.0"
   },
   "openapi": "3.1.0",
   "paths": {

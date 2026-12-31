@@ -248,6 +248,9 @@ class AdminStateResponse(DomainModel):
     evaluated_at: datetime | None = None
     evaluation_status: DiagnosticEvaluationStatus = "never"
     backup_configured: bool = False
+    recovery_point_age_seconds: int | None = Field(
+        default=None, ge=0, description="Age of the last verified backup capture at evaluatedAt."
+    )
     retention_days: int = Field(default=RESOLVED_ISSUE_RETENTION_DAYS, ge=1)
     cursor: str = Field(pattern=DIAGNOSTIC_CURSOR_PATTERN)
     active_issues: list[DiagnosticIssue] = Field(default_factory=list)
@@ -301,6 +304,7 @@ class BackupPolicy:
     grace_seconds: int = 0
     last_success_at: datetime | None = None
     configured_at: datetime | None = None
+    verified_capture_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

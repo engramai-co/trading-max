@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.106.0] - 2026-12-31
+
+### Added
+
+- Report the age of the most recent verified backup capture to the private operations dashboard. Missing or out-of-date observations show an unknown age. The default installation still has no scheduled backup provider.
+- Include an isolated, manual rehearsal that restores synthetic account history under a separate user identity. No live account data is used.
+
 ## [1.105.0] - 2026-12-31
 
 ### Added

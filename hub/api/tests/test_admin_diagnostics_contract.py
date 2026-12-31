@@ -123,6 +123,7 @@ def test_empty_db_contract_and_health_untouched(tmp_path: Path) -> None:
         assert state["schemaVersion"] == 1
         assert state["evaluationStatus"] == "ok"
         assert state["backupConfigured"] is False
+        assert state["recoveryPointAgeSeconds"] is None
         assert state["retentionDays"] == RESOLVED_ISSUE_RETENTION_DAYS
         assert state["activeIssues"] == []
         assert state["evaluatedAt"] is not None
@@ -292,6 +293,30 @@ def test_partial_update_market_closed_and_paused_sources(tmp_path: Path) -> None
         app.state.diagnostics.evaluate_once(now=now + timedelta(minutes=1))
         after_pause = client.get("/admin/v1/state", headers=headers).json()
         assert after_pause["activeIssues"] == []
+
+
+def test_recovery_age_uses_only_verified_capture_times(tmp_path: Path) -> None:
+    app = _make_app(tmp_path)
+    _, headers = _issue_admin_headers(app)
+    start = datetime(2026, 12, 1, 23, 55, tzinfo=UTC)
+    monitor = app.state.diagnostics
+    with TestClient(app, base_url="http://127.0.0.1:8421") as client:
+
+        def age(minutes, **policy):
+            monitor.backup_policy_provider = lambda: BackupPolicy(**policy)
+            monitor.evaluate_once(now=start + timedelta(minutes=minutes))
+            return client.get("/admin/v1/state", headers=headers).json()["recoveryPointAgeSeconds"]
+
+        success = start + timedelta(minutes=5)
+        assert age(5, configured=True, last_success_at=success) is None
+        assert age(6, configured=True, last_success_at=success, verified_capture_at=start) == 360
+        assert age(7, configured=True, last_success_at=success) == 420
+        assert age(8, configured=True, last_success_at=start, verified_capture_at=success) == 480
+        future = start + timedelta(minutes=10)
+        assert age(9, configured=True, last_success_at=future, verified_capture_at=success) == 540
+        assert age(10, configured=True, last_success_at=future, verified_capture_at=success) == 300
+        assert age(11, configured=False) is None
+        assert age(12, configured=True) is None
 
 
 def test_midnight_crossing_restart_dedup_and_19_day_overdue_backup(tmp_path: Path) -> None:
@@ -4117,12 +4142,9 @@ def _make_controlled_monitor(
         "account_refresh": _healthy_rule,
         "filing_cache": _healthy_rule,
         "disk_space": _healthy_rule,
-        "backup": lambda _now: (RuleEvaluationResult(), False),
         "assistant": _healthy_rule,
         "service_restarts": _healthy_rule,
     }
-    if backup_policy_provider is not None:
-        overrides.pop("backup")
     if rule_overrides:
         overrides.update(rule_overrides)
     overrides = {key: value for key, value in overrides.items() if value is not None}

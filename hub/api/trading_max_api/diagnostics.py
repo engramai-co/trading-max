@@ -808,6 +808,7 @@ class DiagnosticsMonitor:
         self._pending_changes: deque[SettingsChange] = deque()
         self._pending_round_timeouts: deque[PointInTimeEvent] = deque(maxlen=64)
         self._last_backup_configured = False
+        self._verified_capture_at: datetime | None = None
 
     def enqueue_change(self, code: SettingsChangeCode) -> None:
         with self._changes_lock:
@@ -1112,9 +1113,21 @@ class DiagnosticsMonitor:
             read_volume_available_bytes(self._disk_roots(), statvfs=self.statvfs), now=now
         )
 
-    def _run_backup_rule(self, now: datetime) -> tuple[RuleEvaluationResult, bool]:
+    def _run_backup_rule(self, now: datetime) -> tuple[RuleEvaluationResult, bool, datetime | None]:
         policy = self.backup_policy_provider()
-        return evaluate_backup_rule(policy, now=now), bool(policy.configured)
+        captured = self._verified_capture_at if policy.configured else None
+        if policy.configured and policy.verified_capture_at and policy.last_success_at:
+            candidate = _as_utc(policy.verified_capture_at)
+            if candidate <= _as_utc(policy.last_success_at) <= now:
+                captured = candidate
+        return evaluate_backup_rule(policy, now=now), policy.configured, captured
+
+    def recovery_point_age_seconds(self, state: AdminStateResponse) -> int | None:
+        captured = self._verified_capture_at
+        if not state.backup_configured or captured is None or state.evaluated_at is None:
+            return None
+        elapsed = state.evaluated_at - captured
+        return int(elapsed.total_seconds()) if elapsed >= timedelta(0) else None
 
     def _run_assistant_rule(
         self, now: datetime, *, deadline: float | None = None
@@ -1412,7 +1425,7 @@ class DiagnosticsMonitor:
 
             ok_backup, backup_out = unwrap("backup", outcomes["backup"])
             if ok_backup:
-                rule_results["backup"], self._last_backup_configured = backup_out
+                rule_results["backup"], self._last_backup_configured, captured = backup_out
 
             if _budget_exhausted(round_deadline, self._monotonic):
                 return round_timeout("rules")
@@ -1485,6 +1498,8 @@ class DiagnosticsMonitor:
             except _STORE_ERRORS as exc:
                 return self._handle_store_error(exc, now=now_utc, deadline=round_deadline)
             if committed_at == now_utc:
+                if ok_backup:
+                    self._verified_capture_at = captured
                 if recovery_info is not None and isinstance(
                     self.diagnostics_store, ManagedDiagnosticsStore
                 ):

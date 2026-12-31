@@ -1,0 +1,41 @@
+name: Synthetic recovery across Linux users
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: false
+      - name: Prepare the locked Python runtime
+        run: UV_PYTHON_INSTALL_DIR="$PWD/.python" uv sync --managed-python --python 3.12 --frozen --all-packages
+      - name: Verify the restored snapshot and recovery receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          image=$(tar -C / -cf - usr/bin/git usr/share/zoneinfo | docker import -)
+          run_drill() {
+            local uid=$1 phase=$2
+            docker run --rm -i --network none --log-driver none --read-only \
+              --user "$uid:$uid" --cap-drop ALL --security-opt no-new-privileges \
+              --tmpfs /tmp:mode=1777,size=256m --workdir "$PWD" \
+              -v "$PWD:$PWD:ro" -v /lib/x86_64-linux-gnu:/lib/x86_64-linux-gnu:ro \
+              -v /lib64/ld-linux-x86-64.so.2:/lib64/ld-linux-x86-64.so.2:ro \
+              -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0="$PWD" \
+              -e RUNNER_ENVIRONMENT -e PATH=/usr/bin -e USER="$phase" -e HOME="/tmp/$phase" \
+              -e PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring \
+              -e TRADING_MAX_STATE_ROOT=/tmp/drill/state -e TRADING_MAX_LOG_DIR=/tmp/logs \
+              "$image" "$PWD/.venv/bin/python" -B -m hub.api.tests.recovery_drill "$phase"
+          }
+          run_drill 12001 capture | run_drill 12002 restore

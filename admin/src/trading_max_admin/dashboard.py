@@ -308,7 +308,7 @@ def space_chart(samples):
     {daily_space(samples) if fmt(first.observed, "%d") != fmt(last.observed, "%d") else ""}"""
 
 
-def disk_section(storage, current, blind):
+def disk_section(storage, current, blind, recovery_at=None):
     parts = []
     if storage.volumes:
         last = storage.volumes[-1]
@@ -321,6 +321,11 @@ def disk_section(storage, current, blind):
         parts.append(space_chart(storage.volumes))
     else:
         parts.append("<p>近 7 天没有可用空间读数。</p>")
+    recovery = "未知"
+    if not blind and recovery_at is not None and recovery_at <= current:
+        age = current - recovery_at
+        recovery = f'<time datetime="PT{age}S">{elapsed(age)}前</time>'
+    parts.append(f'<p class="usage">已验证恢复点 · {recovery}</p>')
     if storage.inventories:
         latest = storage.inventories[-1]
         old = blind or current - latest.measured > INVENTORY_FRESH
@@ -465,7 +470,7 @@ def render(path, now):
     {incidents("无法确认是否恢复", lost, current, blind)}
     {performance_section(perf, current)}
     </div>
-    <aside>{disk_section(storage, current, blind) if last else ""}
+    <aside>{disk_section(storage, current, blind, dict(last).get("recovery_at")) if last else ""}
     {recurring(issues, week_start, current)}{safety_section(checks)}
     {settings_section(changes)}</aside>
     <section><h2>事件记录 <span>近 30 天</span></h2>

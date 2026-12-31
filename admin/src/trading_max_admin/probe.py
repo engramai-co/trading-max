@@ -35,6 +35,7 @@ class Batch:
     inventory: Inventory | None = None
     performance: dict | None = None
     changes: list[tuple[float, str]] | None = None
+    recovery_at: int | None = None
 
 
 def safety(raw) -> tuple[str, str, str]:
@@ -153,6 +154,10 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 or any(key in updates and updates[key] != row for key, row in active.items())
             ):
                 raise ValueError
+            age = state.get("recoveryPointAgeSeconds")
+            captured = None
+            if state.get("backupConfigured") is True and type(age) is int and 0 <= age < moment:
+                captured = moment - age
             return Batch(
                 after,
                 moment,
@@ -164,6 +169,7 @@ def read_batch(fetch: Callable, cursor, now: int) -> Batch:
                 inventory(state.get("installationSize"), now),
                 state.get("performance"),
                 changes,
+                captured,
             )
         if not (page["issues"] or page.get("settingsChanges")) or after == cursor:
             raise ValueError

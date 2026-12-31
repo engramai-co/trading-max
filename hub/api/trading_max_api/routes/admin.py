@@ -128,13 +128,15 @@ def admin_state(request: Request, response: Response) -> AdminStateResponse:
     diagnostics_store = app_service(request, "diagnostics_store")
     try:
         state = diagnostics_store.read_state()
+        diagnostics = app_service(request, "diagnostics")
         return state.model_copy(
             update={
                 "performance": app_service(request, "performance").snapshot(
                     diagnostics_store.data_root
                 ),
                 "data_volume": data_volume(diagnostics_store.data_root),
-                "installation_size": app_service(request, "diagnostics").installation.latest,
+                "installation_size": diagnostics.installation.latest,
+                "recovery_point_age_seconds": diagnostics.recovery_point_age_seconds(state),
             }
         )
     except DiagnosticsUnavailableError:
