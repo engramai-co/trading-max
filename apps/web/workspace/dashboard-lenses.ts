@@ -23,7 +23,8 @@ export async function fetchDashboardLens(
   if (runId) params.set("runId", runId);
   if (account) params.set("account", account);
   for (const [key, value] of Object.entries(selection ?? {})) if (value) params.set(key, value);
-  const query = params.size ? `?${params}` : "";
+  const search = params.toString();
+  const query = search ? `?${search}` : "";
   const lens = await api<DashboardLens>(`/dashboard/lens/${view}${query}`, {
     signal,
     headers: { "X-Trading-Max-Lens": "2" },
