@@ -92,6 +92,9 @@ export default function nextConfig(phase: string): NextConfig {
       NEXT_PUBLIC_TRADING_MAX_WEB_BUILD_TIME: buildMetadata.buildTime,
     },
     generateBuildId: () => buildId || null,
+    rewrites: async () => ({
+      fallback: [{ source: "/((?!api(?:/|$)|_next(?:/|$)).+)", destination: "/missing-page" }],
+    }),
     headers: async () => [
       {
         source: "/:path*",
