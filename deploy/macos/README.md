@@ -56,6 +56,18 @@ directories. The second checks the `tm-runner` identity, privileged groups and
 directory access. Neither command opens files in those directories, contacts
 a service or changes permissions. Check custom paths separately.
 
+For a file access check, create a new marker in the synthetic state directory
+as the service user. Stop if the marker already exists.
+
+```bash
+(umask 077; set -C; printf 'synthetic\n' > "$HOME/Library/Application Support/Trading Max/.deployment-isolation-canary")
+```
+
+Repeat the commands with `--check-canary` in service, runner, service order.
+The service must be able to open its regular marker both times. Only a
+permission denial passes the runner check. Neither account reads the contents.
+Remove the marker as the service user after the rehearsal.
+
 Before any authorized change to production, record the following in private.
 
 1. Verify the runner process UID, no elevation or writable service tools, and
@@ -155,3 +167,48 @@ Pass `TRADING_MAX_SERVICE_ROOT` and `TRADING_MAX_STATE_ROOT` if non-default. `--
 - **Per-deploy bounds:** counts **successful deletions only** up to `TRADING_MAX_RELEASE_CLEANUP_MAX_DELETE` per deploy (default `20`), within a wall-clock budget of `TRADING_MAX_RELEASE_CLEANUP_BUDGET_SECONDS` seconds (default `60`) and a per-pass failure cap (`10`) to prevent spinning on systemic errors. The deadline is also checked during the initial `releases/` scan; if scanning does not finish within the budget, cleanup ends the pass without deleting anything so the next deploy can retry. Failed staged removals log a warning and cleanup continues to subsequent items; remaining eligible directories are deferred to subsequent deploys.
 
 See [storage maintenance](../../docs/operations/storage-maintenance.md) for the installation census and shared dependency pool, and [ADR-0118](../../docs/adr/0118-macos-release-directory-cleanup.md) for the retention contract and threat model.
+
+## Compare a staged runtime offline
+
+Use the [manifest tool](../../tools/runtime_manifest.py) only in an isolated
+rehearsal. Keep the candidate read-only. Supply the approved tag, its full
+commit and an immutable published GitHub Release JSON response independently.
+The response must include SHA-256 digests for all three public source assets.
+
+For tag `vX.Y.Z`, stage `trading-max-vX.Y.Z-macos-arm64.tar.gz` and
+`trading-max-vX.Y.Z-macos-arm64.spdx.json`. The tar root must contain
+`VERSION`, the release manager's `.build-info.json`, and regular files at
+`.node-runtime/node`, `.venv/bin/python` and `apps/web/.next/standalone/server.js`.
+Use the trusted checkout to record a baseline from the original build and
+compare the transferred files with it.
+
+```bash
+python3.12 -m tools.runtime_manifest "$build" --tag "$tag" --commit "$commit" --release "$snapshot" > "$manifest"
+python3.12 -m tools.runtime_manifest "$candidate" --tag "$tag" --commit "$commit" --release "$snapshot" --check "$manifest"
+```
+
+Keep both evidence files outside the package directories. A match binds the
+build stamp, source release, archive and inventory bytes. It cannot establish
+signer identity, native architecture, inventory coverage or safe extraction.
+This check never installs a package or authorizes deployment.
+
+## Rehearse on hosted Apple silicon
+
+After the [manual workflow](../../.github/workflows/runtime-rehearsal.yml)
+lands on protected `main`, run `gh workflow run runtime-rehearsal.yml --ref main`.
+It selects the tag from `VERSION`. Missing immutable release evidence or
+source provenance from the regular main publisher stops the run. Do not
+change repository settings to make the rehearsal pass.
+
+Two fresh Macs build and check a one-day Actions artifact. The second Mac
+compares its manifest with a fresh release response, tests an altered archive,
+checks native libraries and loads Python and Node modules from a new path.
+It starts no services. Deployment and rollback stay unchanged.
+
+Signing defaults to off. Adding `-f attest=true` permanently records a
+[public attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+for the rehearsal manifest. Only the separate signer has OIDC and attestation
+write permissions. Its [verification](https://cli.github.com/manual/gh_attestation_verify)
+binds the protected main workflow SHA. The manifest binds the published source
+commit, which can be older. The signer also tests a different workflow name
+and changed manifest bytes.

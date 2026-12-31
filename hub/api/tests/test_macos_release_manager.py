@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import importlib.util
 import io
 import json
@@ -13,12 +14,15 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import tarfile
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from trading_max.infrastructure import SqliteDatabase
+
+from tools import publish_release, runtime_manifest
 
 SCRIPT = Path(__file__).resolve().parents[3] / "deploy/macos/release-manager.py"
 spec = importlib.util.spec_from_file_location("release_manager", SCRIPT)
@@ -229,6 +233,126 @@ class SimulatedHost(manager.Deployment):
 
     def smoke(self) -> None:
         self.check("smoke")
+
+
+@pytest.fixture
+def runtime_package(tmp_path, monkeypatch):
+    host = SimulatedHost(tmp_path, failure="smoke")
+    tag = "v1.2.3"
+    (host.candidate / "VERSION").write_text(tag[1:] + "\n")
+    with monkeypatch.context() as patch:
+        patch.setattr(host, "run", lambda *args, **kwargs: SimpleNamespace(stdout=host.target))
+        host._stamp_build_info()
+    package = tmp_path / "package"
+    package.mkdir()
+    stem = f"trading-max-{tag}-macos-arm64"
+    runtime = package / f"{stem}.tar.gz"
+    inventory = package / f"{stem}.spdx.json"
+    inventory.write_bytes(b'{"spdxVersion":"SPDX-2.3","packages":[{"name":"synthetic"}]}')
+    for name in (".node-runtime/node", ".venv/bin/python", "apps/web/.next/standalone/server.js"):
+        entry = host.candidate / name
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b"synthetic runtime")
+    with tarfile.open(runtime, "w:gz") as archive:
+        archive.add(host.candidate, arcname=".")
+    release = {
+        "id": 42,
+        "tag_name": tag,
+        "draft": False,
+        "prerelease": False,
+        "immutable": True,
+        "html_url": f"https://github.com/engramai-co/trading-max/releases/tag/{tag}",
+        "assets": [
+            {
+                "name": name,
+                "id": index,
+                "size": len(name),
+                "state": "uploaded",
+                "digest": "sha256:" + hashlib.sha256(name.encode()).hexdigest(),
+            }
+            for index, name in enumerate(publish_release.expected_asset_names(tag), 1)
+        ],
+    }
+    return host, tag, release, runtime, inventory
+
+
+@pytest.mark.parametrize("fault", ["runtime", "inventory", "release", "smoke"])
+def test_runtime_manifest_rehearses_rejection_and_rollback(runtime_package, monkeypatch, fault):
+    host, tag, release, runtime, inventory = runtime_package
+    approved = runtime_manifest.candidate_manifest(runtime.parent, tag, host.target, release)
+    if fault == "release":
+        release["id"] += 1
+    elif fault in {"runtime", "inventory"}:
+        with (runtime if fault == "runtime" else inventory).open("ab") as stream:
+            stream.write(b" ")
+
+    def checked_build():
+        runtime_manifest.candidate_manifest(
+            runtime.parent, tag, host.target, release, expected=approved
+        )
+        SimulatedHost.build(host)
+
+    monkeypatch.setattr(host, "build", checked_build)
+    if fault == "smoke":
+        with pytest.raises(RuntimeError, match="simulated smoke"):
+            host.execute()
+        assert host.app.resolve() == host.previous
+        assert host.events.count("build") == 1
+        assert json.loads(host.record.read_text())["phase"] == "rolled-back"
+    else:
+        with pytest.raises(ValueError, match="manifest mismatch"):
+            host.execute()
+        assert not host.events
+        assert json.loads(host.record.read_text())["phase"] == "failed-before-cutover"
+    assert host.running
+    assert (host.app / "build").read_text() == "old installed runtime"
+
+
+def test_runtime_manifest_requires_matching_build_and_immutable_source(runtime_package):
+    host, tag, release, runtime, _ = runtime_package
+    with pytest.raises(ValueError, match="Build stamp"):
+        runtime_manifest.candidate_manifest(runtime.parent, tag, "b" * 40, release)
+    release["immutable"] = False
+    with pytest.raises(ValueError, match="immutable"):
+        runtime_manifest.candidate_manifest(runtime.parent, tag, host.target, release)
+    release["immutable"] = True
+    release["assets"][0]["state"] = "starter"
+    with pytest.raises(ValueError, match="incomplete"):
+        runtime_manifest.candidate_manifest(runtime.parent, tag, host.target, release)
+
+
+@pytest.mark.parametrize("filename", ["VERSION", ".venv/bin/python", ".build-info.json"])
+def test_runtime_manifest_rejects_invalid_archive_identity(runtime_package, filename):
+    host, tag, release, runtime, _ = runtime_package
+    entry = host.candidate / filename
+    if filename == "VERSION":
+        entry.write_text("2.0.0")
+    elif filename == ".venv/bin/python":
+        entry.unlink()
+    with tarfile.open(runtime, "w:gz") as archive:
+        archive.add(host.candidate, arcname=".")
+        if filename == ".build-info.json":
+            archive.add(entry, arcname=filename)
+    with pytest.raises(ValueError, match=r"Incorrect VERSION|Missing runtime files|duplicate"):
+        runtime_manifest.candidate_manifest(runtime.parent, tag, host.target, release)
+
+
+def test_runtime_manifest_cli_requires_independent_evidence(
+    runtime_package, tmp_path, capsysbinary
+):
+    host, tag, release, runtime, _ = runtime_package
+    snapshot = tmp_path / "release.json"
+    snapshot.write_text(json.dumps(release))
+    args = [str(runtime.parent), "--tag", tag, "--commit", host.target, "--release", str(snapshot)]
+    runtime_manifest.main(args)
+    manifest = tmp_path / "manifest.json"
+    manifest.write_bytes(capsysbinary.readouterr().out)
+    runtime_manifest.main([*args, "--check", str(manifest)])
+    inside = manifest.rename(runtime.parent / manifest.name)
+    with pytest.raises(SystemExit) as failure:
+        runtime_manifest.main([*args, "--check", str(inside)])
+    assert failure.value.code == 1
+    assert b"separately" in capsysbinary.readouterr().err
 
 
 @pytest.mark.parametrize(

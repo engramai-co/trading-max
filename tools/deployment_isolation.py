@@ -26,10 +26,31 @@ def check_path(path: Path, service_uid: int, private: bool, runner: bool) -> Non
         raise ValueError("unsafe directory permissions")
 
 
+def check_state_canary(home: Path, service_uid: int, runner: bool) -> None:
+    state = home / "Library/Application Support/Trading Max"
+    canary = state / ".deployment-isolation-canary"
+    if not runner:
+        check_path(state.parent, service_uid, private=False, runner=False)
+        check_path(state, service_uid, private=False, runner=False)
+        metadata = canary.lstat()
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != service_uid:
+            raise ValueError("unexpected canary type or owner")
+    try:
+        descriptor = os.open(canary, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except PermissionError:
+        if runner:
+            return
+        raise
+    os.close(descriptor)
+    if runner:
+        raise ValueError("runner can open the state canary")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("role", choices=("service", "runner"))
     parser.add_argument("service_user")
+    parser.add_argument("--check-canary", action="store_true")
     args = parser.parse_args(argv)
     runner = args.role == "runner"
     stage = "account"
@@ -59,10 +80,15 @@ def main(argv: list[str] | None = None) -> int:
             ("Library", True),
         ):
             check_path(home / stage, service_uid, private, runner)
+        if args.check_canary:
+            stage = "state canary"
+            check_state_canary(home, service_uid, runner)
     except (KeyError, OSError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
         print(f"Preflight failed at {stage} ({reason}).", file=sys.stderr)
         return 1
+    if args.check_canary:
+        print(f"{args.role} state canary check passed.")
     print(f"{args.role} identity and default directories checked. Live checks still required.")
     return 0
 

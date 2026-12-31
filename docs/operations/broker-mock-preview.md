@@ -160,3 +160,15 @@ config for the online-built seed.
 - **Safety markers:** requires an empty directory or `BROKER_MOCK_ONLY`; refuses nonempty unmarked directories and legacy `SYNTHETIC_DEMO_ONLY` states.
 - **Refreshes (`Settings → Accounts & data → Update data`):** only `broker.sync` is replaced. **Performance** (`performance`) replays **daily** NAV and performance only (not 10-minute intraday reconstruction, which requires `accounts` or `all`). Scopes that require live quotes or research can fail offline. Rebuild the seed online to update market data. Historical reconstruction stays marked as reconstruction and never backfills gaps as observed broker rows.
 - `preview-provenance.json` records `run_id`, `published_at`, `producers` and `failures`. See [portfolio & broker architecture](../architecture/portfolio-and-broker.md).
+
+## Rehearse upgrades on GitHub
+
+The [manual rehearsal](../../.github/workflows/upgrade-rehearsal.yml) runs on disposable Linux hosts. Choose a published target with two prior releases that support the synthetic preview and workspace export. Start with one forced offline build failure, automatic rollback and retry.
+
+```bash
+gh workflow run upgrade-rehearsal.yml --ref main -f tag="$TARGET_TAG"
+```
+
+Add `-f full=true` for three runners. Each builds a previous release, runs foreground onboarding against blank state, then prepares a separate synthetic portfolio. Two use the preceding release with short and full histories. The third starts two releases back. Each tests normal settings, legacy state-root migration, custom ports, paths with spaces and a failed build followed by recovery, with device sessions both off and on.
+
+Before network isolation the workflow checks annotated tags, main ancestry, publication and the three asset names and sizes, then installs locked dependencies. The isolated runs trust those local tags. Each successful transaction must pass the upgrade script's readiness, worker and Overview checks, keep both backup pointers and manifests, and reproduce the full portfolio export. Count distinct passing cases in the job summaries. Recovery times include the failed attempt. Real installation, broker confirmation and login services require separate checks.

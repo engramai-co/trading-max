@@ -10,7 +10,8 @@ Each boundary table lists the STRIDE threats that apply (spoofing, tampering, re
 information disclosure, denial of service and elevation of privilege). Risk is H, M or L against the
 [review calibration](../../AGENTS.md#scope-and-review). **Verified** records a confirmed control.
 **Gap** records a control or evidence gap. TODO IDs refer to the owner's plan. N1 to N5 are
-[suggested new items](#suggested-new-items).
+[suggested new items](#suggested-new-items). See the [response exercise](response-exercise.md)
+for a synthetic incident involving a Settings change.
 
 ## Data flow
 
@@ -92,10 +93,10 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | T | Cross-site writes | [`validateWriteRequest`](../../apps/web/lib/backend-proxy.ts) rejects cross-site fetch metadata. In session mode browser writes require same-origin evidence and enrollment requires a valid Origin. Private HTTPS rewrites follow host policy | An admitted non-browser client can present these headers and enroll | M | ARCH-4 |
 | E | An admitted device or unlocked phone has full product rights | Opt-in browser sessions are HttpOnly and individually revocable ([backend.ts](../../apps/web/lib/backend.ts)). Connected AI management is loopback-only ([route](../../apps/web/app/api/backend/settings/connected-ai/route.ts)) | Admitted devices can change Trading 212 keys, model keys and routes, ChatGPT login and conversations. They can re-enroll until removed from the network. A route or login set by an intruder outlives removal of the device. The owner kept Settings writable from every address in AUD-3.1. MaxAI stays hidden (MX-24) | H | SEC-6, ARCH-4, N4 |
 | I | Cached portfolio data on a lost phone | `localStorage` snapshot cache with 32 entries, 768 KB and a 24-hour age checked on read ([snapshot-cache.ts](../../apps/web/lib/snapshot-cache.ts)). No service worker. Settings secrets stay out of client caches ([ADR-0089](../adr/0089-settings-credential-isolation.md)) | With sessions enabled, active pages clear cached data on a failed session check (401). Offline or suspended devices retain local copies until they reconnect | M | SEC-6 |
-| I | Script injection | CSP limits `connect-src`, `img-src` and framing to the same origin. The logo proxy accepts raster images from allowlisted origins ([ADR-0110](../adr/0110-web-security-headers-and-host-policy.md), [ADR-0101](../adr/0101-company-logo-proxy-resolution-and-safety.md)) | `script-src` keeps `'unsafe-inline'` because Next.js bootstrap scripts carry no nonce | L | none |
+| I | Script injection | CSP restricts connections to the same origin, permits same-origin, data and blob images, and blocks framing in both directions. The logo proxy accepts raster images from allowlisted origins ([ADR-0110](../adr/0110-web-security-headers-and-host-policy.md), [ADR-0101](../adr/0101-company-logo-proxy-resolution-and-safety.md)) | `script-src` keeps `'unsafe-inline'` because Next.js bootstrap scripts carry no nonce | L | none |
 | E | A Next.js flaw gives code execution in the web process | Daily advisory scan (CI-3), 7-day Dependabot cooldown, known-bad Next.js versions ignored | The default web service holds the shared write token. With sessions enabled, `run-web.sh` withholds both tokens. Node still runs as the same OS user and handles active sessions | H | ARCH-4, DEP-1 (parked) |
 | D | Oversized bodies | 1,000,000-byte write ceiling and 512 bytes for browser events, counted before parsing ([ADR-0143](../adr/0143-request-body-limits.md)) | None known | L | AUD-3.8 (done) |
-| R | Unattributed changes | The API request log records route template, status and `caller` ([app.py](../../hub/api/trading_max_api/app.py)) | Multiple people can use one browser session | M | SEC-6, N4 |
+| R | Unattributed changes | The [local Settings audit](../adr/0159-settings-changes.md) records the authenticated session ID or `local`. Diagnostics receive only the change code and UTC time | Multiple people can use one browser session | M | SEC-6, N4 |
 
 ## B3 · Next.js web to Hub API
 
@@ -114,9 +115,9 @@ Tailscale sharing is the only admission control for the product (owner decision 
 | E | A CI job runs with the service account's rights | The deploy controller only accepts a verified release (B12) | **Gap.** The production runner lacks privilege isolation | H | AUD-3.7 |
 | I | Another local user reads state or secrets | State root under `~/Library`, `secrets/` at 0700 and its files at 0600 ([deploy/macos](../../deploy/macos/README.md)) | AUD-3.7 recorded `~/Services/trading-max` at 0755. Loopback API and web are open to every local user (B3) | M | AUD-3.7 |
 | I | Keychain access | Credentials in the login Keychain under `com.engram.trading-max.credentials`. Writes never put secrets in argv ([ADR-0027](../adr/0027-oauth-credentials-and-redaction.md)) | **Gap.** The credential access policy needs on-host owner verification | M | N2 |
-| I | Theft of the Mac | None in the product | **Verified (2026-12-19).** Disk encryption is active. **Gap.** Automatic sign-in settings need on-host owner verification | M | N2 |
+| I | Theft of the Mac | None in the product | **Verified (2026-12-19).** Disk encryption is active. Recheck automatic sign-in after host changes | M | N2 |
 | T | State corruption | Content-addressed artifacts with digest checks ([ADR-0120](../adr/0120-artifact-digest-verification-per-file-stamp.md)), SQLite version gate (AUD-3.3), recoverable cutover (AUD-3.6, [ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | none |
-| D | Disk failure | Disk headroom alerts ([ADR-0115](../adr/0115-hub-diagnostics-and-admin-api.md)) | No backups since 1.97.16 ([PRIVACY.md](../../PRIVACY.md)). A failed disk loses all history | H | BAK-RB (parked) |
+| D | Disk failure | Disk headroom alerts ([ADR-0115](../adr/0115-hub-diagnostics-and-admin-api.md)) | Scheduled backups ended in 1.97.16. [Local upgrade backups](../../PRIVACY.md#retention-export-and-deletion) on the same disk cannot recover from its loss | H | BAK-RB (parked) |
 
 ## B5 · Hub to Trading 212
 
@@ -189,32 +190,38 @@ Tailscale sharing is the only admission control for the product (owner decision 
 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
-| S | A stolen admin account or automated session merges to `main` | Five required checks, strict and linear, enforced for admins. Secret scanning with push protection | Zero required approvals (owner decisions Q18 and Q24). Three admin accounts on each repository can change protection | H | AUD-3.7, N5 |
+| S | A stolen admin account or automated session merges to `main` | [CI required](../adr/0154-ci-required.md) aggregates the required PR jobs. Secret scanning with push protection | Repository admins can change protection. Review approval rules and administrator access separately from CI results | H | AUD-3.7, N5 |
 | T | A malicious dependency or action | Actions pinned by SHA, 7-day Dependabot cooldown, gitleaks, `pip-audit`, `npm audit`, CodeQL and a daily advisory scan. Production runs `npm ci --ignore-scripts` with an empty allowlist ([ADR-0034](../adr/0034-macos-host-deployment-and-release-manager.md)) | The build runs on the production host with the service user's access | H | CI-4, AUD-3.7 |
 | T | A tampered release | The release holds the source bundle, checksum and SPDX SBOM, with build provenance for the public bundle ([publish-release.yml](../../.github/workflows/publish-release.yml)). The ops deploy accepts only a published, non-prerelease release whose tag matches product `main` | Production rebuilds from Git and checks no signature or attestation | M | CI-4 |
-| E | A public pull request reaches the runner | The runner is registered to the private ops repository. The product repository has none. First-time fork contributors need approval | **Gap.** Organisation runner group access needs owner verification | M | SEC-11 |
+| E | A public pull request reaches the runner | The runner is registered to the private ops repository. The product repository has none. First-time fork contributors need approval | Recheck repository access when runner groups change | M | SEC-11 |
 | R | Unknown deploy author | Actions logs, deployment journals under `deployments/` and the rollback hold ([ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | none |
 | D | A bad release | Smoke gate and automatic rollback ([ADR-0043](../adr/0043-macos-release-rollback-and-log-rotation.md), [ADR-0152](../adr/0152-rollback-hold-and-smoke.md)) | None known | L | REL-1 |
 
-## B13 · iOS App (planned)
+## B13 · iPhone reader contract
 
-The [iPhone reader contract](../../apps/ios/README.md) uses silent enrollment,
-device-only Keychain storage and a separate bearer per device
-([ADR-0140](../adr/0140-device-sessions.md)). Each device has full product rights.
-The Hub checks marked requests before cache validation. Native app and
-private HTTPS ingress are planned. IOS-2 limits the planned offline cache
-to 10 MiB and 24 hours behind Face ID.
+The [contract](../../apps/ios/README.md) and [Hub tests](../../hub/api/tests/test_ios_read_contract.py)
+cover enrollment and reads. The native app and private HTTPS ingress remain planned.
+The proposed offline cache (IOS-2) has a 10 MiB limit, a 24-hour lifetime and a
+Face ID gate. There is no APNs data flow in this contract.
+
+| | Threat | Controls | Residual | Risk | TODO |
+|---|---|---|---|---|---|
+| S, E | An admitted device impersonates the owner | [Per-device sessions](../adr/0140-device-sessions.md) can be revoked | The reader requests summaries, but its session has full product rights. An admitted device can enroll again | H | SEC-6 |
+| T | Summaries mix publications | Pin both requests to one run ID and check the returned view and run ID | Native validation still needs testing | M | IOS-4 |
+| R | A change is disputed | Local Settings audit identifies the session | A session cannot identify the person holding the phone | M | SEC-6 |
+| I | A lost device exposes portfolio data | Hub checks revocation before conditional reads. The contract requires device-only Keychain storage and clearing local copies on 401 | Offline devices cannot learn of revocation. Native storage remains unverified | M | IOS-2 |
+| D | Storage unavailable | The contract distinguishes 503 from revoked access and allows retry | Fresh summaries are unavailable until recovery | L | IOS-4 |
 
 ## High risks
 
 | Risk | Boundaries | TODO |
 |---|---|---|
 | A merge reaches production through an administrator account with Keychain access | B4, B12 | AUD-3.7, CI-4, N5 |
-| Any admitted device reads and writes everything, including credential, model-route and login changes that outlive its removal | B1, B2, B7 | SEC-6, ARCH-4, N4 |
+| An admitted device can read portfolio data and make credential, model-route and login changes that outlive its removal | B1, B2, B7, B13 | SEC-6, ARCH-4, N4 |
 | Direct product reads on loopback need no credential before cutover | B3, B4 | ARCH-4, AUD-3.7 |
 | Production ingress lacks isolation | B1, B10 | SEC-7 |
 | The web process shares the Hub OS account and holds the write token by default | B2, B7 | ARCH-4 |
-| No backups | B4 | BAK-RB (parked) |
+| No scheduled backups | B4 | BAK-RB (parked) |
 
 ## Suggested new items
 
