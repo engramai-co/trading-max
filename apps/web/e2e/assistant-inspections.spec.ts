@@ -697,8 +697,18 @@ test("Japan market citations focus the matching card and reject changed or expir
   else await japan.focus();
   const source = page.locator(".mx-map-reading").getByRole("button",{name:/^Market /});
   const preview = page.locator(".mx-citation-preview[data-open]");
-  await source.click();
-  await preview.getByRole("button", {name:/^Open record/}).click();
+  const openRecord = async () => {
+    await expect(japan).toHaveAttribute("aria-expanded", "true");
+    const open = preview.getByRole("button", { name: /^Open record/ });
+    if (isMobile) {
+      await source.tap();
+      await open.tap();
+    } else {
+      await source.click();
+      await open.click();
+    }
+  };
+  await openRecord();
   await expect(page.locator(".mx-global-inspect-head")).toBeFocused();
   await expect(page).toHaveURL(/sectors\?market=global$/);
 
@@ -706,8 +716,7 @@ test("Japan market citations focus the matching card and reject changed or expir
   const changed = page.waitForResponse(r => r.url().includes("/indices/global-contribution"));
   await page.clock.fastForward(65_000);
   expect((await (await changed).json()).asOf).toBe(stamp);
-  await source.click();
-  await preview.getByRole("button", {name:/^Open record/}).click();
+  await openRecord();
   await expect(preview.getByRole("status")).toHaveText("Cited record unavailable");
   await expect(page).toHaveURL(/sectors\?market=global$/);
   await page.goto("/sectors?" + new URLSearchParams({market:"global",region:"jp",observed:stamp,snapshotId:"expired",evidence:"global_map"}));
