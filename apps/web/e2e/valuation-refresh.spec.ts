@@ -1050,6 +1050,7 @@ test.describe("expectations timing", () => {
 
   for (const [zone, time] of [["Europe/London", "21:05"], ["Asia/Shanghai", "29 Jul, 04:05"]] as const) {
     test(`earnings times read on the reader's clock · ${zone}`, async ({ page, isMobile }) => {
+      await page.clock.setFixedTime(new Date("2026-11-18T16:00:00Z"));
       await page.addInitScript((value) => {
         localStorage.setItem("trading_max-locale", "en");
         localStorage.setItem("trading_max-time-zone", value);

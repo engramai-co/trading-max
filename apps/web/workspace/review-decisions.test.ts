@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { formatCalendarDate } from "@/ui/formatters";
 import { readingText } from "./chart-readout";
 import { ReadingView } from "./reading-card";
@@ -202,13 +202,19 @@ describe("decision verdicts", () => {
   });
 
   it("puts the market move first, then each event with its date", () => {
-    const june = new Date().getFullYear() + "-06-02";
     const decision = {
       ...row("sell", "ANET", -127, -150),
       marketReturnHorizon: 0.002,
-      events: [{ date: june, kind: "filing" as const, form: "8-K" }],
+      events: [{ date: "2026-06-02", kind: "filing" as const, form: "8-K" }],
     };
-    expect(decisionContext(decision, "horizon", (zh) => zh, "zh")).toEqual(["标普 500 同期 +0.2%", "6月2日 重大事项公告"]);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 31, 23, 59));
+    try {
+      expect(decisionContext(decision, "horizon", (zh) => zh, "zh")).toEqual(["标普 500 同期 +0.2%", "6月2日 重大事项公告"]);
+      now.mockReturnValue(Date.UTC(2027, 0, 1));
+      expect(decisionContext(decision, "horizon", (zh) => zh, "zh")).toEqual(["标普 500 同期 +0.2%", "2026年6月2日 重大事项公告"]);
+    } finally {
+      now.mockRestore();
+    }
   });
 });
 
