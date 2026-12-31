@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.2] - 2026-12-31
+
+### Fixed
+
+- Wait for a complete lock status when upgrading or restoring a local installation. Reading an empty status file could leave the installer waiting for its own lock process to exit.
+
 ## [1.107.1] - 2026-12-31
 
 ### Fixed
