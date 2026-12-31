@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.3] - 2026-12-31
+
+### Fixed
+
+- Keep the selected returns cell in view when restoring the previous chart range, including when the chart is still scrolling.
+
 ## [1.107.2] - 2026-12-31
 
 ### Fixed
