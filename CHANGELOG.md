@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.7] - 2026-12-31
+
+### Fixed
+
+- Allow fund actions and active filter counts to expand on phones when text is enlarged. Fund links wrap within the holdings drawer and the filter badge stays tall enough for the count.
+
 ## [1.107.6] - 2026-12-31
 
 ### Fixed

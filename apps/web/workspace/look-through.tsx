@@ -606,7 +606,7 @@ function CompanyToolbar({
           {t("筛选", "Filters")}
           {active > 0 && (
             <>
-              <Badge className="mx-exposure-filter-count ms-1.5 inline-grid h-[18px] min-w-[18px] place-items-center rounded-[9px] bg-selection px-[5px] py-0 text-[0.75rem] text-link tabular-nums group-aria-expanded/filter:bg-card phone-viewport:text-(length:--mx-text-label)" aria-hidden="true">{active}</Badge>
+              <Badge className="mx-exposure-filter-count ms-1.5 inline-grid min-h-px-18 min-w-[18px] place-items-center rounded-[9px] bg-selection px-[5px] py-0 text-[0.75rem] text-link tabular-nums group-aria-expanded/filter:bg-card phone-viewport:text-(length:--mx-text-label)" aria-hidden="true">{active}</Badge>
               <span className="sr-only">{locale === "zh" ? `（已选 ${active} 项）` : `(${active} active)`}</span>
             </>
           )}
