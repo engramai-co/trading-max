@@ -112,7 +112,10 @@ publish while the full browser suite runs.
 
 Desktop shards use Chromium’s headless shell. Mobile shards need WebKit
 and the same Chromium shell for native PDF tests. Linux reports system
-packages and browser downloads in separate steps.
+packages and browser downloads in separate steps. If the Azure Ubuntu
+mirror cannot serve a 2 MiB sample in six seconds and the official HTTPS
+archive can, only the install step uses the archive. The runner keeps its
+original sources and signing keys.
 
 Check the install, build and test step durations separately in each Mac job.
 The test log lists individual attempts and durations. A pass on retry still
