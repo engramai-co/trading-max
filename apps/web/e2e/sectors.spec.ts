@@ -1127,9 +1127,37 @@ test.describe("market index layer", () => {
     }
     await test.step("One tap on Japan's contribution row opens the market", async () => {
       await expect(inspection).toHaveAttribute("data-below-map", "true");
-      await japanHit.tap();
-      await row.scrollIntoViewIfNeeded();
-      await expect(japan).toHaveAttribute("aria-expanded", "true");
+      const changes = await japan.evaluateHandle((target) => {
+        const rows: unknown[][] = [];
+        const start = performance.now();
+        const market = (node: EventTarget | null) => node instanceof Element
+          ? node.closest("[data-market]")?.getAttribute("data-market") ?? node.tagName : null;
+        const record = (type: string, e?: Event) => {
+          rows.push([Math.round(performance.now() - start), type, e && "pointerType" in e ? e.pointerType : "",
+            market(e?.target ?? null), e instanceof FocusEvent ? market(e.relatedTarget) : null,
+            market(document.activeElement), Math.round(scrollY), target.isConnected,
+            document.querySelector('[data-market][aria-expanded="true"]')?.getAttribute("data-market") ?? "-",
+            !!document.getElementById("mx-global-inspection"), e?.defaultPrevented]);
+          if (rows.length > 40) rows.shift();
+        };
+        for (const kind of ["pointerdown", "pointerup", "pointercancel", "pointerover", "pointerout", "focusin", "focusout", "scroll", "click"]) {
+          document.addEventListener(kind, e => record(kind, e), {capture:true,passive:true});
+        }
+        document.addEventListener("click", e => record("after", e), {passive:true});
+        new MutationObserver(() => record("changed")).observe(document.body, {
+          childList: true, subtree: true, attributes: true, attributeFilter: ["aria-expanded"],
+        });
+        record("start");
+        return rows;
+      });
+      try {
+        await japanHit.tap();
+        await row.scrollIntoViewIfNeeded();
+        await expect(japan).toHaveAttribute("aria-expanded", "true");
+      } catch (error) {
+        console.log("SYNTHETIC tap", JSON.stringify(await changes.jsonValue()));
+        throw error;
+      }
       const documentTop = () => row.evaluate((link) => link.getBoundingClientRect().top + window.scrollY);
       const beforePress = await documentTop();
       await row.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true });
