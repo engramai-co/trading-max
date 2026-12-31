@@ -74,6 +74,22 @@ test("phone dock labels and Overview readings reflow with the root text size", a
   }
 });
 
+test("Overview keeps holding readings labelled when the phone columns wrap", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto("/");
+  const group = page.locator(".mx-overview-holdings .mx-ledger-phone-group").first();
+  const headings = group.locator(".mx-ledger-list-head");
+  const row = group.locator(".mx-ledger-item dl").first();
+  await expect(headings).toBeVisible();
+  const columns = () => row.evaluate(el => new Set([...el.children].map(cell => cell.getBoundingClientRect().left)).size);
+  await expect.poll(columns).toBe(4);
+  await enlargeText(page);
+  await expect(headings).toBeHidden();
+  await expect.poll(columns).toBe(2);
+  await expect(row.locator("dt").nth(1)).toHaveCSS("position", "static");
+  await expectNoPageOverflow(page);
+});
+
 for (const { label, path, selector, indexFamily } of [
   { label: "ETF index family", indexFamily: "nasdaq-100", path: "/research?ticker=EQGB.L&view=tracking", selector: 'a.mx-text-link:has-text("Nasdaq 100")' },
   { label: "Review account summary", path: "/review?account=A", selector: ".mx-review-money dd.mx-up" },
@@ -94,6 +110,11 @@ for (const { label, path, selector, indexFamily } of [
     await enlargeText(page);
     await expectInsidePage(page.locator(selector));
     await expectNoPageOverflow(page);
+    if (path.startsWith("/settings")) {
+      await page.setViewportSize({ width: 320, height: 844 });
+      await expectInsidePage(page.locator(selector));
+      await expectNoPageOverflow(page);
+    }
   });
 }
 
@@ -165,6 +186,10 @@ test("Review highlights keep the signed amount together at 320px", async ({ page
   const amount = page.locator(".mx-review-highlights-panel .mx-highlight-figure > .mx-down")
     .filter({ hasText: loss });
   await expect(amount).toHaveText("−" + loss);
+  await expectSingleLine(amount);
+  await expectNoPageOverflow(page);
+  await enlargeText(page);
+  await expectInsidePage(amount);
   await expectSingleLine(amount);
   await expectNoPageOverflow(page);
 });
