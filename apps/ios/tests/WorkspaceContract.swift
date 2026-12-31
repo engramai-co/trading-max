@@ -1,0 +1,88 @@
+import Foundation
+
+private actor MemoryStore: SessionStore {
+    var device: Device?
+    func load() -> Device? { device }
+    func save(_ device: Device) { self.device = device }
+    func clear() { device = nil }
+}
+
+private actor PrivateWeb {
+    let replies: [String: String]
+    var nextStatus: Int?
+    var registrations = 0
+    var paused: CheckedContinuation<Void, Never>?
+
+    init(_ replies: [String: String]) { self.replies = replies }
+    func respond(_ status: Int) { nextStatus = status }
+    func resume() { paused?.resume() }
+
+    func send(_ request: URLRequest) async -> HubReader.Reply {
+        let url = request.url!
+        precondition(url.scheme == "https" && url.host == "hub.example.test")
+        precondition(url.path.hasPrefix("/api/ios/"))
+        precondition(request.value(forHTTPHeaderField: "X-Trading-Max-Session") == "ios")
+        let path = String(url.path.dropFirst("/api/ios".count))
+        if request.httpMethod == "POST" {
+            precondition(path == "/v1/device-sessions")
+            registrations += 1
+            return (201, Data(replies["registration"]!.utf8), nil)
+        }
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer synthetic-secret")
+        if let status = nextStatus {
+            nextStatus = nil
+            if status != 200 { return (status, Data(), nil) }
+            await withCheckedContinuation { paused = $0 }
+        }
+        if path == "/v1/indices" {
+            precondition(url.query == "scope=global")
+            return (200, Data(#"{"scope":"global","quotes":[{"index":{"id":"test","name":"Example","kind":"equity"},"level":100}]}"#.utf8), nil)
+        }
+        return (200, Data(replies[path]!.utf8), replies[path + ".tag"])
+    }
+}
+
+@MainActor
+func verifyWorkspace(_ replies: [String: String]) async {
+    let store = MemoryStore()
+    let web = PrivateWeb(replies)
+    let app = Workspace(keychain: store) { await web.send($0) }
+    let hub = "https://hub.example.test"
+    for invalid in ["http://hub.example.test", hub + "/other", hub + "?k=v", "https://user@hub.example.test"] {
+        await app.connect(invalid)
+        guard case .invalidAddress = app.screen else { preconditionFailure("Accepted an unexpected root") }
+    }
+    let redirect = URL(string: "https://other.example.test/api/ios/v1/snapshots/latest")!
+    let source = URL(string: hub + "/api/ios/v1/snapshots/latest")!
+    let session = URLSession(configuration: .ephemeral)
+    let response = HTTPURLResponse(url: source, statusCode: 307, httpVersion: nil, headerFields: nil)!
+    HubTransport().urlSession(session, task: session.dataTask(with: source), willPerformHTTPRedirection: response,
+                              newRequest: URLRequest(url: redirect)) { precondition($0 == nil) }
+    session.invalidateAndCancel()
+    await app.connect(hub)
+    await app.loadMarkets()
+    precondition(app.quotes?.first?.level == 100)
+    await web.respond(503)
+    await app.checkSession()
+    guard case .unavailable = app.screen else { preconditionFailure("Kept displaying an unverified balance") }
+    precondition(app.quotes == nil)
+    await web.respond(404)
+    await app.refresh()
+    guard case .portfolio = app.screen else { preconditionFailure("Did not recover") }
+    await web.respond(200)
+    let delayed = Task { await app.refresh() }
+    while await web.paused == nil { await Task.yield() }
+    app.lock()
+    await web.resume()
+    await delayed.value
+    guard case .locked = app.screen else { preconditionFailure("Unlocked after late reply") }
+    await app.unlock()
+    await app.checkSession()
+    guard case .portfolio = app.screen else { preconditionFailure("Failed to resume") }
+    await web.respond(401)
+    await app.checkSession()
+    guard case .revoked = app.screen else { preconditionFailure("Ignored revocation") }
+    let device = await store.load()
+    let count = await web.registrations
+    precondition(device == nil && count == 1)
+}

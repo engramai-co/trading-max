@@ -5,6 +5,7 @@ struct ReadContract {
     static func main() async throws {
         let input = FileHandle.standardInput.readDataToEndOfFile()
         let replies = try JSONDecoder().decode([String: String].self, from: input)
+        await verifyWorkspace(replies)
         let hub = URL(string: "https://hub.example.test")!
         let reader = try HubReader(hub: hub) { request in
             let url = request.url!

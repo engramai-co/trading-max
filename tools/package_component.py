@@ -34,12 +34,14 @@ def package(root: Path, tag: str, output: Path) -> Path:
         )
     elif component == "ios":
         config = source("apps/ios/Reader.xcconfig")
-        if config.strip() != f"MARKETING_VERSION = {version}":
+        if re.findall(r"^MARKETING_VERSION = (.+)$", config, re.MULTILINE) != [version]:
             raise ValueError("iOS tag must match the reader version")
         paths = (
             "apps/ios/Reader.xcconfig",
             "apps/ios/HubModels.swift",
             "apps/ios/HubReader.swift",
+            "apps/ios/App",
+            "apps/ios/TradingMax.xcodeproj/project.pbxproj",
             "apps/ios/Resources",
             "apps/ios/README.md",
         )

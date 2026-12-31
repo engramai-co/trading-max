@@ -64,12 +64,20 @@ def test_package_only_contains_the_tagged_component(tmp_path, component):
         ]
         prefix = "admin/"
     else:
-        version = (tmp_path / "apps/ios/Reader.xcconfig").read_text().split("=")[1].strip()
+        version = (
+            (tmp_path / "apps/ios/Reader.xcconfig")
+            .read_text()
+            .splitlines()[0]
+            .split("=")[1]
+            .strip()
+        )
         tag = f"ios-v{version}"
         expected = [
             "apps/ios/HubModels.swift",
             "apps/ios/HubReader.swift",
             "apps/ios/Reader.xcconfig",
+            "apps/ios/App/TradingMax.swift",
+            "apps/ios/TradingMax.xcodeproj/project.pbxproj",
         ]
         prefix = "apps/ios/"
     target = package(tmp_path, tag, tmp_path)

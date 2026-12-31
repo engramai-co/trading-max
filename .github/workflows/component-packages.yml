@@ -31,9 +31,10 @@ jobs:
         if: startsWith(github.ref_name, 'ios-v')
         run: |
           uv run --frozen pytest hub/api/tests/test_ios_read_contract.py
-          cd apps/ios
-          xcrun --sdk iphonesimulator swiftc -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-            -target "$(uname -m)-apple-ios16.4-simulator" -typecheck HubModels.swift HubReader.swift tests/ReadContract.swift
+          tar -xzf "$RUNNER_TEMP/trading-max-$GITHUB_REF_NAME.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/trading-max-$GITHUB_REF_NAME/apps/ios"
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
           name: trading-max-${{ github.ref_name }}

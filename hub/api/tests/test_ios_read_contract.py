@@ -125,6 +125,11 @@ def test_swift_reader_accepts_hub_responses(devices, tmp_path):
         [
             "/usr/bin/xcrun",
             "swiftc",
+            "-swift-version",
+            "6",
+            "App/Device.swift",
+            "App/Workspace.swift",
+            "tests/WorkspaceContract.swift",
             "HubModels.swift",
             "HubReader.swift",
             "tests/ReadContract.swift",
@@ -134,4 +139,4 @@ def test_swift_reader_accepts_hub_responses(devices, tmp_path):
         cwd=ios,
         check=True,
     )
-    subprocess.run([executable], input=json.dumps(replies), text=True, check=True)
+    subprocess.run([executable], input=json.dumps(replies), text=True, check=True, timeout=15)

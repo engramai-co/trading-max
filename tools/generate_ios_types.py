@@ -24,6 +24,9 @@ PROJECTIONS = {
     ),
     "CitedAccountBalance": None,
     "ObservedHolding": None,
+    "IndexMarket": ("scope", "quotes"),
+    "IndexQuote": ("index", "level", "change", "sessionDate"),
+    "IndexIdentity": ("id", "name", "kind"),
 }
 
 

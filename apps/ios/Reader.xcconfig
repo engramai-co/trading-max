@@ -1,1 +1,15 @@
 MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+PRODUCT_BUNDLE_IDENTIFIER = com.engram.tradingmax.reader
+PRODUCT_NAME = TradingMax
+SWIFT_VERSION = 6.0
+IPHONEOS_DEPLOYMENT_TARGET = 16.4
+TARGETED_DEVICE_FAMILY = 1
+SUPPORTS_MACCATALYST = NO
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_KEY_CFBundleDisplayName = Trading Max
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_NSFaceIDUsageDescription = Unlock your saved Trading Max session.
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = Read your portfolio from your private Hub.
+ALWAYS_SEARCH_USER_PATHS = NO

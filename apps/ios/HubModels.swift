@@ -81,3 +81,21 @@ struct ObservedHolding: Decodable {
     let snapshotFxRateNativePerGbp: Decimal?
     let ticker: String
 }
+
+struct IndexMarket: Decodable {
+    let scope: String
+    let quotes: [IndexQuote]
+}
+
+struct IndexQuote: Decodable {
+    let index: IndexIdentity
+    let level: Decimal?
+    let change: Decimal?
+    let sessionDate: String?
+}
+
+struct IndexIdentity: Decodable {
+    let id: String
+    let name: String
+    let kind: String
+}

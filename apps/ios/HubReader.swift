@@ -27,17 +27,18 @@ struct HubReader: Sendable {
     private let hub: URL
     private let send: Transport
 
-    init(hub: URL, send: @escaping Transport) throws {
-        guard hub.scheme == "https", hub.host?.isEmpty == false,
+    init(hub: URL, viaWeb: Bool = false, send: @escaping Transport) throws {
+        guard hub.scheme == "https", hub.host?.isEmpty == false, ["", "/"].contains(hub.path),
               hub.user == nil, hub.password == nil, hub.query == nil, hub.fragment == nil
         else { throw Failure.invalidURL }
-        self.hub = hub
+        self.hub = viaWeb ? hub.appending(path: "api/ios") : hub
         self.send = send
     }
 
     func enroll() async throws -> Session {
         var request = URLRequest(url: hub.appending(path: "v1/device-sessions"))
         request.httpMethod = "POST"
+        request.setValue("ios", forHTTPHeaderField: "X-Trading-Max-Session")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(DeviceRegistration(client: "ios", label: "iPhone"))
         let reply = try await send(request)
@@ -63,6 +64,14 @@ struct HubReader: Sendable {
         let reply = try await get(hub.appending(path: "v1/device-sessions"), session)
         let active = try JSONDecoder().decode(ActiveSessions.self, from: reply.body)
         guard active.currentId == session.id else { throw Failure.http(401) }
+    }
+
+    func markets(_ session: Session) async throws -> [IndexQuote] {
+        let url = hub.appending(path: "v1/indices").appending(queryItems: [
+            URLQueryItem(name: "scope", value: "global")
+        ])
+        let reply = try await get(url, session)
+        return try JSONDecoder().decode(IndexMarket.self, from: reply.body).quotes
     }
 
     func read(_ session: Session, previous: Portfolio? = nil) async throws -> Portfolio {
