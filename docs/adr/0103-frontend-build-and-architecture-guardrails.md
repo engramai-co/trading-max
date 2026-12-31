@@ -24,6 +24,7 @@ Accepted
    - Because `next analyze export` uses analyzer-internal chunk names that differ from production chunk filenames, read only the route list from `.next/diagnostics/route-bundle-stats.json` to verify coverage and join initial groups (`bootstrap`, `render_dependent`) to module membership strictly within the analyzer NDJSON stream.
    - Inspect both `output` (`modules`) and `part` (`source_path`) records so modules folded into another module by Turbopack cannot bypass forbidden-package checks.
    - Exempt generated `static/chunks/turbopack-` bootstrap chunks from module-list coverage because Turbopack emits them directly without a module list.
+   - Read each trusted local client manifest in a fresh Node VM context and select the route’s entry CSS. Next.js can construct these references in JavaScript using shared tables.
    - Measure each route's first-load JS and entry CSS separately using the production manifests and gzip level 9. Reject missing measurements, unbudgeted routes and increases over either 5 KiB or 2% in either asset. Review new routes in [bundle-budget.json](../../apps/web/scripts/bundle-budget.json). Temporary exceptions require `route`, `asset` (`js` or `css`), `maxBytes`, `reason` and an exclusive UTC `until` date (`YYYY-MM-DD`).
    - Keep the [1.68.1 measurements](../../apps/web/scripts/bundle-load-baseline.json) for comparison. The forward budget starts at 1.101.0. Overview JS rose from 371,639 to 431,893 gzip bytes (+60,254). Entry CSS fell from 74,913 to 68,897 bytes on every route.
 
