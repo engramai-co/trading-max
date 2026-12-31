@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.103.3] - 2026-12-31
+
+### Fixed
+
+- Updated the web toolchain to resolve dependency audit findings in YAML parsing, version matching and glob matching. The Next.js version and the imported shadcn stylesheet are unchanged.
+- The portfolio architecture check now recognises type assertions around dynamic imports and indirect calls through transport APIs.
+
 ## [1.103.2] - 2026-12-30
 
 ### Fixed
