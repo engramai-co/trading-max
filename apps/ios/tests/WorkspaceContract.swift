@@ -141,9 +141,14 @@ func verifyWorkspace(_ replies: [String: String]) async {
         await web.resume()
         await initial.value
     }
-    await deliverLateReply(200, app.refresh, after: app.lock)
-    guard case .locked = app.screen else { preconditionFailure("Unlocked after late reply") }
-    await app.unlock()
+    for status in [200, 404] {
+        let before = await web.reads
+        await deliverLateReply(status, app.refresh, after: app.lock)
+        guard case .locked = app.screen else { preconditionFailure("Unlocked after late reply") }
+        let after = await web.reads
+        precondition(after == before + 1, "Started another read after locking")
+        await app.unlock()
+    }
     await app.checkSession()
     guard case .portfolio = app.screen else { preconditionFailure("Failed to resume") }
     await web.respond(401)

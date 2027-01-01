@@ -8,13 +8,19 @@ when available. There are no trading, settings, broker sync or push controls.
 
 ## Offline reviewer demo
 
+Trading Max is a read-only viewer for a self-hosted Hub. Reviewers can
+use the sample without an account, private network or Hub address.
+
 1. On an iPhone with no saved Hub session, enable Airplane Mode and turn off
-   Wi-Fi. Open Trading Max and tap **Explore sample portfolio**.
+   Wi-Fi. Leave the Hub address blank and tap **Explore sample portfolio**.
 2. Check **Sample data** stays visible across all three tabs. Overview shows
-   £10,000. In Holdings, search for **JNR**. Willow Power should disappear.
-   Expand Juniper Rail and check its £5,000 cost. In Markets, check that
-   Sample 100 shows +1.25% and Sample Volatility shows -0.50 pts.
-3. Tap **Done** to return to the welcome screen.
+   £10,000. In Markets, check Sample 100 (+1.25%) and Sample Volatility
+   (-0.50 pts).
+3. In Holdings, search for **JNR**. Willow Power should disappear. Expand
+   Juniper Rail and check its £5,000 cost.
+4. Tap **Done**. The welcome screen returns with the sample hidden and
+   **Connect** disabled. Reopen the sample and check that Holdings shows
+   both positions.
 
 The demo uses fixed fictional figures. It never contacts a Hub, registers a
 device or saves data. Refresh and device controls require a connected Hub.
@@ -39,13 +45,15 @@ grants every device the same rights. The app and native route restrict the
 operations available here.
 
 The phone hides the portfolio on inactivity and locks on backgrounding.
-Unlock reads the Keychain and fetches a fresh pair. While figures are visible,
-the phone checks `GET /api/ios/v1/device-sessions` every 20 seconds with a
-15-second request limit. A failed check hides figures until retry.
-A 401 clears local access and stops polling. Reconnecting requires an explicit
-action. **Forget Hub** removes local access only. Revoke a lost phone from
-another device and remove it from Tailscale. Offline devices cannot be
-remotely wiped.
+Locking cancels the portfolio refresh, including pending retries. Unlock
+reads the Keychain and fetches a fresh pair. While figures are visible, the
+phone waits 20 seconds before each `GET /api/ios/v1/device-sessions` check.
+Each request has a 15-second limit. A transient failure hides figures until
+retry. A 401, a mismatched current ID or a missing entry for this session in
+the active list clears local access and stops polling. Reconnecting requires
+an explicit action. **Forget Hub** removes local access only. Revoke a lost
+phone from another device and remove it from Tailscale. Offline devices
+cannot be remotely wiped.
 
 ## Read contract
 
