@@ -100,8 +100,8 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
   - **Market data (optional Alpaca):** enter Paper/live market-data API Key ID and Secret for US IEX/SIP quotes and SIP/BOATS intraday reconstruction, then **Save and enable** ([details](../guides/data-and-metrics.md#optional-alpaca-market-data)).
   - **Index data (optional EODHD):** add an EODHD key for native daily history on TOPIX, Hang Seng TECH, CSI 300 and KOSPI 200 (20 calls/UTC day limit).
 - **Model connections (optional).** With no model connected, open [Settings → Model connections](http://127.0.0.1:3413/settings?tab=models) and select **Choose a provider → OpenAI → Continue**. The terminal wizard accepts API keys for models. For [ChatGPT login](../adr/0133-python-device-login.md), choose **Keep current analysis configuration** in the wizard and finish in Settings.
-  - **ChatGPT sign-in** — choose **Sign in with ChatGPT**, copy the one-time code and select **Open OpenAI authorisation**. Enter the code only on the official OpenAI page. Settings connects automatically after approval.
-  - **API Key** — select a model, enter the key in Settings, then choose **Test connection** and **Save connection**. API usage is billed separately.
+  - For **ChatGPT sign-in**, choose **Sign in with ChatGPT**, copy the one-time code and select **Open OpenAI authorisation**. Keep the Settings dialog open. Enter the code only on the official OpenAI page. Return to Settings after approval. The dialog closes automatically when connected.
+  - For a separately billed API connection, select **API Key**, enter the key in Settings and choose a model. Select **Test connection**, then **Save connection**. If you edit the key or model, test again before saving.
   - Anthropic and Google also use API keys. For MaxAI only, local loopback Ollama and LM Studio support optional keys. DeepSeek and OpenCode are retained for legacy compatibility only.
 - Set the Hub’s daily and monthly API limits under **Settings → Model connections**. Defaults are $3 per UTC day and $30 per UTC calendar month. Zero blocks paid requests. ChatGPT sign-in and local models use no budget. Unpriced API routes are blocked.
 - **MaxAI (optional):** hidden until you turn on **Show MaxAI in the interface**; configure quick/complex model tiers, privacy toggles and assistant consent.
@@ -120,7 +120,7 @@ Operational monitoring and issue history live in the standalone Admin Dashboard 
    # Also compare local HEAD with canonical main (runs git ls-remote; requires network):
    uv run --package trading-max-backend trading-max doctor --check-updates
    ```
-3. **Runtime readiness** (HTTP 200 alone is not readiness — inspect JSON `status`, `bootstrapError` and worker heartbeat):
+3. **Runtime readiness.** Before the first snapshot, `/ready` can return HTTP 200 with `status` set to `not_ready`. After the first successful sync, verify that `status` is `ready`, `bootstrapError` is `null` and `worker.healthy` is `true`.
    ```bash
    curl -s http://127.0.0.1:8421/health
    curl -s http://127.0.0.1:8421/ready
