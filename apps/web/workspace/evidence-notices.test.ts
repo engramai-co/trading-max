@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { noticeKinds, noticeLine, predatesNotice, shownEvidence, type EvidenceNotice } from "./evidence-notices";
 
 const zh = (a: string) => a;
@@ -26,13 +26,23 @@ describe("evidence notices", () => {
     expect(noticeKinds(notice, en)).toBe("New statements, Restatement, EPS consensus, Revenue-growth consensus");
   });
 
-  it("reads each piece of evidence with its period and values", () => {
+  it("omits only the current UTC year from evidence periods", () => {
     const [statements, restated, eps, loss, growth] = notice.items;
-    expect(noticeLine(statements, zh, "zh")).toMatch(/^新报表 · 过去十二个月 截至 /);
-    expect(noticeLine(restated, en, "en")).toMatch(/^Restatement · TTM to 30 Jun/);
-    expect(noticeLine(eps, en, "en")).toMatch(/^EPS consensus · FY 30 Sept? 2027 · 2\.50 → 2\.70 USD$/);
-    expect(noticeLine(loss, en, "en")).toMatch(/· \u22120\.40 → \u22120\.50 USD$/);
-    expect(noticeLine(growth, zh, "zh")).toMatch(/^营收增长一致预期 · 财年 2027年9月30日 · 15\.0% → 19\.0%$/);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2027, 11, 31, 23, 59));
+    try {
+      expect(noticeLine(statements, zh, "zh")).toBe("新报表 · 过去十二个月 截至 2026年9月30日");
+      expect(noticeLine(restated, en, "en")).toBe("Restatement · TTM to 30 Jun 2026");
+      expect(noticeLine(eps, en, "en")).toMatch(/^EPS consensus · FY 30 Sept? · 2\.50 → 2\.70 USD$/);
+      expect(noticeLine(loss, en, "en")).toMatch(/^EPS consensus · FY 30 Sept? 2028 · \u22120\.40 → \u22120\.50 USD$/);
+      expect(noticeLine(growth, zh, "zh")).toBe("营收增长一致预期 · 财年 9月30日 · 15.0% → 19.0%");
+
+      now.mockReturnValue(Date.UTC(2028, 0, 1));
+      expect(noticeLine(eps, en, "en")).toMatch(/^EPS consensus · FY 30 Sept? 2027 · 2\.50 → 2\.70 USD$/);
+      expect(noticeLine(loss, en, "en")).toMatch(/^EPS consensus · FY 30 Sept? · \u22120\.40 → \u22120\.50 USD$/);
+      expect(noticeLine(growth, zh, "zh")).toBe("营收增长一致预期 · 财年 2027年9月30日 · 15.0% → 19.0%");
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("settles only the evidence a comparison of the same version shows", () => {
