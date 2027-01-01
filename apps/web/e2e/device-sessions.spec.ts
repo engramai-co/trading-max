@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type AddressInfo } from "node:net";
-import { expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { snapshotCacheStorageKey } from "../lib/snapshot-cache";
 
 const sessions = "/api/backend/device-sessions";
@@ -38,10 +38,10 @@ function revoke(page: Page, id: string) {
 
 test.use({ trace: "off" });
 
-for (const offline of [false, true]) test(
-  offline ? "an offline browser keeps its cached data until it reconnects and confirms revocation"
-    : "two browsers enroll silently and only the revoked browser loses its cached data",
-  { tag: "@critical" }, async ({ page, context, browser, request }) => {
+for (const revokeWhileOffline of [false, true]) test(
+  revokeWhileOffline ? "an offline browser keeps its cached data until it reconnects and confirms revocation"
+    : "a browser reconnects with the same session and keeps its data until the other device revokes it",
+  { tag: "@critical" }, async ({ page, context, browser, request, isMobile }) => {
   test.skip(!process.env.CI_PREVIEW || process.env.PORTFOLIO_BACKEND_URL !== "http://127.0.0.1:8791", "Requires the offline CI preview.");
   test.slow();
   const reserve = createServer().listen(0, "127.0.0.1");
@@ -67,27 +67,31 @@ for (const offline of [false, true]) test(
       if (!output.includes(origin)) return 0;
       return request.get(origin + profile, { timeout: 2_000 }).then(r => r.status(), () => 0);
     }).toBe(401);
-    other = await browser.newPage();
+    other = await browser.newPage(isMobile ? devices["Desktop Safari"] : devices["iPhone 15 Pro"]);
     const otherId = await openDevice(other, origin);
     const currentId = await openDevice(page, origin);
     expect(currentId).not.toBe(otherId);
-    if (offline) await context.setOffline(true);
-    expect(await revoke(other, currentId)).toBe(204);
+    await context.setOffline(true);
+    if (revokeWhileOffline) expect(await revoke(other, currentId)).toBe(204);
+    const failed = await page.evaluate(path => fetch(path, { cache: "no-store" })
+      .then(() => false, error => error instanceof TypeError), sessions);
+    expect(failed).toBe(true);
+    expect(Boolean(await deviceCookie(page))).toBe(true);
+    await expectCachedData(page);
     const expectEnded = () => expect(page.getByRole("main").getByRole("alert")).toHaveText(/会话已结束|session has ended/, { timeout: 30_000 });
-    if (offline) {
-      const failed = await page.evaluate(path => fetch(path, { cache: "no-store" })
-        .then(() => false, error => error instanceof TypeError), sessions);
-      expect(failed).toBe(true);
-      expect(Boolean(await deviceCookie(page))).toBe(true);
-      await expectCachedData(page);
-      const [check] = await Promise.all([
-        page.waitForResponse(origin + sessions, { timeout: 30_000 }),
-        context.setOffline(false),
-        expectEnded(),
-      ]);
-      expect(check.request().method()).toBe("GET");
+    const [check] = await Promise.all([
+      page.waitForResponse(origin + sessions, { timeout: 30_000 }),
+      context.setOffline(false),
+      revokeWhileOffline ? expectEnded() : undefined,
+    ]);
+    expect(check.request().method()).toBe("GET");
+    if (revokeWhileOffline) {
       expect(check.status()).toBe(401);
     } else {
+      expect(check.status()).toBe(200);
+      expect((await check.json()).currentId).toBe(currentId);
+      await expectCachedData(page);
+      expect(await revoke(other, currentId)).toBe(204);
       expect(await revoke(page, otherId)).toBe(401);
       await expectEnded();
     }
@@ -95,6 +99,7 @@ for (const offline of [false, true]) test(
     expect(await page.evaluate(key => sessionStorage.getItem(key), draft)).toBeNull();
     expect(Boolean(await deviceCookie(page))).toBe(false);
     expect(await other.evaluate(path => fetch(path).then(r => r.status), profile)).toBe(200);
+    expect(await other.evaluate(path => fetch(path).then(r => r.json()).then(data => data.currentId), sessions)).toBe(otherId);
     await expectCachedData(other);
     expect(await revoke(other, otherId)).toBe(204);
   } finally {
