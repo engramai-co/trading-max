@@ -26,6 +26,7 @@ const panelClass = [
   "compact-viewport:z-(--z-dialog) compact-viewport:w-[min(100%,var(--mx-assistant-dock-width))]",
   "compact-viewport:[padding:env(safe-area-inset-top)_env(safe-area-inset-right)_env(safe-area-inset-bottom)_env(safe-area-inset-left)]",
   "dock-viewport:w-full dock-viewport:rounded-t-(--radius-panel) dock-viewport:[border:0]",
+  "dock-viewport:[&_:is(.mx-assistant-heading,.mx-assistant-jump,.mx-assistant-composer)]:[--spacing:var(--spacing-px-4)]",
   "dock-viewport:data-keyboard:[padding-block-end:0] dock-viewport:[--assistant-slide:translateY(100%)]",
   "landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:absolute landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:inset-x-0 landscape-dock:data-keyboard:data-short-keyboard:[&_.mx-assistant-heading]:invisible",
   "landscape-dock:data-keyboard:[&_.mx-assistant-transcript]:[padding-block:0]",
