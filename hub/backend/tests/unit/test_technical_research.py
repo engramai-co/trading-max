@@ -69,12 +69,16 @@ def test_history_carries_provider_currency_and_normalizes_pence(monkeypatch):
         def history(self, **_kwargs):
             return original.copy()
 
-        def get_history_metadata(self):
-            return {
+        _price_history = SimpleNamespace(
+            _history_metadata={
                 "currency": "GBp",
                 "exchangeName": "LSE",
                 "fullExchangeName": "Unverified local segment",
             }
+        )
+
+        def get_history_metadata(self):
+            return {"currency": "GBP", "exchangeName": "LSE"}
 
     monkeypatch.setattr("trading_max.research.technical.yf.Ticker", lambda _ticker: Security())
     bars = history("SYNTHETIC.L")

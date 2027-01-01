@@ -16,7 +16,11 @@ from trading_max_api.research_listing import PinnedListing
 
 
 def synthetic_history(monkeypatch, ticker, bars, **metadata):
-    security = SimpleNamespace(history=lambda **kwargs: bars, get_history_metadata=lambda: metadata)
+    security = SimpleNamespace(
+        history=lambda **kwargs: bars,
+        _price_history=SimpleNamespace(_history_metadata=metadata),
+        get_history_metadata=lambda: {"symbol": ticker, "exchangeName": "LSE", "currency": "GBP"},
+    )
     monkeypatch.setattr(technical.yf, "Ticker", lambda ticker: security)
     return technical.history(ticker, minimum_rows=1)
 

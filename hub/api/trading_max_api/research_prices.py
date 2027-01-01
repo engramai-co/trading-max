@@ -15,7 +15,7 @@ from trading_max.infrastructure.alpaca_market_prices import ALPACA_SIP, NY, Alpa
 from trading_max.infrastructure.singleflight import SingleFlightCache
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.facts import fingerprint
-from trading_max.research.technical import price_series
+from trading_max.research.technical import history_response_metadata, price_series
 from trading_max.research.venues import VenueClaim, VenueConflict, resolve_venue, row_claims
 
 from .dashboard_models import ResearchPriceSeries
@@ -168,7 +168,7 @@ class SecurityPriceHistory:
         )
         if frame.empty:
             raise ValueError("requested-interval-unavailable")
-        metadata = proxy.get_history_metadata() or {}
+        metadata = history_response_metadata(proxy)
         published = str(metadata.get("symbol") or "").upper() or None
         exchange = metadata.get("exchangeName")
         claims = row_claims(published, metadata)

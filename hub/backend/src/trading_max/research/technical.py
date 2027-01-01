@@ -270,6 +270,10 @@ def price_series(
     return points
 
 
+def history_response_metadata(security: yf.Ticker) -> dict[str, Any]:
+    return getattr(getattr(security, "_price_history", None), "_history_metadata", None) or {}
+
+
 def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.DataFrame:
     """Fetch adjusted daily OHLCV and reject incomplete history loudly."""
 
@@ -283,7 +287,7 @@ def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.Da
         raise MarketDataError(f"{ticker}: OHLCV response missing {missing}")
     frame = frame[required + [c for c in ("Dividends", "Stock Splits") if c in frame]].copy()
     frame = frame[~frame.index.duplicated(keep="last")]
-    metadata = security.get_history_metadata() or {}
+    metadata = history_response_metadata(security)
     published = str(metadata.get("symbol") or ticker).upper()
     if (
         published != ticker.upper()
