@@ -73,7 +73,7 @@ PRIVATE_CONTENT_PATTERN = re.compile(
     r"\.ts\.net|"
     r"tail[0-9]{6}|"
     r"eu_prod_|"
-    r"[A-Z0-9._%+-]+@(gmail|hotmail|icloud|outlook)\.com",
+    r"[A-Z0-9._%+-]@(gmail|hotmail|icloud|outlook)\.com",
     re.IGNORECASE,
 )
 CONTENT_SCAN_EXCLUDES = (
