@@ -1412,12 +1412,15 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     step_index = {
         step.get("name"): idx for idx, step in enumerate(publish_steps) if step.get("name")
     }
-    web_build_step = publish_steps[step_index["Build web release surface"]]
-    assert web_build_step["working-directory"] == "apps/web"
-    assert "npm ci" in web_build_step["run"]
-    assert "npm run build" in web_build_step["run"]
-    assert "test" not in web_build_step["run"]
-    assert "lint" not in web_build_step["run"]
+    install = step_index["Install web dependencies for SBOM"]
+    build = step_index["Build web for SBOM"]
+    assert install < build < step_index["Generate release SBOM"]
+    for index, command in (
+        (install, "npm ci --ignore-scripts --no-audit --no-fund"),
+        (build, "npm run build"),
+    ):
+        assert publish_steps[index]["working-directory"] == "apps/web"
+        assert publish_steps[index]["run"].splitlines() == ["set -euo pipefail", command]
 
     assert (
         step_index["Pre-check release state and SemVer monotonicity"]
@@ -1425,7 +1428,6 @@ def test_ci_publish_release_pipeline_and_reusable_publish_workflow_contracts():
     )
     assert step_index["Sync Python dependencies for SBOM"] < step_index["Generate release SBOM"]
     assert "Install ChatGPT device login dependencies for SBOM" not in step_index
-    assert step_index["Build web release surface"] < step_index["Generate release SBOM"]
     assert step_index["Generate release SBOM"] < step_index["Inspect GitHub release state"]
     assert (
         step_index["Inspect GitHub release state"]
