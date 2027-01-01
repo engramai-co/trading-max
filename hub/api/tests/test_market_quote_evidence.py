@@ -13,6 +13,7 @@ from trading_max.research.venues import VenueClaim
 from trading_max_api.alert_monitor import AlertMonitor, LiveAlertStore, convert_quote_row
 from trading_max_api.projections.research import technical_rows
 from trading_max_api.research_listing import PinnedListing
+from trading_max_api.research_prices import SecurityPriceHistory
 
 
 def synthetic_history(monkeypatch, ticker, bars, **metadata):
@@ -23,6 +24,47 @@ def synthetic_history(monkeypatch, ticker, bars, **metadata):
     )
     monkeypatch.setattr(technical.yf, "Ticker", lambda ticker: security)
     return technical.history(ticker, minimum_rows=1)
+
+
+@pytest.mark.parametrize("currency", [None, "", "  "])
+def test_missing_price_unit_cannot_publish_unscaled_bars(monkeypatch, currency):
+    bars = pd.DataFrame(dict.fromkeys(("Open", "High", "Low", "Close", "Volume"), 1200), index=[0])
+    with pytest.raises(technical.MarketDataError, match="currency"):
+        synthetic_history(monkeypatch, "SYN.L", bars, exchangeName="LSE", currency=currency)
+
+
+@pytest.mark.parametrize("interval", ["1d", "60m", "1wk"])
+@pytest.mark.parametrize(("unit", "price"), [("GBp", 1200), ("GBP", 12)])
+def test_dividends_use_their_own_units_without_changing_prices(
+    monkeypatch, tmp_path, interval, unit, price
+):
+    dates = pd.date_range("2026-11-02", periods=4, freq="7D", tz="Europe/London")
+    bars = pd.DataFrame(dict.fromkeys(("Open", "High", "Low", "Close"), price), index=dates)
+    bars["Volume"] = 100
+    bars["Dividends"] = [0.25, 25, 1, 2]
+    dividends = pd.DataFrame(
+        {"Dividends": [0.25, 25, 1, 3], "currency": ["GBP", "GBX", "USD", "GBP"]},
+        index=dates + timedelta(days=2 if interval == "1wk" else 0, hours=8),
+    )
+    history = SimpleNamespace(
+        _history_metadata={"symbol": "SYN.L", "exchangeName": "LSE", "currency": unit},
+        _dividends=dividends,
+    )
+    security = SimpleNamespace(history=lambda **kwargs: bars.copy(), _price_history=history)
+    monkeypatch.setattr(technical.yf, "Ticker", lambda ticker: security)
+    if interval == "1d":
+        daily = technical.history("SYN.L", minimum_rows=1)
+        assert list(daily["Close"]) == [12] * 4
+        assert [point["dividend"] for point in technical.price_series(daily, {})] == [
+            0.25,
+            0.25,
+            None,
+            None,
+        ]
+    chart = SecurityPriceHistory(tmp_path).get("SYN.L", interval)
+    assert [point.close for point in chart.points] == [12] * 4
+    assert [point.dividend for point in chart.points] == [0.25, 0.25, None, None]
+    assert [(event["currency"], event["value"]) for event in chart.events] == [("GBP", 0.25)] * 2
 
 
 def test_only_exchange_evidence_admits_todays_bar_to_technical_scores(monkeypatch):

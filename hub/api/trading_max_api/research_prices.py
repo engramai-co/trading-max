@@ -15,7 +15,11 @@ from trading_max.infrastructure.alpaca_market_prices import ALPACA_SIP, NY, Alpa
 from trading_max.infrastructure.singleflight import SingleFlightCache
 from trading_max.reference.quote_units import major_quote_unit
 from trading_max.research.facts import fingerprint
-from trading_max.research.technical import history_response_metadata, price_series
+from trading_max.research.technical import (
+    history_response_metadata,
+    normalize_history_units,
+    price_series,
+)
 from trading_max.research.venues import VenueClaim, VenueConflict, resolve_venue, row_claims
 
 from .dashboard_models import ResearchPriceSeries
@@ -176,10 +180,7 @@ class SecurityPriceHistory:
         code, divisor = major_quote_unit(str(metadata.get("currency") or ""))
         if venue.conflict or not venue.venues or (published and published != ticker) or not code:
             raise VenueConflict("public history lacks a verified listing or currency")
-        if divisor != 1:
-            frame[["Open", "High", "Low", "Close"]] /= divisor
-            if "Dividends" in frame:
-                frame["Dividends"] /= divisor
+        normalize_history_units(proxy, frame, code, divisor, interval)
         frame.attrs["intraday"] = interval.endswith("m")
         averages = {
             "sma" + str(n): frame["Close"].rolling(n, min_periods=n).mean() for n in (20, 50, 200)
