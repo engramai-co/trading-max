@@ -1017,7 +1017,9 @@ test.describe("market index layer", () => {
   });
 
   test("Global groups benchmarks and links the map to contribution rows", async ({ page }, testInfo) => {
-    await mockIndices(page);
+    const now = Date.parse("2026-12-31T23:59:59Z");
+    await page.clock.setFixedTime(now);
+    await mockIndices(page, { now });
     await page.goto("/sectors?market=global");
     const benchmarks = page.locator(".mx-global-benchmark");
     await expect(benchmarks).toHaveCount(4);
@@ -1246,7 +1248,9 @@ test.describe("market index layer", () => {
   });
 
   test("Markets defaults to Global and the sector switch persists in the URL", async ({ page }, testInfo) => {
-    await mockIndices(page);
+    const now = Date.parse("2027-01-01T00:00:00Z");
+    await page.clock.setFixedTime(now);
+    await mockIndices(page, { now });
     await page.goto("/sectors");
     const view = page.getByRole("group", { name: /全球视图|Global view/ });
     const regions = view.getByRole("button", { name: /地区|Regions/ });
@@ -1258,7 +1262,9 @@ test.describe("market index layer", () => {
     await expect(page).toHaveURL(/\/sectors\?view=sectors$/);
     await expect(sectors).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator(".mx-global-benchmark")).toHaveCount(4);
-    await expect(page.locator(".mx-index-global time")).toHaveAttribute("datetime", "2026-11-12");
+    const closeDate = page.locator(".mx-index-global time");
+    await expect(closeDate).toHaveAttribute("datetime", "2026-11-12");
+    await expect(closeDate).toHaveText(/^(2026年11月12日|12 Nov 2026)$/);
     await page.reload();
     await expect(sectors).toHaveAttribute("aria-pressed", "true");
 
