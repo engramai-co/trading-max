@@ -93,15 +93,24 @@ def test_signing_is_opt_in_and_never_runs_candidate_code():
     assert [step["uses"].split("@")[0] for step in isolation["steps"] if "uses" in step] == [
         "actions/checkout"
     ]
-    assert re.findall(r"probe (1200[12]) (\w+)", isolation["steps"][-1]["run"]) == [
-        ("12001", "install"),
-        ("12002", "runner"),
-        ("12001", "switch"),
-        ("12002", "runner"),
-        ("12001", "rollback"),
-        ("12002", "runner"),
-        ("12001", "verify"),
+    mac = jobs["macos-isolation"]
+    assert mac["runs-on"] == "macos-15" and "needs" not in mac
+    assert mac.get("permissions", workflow["permissions"]) == {"contents": "read"}
+    assert mac["steps"][0] == jobs["build"]["steps"][0]
+    assert [step["uses"].split("@")[0] for step in mac["steps"] if "uses" in step] == [
+        "actions/checkout",
+        "astral-sh/setup-uv",
     ]
+    for job, service, runner in ((isolation, "12001", "12002"), (mac, "_www", "daemon")):
+        assert re.findall(r"probe (\w+) (\w+)", job["steps"][-1]["run"]) == [
+            (service, "install"),
+            (runner, "runner"),
+            (service, "switch"),
+            (runner, "runner"),
+            (service, "rollback"),
+            (runner, "runner"),
+            (service, "verify"),
+        ]
     signer = jobs["attest"]
     assert signer["needs"] == "relocate" and jobs["relocate"]["needs"] == "build"
     assert "inputs.attest" in signer["if"]

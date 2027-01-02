@@ -82,7 +82,8 @@ jobs:
           gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/publish-release.yml" \
             --source-ref refs/heads/main --source-digest "$COMMIT" --signer-digest "$COMMIT"
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - &uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           version: '0.14.0'
           enable-cache: false
@@ -206,6 +207,46 @@ jobs:
           final=$(probe 12001 verify)
           test "$marker" = "$final"
           echo "Service UID 12001 kept the same marker across activation and pointer rollback. UID 12002 denied before activation, while active and after rollback."
+
+  macos-isolation:
+    if: *trusted
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - *host
+      - *checkout
+      - *uv
+      - name: Check the same marker and release pointer under two macOS identities
+        run: |
+          set -euo pipefail
+          umask 022
+          work=$(mktemp -d /private/tmp/tm-probe.XXXXXXXX)
+          tar -cf - tools/deployment_isolation.py deploy/macos/release-manager.py \
+            hub/api/tests/deployment_isolation_drill.py | tar -xf - -C "$work"
+          cd "$work"
+          export UV_PYTHON_INSTALL_DIR="$work/python"
+          uv python install 3.12 --no-bin
+          python=$(uv python find --managed-python --no-project 3.12)
+          chmod 755 "$work"
+          state=$(sudo -n -u _www /usr/bin/mktemp -d /private/tmp/tm-state.XXXXXXXX)
+          sudo -n -u _www /bin/chmod 755 "$state"
+          probe() {
+            sudo -n -u "$1" /usr/bin/env -i PATH=/usr/bin:/bin HOME="$state/service" \
+              RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" "$python" -BS \
+              -m hub.api.tests.deployment_isolation_drill "$2"
+          }
+          marker=$(probe _www install)
+          test -n "$marker"
+          probe daemon runner
+          active=$(probe _www switch)
+          test "$marker" = "$active"
+          probe daemon runner
+          after=$(probe _www rollback)
+          test "$marker" = "$after"
+          probe daemon runner
+          final=$(probe _www verify)
+          test "$marker" = "$final"
+          echo "macOS service kept the same marker. Separate UID denied before activation, while active and after rollback."
 
   attest:
     needs: relocate

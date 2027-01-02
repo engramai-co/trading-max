@@ -1,8 +1,8 @@
+import grp
 import json
 import os
 import runpy
 import sys
-import tempfile
 from pathlib import Path
 
 from tools.deployment_isolation import check_path, check_state_canary
@@ -70,4 +70,6 @@ def rehearse(home: Path, phase: str) -> None:
 
 if __name__ == "__main__":
     assert os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
-    rehearse(Path(tempfile.gettempdir()) / "service", sys.argv[1])
+    if sys.platform == "darwin":
+        assert grp.getgrnam("admin").gr_gid not in {os.getgid(), *os.getgroups()}
+    rehearse(Path.home(), sys.argv[1])
