@@ -4,7 +4,9 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
-## [2.0.0] - 2027-01-01
+## [1.107.13] - 2027-01-02
+
+This replaces the withdrawn 2.0.0 release. It contains the same API change.
 
 ### Removed
 
