@@ -20,13 +20,12 @@ struct Overview: View {
                 }
                 if account.realizedPnlGbp != nil || account.unrealizedPnlGbp != nil {
                     Section {
-                        if let amount = account.unrealizedPnlGbp { LabeledContent("Unrealised", value: amount, format: pounds) }
-                        if let amount = account.realizedPnlGbp { LabeledContent("Realised", value: amount, format: pounds) }
-                    } header: {
                         Text("Profit and loss")
                             .font(.headline)
-                            .textCase(nil)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
+                            .listRowSeparator(.hidden)
+                        if let amount = account.unrealizedPnlGbp { LabeledContent("Unrealised", value: amount, format: pounds) }
+                        if let amount = account.realizedPnlGbp { LabeledContent("Realised", value: amount, format: pounds) }
                     }
                 }
             } else {
