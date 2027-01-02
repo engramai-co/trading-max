@@ -19,9 +19,14 @@ struct Overview: View {
                     if let amount = account.cashGbp { LabeledContent("Cash", value: amount, format: pounds) }
                 }
                 if account.realizedPnlGbp != nil || account.unrealizedPnlGbp != nil {
-                    Section("Profit and loss") {
+                    Section {
                         if let amount = account.unrealizedPnlGbp { LabeledContent("Unrealised", value: amount, format: pounds) }
                         if let amount = account.realizedPnlGbp { LabeledContent("Realised", value: amount, format: pounds) }
+                    } header: {
+                        Text("Profit and loss")
+                            .font(.headline)
+                            .textCase(nil)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {
