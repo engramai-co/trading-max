@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import tomllib
 from pathlib import PurePosixPath
@@ -65,6 +66,35 @@ NON_PRODUCT_TEST_SUFFIXES = (
     ".test.ts",
     ".test.tsx",
 )
+NEXT_APP_ROUTE_FILES = frozenset(
+    {
+        f"{stem}{suffix}"
+        for stem in (
+            "default",
+            "error",
+            "global-error",
+            "layout",
+            "loading",
+            "not-found",
+            "page",
+            "route",
+            "template",
+        )
+        for suffix in (".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx")
+    }
+)
+RUNTIME_MANUAL_PREFIX = ("hub", "api", "trading_max_api", "agent", "skills")
+
+
+def _is_runtime_product_path(path: str) -> bool:
+    parts = tuple(part.lower() for part in PurePosixPath(posixpath.normpath(path)).parts)
+    if (
+        len(parts) >= 4
+        and parts[:3] == ("apps", "web", "app")
+        and parts[-1] in NEXT_APP_ROUTE_FILES
+    ):
+        return True
+    return len(parts) == 7 and parts[:5] == RUNTIME_MANUAL_PREFIX and parts[6] == "skill.md"
 
 
 def is_non_product_path(value: str) -> bool:
@@ -75,6 +105,8 @@ def is_non_product_path(value: str) -> bool:
         path = path[2:]
     if not path:
         return True
+    if _is_runtime_product_path(path):
+        return False
     pure_path = PurePosixPath(path)
     if path in NON_PRODUCT_FILES or pure_path.suffix.lower() in {".md", ".mdx"}:
         return True

@@ -60,7 +60,7 @@ Product changes require:
 2. aligning Python packages, npm packages/locks, `hub/backend/src/trading_max/__init__.py` `__version__` and `contracts/openapi.json` with `VERSION`;
 3. adding a dated `CHANGELOG.md` entry for that version.
 
-Documentation, screenshots, repository metadata, CI tooling, test-only changes and independent `admin/` or `apps/ios/` deliverables keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths and treats unknown paths as product changes). Exceptions:
+Documentation, screenshots, repository metadata, CI tooling, test-only changes and independent `admin/` or `apps/ios/` deliverables keep `VERSION` unchanged (`tools/release_scope.py` classifies non-product paths, keeps runtime Next.js route files under `apps/web/app/` and MaxAI `SKILL.md` manuals under `hub/api/trading_max_api/agent/skills/` as product changes, and treats unknown paths as product changes). Exceptions:
 
 - `hotfix:no-release` label: urgent regression fix keeping version surfaces unchanged, adding categorized notes under `Unreleased`.
 - `release:documentation` label: maintainer-selected substantial `README.md` or `docs/` milestone with zero product changes, one `PATCH` increment, aligned version surfaces and dated `CHANGELOG.md` notes (cannot combine with `hotfix:no-release`).

@@ -271,19 +271,49 @@ def test_documentation_label_cannot_bypass_scope_or_patch_rules(
         )
 
 
+RUNTIME_TEST_ROUTES_AND_MANUALS = (
+    "apps/web/app/api/backend/settings/integrations/alpaca/test/route.ts",
+    "apps/web/app/api/backend/settings/integrations/deepseek/test/route.ts",
+    "apps/web/app/api/backend/settings/integrations/eodhd/test/route.ts",
+    "apps/web/app/api/backend/settings/integrations/trading212/[profile]/test/route.ts",
+    "apps/web/app/api/backend/settings/llm/providers/[provider]/assistant/test/route.ts",
+    "apps/web/app/api/backend/settings/llm/providers/[provider]/test/route.ts",
+    "hub/api/trading_max_api/agent/skills/decision-review/SKILL.md",
+    "hub/api/trading_max_api/agent/skills/earnings-comparison/SKILL.md",
+    "hub/api/trading_max_api/agent/skills/return-attribution/SKILL.md",
+)
+
+
 @pytest.mark.parametrize(
     "path",
     [
         "README.md",
         "docs/assets/research-overview-1080p.png",
+        "docs/architecture/maxai-prompt-zh.md",
         ".github/workflows/release-contract.yml",
+        ".agents/skills/delete-comment/SKILL.md",
         "tools/check_release_scope.py",
         "deploy/macos/production-smoke.sh",
         "backend/tests/unit/test_release_contract.py",
         "services/api/tests/test_release_workflow_scripts.py",
         "hub/backend/tests/unit/test_release_contract.py",
         "hub/api/tests/test_release_workflow_scripts.py",
+        "hub/api/tests/agent/skills/decision-review/SKILL.md",
+        "hub/api/trading_max_api/agent/skills/README.md",
+        "hub/api/trading_max_api/agent/skills/decision-review/README.md",
+        "hub/api/trading_max_api/agent/skills/decision-review/notes.md",
+        "hub/api/trading_max_api/agent/skills/../SKILL.md",
+        "hub/api/trading_max_api/agent/skills/decision-review/sub/SKILL.md",
         "apps/web/lib/chart-domain.test.ts",
+        "apps/web/app/account-analysis/route.test.ts",
+        "apps/web/app/manifest.webmanifest/route.test.ts",
+        "apps/web/app/api/backend/settings/integrations/alpaca/test/route.test.ts",
+        "apps/web/app/api/backend/settings/integrations/trading212/[profile]/test/route.spec.ts",
+        "apps/web/app/api/backend/settings/integrations/alpaca/test/helpers.ts",
+        "apps/web/app/api/backend/settings/integrations/alpaca/test/README.md",
+        "apps/web/app/AGENTS.md",
+        "apps/web/e2e/routes.spec.ts",
+        "apps/web/tests/fixtures/historical-events.json",
         "admin/pyproject.toml",
         "admin/uv.lock",
         "admin/src/trading_max_admin/__init__.py",
@@ -312,11 +342,37 @@ def test_non_product_paths_do_not_require_a_release(path: str) -> None:
         "hub/api/trading_max_api/app.py",
         "deploy/macos/deploy.sh",
         "apps/web/package.json",
+        *RUNTIME_TEST_ROUTES_AND_MANUALS,
+        "./apps/web/app/api/backend/settings/integrations/alpaca/test/route.ts",
+        "apps\\web\\app\\api\\backend\\settings\\integrations\\alpaca\\test\\route.ts",
+        "apps/web/app/api/backend/settings/integrations/alpaca/test/Route.ts",
+        "apps/web/app/api/backend/settings/integrations/new-provider/test/route.ts",
+        "apps/web/app/test/page.tsx",
+        "apps/web/app/tests/route.ts",
+        "apps/web/app/e2e/route.ts",
+        "apps/web/app/fixtures/route.ts",
+        "hub/api/trading_max_api/agent/skills/new-manual/SKILL.md",
+        "hub/api/trading_max_api/agent/skills/test/SKILL.md",
+        "hub/api/trading_max_api/agent/skills/decision-review/../return-attribution/SKILL.md",
+        "hub/api/trading_max_api/agent/skills/decision-review/skill.md",
     ],
 )
 def test_product_paths_require_a_release(path: str) -> None:
     assert not is_non_product_path(path)
     assert release_required(["README.md", path])
+
+
+def test_all_web_routes_and_agent_manuals_require_a_release() -> None:
+    web_routes = sorted(
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "apps/web/app").rglob("route.ts")
+    )
+    manuals = sorted(
+        path.relative_to(ROOT).as_posix()
+        for path in (ROOT / "hub/api/trading_max_api/agent/skills").glob("*/SKILL.md")
+    )
+    runtime_paths = [*web_routes, *manuals]
+    assert set(RUNTIME_TEST_ROUTES_AND_MANUALS) <= set(runtime_paths)
+    assert [path for path in runtime_paths if is_non_product_path(path)] == []
 
 
 @pytest.mark.parametrize(
@@ -691,6 +747,103 @@ def test_check_release_scope_handles_non_ascii_paths_in_admin_and_ios(tmp_path: 
     assert "product release required" in product_cli.stdout
     assert "- hub/backend/src/资产.py" in product_cli.stdout
     assert "release_required=true\n" in product_out.read_text(encoding="utf-8")
+
+
+def test_check_release_scope_requires_release_for_each_runtime_route_or_manual(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo)
+    _write_file(repo, "VERSION", "1.107.15\n")
+    _write_file(repo, "pyproject.toml", '[project]\nname = "trading-max"\nversion = "1.107.15"\n')
+    for rel_path in RUNTIME_TEST_ROUTES_AND_MANUALS:
+        _write_file(repo, rel_path, "baseline\n")
+    base = _commit_all(repo, "baseline")
+
+    for index, rel_path in enumerate(RUNTIME_TEST_ROUTES_AND_MANUALS):
+        _git_run(repo, "switch", "--quiet", "-c", f"alone-{index}", base)
+        _write_file(repo, rel_path, "updated\n")
+        alone_commit = _commit_all(repo, f"update {rel_path}")
+        alone_paths = check_release_scope.changed_paths(base, alone_commit, cwd=repo)
+        assert check_release_scope.product_paths(base, alone_commit, alone_paths, cwd=repo) == [
+            rel_path
+        ]
+        alone_out = tmp_path / f"alone-{index}.txt"
+        alone_cli = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                str(ROOT / "tools" / "check_release_scope.py"),
+                "--base",
+                base,
+                "--head",
+                alone_commit,
+                "--github-output",
+                str(alone_out),
+            ],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert "product release required" in alone_cli.stdout
+        assert f"- {rel_path}" in alone_cli.stdout
+        assert alone_out.read_text(encoding="utf-8") == (
+            "release_required=true\ndocumentation_changed=false\n"
+        )
+        assert (
+            resolve_release_policy(
+                base="1.107.15", head="1.107.15", product=True, documentation=False
+            )
+            == "release"
+        )
+
+        _git_run(repo, "switch", "--quiet", "-c", f"versioned-{index}", alone_commit)
+        _write_file(repo, "VERSION", "1.107.16\n")
+        _write_file(
+            repo, "pyproject.toml", '[project]\nname = "trading-max"\nversion = "1.107.16"\n'
+        )
+        versioned_commit = _commit_all(repo, f"bump version with {rel_path}")
+        versioned_paths = check_release_scope.changed_paths(base, versioned_commit, cwd=repo)
+        assert check_release_scope.product_paths(
+            base, versioned_commit, versioned_paths, cwd=repo
+        ) == [rel_path]
+        versioned_out = tmp_path / f"versioned-{index}.txt"
+        versioned_cli = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                str(ROOT / "tools" / "check_release_scope.py"),
+                "--base",
+                base,
+                "--head",
+                versioned_commit,
+                "--github-output",
+                str(versioned_out),
+            ],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert "product release required" in versioned_cli.stdout
+        assert f"- {rel_path}" in versioned_cli.stdout
+        assert versioned_out.read_text(encoding="utf-8") == (
+            "release_required=true\ndocumentation_changed=false\n"
+        )
+        assert (
+            resolve_release_policy(
+                base="1.107.15", head="1.107.16", product=True, documentation=False
+            )
+            == "release"
+        )
+        with pytest.raises(ReleaseContractError):
+            resolve_release_policy(
+                base="1.107.15",
+                head="1.107.16",
+                product=True,
+                documentation=False,
+                documentation_release=True,
+            )
 
 
 def test_check_release_scope_accepts_blame_ignore_and_nested_agents_docs(tmp_path: Path) -> None:
