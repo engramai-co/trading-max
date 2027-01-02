@@ -16,7 +16,8 @@ use the sample without an account, private network or Hub address.
 2. Check **Sample data** stays visible across all three tabs. Overview shows
    £10,000. In Markets, check Sample 100 (+1.25%) and Sample Volatility
    (-0.50 pts).
-3. In Holdings, search for **JNR**. Willow Power should disappear. Expand
+3. In Holdings, search for **Willow**, clear the search, then enter **JNR**.
+   Willow Power should disappear. Expand
    Juniper Rail and check its £5,000 cost.
 4. Tap **Done**. The welcome screen returns with the sample hidden and
    **Connect** disabled. Reopen the sample and check that Holdings shows

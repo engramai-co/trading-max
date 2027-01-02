@@ -2,6 +2,11 @@ import XCTest
 
 final class SamplePortfolioTests: XCTestCase {
     @MainActor
+    private func holdingsSearch(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "Name or ticker").firstMatch
+    }
+
+    @MainActor
     func testExploreWithoutConnecting() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -51,9 +56,14 @@ final class SamplePortfolioTests: XCTestCase {
         checkSample("Juniper Rail", "£6,000.00")
         let willow = named("Willow Power").firstMatch
         XCTAssertTrue(willow.exists)
-        let search = app.searchFields.firstMatch
-        if !search.exists || !search.isHittable { app.swipeDown() }
+        let search = holdingsSearch(app)
         XCTAssertTrue(search.isHittable)
+        search.tap()
+        search.typeText("willow\n")
+        XCTAssertTrue(named("Juniper Rail").firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(willow.exists)
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(named("Juniper Rail").firstMatch.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("JNR\n")
         XCTAssertEqual(search.value as? String, "JNR")
@@ -80,6 +90,7 @@ final class SamplePortfolioTests: XCTestCase {
         app.tabBars.buttons["Holdings"].tap()
         checkSample("Juniper Rail", "£6,000.00")
         XCTAssertTrue(willow.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Clear search"].exists)
         XCTAssertFalse(cost.exists)
         try auditScreen()
         app.buttons["Done"].tap()
@@ -122,6 +133,18 @@ final class SamplePortfolioTests: XCTestCase {
             checkGrowth("Juniper Rail")
             checkGrowth("JNR · A")
             checkGrowth("£6,000.00")
+            if size == "AccessibilityXXXL" {
+                let search = holdingsSearch(app)
+                if !search.isHittable { app.swipeDown() }
+                XCTAssertTrue(search.isHittable)
+                search.tap()
+                search.typeText("JNR\n")
+                XCTAssertEqual(search.value as? String, "JNR")
+                let clear = app.buttons["Clear search"]
+                XCTAssertTrue(clear.isHittable)
+                clear.tap()
+                XCTAssertFalse(clear.exists)
+            }
             app.terminate()
         }
     }

@@ -35,6 +35,7 @@ struct Overview: View {
 
 struct Holdings: View {
     let rows: [ObservedHolding]
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var search = ""
 
     var body: some View {
@@ -43,6 +44,29 @@ struct Holdings: View {
                 || $0.ticker.localizedCaseInsensitiveContains(search)
         }
         List {
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField(textSize.isAccessibilitySize ? "Search" : "Name or ticker", text: $search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .submitLabel(.search)
+                    .accessibilityLabel("Name or ticker")
+                    .accessibilityAddTraits(.isSearchField)
+                    .frame(minHeight: 44)
+                if !search.isEmpty {
+                    Button {
+                        search = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Clear search")
+                }
+            }
             if matches.isEmpty { Text(search.isEmpty ? "No holdings" : "No matches") }
             ForEach(matches.indices, id: \.self) { index in
                 let row = matches[index]
@@ -59,7 +83,6 @@ struct Holdings: View {
                 }
             }
         }
-        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Name or ticker")
         .navigationTitle("Holdings")
     }
 }
