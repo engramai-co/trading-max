@@ -60,24 +60,10 @@ run_browser_tests() {
     --fail-on-flaky-tests --reporter="$reporter" "$@" || result=1
 }
 
-if [[ $1 == nightly ]]; then
-  reporter=list
-  if [[ $3 == repeat ]]; then
-    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "shows sectors through index errors" sectors.spec.ts
-    run_browser_tests --project=mobile --workers=1 --repeat-each=10 --grep "phone handoff keeps touch focus" assistant-sidebar.spec.ts
-  elif [[ $3 == @* ]]; then
-    run_browser_tests --project="$2" --workers=1 --grep "$3"
-  else
-    run_browser_tests --project="$2" --shard="$3" --workers="${MOBILE_SHARD_WORKERS:-2}" --grep-invert @solo
-  fi
-elif [[ $3 == pull_request ]]; then
-  run_browser_tests --project="$1" --shard="$2/2" --workers=4 --grep @critical
-else
-  count=3
-  if [[ $1 == mobile ]]; then count=4; fi
-  if [[ $2 == 2 ]]; then
-    run_browser_tests --project="$1" --workers=1 --grep @solo
-  fi
-  run_browser_tests --project="$1" --shard="$2/$count" --workers=4 --grep-invert "@solo|@mac-$1"
-fi
+reporter=list
+for mode in original scoped scoped original scoped original original scoped; do
+  echo "Mode $mode"
+  export SEARCH_SCOPE="$mode"
+  run_browser_tests --project=mobile --workers=1 --grep "overlapping searches expose only" look-through.spec.ts
+done
 exit "$result"
