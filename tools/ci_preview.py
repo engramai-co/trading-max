@@ -90,7 +90,9 @@ class SyntheticTicker:
         }
 
     def history(self, *, start=None, end=None, interval="1d", **kwargs):
-        zone = self.get_history_metadata()["exchangeTimezoneName"]
+        metadata = self.get_history_metadata()
+        self._price_history = SimpleNamespace(_history_metadata=metadata)
+        zone = metadata["exchangeTimezoneName"]
         if interval in {"1h", "60m", "5m", "15m"}:
             freq = "1h" if interval in {"1h", "60m"} else interval + "in"
             dates = pd.date_range("2026-09-11", DAY, freq=freq, tz=zone)
