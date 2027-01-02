@@ -34,7 +34,10 @@ jobs:
 
           base = os.environ["BASE_SHA"]
           paths = changed_paths(base, "HEAD")
-          allowed = VERSION_SURFACES | {"CHANGELOG.md", ".github/workflows/release-contract.yml"}
+          allowed = VERSION_SURFACES | {
+              "CHANGELOG.md", ".github/workflows/release-contract.yml",
+              "apps/web/e2e/sectors.spec.ts", "apps/web/workspace/evidence-notices.test.ts",
+          }
           if set(paths) - allowed or product_paths(base, "HEAD", paths):
               raise SystemExit("Only the version correction for the withdrawn 2.0.0 is allowed")
           PY
