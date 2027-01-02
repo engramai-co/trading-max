@@ -3,7 +3,7 @@ import XCTest
 final class SamplePortfolioTests: XCTestCase {
     @MainActor
     func testExploreWithoutConnecting() throws {
-        continueAfterFailure = false
+        continueAfterFailure = true
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
         app.launch()
@@ -34,18 +34,21 @@ final class SamplePortfolioTests: XCTestCase {
             XCTAssertFalse(connect.exists)
         }
 
-        func auditScreen() throws {
+        func auditScreen(_ tab: String) throws {
             if #available(iOS 17.0, *) {
-                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .textClipped, .dynamicType])
+                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .textClipped, .dynamicType]) { issue in
+                    print("RESULT-AUDIT tab=\(tab) control=\(issue.element?.label ?? "unknown") problem=\(issue.compactDescription) details=\(issue.detailedDescription)")
+                    return false
+                }
             }
         }
 
         checkSample("Portfolio value", "£10,000.00")
-        try auditScreen()
+        try auditScreen("overview")
         app.tabBars.buttons["Markets"].tap()
         checkSample("Sample 100", "+1.25%")
         checkSample("Sample Volatility", "-0.50 pts")
-        try auditScreen()
+        try auditScreen("markets")
 
         app.tabBars.buttons["Holdings"].tap()
         checkSample("Juniper Rail", "£6,000.00")
@@ -81,9 +84,37 @@ final class SamplePortfolioTests: XCTestCase {
         checkSample("Juniper Rail", "£6,000.00")
         XCTAssertTrue(willow.waitForExistence(timeout: 5))
         XCTAssertFalse(cost.exists)
-        try auditScreen()
+        try auditScreen("holdings")
         app.buttons["Done"].tap()
         XCTAssertTrue(explore.waitForExistence(timeout: 5))
         XCTAssertFalse(marker.exists)
+    }
+
+    @MainActor
+    func testSampleSizes() {
+        let app = XCUIApplication()
+        for category in ["L", "XXXL", "AccessibilityL", "AccessibilityXXXL"] {
+            app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + category]
+            app.launch()
+            let explore = app.buttons["Explore sample portfolio"]
+            guard explore.waitForExistence(timeout: 12) else {
+                XCTFail("Sample missing")
+                return
+            }
+            explore.tap()
+            XCTAssertTrue(app.staticTexts["Sample data"].waitForExistence(timeout: 6))
+            print("RESULT-SCREEN category=\(category) area=\(app.frame)")
+            for item in app.staticTexts.allElementsBoundByIndex {
+                print("RESULT-SIZE category=\(category) label=\(item.label) area=\(item.frame)")
+            }
+            let heading = app.staticTexts["Profit and loss"]
+            if !heading.isHittable {
+                app.swipeUp()
+            }
+            if heading.exists {
+                print("RESULT-HEADING category=\(category) area=\(heading.frame) visible=\(heading.isHittable)")
+            }
+            app.terminate()
+        }
     }
 }
