@@ -4,14 +4,16 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
-## [2.0.1] - 2027-01-02
+## [1.107.14] - 2027-01-02
 
 ### Fixed
 
 - Use the listing and quote unit from the same price response for research charts. Skip unverified units and keep dividend amounts in their stated units when available.
 - Keep MaxAI controls within the phone viewport at large text sizes. Availability is unchanged.
 
-## [2.0.0] - 2027-01-01
+## [1.107.13] - 2027-01-02
+
+This replaces the withdrawn 2.0.0 release. It contains the same API change.
 
 ### Removed
 
