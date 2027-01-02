@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -66,6 +67,15 @@ def test_signing_is_opt_in_and_never_runs_candidate_code():
     assert "needs" not in isolation
     assert [step["uses"].split("@")[0] for step in isolation["steps"] if "uses" in step] == [
         "actions/checkout"
+    ]
+    assert re.findall(r"probe (1200[12]) (\w+)", isolation["steps"][-1]["run"]) == [
+        ("12001", "install"),
+        ("12002", "runner"),
+        ("12001", "switch"),
+        ("12002", "runner"),
+        ("12001", "rollback"),
+        ("12002", "runner"),
+        ("12001", "verify"),
     ]
     signer = jobs["attest"]
     assert signer["needs"] == "relocate" and jobs["relocate"]["needs"] == "build"

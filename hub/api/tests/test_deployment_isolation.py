@@ -135,6 +135,17 @@ def test_service_preserves_the_marker_and_pointer_across_cutover(tmp_path, capsy
         rehearse(service, "runner")
     rehearse(service, "switch")
     assert capsys.readouterr().out.strip() == marker
-    assert len(list((service / "Services/trading-max/releases").iterdir())) == 2
+    root = service / "Services/trading-max"
+    app = root / "app"
+    previous = root / "releases/previous"
+    assert len(list((root / "releases").iterdir())) == 2
+    assert app.resolve(strict=True) != previous
+    (rollback,) = root.glob(".app-*")
+    assert rollback.readlink() == previous
+    staged = rollback.lstat()
+    rehearse(service, "rollback")
+    assert capsys.readouterr().out.strip() == marker
+    assert app.readlink() == previous
+    assert app.lstat().st_ino == staged.st_ino
     rehearse(service, "verify")
     assert capsys.readouterr().out.strip() == marker

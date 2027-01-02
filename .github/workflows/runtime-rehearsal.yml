@@ -197,12 +197,15 @@ jobs:
           marker=$(probe 12001 install)
           test -n "$marker"
           probe 12002 runner
-          after=$(probe 12001 switch)
+          active=$(probe 12001 switch)
+          test "$marker" = "$active"
+          probe 12002 runner
+          after=$(probe 12001 rollback)
           test "$marker" = "$after"
           probe 12002 runner
           final=$(probe 12001 verify)
           test "$marker" = "$final"
-          echo "Service UID 12001 kept the same marker across activation and pointer rollback. UID 12002 denied before and after."
+          echo "Service UID 12001 kept the same marker across activation and pointer rollback. UID 12002 denied before activation, while active and after rollback."
 
   attest:
     needs: relocate
