@@ -426,9 +426,11 @@ test.describe("look-through 5,100 companies", () => {
   test("overlapping searches expose only rows and counts for the latest input", async ({ page }) => {
     test.setTimeout(60_000);
     await open(page, "en", undefined, largePositions);
-    await page.getByRole("button", { name: "Show all 5,100", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Show in pages", exact: true })).toBeVisible();
-    const search = page.getByRole("searchbox", { name: "Search underlying holdings" });
+    const footer = page.locator(".mx-exposure-paging").last();
+    await footer.getByRole("button", { name: "Show all 5,100", exact: true }).click();
+    await expect(footer.getByRole("button", { name: "Show in pages", exact: true })).toBeVisible();
+    const toolbar = page.locator(".mx-exposure-toolbar, .mx-exposure-filters");
+    const search = toolbar.getByRole("searchbox", { name: "Search underlying holdings" });
     const count = page.locator("[data-company-count]");
     await search.fill("L0");
     await expect(count).toHaveText("999 / 5,100");
@@ -480,7 +482,7 @@ test.describe("look-through 5,100 companies", () => {
       source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
     }>;
     try {
-      const overlap = await search.evaluate((input: HTMLInputElement) => {
+      const overlap = await search.evaluate(async (input: HTMLInputElement) => {
         const panel = input.closest('[role="tabpanel"]')!;
         const results = panel.querySelector<HTMLElement>("[data-company-filter-key]")!;
         const previousFilterKey = results.getAttribute("data-company-filter-key");
@@ -498,6 +500,9 @@ test.describe("look-through 5,100 companies", () => {
           filterKey: results.getAttribute("data-company-filter-key"),
         };
         typeQuery("L2500");
+        while (results.inert || results.querySelector("[data-company-retired]")) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
         return { previousFilterKey, inertBeforeFirst, beforeSecond };
       });
       expect(overlap.inertBeforeFirst).toBe(false);
