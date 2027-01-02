@@ -122,6 +122,18 @@ showed the same pattern.
 - If a review round makes the diff larger rather than smaller, stop, cut the
   scope and restart from `main` with a smaller design.
 
+## Local worktree cleanup
+
+At the end of each task batch and once per working day during longer runs,
+review disk use in agent-created Trading Max worktrees. Check running processes,
+pending checks and Git status first. Skip active, reserved, locked or dirty trees.
+In idle trees, clear only verified, ignored build outputs and dependencies such
+as `apps/web/.next`, `apps/web/node_modules` and uv-managed `.venv` directories.
+Remove a worktree only after confirming its changes are merged and it contains
+no local work or retained data. Use `git worktree remove` without force.
+Preserve branches, audit evidence, runtime data, shared caches and system
+snapshots. Recheck free space and report what was cleared and what remains.
+
 ## Major version changes
 
 Before moving from `N.x.x` to `(N+1).0.0`, tell the owner the current version,
