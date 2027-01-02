@@ -482,7 +482,7 @@ test.describe("look-through 5,100 companies", () => {
       source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
     }>;
     try {
-      const overlap = await search.evaluate((input: HTMLInputElement) => {
+      const overlap = await search.evaluate(async (input: HTMLInputElement) => {
         const panel = input.closest('[role="tabpanel"]')!;
         const results = panel.querySelector<HTMLElement>("[data-company-filter-key]")!;
         const previousFilterKey = results.getAttribute("data-company-filter-key");
@@ -500,6 +500,9 @@ test.describe("look-through 5,100 companies", () => {
           filterKey: results.getAttribute("data-company-filter-key"),
         };
         typeQuery("L2500");
+        while (results.inert || results.querySelector("[data-company-retired]")) {
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        }
         return { previousFilterKey, inertBeforeFirst, beforeSecond };
       });
       expect(overlap.inertBeforeFirst).toBe(false);
@@ -509,8 +512,6 @@ test.describe("look-through 5,100 companies", () => {
         inert: true,
         filterKey: overlap.previousFilterKey,
       });
-      await expect(count).toHaveText("1 / 5,100");
-      await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
       const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
       await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
       await expect(count).toHaveText("1 / 5,100");
