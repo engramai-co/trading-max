@@ -53,7 +53,7 @@ Default loopback addresses: web UI `http://127.0.0.1:3413`, API `http://127.0.0.
   uv run python deploy/local/install-macos-service.py install \
     --state-root "${TRADING_MAX_STATE_ROOT:-$HOME/Library/Application Support/Trading Max}"
   ```
-  If interactive `onboard` already installed and started these services, do not run `deploy/local/start.sh` — open `http://127.0.0.1:3413` directly. Logs live under `<state-root>/logs/{api,worker,web}.log` (foreground) or `~/Library/Logs/Trading Max` (login services). Ensure Node 22.19+ is visible to LaunchAgents (pass `TRADING_MAX_NODE_BINARY` if outside default `PATH`).
+  If interactive `onboard` already installed and started these services, do not run `deploy/local/start.sh` — open `http://127.0.0.1:3413` directly. `install` checks existing LaunchAgent ownership first and refuses to replace services registered to another checkout or state root. Logs live under `<state-root>/logs/{api,worker,web}.log` (foreground) or `~/Library/Logs/Trading Max` (login services). Ensure Node 22.19+ is visible to LaunchAgents (pass `TRADING_MAX_NODE_BINARY` if outside default `PATH`).
 
 ## Connect an AI agent
 
@@ -111,7 +111,7 @@ Open **Settings** (`/settings`) — never paste API keys into chat, flags, files
 
 Operational monitoring and issue history live in the standalone Admin Dashboard (`admin/`, [ADR-0146](../adr/0146-decouple-operational-status-from-product-ui.md)) rather than the product workspace. For local installation checks:
 
-1. Open **Settings → Accounts & data** (`/settings?tab=accounts`) and check for an active or completed initial refresh first: if interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Update data** shows **Continue account setup**, which opens the setup view in **Settings → Accounts & data**). Keep services running until the job finishes.
+1. Open **Settings → Accounts & data** (`/settings?tab=accounts`) and check for an active or completed initial refresh first: after installing login services, `onboard` waits for the API, a healthy worker, the web runtime heartbeat and an HTTP 200 response from the loopback web UI (using `TRADING_MAX_WEB_PORT` from `secrets/trading_max.env`, defaulting to `3413`) before reporting services running, while leaving the first sync and broker-total confirmation separate. If interactive `onboard` both connected a Trading 212 profile and installed macOS login services, it already queued `scope=all` via `/v1/jobs/refresh`. Otherwise start the first sync once from **Settings → Accounts & data → Start first sync** (or **Overview** when empty; on an empty workspace, **Update data** shows **Continue account setup**, which opens the setup view in **Settings → Accounts & data**). Keep services running until the job finishes.
 2. **Configuration check** (`doctor` checks checkout, canonical remote, bootstrap env and schema, and warns if Python lacks SQLite 3.51.3+ or a verified fixed backport — not live providers or running servers; diagnostic DB copies cap WAL at 64 MiB):
    ```bash
    # Offline check:

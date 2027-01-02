@@ -382,10 +382,12 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
     """Provide offline uv, npm, and Node 22 shims that still run real checkout Python."""
     real_node = _find_node22()
     if real_node is not None:
-        node_bin = _write_executable(
-            bin_dir / "node",
-            f'#!/bin/sh\nexec "{real_node}" "$@"\n',
-        )
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        node_link = bin_dir / "node"
+        if node_link.exists() or node_link.is_symlink():
+            node_link.unlink()
+        node_link.symlink_to(real_node)
+        node_bin = real_node
     else:
         node_bin = _write_executable(
             bin_dir / "node",
@@ -569,6 +571,7 @@ def _build_tool_shims(bin_dir: Path, checkout: Path) -> Path:
         "        \"const http = require('node:http');\\n\"\n"
         "        \"const fs = require('node:fs');\\n\"\n"
         "        \"const path = require('node:path');\\n\"\n"
+        '        "process.chdir(__dirname);\\n"\n'
         "        \"const host = process.env.HOSTNAME || '127.0.0.1';\\n\"\n"
         "        \"const port = Number(process.env.PORT || '3413');\\n\"\n"
         "        \"const buildId = fs.readFileSync(path.join(__dirname, '..', 'BUILD_ID'), 'utf8').trim();\\n\"\n"

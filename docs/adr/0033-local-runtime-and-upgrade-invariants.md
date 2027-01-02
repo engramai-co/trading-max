@@ -30,6 +30,9 @@ Local source installations run three workstation processes (`api`, `worker`, `we
    - **Interrupted Python dependency installation.** Before setup, use the transaction's complete saved Python environment for rollback checks when available. An interrupted `uv sync` can leave the candidate unable to import the snapshot reader. Keep the database, file and snapshot checks in force.
    - **Quiescent migration re-check:** Re-verify database migration compatibility against the quiescent post-stop fingerprint immediately before checkout so a migration applied just before stopping writers cannot bypass the pre-stop check.
    - **Terminal journal commit ordering:** Persist durable terminal journal entries (`restored` in `restore_from_backup` and `completed` in `main`) before unlinking the swap intent file or deleting fallback runtime artifacts, saved plists, or fingerprints.
+5. **LaunchAgent ownership verification ([`deploy/local/install-macos-service.py`](../../deploy/local/install-macos-service.py), [`deploy/local/upgrade.sh`](../../deploy/local/upgrade.sh)).**
+   - `install` runs the same ownership check as `uninstall` and `upgrade.sh` while holding upgrade locks before creating LaunchAgent/log directories, unloading services, or writing plists, so direct reinstall from another checkout or state root fails without altering the existing registration.
+   - For the `web` LaunchAgent only, ownership verification accepts `<app_root>/apps/web/.next/standalone` as a running process `cwd` (because Next.js standalone `server.js` runs `process.chdir(__dirname)` before starting) only when the path has no symlink component under `app_root`, the plist or `launchctl print` record verifies `app_root` and `run-web.sh`, the state root matches wherever reported, and process args identify `next-server` or `node <standalone>/server.js`.
 
 ## Consequences
 

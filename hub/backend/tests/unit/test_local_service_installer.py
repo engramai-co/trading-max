@@ -94,6 +94,20 @@ def test_installer_accepts_checkout_and_retains_selected_node(
     def run_without_launchd(*arguments: str, check: bool = True):
         if arguments[0] == "/bin/launchctl":
             launches.append(arguments)
+            if arguments[1] == "print":
+                if arguments[2].endswith(".backup"):
+                    return subprocess.CompletedProcess(
+                        arguments,
+                        0,
+                        (
+                            f"working directory = {checkout}\n"
+                            "environment = {\n"
+                            f"\tTRADING_MAX_STATE_ROOT => {state}\n"
+                            "}\n"
+                        ),
+                        "",
+                    )
+                return subprocess.CompletedProcess(arguments, 113, "", "")
             return subprocess.CompletedProcess(arguments, 0, "", "")
         return run(*arguments, check=check)
 
@@ -204,6 +218,8 @@ def test_installer_holds_upgrade_locks_during_launchctl_writes(tmp_path: Path, m
             )
             observed_busy["state_runtime"] = probe_lock(state / "runtime/upgrade.lock")
             return subprocess.CompletedProcess(arguments, 0, "", "")
+        if arguments[0] == "/bin/launchctl" and arguments[1] == "print":
+            return subprocess.CompletedProcess(arguments, 113, "", "")
         if arguments[0] == "/bin/launchctl":
             return subprocess.CompletedProcess(arguments, 0, "", "")
         return real_run(*arguments, check=check)
@@ -384,3 +400,526 @@ def test_uninstall_refuses_loaded_job_serving_another_state_root_without_plist(
     calls.clear()
     installer.uninstall(checkout, state_b)
     assert any(c[1] == "bootout" and c[2].endswith(".worker") for c in calls)
+
+
+def _upgrade_ownership_snippet(root: Path) -> str:
+    source = (root / "deploy/local/upgrade.sh").read_text(encoding="utf-8").splitlines()
+    first = next(
+        idx + 1
+        for idx, line in enumerate(source)
+        if '"$expected_sr" "$expected_mode" "$LAUNCHCTL" "$uid" "$default_sr"' in line
+        and "<<" in line
+    )
+    last = source.index("PY", first)
+    return "\n".join(source[first:last])
+
+
+def _make_git_checkout(path: Path, installer: ModuleType) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    installer._run("git", "init", "-b", "main", str(path))
+    installer._run(
+        "git",
+        "-C",
+        str(path),
+        "-c",
+        "user.name=CI",
+        "-c",
+        "user.email=ci@example.invalid",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "synthetic checkout",
+    )
+    build = path / "apps/web/.next"
+    (build / "standalone").mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic", encoding="utf-8")
+    (build / "standalone/server.js").write_text("process.chdir(__dirname);\n", encoding="utf-8")
+    for name in ("api", "worker", "web"):
+        runner = path / f"deploy/local/run-{name}.sh"
+        runner.parent.mkdir(parents=True, exist_ok=True)
+        runner.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        runner.chmod(0o755)
+    return path.resolve()
+
+
+def _write_service_plists(
+    installer: ModuleType,
+    agents: Path,
+    app_root: Path,
+    state_root: Path,
+    log_root: Path,
+    *,
+    program_overrides: dict[str, Path] | None = None,
+    services: tuple[str, ...] = ("api", "worker", "web"),
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, bytes]:
+    agents.mkdir(parents=True, exist_ok=True)
+    written: dict[str, bytes] = {}
+    for name in services:
+        program = (program_overrides or {}).get(name, app_root / f"deploy/local/run-{name}.sh")
+        payload = installer._plist(  # noqa: SLF001
+            label=f"{installer.LABEL_PREFIX}.{name}",
+            program=program,
+            state_root=state_root,
+            log_root=log_root,
+            environment={"PATH": "/usr/bin:/bin", **(extra_env or {})},
+            keep_alive=True,
+        )
+        plist_path = agents / f"{installer.LABEL_PREFIX}.{name}.plist"
+        raw = plistlib.dumps(payload, sort_keys=True)
+        plist_path.write_bytes(raw)
+        written[name] = raw
+    return written
+
+
+@pytest.mark.parametrize(
+    ("case", "allowed"),
+    [
+        ("web_root", True),
+        ("web_standalone_next_server", True),
+        ("web_standalone_bare_next_server", True),
+        ("web_standalone_next_server_prerelease", True),
+        ("web_standalone_bare_node_server_js", True),
+        ("web_standalone_node_server_js", True),
+        ("web_standalone_node_server_js_registered", True),
+        ("web_cwd_unreadable", True),
+        ("web_standalone_no_plist_verified", True),
+        ("web_standalone_no_plist_stripped_proc_env", True),
+        ("api_standalone", False),
+        ("worker_standalone", False),
+        ("web_other_checkout_standalone", False),
+        ("web_nested_standalone", False),
+        ("web_apps_web_dir", False),
+        ("web_standalone_symlink_escape", False),
+        ("web_standalone_wrong_process", False),
+        ("web_standalone_monitor_node_args", False),
+        ("web_standalone_monitor_abs_node_args", False),
+        ("web_standalone_env_node_args", False),
+        ("web_standalone_monitor_rel_node_args", False),
+        ("web_standalone_monitor_wrapping_registered_node", False),
+        ("web_standalone_node_trailing_args", False),
+        ("web_standalone_next_server_extra_args", False),
+        ("web_standalone_next_server_prefix", False),
+        ("web_standalone_wrong_registered_node", False),
+        ("web_standalone_other_server_js", False),
+        ("web_standalone_server_js_suffix", False),
+        ("web_root_other_server_js", False),
+        ("web_root_other_node_server_js_trailing_args", False),
+        ("web_standalone_plist_wrong_service", False),
+        ("web_standalone_plist_other_program", False),
+        ("web_standalone_launchctl_wrong_service", False),
+        ("web_standalone_launchctl_other_program", False),
+        ("web_standalone_launchctl_other_checkout", False),
+        ("web_standalone_proc_other_state_root", False),
+        ("web_standalone_launchctl_other_state_root", False),
+        ("web_standalone_no_plist_unverified_job", False),
+        ("web_standalone_no_plist_missing_state_root", False),
+        ("web_no_plist_no_cwd_tail_server_js", False),
+        ("web_no_plist_no_cwd_node_server_js", False),
+        ("web_no_plist_no_cwd_tail_script", False),
+        ("web_root_other_tail_script", False),
+    ],
+)
+def test_ownership_accepts_only_verified_standalone_web_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, allowed: bool
+) -> None:
+    root = Path(__file__).resolve().parents[4]
+    installer = _installer()
+    upgrade_code = _upgrade_ownership_snippet(root)
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    agents = home / "Library/LaunchAgents"
+    log_root = home / "Library/Logs/Trading Max"
+    app = _make_git_checkout(tmp_path / "synthetic app", installer)
+    other = _make_git_checkout(tmp_path / "other app", installer)
+    data = (tmp_path / "state a").resolve()
+    other_data = (tmp_path / "state b").resolve()
+    standalone = app / "apps/web/.next/standalone"
+    other_standalone = other / "apps/web/.next/standalone"
+    nested = standalone / "nested"
+    nested.mkdir()
+    custom_node = tmp_path / "custom node 22" / "node"
+    if case in {
+        "web_standalone_node_server_js",
+        "web_standalone_monitor_wrapping_registered_node",
+    }:
+        custom_node.parent.mkdir(parents=True, exist_ok=True)
+        custom_node.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        custom_node.chmod(0o755)
+
+    if case == "web_standalone_symlink_escape":
+        standalone.rename(tmp_path / "saved-standalone")
+        standalone.symlink_to(other_standalone)
+
+    program_overrides: dict[str, Path] = {}
+    if case == "web_standalone_plist_wrong_service":
+        program_overrides["web"] = app / "deploy/local/run-api.sh"
+    elif case == "web_standalone_plist_other_program":
+        program_overrides["web"] = Path("/usr/bin/python3")
+
+    registered_node: str | None = None
+    if case in {
+        "web_standalone_node_server_js_registered",
+        "web_standalone_monitor_wrapping_registered_node",
+    }:
+        registered_node = str(custom_node)
+    elif case == "web_standalone_wrong_registered_node":
+        registered_node = str(tmp_path / "node-22/node")
+
+    extra_env = {"TRADING_MAX_NODE_BINARY": registered_node} if registered_node else None
+
+    no_plist = case in {
+        "web_standalone_no_plist_verified",
+        "web_standalone_no_plist_stripped_proc_env",
+        "web_standalone_no_plist_unverified_job",
+        "web_standalone_no_plist_missing_state_root",
+        "web_no_plist_no_cwd_tail_server_js",
+        "web_no_plist_no_cwd_node_server_js",
+        "web_no_plist_no_cwd_tail_script",
+    }
+    if no_plist:
+        agents.mkdir(parents=True, exist_ok=True)
+    else:
+        _write_service_plists(
+            installer,
+            agents,
+            app,
+            data,
+            log_root,
+            program_overrides=program_overrides,
+            extra_env=extra_env,
+        )
+
+    prefix = installer.LABEL_PREFIX
+    pids = {"api": "101", "worker": "102", "web": "103"}
+
+    def fake_run(args: list[str], **_kwargs):
+        stdout = ""
+        rc = 0
+        if args[0] == "/bin/launchctl" and args[1] == "print":
+            name = args[-1].rsplit(".", 1)[-1]
+            if name not in pids:
+                return subprocess.CompletedProcess(args, 113, "", "")
+            job_wd = app
+            job_prog = app / f"deploy/local/run-{name}.sh"
+            job_sr: Path | None = data
+            include_meta = True
+            if name == "web":
+                if case == "web_standalone_launchctl_wrong_service":
+                    job_prog = app / "deploy/local/run-api.sh"
+                elif case == "web_standalone_launchctl_other_program":
+                    job_prog = Path("/usr/bin/python3")
+                elif case == "web_standalone_launchctl_other_checkout":
+                    job_prog = other / "deploy/local/run-web.sh"
+                elif case == "web_standalone_launchctl_other_state_root":
+                    job_sr = other_data
+                elif case == "web_standalone_no_plist_missing_state_root":
+                    job_sr = None
+                elif case in {
+                    "web_standalone_no_plist_unverified_job",
+                    "web_no_plist_no_cwd_tail_server_js",
+                    "web_no_plist_no_cwd_node_server_js",
+                    "web_no_plist_no_cwd_tail_script",
+                }:
+                    include_meta = False
+            lines = [f"{prefix}.{name} = {{", "\tstate = running", f"\tpid = {pids[name]}"]
+            if include_meta:
+                lines.append(f"\tworking directory = {job_wd}")
+                lines.append(f"\tprogram = {job_prog}")
+            if not no_plist:
+                lines.append(f"\tpath = {agents}/{prefix}.{name}.plist")
+            if job_sr is not None:
+                env_lines = ["\tenvironment = {", f"\t\tTRADING_MAX_STATE_ROOT => {job_sr}"]
+                if registered_node:
+                    env_lines.append(f"\t\tTRADING_MAX_NODE_BINARY => {registered_node}")
+                env_lines.append("\t}")
+                lines.extend(env_lines)
+            lines.append("}")
+            stdout = "\n".join(lines) + "\n"
+        elif "-Fn" in args:
+            pid = args[args.index("-p") + 1]
+            target_dir: Path | None = app
+            if pid == pids["web"]:
+                if case in {
+                    "web_cwd_unreadable",
+                    "web_no_plist_no_cwd_tail_server_js",
+                    "web_no_plist_no_cwd_node_server_js",
+                    "web_no_plist_no_cwd_tail_script",
+                }:
+                    target_dir = None
+                elif case in {
+                    "web_root",
+                    "web_root_other_server_js",
+                    "web_root_other_node_server_js_trailing_args",
+                    "web_root_other_tail_script",
+                }:
+                    target_dir = app
+                elif case == "web_other_checkout_standalone":
+                    target_dir = other_standalone
+                elif case == "web_nested_standalone":
+                    target_dir = nested
+                elif case == "web_apps_web_dir":
+                    target_dir = app / "apps/web"
+                else:
+                    target_dir = standalone
+            elif (pid == pids["api"] and case == "api_standalone") or (
+                pid == pids["worker"] and case == "worker_standalone"
+            ):
+                target_dir = standalone
+            if target_dir is None:
+                rc = 1
+            else:
+                stdout = f"p{pid}\nn{target_dir}\n"
+        elif args[0] == "ps" and "-o" in args and "args=" in args:
+            pid = args[args.index("-p") + 1]
+            if pid == pids["web"]:
+                if case in {
+                    "web_standalone_node_server_js",
+                    "web_standalone_node_server_js_registered",
+                }:
+                    stdout = f"{custom_node} {standalone}/server.js\n"
+                elif case == "web_standalone_bare_node_server_js":
+                    stdout = f"node {standalone}/server.js\n"
+                elif case == "web_standalone_bare_next_server":
+                    stdout = "next-server\n"
+                elif case == "web_standalone_next_server_prerelease":
+                    stdout = "next-server (v16.4.6-canary.1)\n"
+                elif case == "web_standalone_wrong_process":
+                    stdout = "python\n"
+                elif case == "web_standalone_monitor_node_args":
+                    stdout = f"/usr/bin/python3 monitor.py node {standalone}/server.js\n"
+                elif case == "web_standalone_monitor_abs_node_args":
+                    stdout = (
+                        f"/usr/bin/python3 /tmp/monitor.py /usr/bin/node {standalone}/server.js\n"
+                    )
+                elif case == "web_standalone_env_node_args":
+                    stdout = f"/usr/bin/env node {standalone}/server.js\n"
+                elif case == "web_standalone_monitor_rel_node_args":
+                    stdout = f"/usr/bin/python3 sub/node {standalone}/server.js\n"
+                elif case == "web_standalone_monitor_wrapping_registered_node":
+                    stdout = f"/usr/bin/python3 {custom_node} {standalone}/server.js\n"
+                elif case == "web_standalone_node_trailing_args":
+                    stdout = f"/usr/bin/node {standalone}/server.js --watch\n"
+                elif case == "web_standalone_next_server_extra_args":
+                    stdout = "next-server (v16.4.6 --fake)\n"
+                elif case == "web_standalone_next_server_prefix":
+                    stdout = "monitor next-server (v16.4.6)\n"
+                elif case == "web_standalone_wrong_registered_node":
+                    stdout = f"/usr/local/bin/node {standalone}/server.js\n"
+                elif case in {"web_standalone_other_server_js", "web_root_other_server_js"}:
+                    stdout = f"/usr/bin/node {other_standalone}/server.js\n"
+                elif case == "web_root_other_node_server_js_trailing_args":
+                    stdout = f"/usr/bin/node {other_standalone}/server.js --watch\n"
+                elif case == "web_standalone_server_js_suffix":
+                    stdout = f"/usr/bin/node {standalone}/server.js.bak\n"
+                elif case == "web_no_plist_no_cwd_tail_server_js":
+                    stdout = f"tail -f {standalone}/server.js\n"
+                elif case == "web_no_plist_no_cwd_node_server_js":
+                    stdout = f"/usr/bin/node {standalone}/server.js\n"
+                elif case == "web_no_plist_no_cwd_tail_script":
+                    stdout = f"tail -f {app}/deploy/local/run-web.sh\n"
+                elif case == "web_root_other_tail_script":
+                    stdout = f"tail -f {other}/deploy/local/run-web.sh\n"
+                else:
+                    stdout = "next-server (v16.4.6)\n"
+            else:
+                stdout = "python\n"
+        elif args[0] == "ps" and "eww" in args:
+            pid = args[args.index("-p") + 1]
+            if pid == pids["web"]:
+                if case in {
+                    "web_standalone_no_plist_stripped_proc_env",
+                    "web_standalone_no_plist_missing_state_root",
+                }:
+                    stdout = "next-server (v16.4.6)\n"
+                elif case == "web_standalone_proc_other_state_root":
+                    stdout = f"next-server (v16.4.6) TRADING_MAX_STATE_ROOT={other_data}\n"
+                else:
+                    stdout = f"next-server (v16.4.6) TRADING_MAX_STATE_ROOT={data}\n"
+            else:
+                stdout = f"python TRADING_MAX_STATE_ROOT={data}\n"
+        elif args[0] == "ps" and "-axo" in args:
+            stdout = ""
+        else:
+            raise AssertionError(args)
+        return subprocess.CompletedProcess(args, rc, stdout, "")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "-",
+            str(agents),
+            prefix,
+            str(app),
+            str(data),
+            "service",
+            "/bin/launchctl",
+            "99",
+            str(home / "Library/Application Support/Trading Max"),
+        ],
+    )
+
+    checks = (
+        lambda: installer._verify_agents_ownership(agents, app, data),  # noqa: SLF001
+        lambda: exec(upgrade_code, {}),  # noqa: S102
+    )
+    for check in checks:
+        if allowed:
+            check()
+        else:
+            with pytest.raises((ValueError, SystemExit)):
+                check()
+
+
+@pytest.mark.parametrize(
+    ("target_case", "should_succeed"),
+    [
+        ("same_install", True),
+        ("other_checkout_other_state", False),
+        ("other_checkout_same_state", False),
+        ("same_checkout_other_state", False),
+        ("other_checkout_legacy_plist", False),
+        ("other_checkout_loaded_without_plist", False),
+    ],
+)
+def test_install_checks_existing_service_ownership_before_mutating(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target_case: str,
+    should_succeed: bool,
+) -> None:
+    installer = _installer()
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    agents = home / "Library/LaunchAgents"
+    log_root = home / "Library/Logs/Trading Max"
+
+    checkout_a = _make_git_checkout(tmp_path / "checkout-a", installer)
+    checkout_b = _make_git_checkout(tmp_path / "checkout-b", installer)
+    state_a = (tmp_path / "state-a").resolve()
+    state_b = (tmp_path / "state-b").resolve()
+    for state in (state_a, state_b):
+        (state / "secrets").mkdir(parents=True)
+        (state / "secrets/trading_max.env").write_text("", encoding="utf-8")
+
+    node = tmp_path / "node"
+    node.write_text('#!/bin/sh\nprintf "v22.19.0\\n"\n', encoding="utf-8")
+    node.chmod(0o700)
+    monkeypatch.setenv("TRADING_MAX_NODE_BINARY", str(node))
+
+    if target_case == "other_checkout_legacy_plist":
+        original_plists = _write_service_plists(
+            installer, agents, checkout_a, state_a, log_root, services=("backup",)
+        )
+        loaded_labels: set[str] = set()
+    elif target_case == "other_checkout_loaded_without_plist":
+        agents.mkdir(parents=True, exist_ok=True)
+        original_plists = {}
+        loaded_labels = {f"{installer.LABEL_PREFIX}.api"}
+    else:
+        original_plists = _write_service_plists(installer, agents, checkout_a, state_a, log_root)
+        loaded_labels = {
+            f"{installer.LABEL_PREFIX}.api",
+            f"{installer.LABEL_PREFIX}.worker",
+            f"{installer.LABEL_PREFIX}.web",
+        }
+
+    target_app = (
+        checkout_b
+        if target_case
+        in {
+            "other_checkout_other_state",
+            "other_checkout_same_state",
+            "other_checkout_legacy_plist",
+            "other_checkout_loaded_without_plist",
+        }
+        else checkout_a
+    )
+    target_state = (
+        state_b
+        if target_case
+        in {
+            "other_checkout_other_state",
+            "same_checkout_other_state",
+            "other_checkout_legacy_plist",
+            "other_checkout_loaded_without_plist",
+        }
+        else state_a
+    )
+
+    real_run = subprocess.run
+    mutations: list[list[str]] = []
+    pids = {
+        f"{installer.LABEL_PREFIX}.api": "201",
+        f"{installer.LABEL_PREFIX}.worker": "202",
+        f"{installer.LABEL_PREFIX}.web": "203",
+    }
+
+    def fake_run(args: list[str], **kwargs):
+        if args[0] == "/bin/launchctl":
+            if args[1] == "print":
+                label = args[2].rsplit("/", 1)[-1]
+                if label not in loaded_labels:
+                    return subprocess.CompletedProcess(args, 113, "", "")
+                name = label.rsplit(".", 1)[-1]
+                lines = [
+                    f"{label} = {{",
+                    "\tstate = running",
+                    f"\tpid = {pids[label]}",
+                    f"\tworking directory = {checkout_a}",
+                    f"\tprogram = {checkout_a}/deploy/local/run-{name}.sh",
+                    "\tenvironment = {",
+                    f"\t\tTRADING_MAX_STATE_ROOT => {state_a}",
+                    "\t}",
+                ]
+                if name in original_plists:
+                    lines.append(f"\tpath = {agents}/{label}.plist")
+                lines.append("}")
+                return subprocess.CompletedProcess(args, 0, "\n".join(lines) + "\n", "")
+            mutations.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if "-Fn" in args:
+            pid = args[args.index("-p") + 1]
+            directory = (
+                checkout_a / "apps/web/.next/standalone"
+                if pid == pids[f"{installer.LABEL_PREFIX}.web"]
+                else checkout_a
+            )
+            return subprocess.CompletedProcess(args, 0, f"p{pid}\nn{directory}\n", "")
+        if args[0] == "ps" and "-o" in args and "args=" in args:
+            pid = args[args.index("-p") + 1]
+            text = (
+                "next-server (v16.4.6)\n"
+                if pid == pids[f"{installer.LABEL_PREFIX}.web"]
+                else "python\n"
+            )
+            return subprocess.CompletedProcess(args, 0, text, "")
+        if args[0] == "ps" and "eww" in args:
+            pid = args[args.index("-p") + 1]
+            text = (
+                f"next-server (v16.4.6) TRADING_MAX_STATE_ROOT={state_a}\n"
+                if pid == pids[f"{installer.LABEL_PREFIX}.web"]
+                else f"python TRADING_MAX_STATE_ROOT={state_a}\n"
+            )
+            return subprocess.CompletedProcess(args, 0, text, "")
+        if args[0] == "ps" and "-axo" in args:
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    if should_succeed:
+        installer.install(target_app, target_state)
+        assert len([call for call in mutations if call[1] == "bootstrap"]) == 3
+    else:
+        with pytest.raises(ValueError):
+            installer.install(target_app, target_state)
+        assert mutations == []
+        assert not log_root.exists()
+        for name, expected_bytes in original_plists.items():
+            assert (
+                agents / f"{installer.LABEL_PREFIX}.{name}.plist"
+            ).read_bytes() == expected_bytes
+        if not original_plists:
+            assert list(agents.iterdir()) == []

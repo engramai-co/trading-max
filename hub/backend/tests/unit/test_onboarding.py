@@ -299,3 +299,592 @@ def test_strict_setup_uses_a_temporary_session_and_revokes_on_failure():
         assert token == "synthetic-device"
         raise RuntimeError("setup failed")
     assert seen == [("POST", "/v1/device-sessions"), ("DELETE", "/v1/device-sessions/setup")]
+
+
+def _mock_httpx_client(monkeypatch: pytest.MonkeyPatch, handler) -> None:
+    real_client = httpx.Client
+
+    def make_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(onboarding.httpx, "Client", make_client)
+
+
+@pytest.mark.parametrize(
+    ("health_payload", "ready_payload", "web_status", "expected_reason"),
+    [
+        (
+            {"status": "degraded", "latestRunId": None, "worker": None, "web": None},
+            {"status": "not_ready", "latestRunId": None, "worker": None},
+            200,
+            "worker is not healthy",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "worker": {"healthy": False},
+                "web": {"buildId": "b1"},
+            },
+            {"status": "not_ready", "latestRunId": None, "worker": {"healthy": False}},
+            200,
+            "worker is not healthy",
+        ),
+        (
+            {"status": "degraded", "latestRunId": None, "worker": {"healthy": True}, "web": None},
+            {"status": "not_ready", "latestRunId": None, "worker": {"healthy": True}},
+            200,
+            "web runtime heartbeat is unavailable",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "worker": {"healthy": True},
+                "web": {"buildId": "b1"},
+            },
+            {
+                "status": "not_ready",
+                "latestRunId": None,
+                "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                "worker": {"healthy": True},
+            },
+            503,
+            "web UI returned HTTP 503",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "worker": {"healthy": True},
+                "web": {"buildId": "b1"},
+            },
+            {
+                "status": "not_ready",
+                "latestRunId": None,
+                "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                "worker": {"healthy": True},
+            },
+            307,
+            "web UI returned HTTP 307",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "bootstrapError": "RuntimeError: failed to open store",
+                "worker": {"healthy": True},
+                "web": {"buildId": "b1"},
+            },
+            {
+                "status": "not_ready",
+                "latestRunId": None,
+                "bootstrapError": "RuntimeError: failed to open store",
+                "worker": {"healthy": True},
+            },
+            200,
+            "API bootstrap error",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "bootstrapError": None,
+                "worker": {"healthy": True},
+                "web": {"buildId": "b1"},
+            },
+            {
+                "status": "not_ready",
+                "latestRunId": None,
+                "bootstrapError": "RuntimeError: synthetic-secret-bootstrap-error",
+                "worker": {"healthy": True},
+            },
+            200,
+            "API bootstrap error",
+        ),
+        (
+            {
+                "status": "degraded",
+                "latestRunId": None,
+                "worker": {"healthy": True},
+                "web": {"buildId": "b1"},
+            },
+            {
+                "status": "not_ready",
+                "latestRunId": None,
+                "worker": {"healthy": False},
+            },
+            200,
+            "worker is not healthy",
+        ),
+    ],
+)
+def test_wait_for_service_rejects_partial_or_degraded_startup(
+    monkeypatch: pytest.MonkeyPatch,
+    health_payload: dict[str, object],
+    ready_payload: dict[str, object],
+    web_status: int,
+    expected_reason: str,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(200, json=health_payload)
+        if request.url.path == "/ready":
+            return httpx.Response(200, json=ready_payload)
+        return httpx.Response(web_status, text="synthetic web")
+
+    _mock_httpx_client(monkeypatch, handler)
+    with pytest.raises(OnboardingError, match=expected_reason) as error:
+        onboarding._wait_for_service(timeout_seconds=0.05, poll_interval=0.0)
+    assert "RuntimeError" not in str(error.value)
+    assert "synthetic-secret" not in str(error.value)
+    assert "failed to open store" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("snapshot_ready", "broker_configured"),
+    [
+        (False, False),
+        (False, True),
+        (True, False),
+    ],
+)
+def test_service_onboarding_separates_running_services_from_first_sync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    snapshot_ready: bool,
+    broker_configured: bool,
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+        },
+    )
+    monkeypatch.setattr(
+        onboarding,
+        "configure_integrations",
+        lambda *_args, **_kwargs: broker_configured,
+    )
+    monkeypatch.setattr(onboarding, "install_macos_service", lambda _options: True)
+
+    @contextmanager
+    def fake_api(**_kwargs):
+        yield None
+
+    monkeypatch.setattr(onboarding, "temporary_api", fake_api)
+    opened: list[str] = []
+    monkeypatch.setattr(onboarding.webbrowser, "open", lambda url: opened.append(url) or True)
+
+    requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append((request.method, request.url.path))
+        if request.url.path == "/health":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ok" if snapshot_ready else "degraded",
+                    "latestRunId": "run-1" if snapshot_ready else None,
+                    "bootstrapError": None
+                    if snapshot_ready
+                    else onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                    "web": {"buildId": "synthetic-build"},
+                },
+            )
+        if request.url.path == "/ready":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "ready" if snapshot_ready else "not_ready",
+                    "latestRunId": "run-1" if snapshot_ready else None,
+                    "bootstrapError": None
+                    if snapshot_ready
+                    else onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                },
+            )
+        if request.url.path == "/v1/jobs/refresh":
+            return httpx.Response(200, json={"jobId": "job-1"})
+        if request.url.path == "/":
+            return httpx.Response(200, text="<html>synthetic</html>")
+        raise AssertionError(request.url)
+
+    _mock_httpx_client(monkeypatch, handler)
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "install", True)
+
+    assert onboarding.onboard(options, initialize=lambda _root: 0) == 0
+    output = capsys.readouterr().out
+    assert ("GET", "/health") in requests
+    assert ("GET", "/ready") in requests
+    assert ("GET", "/") in requests
+    assert "worker healthy" in output
+    assert f"web responding at {onboarding.WEB_URL}" in output
+    if snapshot_ready:
+        assert "snapshot ready (run-1)" in output
+        assert f"Trading Max available at {onboarding.WEB_URL}" in output
+        assert "Onboarding complete." in output
+        assert opened == [onboarding.WEB_URL]
+    else:
+        assert f"Trading Max available at {onboarding.WEB_URL}" not in output
+        assert "Onboarding complete." not in output
+        assert "follow progress from Health" not in output
+        assert opened == [f"{onboarding.WEB_URL}/settings?tab=accounts"]
+        assert f"{onboarding.WEB_URL}/settings?tab=accounts" in output
+        assert "confirm broker totals" in output
+        if broker_configured:
+            assert ("POST", "/v1/jobs/refresh") in requests
+            assert "first portfolio refresh queued" in output
+            assert "wait for the first sync" in output
+        else:
+            assert ("POST", "/v1/jobs/refresh") not in requests
+            assert "connect accounts, start the first sync" in output
+
+
+def test_service_onboarding_does_not_open_browser_when_only_api_responds(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+        },
+    )
+    monkeypatch.setattr(onboarding, "configure_integrations", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(onboarding, "install_macos_service", lambda _options: True)
+
+    @contextmanager
+    def fake_api(**_kwargs):
+        yield None
+
+    monkeypatch.setattr(onboarding, "temporary_api", fake_api)
+    opened: list[str] = []
+    monkeypatch.setattr(onboarding.webbrowser, "open", lambda url: opened.append(url) or True)
+    clock = [0.0]
+    monkeypatch.setattr(onboarding.time, "monotonic", lambda: clock[0])
+
+    def advance(_seconds: float) -> None:
+        clock[0] += 30.0
+
+    monkeypatch.setattr(onboarding.time, "sleep", advance)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/health":
+            return httpx.Response(
+                200,
+                json={"status": "degraded", "latestRunId": None, "worker": None, "web": None},
+            )
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    _mock_httpx_client(monkeypatch, handler)
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "install", True)
+
+    with pytest.raises(OnboardingError, match="worker is not healthy"):
+        onboarding.onboard(options, initialize=lambda _root: 0)
+    output = capsys.readouterr().out
+    assert "Trading Max available" not in output
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    ("bootstrap", "expected"),
+    [
+        ({}, onboarding.WEB_URL),
+        ({"TRADING_MAX_WEB_PORT": ""}, onboarding.WEB_URL),
+        ({"TRADING_MAX_WEB_PORT": "   "}, onboarding.WEB_URL),
+        ({"TRADING_MAX_WEB_PORT": "3791"}, "http://127.0.0.1:3791"),
+        ({"TRADING_MAX_WEB_PORT": " 3791 "}, "http://127.0.0.1:3791"),
+        ({"TRADING_MAX_WEB_PORT": "1"}, "http://127.0.0.1:1"),
+        ({"TRADING_MAX_WEB_PORT": "65535"}, "http://127.0.0.1:65535"),
+    ],
+)
+def test_resolve_web_url_uses_loopback_bootstrap_port(
+    bootstrap: dict[str, str],
+    expected: str,
+) -> None:
+    assert onboarding._resolve_web_url(bootstrap) == expected
+
+
+@pytest.mark.parametrize(
+    "raw_port",
+    [
+        "0",
+        "65536",
+        "-1",
+        "abc",
+        "http://evil.example:3791",
+        "127.0.0.1:3791",
+        "3791/path",
+        "synthetic-secret-port",
+        "٣٧٩١",
+    ],
+)
+def test_resolve_web_url_rejects_invalid_port_without_echoing_value(raw_port: str) -> None:
+    with pytest.raises(
+        OnboardingError,
+        match="TRADING_MAX_WEB_PORT must be an integer between 1 and 65535",
+    ) as error:
+        onboarding._resolve_web_url({"TRADING_MAX_WEB_PORT": raw_port})
+    assert raw_port not in str(error.value)
+
+
+def test_onboard_rejects_invalid_web_port_before_service_install(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+            "TRADING_MAX_WEB_PORT": "http://evil.example:3791",
+        },
+    )
+    monkeypatch.setattr(
+        onboarding,
+        "install_macos_service",
+        lambda _options: pytest.fail("service installer must not run with invalid web port"),
+    )
+    monkeypatch.setattr(
+        onboarding.webbrowser,
+        "open",
+        lambda _url: pytest.fail("browser must not open with invalid web port"),
+    )
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "install", True)
+
+    with pytest.raises(
+        OnboardingError,
+        match="TRADING_MAX_WEB_PORT must be an integer between 1 and 65535",
+    ) as error:
+        onboarding.onboard(options, initialize=lambda _root: 0)
+    assert "evil.example" not in str(error.value)
+
+
+def test_service_onboarding_uses_configured_web_port_when_default_port_is_missing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    web_url = "http://127.0.0.1:3791"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+            "TRADING_MAX_WEB_PORT": "3791",
+        },
+    )
+    monkeypatch.setattr(onboarding, "configure_integrations", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(onboarding, "install_macos_service", lambda _options: True)
+
+    @contextmanager
+    def fake_api(**_kwargs):
+        yield None
+
+    monkeypatch.setattr(onboarding, "temporary_api", fake_api)
+    opened: list[str] = []
+    monkeypatch.setattr(onboarding.webbrowser, "open", lambda url: opened.append(url) or True)
+    requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requests.append((request.method, url))
+        if request.url.port == 3413:
+            raise httpx.ConnectError("default port is unavailable")
+        if url == f"{onboarding.API_URL}/health":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "degraded",
+                    "latestRunId": None,
+                    "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                    "web": {"buildId": "synthetic-build"},
+                },
+            )
+        if url == f"{onboarding.API_URL}/ready":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "not_ready",
+                    "latestRunId": None,
+                    "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                },
+            )
+        if url == f"{web_url}/":
+            return httpx.Response(200, text="<html>synthetic web</html>")
+        if url == f"{onboarding.API_URL}/v1/jobs/refresh":
+            return httpx.Response(200, json={"jobId": "job-1"})
+        raise AssertionError(f"unexpected request: {url}")
+
+    _mock_httpx_client(monkeypatch, handler)
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "install", True)
+
+    assert onboarding.onboard(options, initialize=lambda _root: 0) == 0
+    output = capsys.readouterr().out
+    assert ("GET", f"{web_url}/") in requests
+    assert all(":3413" not in url for _method, url in requests)
+    assert requests.count(("POST", f"{onboarding.API_URL}/v1/jobs/refresh")) == 1
+    assert f"web responding at {web_url}" in output
+    assert f"{web_url}/settings?tab=accounts" in output
+    assert onboarding.WEB_URL not in output
+    assert "first portfolio refresh queued" in output
+    assert opened == [f"{web_url}/settings?tab=accounts"]
+
+
+def test_service_onboarding_rejects_failing_configured_web_port_despite_healthy_default_port(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    web_url = "http://127.0.0.1:3791"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+            "TRADING_MAX_WEB_PORT": "3791",
+        },
+    )
+    monkeypatch.setattr(onboarding, "configure_integrations", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(onboarding, "install_macos_service", lambda _options: True)
+
+    @contextmanager
+    def fake_api(**_kwargs):
+        yield None
+
+    monkeypatch.setattr(onboarding, "temporary_api", fake_api)
+    opened: list[str] = []
+    monkeypatch.setattr(onboarding.webbrowser, "open", lambda url: opened.append(url) or True)
+    clock = [0.0]
+    monkeypatch.setattr(onboarding.time, "monotonic", lambda: clock[0])
+
+    def advance(_seconds: float) -> None:
+        clock[0] += 30.0
+
+    monkeypatch.setattr(onboarding.time, "sleep", advance)
+    requests: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requests.append((request.method, url))
+        if request.url.port == 3413:
+            return httpx.Response(200, text="<html>unrelated app</html>")
+        if url == f"{onboarding.API_URL}/health":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "degraded",
+                    "latestRunId": None,
+                    "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                    "web": {"buildId": "synthetic-build"},
+                },
+            )
+        if url == f"{onboarding.API_URL}/ready":
+            return httpx.Response(
+                200,
+                json={
+                    "status": "not_ready",
+                    "latestRunId": None,
+                    "bootstrapError": onboarding._EMPTY_STORE_BOOTSTRAP_ERROR,
+                    "worker": {"healthy": True},
+                },
+            )
+        if url == f"{web_url}/":
+            return httpx.Response(503, text="unavailable")
+        raise AssertionError(f"unexpected request: {url}")
+
+    _mock_httpx_client(monkeypatch, handler)
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "install", True)
+
+    with pytest.raises(OnboardingError, match="web UI returned HTTP 503"):
+        onboarding.onboard(options, initialize=lambda _root: 0)
+    output = capsys.readouterr().out
+    assert ("GET", f"{web_url}/") in requests
+    assert all(":3413" not in url for _method, url in requests)
+    assert all(path != f"{onboarding.API_URL}/v1/jobs/refresh" for _method, path in requests)
+    assert "web responding" not in output
+    assert "Trading Max available" not in output
+    assert onboarding.WEB_URL not in output
+    assert opened == []
+
+
+def test_foreground_onboarding_displays_configured_web_port(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app_root = tmp_path / "checkout"
+    build = app_root / "apps" / "web" / ".next"
+    build.mkdir(parents=True)
+    (build / "BUILD_ID").write_text("synthetic-build", encoding="utf-8")
+    state_root = tmp_path / "state"
+    monkeypatch.setattr(onboarding, "preflight", lambda _root: None)
+    monkeypatch.setattr(
+        onboarding,
+        "_load_bootstrap",
+        lambda _path: {
+            "TRADING_MAX_API_TOKEN": "synthetic-secret",
+            "PORTFOLIO_BACKEND_TOKEN": "synthetic-secret",
+            "TRADING_MAX_WEB_PORT": "3791",
+        },
+    )
+    monkeypatch.setattr(onboarding, "configure_integrations", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(onboarding, "install_macos_service", lambda _options: False)
+
+    @contextmanager
+    def fake_api(**_kwargs):
+        yield None
+
+    monkeypatch.setattr(onboarding, "temporary_api", fake_api)
+    options = onboarding.OnboardingOptions(app_root, state_root, False, False, "skip", False)
+
+    assert onboarding.onboard(options, initialize=lambda _root: 0) == 0
+    output = capsys.readouterr().out
+    assert "http://127.0.0.1:3791" in output
+    assert "http://127.0.0.1:3791/settings" in output
+    assert onboarding.WEB_URL not in output

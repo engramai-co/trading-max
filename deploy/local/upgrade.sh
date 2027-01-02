@@ -3095,6 +3095,7 @@ verify_launch_agents_ownership() {
   "$py" - "$agents_dir" "$LABEL_PREFIX" "$APP_ROOT" "$expected_sr" "$expected_mode" "$LAUNCHCTL" "$uid" "$default_sr" <<'PY'
 from __future__ import annotations
 
+import os
 import plistlib
 import re
 import shutil
@@ -3135,6 +3136,100 @@ def _plist_program_script(prog_args: list[object]) -> Path | None:
                 return Path(arg.strip()).expanduser().resolve(strict=False)
         return None
     return Path(first).expanduser().resolve(strict=False)
+
+
+def _allowed_web_standalone_dir(app_root: Path) -> Path | None:
+    current = app_root
+    for part in ("apps", "web", ".next", "standalone"):
+        current = current / part
+        if current.is_symlink():
+            return None
+    resolved = current.resolve(strict=False)
+    if app_root not in resolved.parents:
+        return None
+    return resolved
+
+
+def _is_node_exe(exe: str, expected_node: str | None = None) -> bool:
+    if not exe:
+        return False
+    if expected_node:
+        exp = Path(expected_node).expanduser()
+        if exe == expected_node or exe == str(exp) or (exe == "node" and exp.name == "node"):
+            return True
+        if exe.startswith("/"):
+            cand = Path(exe)
+            try:
+                return (
+                    cand.is_file()
+                    and os.access(cand, os.X_OK)
+                    and cand.resolve(strict=False) == exp.resolve(strict=False)
+                )
+            except OSError:
+                return False
+        return False
+    if exe == "node":
+        return True
+    if not exe.startswith("/") or Path(exe).name != "node":
+        return False
+    if not any(ch.isspace() for ch in exe):
+        return True
+    cand = Path(exe)
+    try:
+        return cand.is_file() and os.access(cand, os.X_OK)
+    except OSError:
+        return False
+
+
+def _web_server_root(
+    raw_args: str,
+    *,
+    expected_node: str | None = None,
+    allow_trailing: bool = False,
+) -> Path | None:
+    text = raw_args.strip()
+    suffix = r"(?:\s|$)" if allow_trailing else r"$"
+    match = re.search(rf"/apps/web/\.next/standalone/server\.js{suffix}", text)
+    if not match:
+        return None
+    before = text[: match.start()]
+    for sep in re.finditer(r"\s+(?=/)", before):
+        exe = before[: sep.start()].rstrip()
+        if _is_node_exe(exe, expected_node):
+            return Path(before[sep.end() :])
+    return None
+
+
+def _is_web_standalone_process(
+    pargs: str,
+    app_root: Path,
+    standalone_dir: Path,
+    expected_node: str | None = None,
+) -> bool:
+    text = pargs.strip()
+    if not text:
+        return False
+    server_js = standalone_dir / "server.js"
+    if server_js.is_symlink():
+        return False
+    if re.fullmatch(
+        r"next-server(?:\s+\(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\))?",
+        text,
+    ):
+        return True
+    root = _web_server_root(text, expected_node=expected_node)
+    if root is None:
+        return False
+    cand = str(root / "apps" / "web" / ".next" / "standalone" / "server.js")
+    return cand in {
+        str(server_js),
+        str(app_root / "apps" / "web" / ".next" / "standalone" / "server.js"),
+    }
+
+
+def _checkout_from_web_server(raw_args: str) -> Path | None:
+    root = _web_server_root(raw_args, allow_trailing=True)
+    return root.expanduser().resolve(strict=False) if root is not None else None
 
 
 def _checkout_from_script(raw_path: str) -> Path | None:
@@ -3190,6 +3285,25 @@ def _proc_args(pid: str) -> str:
     return res.stdout.strip() if res.returncode == 0 else ""
 
 
+_LAUNCHCTL_ENV_BLOCK = re.compile(r"(?ms)^([ \t]*)((?:[a-z]+ )?environment) = \{[ \t]*\n(.*?)^\1\}")
+
+
+def _launchctl_env_value(stdout: str, key: str) -> str | None:
+    blocks: dict[str, str] = {}
+    for match in _LAUNCHCTL_ENV_BLOCK.finditer(stdout):
+        blocks.setdefault(match.group(2), match.group(3))
+    ordered = [blocks.pop("environment", None), *blocks.values()]
+    pattern = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=>[ \t]*(.+?)[ \t]*$")
+    for block in ordered:
+        if block is None:
+            continue
+        found = pattern.search(block)
+        if found:
+            value = found.group(1).strip().strip('"')
+            return value or None
+    return None
+
+
 def _proc_env_state_root(pid: str) -> str:
     res = subprocess.run(
         ["ps", "eww", "-p", pid, "-o", "command="],
@@ -3228,6 +3342,7 @@ for name in ("api", "worker", "web", "backup"):
     plist_path = agents_dir / f"{label}.plist"
     is_legacy = name == "backup"
     plist_verified = False
+    plist_node: str | None = None
 
     if plist_path.exists() or plist_path.is_symlink():
         if plist_path.is_symlink() or not plist_path.is_file():
@@ -3251,38 +3366,41 @@ for name in ("api", "worker", "web", "backup"):
                     raise SystemExit(
                         f"installed LaunchAgent {plist_path.name} belongs to another checkout ({wd_resolved} != {app_root})"
                     )
-            prog_args = payload.get("ProgramArguments") or []
-            if isinstance(prog_args, list) and prog_args and isinstance(prog_args[0], str):
-                prog_script = _plist_program_script(prog_args)
-                if not is_legacy:
-                    expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(strict=False)
-                    if prog_script != expected_script:
-                        raise SystemExit(
-                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({prog_script} != {expected_script})"
-                        )
-                elif prog_script is not None and prog_script not in allowed_script_paths:
-                    script_co = _checkout_from_script(str(prog_script))
-                    if script_co is not None and script_co != app_root:
-                        raise SystemExit(
-                            f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
-                        )
+            prog_args = payload.get("ProgramArguments")
+            prog_script = _plist_program_script(prog_args) if isinstance(prog_args, list) else None
+            if not is_legacy:
+                expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(strict=False)
+                if prog_script != expected_script:
+                    raise SystemExit(
+                        f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({prog_script} != {expected_script})"
+                    )
+            elif prog_script is not None and prog_script not in allowed_script_paths:
+                script_co = _checkout_from_script(str(prog_script))
+                if script_co is not None and script_co != app_root:
+                    raise SystemExit(
+                        f"installed LaunchAgent {plist_path.name} program belongs to another checkout ({script_co} != {app_root})"
+                    )
             if not is_legacy and rec_mode == "foreground":
                 raise SystemExit(
                     f"installed LaunchAgent {plist_path.name} conflicts with foreground upgrade journal"
                 )
             env = payload.get("EnvironmentVariables") or {}
-            if isinstance(env, dict) and rec_sr is not None:
-                sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
-                if isinstance(sr, str) and sr.strip():
-                    sr_resolved = Path(sr).expanduser().resolve(strict=False)
-                    if sr_resolved != rec_sr:
+            if isinstance(env, dict):
+                raw_node = env.get("TRADING_MAX_NODE_BINARY")
+                if isinstance(raw_node, str) and raw_node.strip():
+                    plist_node = raw_node.strip()
+                if rec_sr is not None:
+                    sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
+                    if isinstance(sr, str) and sr.strip():
+                        sr_resolved = Path(sr).expanduser().resolve(strict=False)
+                        if sr_resolved != rec_sr:
+                            raise SystemExit(
+                                f"installed LaunchAgent {plist_path.name} state root {sr_resolved} conflicts with expected state root {rec_sr}"
+                            )
+                    elif not is_legacy and rec_sr != default_sr:
                         raise SystemExit(
-                            f"installed LaunchAgent {plist_path.name} state root {sr_resolved} conflicts with expected state root {rec_sr}"
+                            f"installed LaunchAgent {plist_path.name} has no TRADING_MAX_STATE_ROOT and conflicts with state root {rec_sr}"
                         )
-                elif not is_legacy and rec_sr != default_sr:
-                    raise SystemExit(
-                        f"installed LaunchAgent {plist_path.name} has no TRADING_MAX_STATE_ROOT and conflicts with state root {rec_sr}"
-                    )
             plist_verified = True
 
     target = f"gui/{uid}/{label}"
@@ -3297,23 +3415,60 @@ for name in ("api", "worker", "web", "backup"):
         raise SystemExit(f"loaded LaunchAgent {label} conflicts with foreground upgrade journal")
 
     stdout = pr.stdout
+    expected_node = _launchctl_env_value(stdout, "TRADING_MAX_NODE_BINARY") or plist_node
+    job_verified_app = False
     m_wd = re.search(r"(?m)^\s*working directory\s*=\s*(.+?)\s*$", stdout)
     if m_wd:
         wd_val = m_wd.group(1).strip().strip('"')
-        if wd_val and Path(wd_val).expanduser().resolve(strict=False) != app_root:
-            raise SystemExit(
-                f"loaded LaunchAgent {label} belongs to another checkout ({wd_val} != {app_root})"
-            )
+        if wd_val:
+            if Path(wd_val).expanduser().resolve(strict=False) != app_root:
+                raise SystemExit(
+                    f"loaded LaunchAgent {label} belongs to another checkout ({wd_val} != {app_root})"
+                )
+            job_verified_app = True
     m_prog = re.search(r"(?m)^\s*program\s*=\s*(.+?)\s*$", stdout)
     if m_prog:
         prog_val = m_prog.group(1).strip().strip('"')
-        prog_res = Path(prog_val).expanduser().resolve(strict=False) if prog_val else None
-        if prog_res not in allowed_script_paths:
+        if prog_val:
+            prog_res = Path(prog_val).expanduser().resolve(strict=False)
             prog_co = _checkout_from_script(prog_val)
-            if prog_co is not None and prog_co != app_root:
-                raise SystemExit(
-                    f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
+            if prog_co is not None:
+                if prog_co != app_root:
+                    raise SystemExit(
+                        f"loaded LaunchAgent {label} belongs to another checkout ({prog_co} != {app_root})"
+                    )
+                job_verified_app = True
+            if not is_legacy:
+                expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(strict=False)
+                m_script = re.search(
+                    r"/deploy/local/(start|run-api|run-worker|run-web)\.sh(?:\s|$)",
+                    prog_val,
                 )
+                if m_script and m_script.group(1) != f"run-{name}":
+                    raise SystemExit(
+                        f"loaded LaunchAgent {label} program belongs to another service ({prog_val} != {expected_script})"
+                    )
+                if prog_res == expected_script:
+                    job_verified_app = True
+                elif not (
+                    Path(prog_val).name in {"sh", "bash", "zsh", "dash", "ash", "env"}
+                    or (m_script is not None and prog_co == app_root)
+                ):
+                    raise SystemExit(
+                        f"loaded LaunchAgent {label} belongs to another checkout ({prog_val} != {expected_script})"
+                    )
+            elif prog_res not in allowed_script_paths and prog_co == app_root:
+                job_verified_app = True
+    job_verified_sr = False
+    env_val = _launchctl_env_value(stdout, "TRADING_MAX_STATE_ROOT") or _launchctl_env_value(
+        stdout, "TRADING_MAX_DATA_ROOT"
+    )
+    if env_val and rec_sr is not None:
+        if Path(env_val).expanduser().resolve(strict=False) != rec_sr:
+            raise SystemExit(
+                f"loaded LaunchAgent {label} serves another state root ({env_val} != {rec_sr})"
+            )
+        job_verified_sr = True
     m_path = re.search(r"(?m)^\s*path\s*=\s*(.+?)\s*$", stdout)
     if m_path:
         loaded_plist = Path(m_path.group(1).strip().strip('"')).expanduser().resolve(strict=False)
@@ -3328,6 +3483,17 @@ for name in ("api", "worker", "web", "backup"):
                     raise SystemExit(
                         f"loaded LaunchAgent {label} ({loaded_plist}) belongs to another checkout ({lwd} != {app_root})"
                     )
+                lenv = lpl.get("EnvironmentVariables") if isinstance(lpl, dict) else None
+                if isinstance(lenv, dict) and rec_sr is not None:
+                    lsr = lenv.get("TRADING_MAX_STATE_ROOT") or lenv.get("TRADING_MAX_DATA_ROOT")
+                    if (
+                        isinstance(lsr, str)
+                        and lsr.strip()
+                        and Path(lsr).expanduser().resolve(strict=False) != rec_sr
+                    ):
+                        raise SystemExit(
+                            f"loaded LaunchAgent {label} ({loaded_plist}) state root {lsr} conflicts with expected state root {rec_sr}"
+                        )
             else:
                 raise SystemExit(
                     f"loaded LaunchAgent {label} uses unrecognized plist path {loaded_plist}"
@@ -3339,20 +3505,33 @@ for name in ("api", "worker", "web", "backup"):
     if m_pid:
         pid = m_pid.group(1)
         cwd = _proc_cwd(pid)
+        pargs = _proc_args(pid)
         if cwd:
-            if Path(cwd).resolve(strict=False) != app_root:
+            cwd_resolved = Path(cwd).resolve(strict=False)
+            standalone_dir = _allowed_web_standalone_dir(app_root) if name == "web" else None
+            if cwd_resolved == app_root:
+                pid_verified_app = True
+            elif (
+                standalone_dir is not None
+                and (plist_verified or job_verified_app)
+                and cwd_resolved == standalone_dir
+                and _is_web_standalone_process(pargs, app_root, standalone_dir, expected_node)
+            ):
+                pid_verified_app = True
+            else:
                 raise SystemExit(
                     f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout ({cwd} != {app_root})"
                 )
-            pid_verified_app = True
-        pargs = _proc_args(pid)
         arg_co = _checkout_from_script(pargs)
-        if arg_co is not None:
-            if arg_co != app_root:
-                raise SystemExit(
-                    f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout ({arg_co} != {app_root})"
-                )
-            pid_verified_app = True
+        if arg_co is not None and arg_co != app_root:
+            raise SystemExit(
+                f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout ({arg_co} != {app_root})"
+            )
+        arg_web_co = _checkout_from_web_server(pargs)
+        if arg_web_co is not None and (arg_web_co != app_root or name != "web"):
+            raise SystemExit(
+                f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout ({arg_web_co} != {app_root})"
+            )
         env_sr = _proc_env_state_root(pid)
         if not env_sr:
             for cpid in _child_pids(pid):
@@ -3367,8 +3546,8 @@ for name in ("api", "worker", "web", "backup"):
             pid_verified_sr = True
 
     if not plist_verified:
-        sr_ok = (rec_sr is None) or pid_verified_sr or (rec_sr == default_sr)
-        if not (pid_verified_app and sr_ok):
+        sr_ok = (rec_sr is None) or job_verified_sr or pid_verified_sr or (rec_sr == default_sr)
+        if not ((job_verified_app or pid_verified_app) and sr_ok):
             raise SystemExit(
                 f"loaded LaunchAgent {label} has no plist on disk and cannot be verified to belong to checkout {app_root}"
             )
