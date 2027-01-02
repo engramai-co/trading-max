@@ -59,7 +59,7 @@ struct Holdings: View {
                 }
             }
         }
-        .searchable(text: $search, prompt: "Name or ticker")
+        .searchable(text: $search)
         .navigationTitle("Holdings")
     }
 }

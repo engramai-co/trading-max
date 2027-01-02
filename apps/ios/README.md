@@ -94,8 +94,10 @@ the sample marker, portfolio total, signed index changes, ticker search
 and expanded cost. It verifies that closing the sample returns to the
 welcome screen and removes the holding. Reopening must reset the selected
 tab, search and expanded cost. On iOS 17 or later, XCTest also audits
-descriptions, traits, clipped text and Dynamic Type on the three sample
-tabs. Verify reading order separately on a device. Tag builds skip this test.
+descriptions, traits and clipped text on all three sample tabs. A separate
+test relaunches the app at four Dynamic Type sizes through the largest
+accessibility setting and checks that the measured text grows on each tab.
+Verify reading order separately on a device. Tag builds skip these tests.
 
 ## Device acceptance
 

@@ -3,7 +3,7 @@ import XCTest
 final class SamplePortfolioTests: XCTestCase {
     @MainActor
     func testExploreWithoutConnecting() throws {
-        continueAfterFailure = true
+        continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
         app.launch()
@@ -34,21 +34,18 @@ final class SamplePortfolioTests: XCTestCase {
             XCTAssertFalse(connect.exists)
         }
 
-        func auditScreen(_ tab: String) throws {
+        func auditScreen() throws {
             if #available(iOS 17.0, *) {
-                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .textClipped, .dynamicType]) { issue in
-                    print("RESULT-AUDIT tab=\(tab) control=\(issue.element?.label ?? "unknown") problem=\(issue.compactDescription) details=\(issue.detailedDescription)")
-                    return false
-                }
+                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .textClipped])
             }
         }
 
         checkSample("Portfolio value", "£10,000.00")
-        try auditScreen("overview")
+        try auditScreen()
         app.tabBars.buttons["Markets"].tap()
         checkSample("Sample 100", "+1.25%")
         checkSample("Sample Volatility", "-0.50 pts")
-        try auditScreen("markets")
+        try auditScreen()
 
         app.tabBars.buttons["Holdings"].tap()
         checkSample("Juniper Rail", "£6,000.00")
@@ -84,36 +81,47 @@ final class SamplePortfolioTests: XCTestCase {
         checkSample("Juniper Rail", "£6,000.00")
         XCTAssertTrue(willow.waitForExistence(timeout: 5))
         XCTAssertFalse(cost.exists)
-        try auditScreen("holdings")
+        try auditScreen()
         app.buttons["Done"].tap()
         XCTAssertTrue(explore.waitForExistence(timeout: 5))
         XCTAssertFalse(marker.exists)
     }
 
     @MainActor
-    func testSampleSizes() {
+    func testSampleTextGrowsWithDynamicType() {
+        continueAfterFailure = false
         let app = XCUIApplication()
-        for category in ["L", "XXXL", "AccessibilityL", "AccessibilityXXXL"] {
-            app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + category]
+        var heights: [String: CGFloat] = [:]
+
+        func checkGrowth(_ label: String) {
+            let text = app.staticTexts[label].firstMatch
+            if !text.exists { app.swipeUp() }
+            XCTAssertTrue(text.waitForExistence(timeout: 5), label)
+            let height = text.frame.height
+            XCTAssertGreaterThan(height, heights[label] ?? 0, label)
+            heights[label] = height
+        }
+
+        for size in ["L", "XXXL", "AccessibilityL", "AccessibilityXXXL"] {
+            app.launchArguments = [
+                "-AppleLanguages", "(en)", "-AppleLocale", "en_GB",
+                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory" + size,
+            ]
             app.launch()
             let explore = app.buttons["Explore sample portfolio"]
-            guard explore.waitForExistence(timeout: 12) else {
-                XCTFail("Sample missing")
-                return
-            }
+            XCTAssertTrue(explore.waitForExistence(timeout: 10))
             explore.tap()
-            XCTAssertTrue(app.staticTexts["Sample data"].waitForExistence(timeout: 6))
-            print("RESULT-SCREEN category=\(category) area=\(app.frame)")
-            for item in app.staticTexts.allElementsBoundByIndex {
-                print("RESULT-SIZE category=\(category) label=\(item.label) area=\(item.frame)")
-            }
-            let heading = app.staticTexts["Profit and loss"]
-            if !heading.isHittable {
-                app.swipeUp()
-            }
-            if heading.exists {
-                print("RESULT-HEADING category=\(category) area=\(heading.frame) visible=\(heading.isHittable)")
-            }
+            XCTAssertTrue(app.staticTexts["Sample data"].waitForExistence(timeout: 5))
+            checkGrowth("Portfolio value")
+            checkGrowth("Profit and loss")
+            app.tabBars.buttons["Markets"].tap()
+            checkGrowth("Sample 100")
+            checkGrowth("+1.25%")
+            checkGrowth("2,500.00")
+            app.tabBars.buttons["Holdings"].tap()
+            checkGrowth("Juniper Rail")
+            checkGrowth("JNR · A")
+            checkGrowth("£6,000.00")
             app.terminate()
         }
     }
