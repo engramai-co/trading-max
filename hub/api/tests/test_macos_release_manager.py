@@ -277,9 +277,15 @@ def runtime_package(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("fault", ["runtime", "inventory", "release", "smoke"])
-def test_runtime_manifest_rehearses_rejection_and_rollback(runtime_package, monkeypatch, fault):
-    host, tag, release, runtime, inventory = runtime_package
-    approved = runtime_manifest.candidate_manifest(runtime.parent, tag, host.target, release)
+def test_runtime_manifest_rehearses_rejection_and_rollback(
+    runtime_package, tmp_path, monkeypatch, fault
+):
+    builder, tag, release, runtime, inventory = runtime_package
+    approved = runtime_manifest.candidate_manifest(runtime.parent, tag, builder.target, release)
+    host = SimulatedHost(tmp_path / "Receiving Mac", failure="smoke")
+    database = host.state / "trading_max.db"
+    original = database.stat()
+    checked = []
     if fault == "release":
         release["id"] += 1
     elif fault in {"runtime", "inventory"}:
@@ -290,19 +296,32 @@ def test_runtime_manifest_rehearses_rejection_and_rollback(runtime_package, monk
         runtime_manifest.candidate_manifest(
             runtime.parent, tag, host.target, release, expected=approved
         )
-        SimulatedHost.build(host)
+        with tarfile.open(runtime, "r:gz") as archive:
+            archive.extractall(host.candidate, filter="data")
+        host.check("unpack")
+
+    def checked_smoke():
+        checked.append(host.app.resolve(strict=True))
+        assert os.path.samestat(original, database.stat())
+        if checked[-1] == host.candidate:
+            assert json.loads((host.app / ".build-info.json").read_bytes()) == builder.build_info
+            assert (host.app / ".venv/bin/python").read_bytes() == b"synthetic runtime"
+        SimulatedHost.smoke(host)
 
     monkeypatch.setattr(host, "build", checked_build)
+    monkeypatch.setattr(host, "smoke", checked_smoke)
     if fault == "smoke":
         with pytest.raises(RuntimeError, match="simulated smoke"):
             host.execute()
+        assert checked == [host.candidate, host.previous]
         assert host.app.resolve() == host.previous
-        assert host.events.count("build") == 1
+        assert host.events.count("unpack") == 1
         assert json.loads(host.record.read_text())["phase"] == "rolled-back"
     else:
         with pytest.raises(ValueError, match="manifest mismatch"):
             host.execute()
         assert not host.events
+        assert not any(host.candidate.iterdir())
         assert json.loads(host.record.read_text())["phase"] == "failed-before-cutover"
     assert host.running
     assert (host.app / "build").read_text() == "old installed runtime"

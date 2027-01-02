@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from threading import Event
+from types import SimpleNamespace
 
 from trading_max_api.dashboard_models import ResearchPriceSeries
 from trading_max_api.research_prices import SecurityPriceHistory
@@ -111,20 +112,25 @@ def test_short_preview_cannot_poison_full_history_or_indicator_values(tmp_path, 
             periods.append(kwargs["period"])
             return frame.tail(126).copy() if kwargs["period"] == "6mo" else frame.copy()
 
-        def get_history_metadata(self):
-            return {
+        _price_history = SimpleNamespace(
+            _history_metadata={
                 "currency": "USD",
                 "exchangeTimezoneName": "America/New_York",
                 "exchangeName": "NYQ",
                 "mic": "XNYS",
             }
+        )
+
+        def get_history_metadata(self):
+            return {"currency": "GBp", "exchangeName": "LSE"}
 
     monkeypatch.setattr(research_prices.yf, "Ticker", lambda ticker: Provider())
     cache = SecurityPriceHistory(tmp_path)
     preview = cache.get("TEST", "1d", preview=True)
     full = cache.get("TEST", "1d")
     assert len(preview.points) == 126 and len(full.points) == 300
-    assert preview.points[-1].close == full.points[-1].close
+    assert preview.points[-1].close == full.points[-1].close == frame["Close"].iloc[-1]
+    assert full.currency == "USD"
     assert preview.points[-1].sma200 is None
     assert full.points[-1].sma200 is not None
     assert cache.get("TEST", "1d").points == full.points

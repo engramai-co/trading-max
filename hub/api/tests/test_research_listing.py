@@ -170,10 +170,7 @@ def test_live_route_requires_independent_listing_evidence(bound, monkeypatch, pr
     )
     proxy = SimpleNamespace(
         history=lambda **kw: frame,
-        get_history_metadata=lambda: {
-            "currency": "USD",
-            **provider_identity,
-        },
+        _price_history=SimpleNamespace(_history_metadata={"currency": "USD", **provider_identity}),
     )
     monkeypatch.setattr(research_prices.yf, "Ticker", lambda ticker: proxy)
     response = TestClient(app).get("/v1/research/TEST.L/prices?interval=60m")

@@ -118,7 +118,7 @@ test.describe("model connection setup", () => {
     await chatgpt.click();
     await dialog.getByRole("button", { name: /使用 ChatGPT 登录|Sign in with ChatGPT/ }).click();
     await expect(dialog.getByText("TEST-1234", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("link", { name: /打开 OpenAI 授权|Open OpenAI authorization/ })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
+    await expect(dialog.getByRole("link", { name: /打开 OpenAI 授权|Open OpenAI authorisation/ })).toHaveAttribute("href", "https://auth.openai.com/codex/device");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     const announcement = dialog.locator("[data-oauth-status]");
     await expect(announcement).toHaveText(/授权码已生成|authorisation code is ready/);

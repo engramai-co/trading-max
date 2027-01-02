@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -270,6 +270,36 @@ def price_series(
     return points
 
 
+def history_response_metadata(security: yf.Ticker) -> dict[str, Any]:
+    return getattr(getattr(security, "_price_history", None), "_history_metadata", None) or {}
+
+
+def normalize_history_units(
+    security: yf.Ticker, frame: pd.DataFrame, currency: str, divisor: int, interval: str = "1d"
+) -> None:
+    if divisor != 1:
+        frame[["Open", "High", "Low", "Close"]] /= divisor
+    if "Dividends" not in frame:
+        return
+    amounts = frame["Dividends"]
+    frame["Dividends"] = amounts / divisor
+    events = getattr(getattr(security, "_price_history", None), "_dividends", None)
+    if not isinstance(events, pd.DataFrame) or "currency" not in events:
+        return
+    days = events.index.date
+    period = timedelta(days=7 if interval == "1wk" else 1)
+    for stamp, amount in amounts[amounts.notna() & amounts.ne(0)].items():
+        day = stamp.date()
+        matches = events[(days >= day) & (days < day + period)]
+        if len(matches) != 1 or matches.iloc[0]["Dividends"] != amount:
+            frame.at[stamp, "Dividends"] = np.nan
+            continue
+        unit = matches.iloc[0]["currency"]
+        if isinstance(unit, str) and unit.strip():
+            major, scale = major_quote_unit(unit)
+            frame.at[stamp, "Dividends"] = amount / scale if major == currency else np.nan
+
+
 def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.DataFrame:
     """Fetch adjusted daily OHLCV and reject incomplete history loudly."""
 
@@ -283,7 +313,7 @@ def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.Da
         raise MarketDataError(f"{ticker}: OHLCV response missing {missing}")
     frame = frame[required + [c for c in ("Dividends", "Stock Splits") if c in frame]].copy()
     frame = frame[~frame.index.duplicated(keep="last")]
-    metadata = security.get_history_metadata() or {}
+    metadata = history_response_metadata(security)
     published = str(metadata.get("symbol") or ticker).upper()
     if (
         published != ticker.upper()
@@ -292,6 +322,8 @@ def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.Da
         raise MarketDataError("price provider returned conflicting listing evidence")
     quote_currency = str(metadata.get("currency") or "")
     currency, divisor = major_quote_unit(quote_currency)
+    if not currency:
+        raise MarketDataError(f"{ticker}: missing price currency")
     frame.attrs["ticker"] = ticker
     frame.attrs["provider_venue"] = yahoo_venue_metadata(metadata)
     frame.attrs["market_segment"] = metadata.get("marketSegment")
@@ -301,10 +333,7 @@ def history(ticker: str, period: str = "3y", *, minimum_rows: int = 65) -> pd.Da
     frame.attrs["timezone"] = str(metadata.get("exchangeTimezoneName") or "")
     frame.attrs["currency"] = currency
     frame.attrs["asset_type"] = str(metadata.get("instrumentType") or "")
-    if divisor != 1:
-        frame[["Open", "High", "Low", "Close"]] /= divisor
-        if "Dividends" in frame:
-            frame["Dividends"] /= divisor
+    normalize_history_units(security, frame, currency, divisor)
     frame = frame.dropna(subset=["Open", "High", "Low", "Close"])
     if len(frame) < minimum_rows:
         raise MarketDataError(

@@ -1359,7 +1359,7 @@ function Thread({ page, scopeLabel, checking, composerRef, initial, history, onH
         checking ? t("正在检查连接…", "Checking connection…") : composerContextLabel
       }</span>
       <label htmlFor={inputId} className="sr-only">{t("消息", "Message")}</label>
-      {parkedDraft && <Button variant="ghost" size="table" className="mx-assistant-restore-draft justify-self-start" onClick={() => {
+      {parkedDraft && <Button variant="ghost" size="table" className="mx-assistant-restore-draft justify-self-start dock-viewport:whitespace-normal" onClick={() => {
         setParkedDraft(draft.trim() ? {text: draft, card: handoffBinding, origin: editedOrigin} : undefined);
         setDraft(parkedDraft.text);
         setHandoffBinding(parkedDraft.card);

@@ -122,6 +122,14 @@ showed the same pattern.
 - If a review round makes the diff larger rather than smaller, stop, cut the
   scope and restart from `main` with a smaller design.
 
+## Major version changes
+
+Before moving from `N.x.x` to `(N+1).0.0`, tell the owner the current version,
+the proposed version and the impact. Wait for explicit approval of that
+version number before changing it or publishing. Approval of a breaking
+change or a batch of releases does not cover a major bump. Minor and patch
+releases need no extra confirmation under this rule.
+
 ## Web release pitfalls
 
 - `CI required` includes all four offline `@critical` Playwright shards on PRs.

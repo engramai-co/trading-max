@@ -1109,6 +1109,12 @@ test("the landscape keyboard leaves the MaxAI message and Send button fully visi
   await draft.fill(multiline);
   await expectComposerVisible(height);
 
+  const holdings = panel.getByRole("button", {name:"Holdings", exact:true});
+  const enlarged = await page.addStyleTag({content:":root { font-size: 200% !important }"});
+  await expect(holdings).toHaveCSS("font-size", "24px");
+  await expectComposerVisible(height, holdings);
+  await enlarged.evaluate(style => style.parentNode?.removeChild(style));
+
   await simulateKeyboard(page, 300, 20);
   await expect(panel).toHaveAttribute("data-keyboard", "");
   await expect(close).toBeVisible();
@@ -1168,6 +1174,11 @@ test("the landscape keyboard leaves the MaxAI message and Send button fully visi
   await expect(panel).toHaveCSS("height", "544px");
   await expect(close).toBeVisible();
   expect(await portraitGeometry()).toEqual(portrait);
+
+  await page.setViewportSize({width:320, height:844});
+  await page.addStyleTag({content:":root { font-size: 200% !important }"});
+  await expect(holdings).toHaveCSS("font-size", "24px");
+  for (const control of [close, restore, draft, holdings, send]) await expect(control).toBeInViewport({ratio:1});
 });
 
 test("print hides an open MaxAI panel and restores its screen layout and draft", async ({page, isMobile}) => {

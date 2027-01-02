@@ -33,6 +33,13 @@ struct ReadContract {
         }
         let session = try await reader.enroll()
         try await reader.validate(session)
+        let removed = try HubReader(hub: hub) { _ in
+            (200, Data(#"{"currentId":"\#(session.id)","sessions":[]}"#.utf8), nil)
+        }
+        do {
+            try await removed.validate(session)
+            preconditionFailure("Accepted a session missing from the active list")
+        } catch HubReader.Failure.http(401) {}
         let pair = try await reader.read(session)
         let recheck = try HubReader(hub: hub) { request in
             let path = request.url!.path

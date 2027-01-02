@@ -98,7 +98,9 @@ manual results separately.
   actions fit the screen in English and Chinese.
 - Check 320 CSS px reflow and 200% text, then browser zoom at 200%. Repeat
   with VoiceOver in Safari on Mac, its Add to Dock app and the iPhone PWA.
-  Check portrait and landscape, including the composer above the dock.
+  In MaxAI at 200% text, check Close at 320 CSS px in portrait. With the
+  keyboard open in landscape, check that the draft, Holdings and Send stay
+  fully visible while typing multiple lines.
 
 ## Browser checks in CI
 

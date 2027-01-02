@@ -80,6 +80,15 @@ def test_public_history_keeps_route_filenames_verbatim(tmp_path, monkeypatch) ->
     ]
 
 
+@pytest.mark.parametrize("domain", ["Gmail", "hotmail", "icloud", "outlook"])
+def test_public_history_matches_email_markers_after_long_or_single_character_names(domain):
+    suffix = f"@{domain}.com"
+    for name in ("x", "synthetic+test", "a" * 10_000):
+        assert check_public_history.PRIVATE_CONTENT_PATTERN.search(name + suffix)
+    for name in ("", "synthetic ", "synthetic/"):
+        assert not check_public_history.PRIVATE_CONTENT_PATTERN.search(name + suffix)
+
+
 def test_public_history_checks_the_released_commit_unless_all_refs_are_requested(
     tmp_path, monkeypatch
 ) -> None:

@@ -11,7 +11,7 @@ final class Workspace: ObservableObject {
 
     @Published private(set) var screen = Screen.locked
     @Published private(set) var quotes: [IndexQuote]?
-    private var refreshing = false
+    private var refreshTask: Task<HubReader.Portfolio, Error>?
     private let keychain: any SessionStore
     private let send: HubReader.Transport
     private var connection: (reader: HubReader, session: HubReader.Session)?
@@ -34,13 +34,18 @@ final class Workspace: ObservableObject {
         screen = .connect
     }
 
+    private func cancelReads() {
+        generation += 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        quotes = nil
+    }
+
     func lock() {
         if case .sample = screen { return closeSample() }
-        generation += 1
+        cancelReads()
         connection = nil
         pending = nil
-        quotes = nil
-        refreshing = false
         screen = .locked
     }
 
@@ -105,15 +110,13 @@ final class Workspace: ObservableObject {
         if case HubReader.Failure.http(401) = error {
             await forget(revoked: true)
         } else {
-            generation += 1
-            refreshing = false
-            quotes = nil
+            cancelReads()
             screen = .unavailable
         }
     }
 
     func refresh() async {
-        guard let connection, !refreshing else { return }
+        guard let connection, refreshTask == nil else { return }
         let previous: HubReader.Portfolio?
         if case let .portfolio(pair) = screen {
             previous = pair
@@ -122,11 +125,16 @@ final class Workspace: ObservableObject {
             screen = .loading
         }
         let attempt = generation
-        refreshing = true
+        let task = Task { try await connection.reader.read(connection.session, previous: previous) }
+        refreshTask = task
         do {
-            let pair = try await connection.reader.read(connection.session, previous: previous)
+            let pair = try await withTaskCancellationHandler {
+                try await task.value
+            } onCancel: {
+                task.cancel()
+            }
             guard generation == attempt else { return }
-            refreshing = false
+            refreshTask = nil
             screen = .portfolio(pair)
         } catch {
             await handle(error, attempt: attempt)

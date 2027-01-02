@@ -160,11 +160,16 @@ jobs:
           node-version: 22
           package-manager-cache: false
 
-      - name: Build web release surface
+      - name: Install web dependencies for SBOM
         working-directory: apps/web
         run: |
           set -euo pipefail
           npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build web for SBOM
+        working-directory: apps/web
+        run: |
+          set -euo pipefail
           npm run build
 
       - name: Generate release SBOM

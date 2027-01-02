@@ -49,6 +49,7 @@ struct HubReader: Sendable {
     }
 
     private func get(_ url: URL, _ session: Session, tag: String? = nil) async throws -> Reply {
+        try Task.checkCancellation()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer \(session.token)", forHTTPHeaderField: "Authorization")
         request.setValue("ios", forHTTPHeaderField: "X-Trading-Max-Session")
@@ -63,7 +64,9 @@ struct HubReader: Sendable {
     func validate(_ session: Session) async throws {
         let reply = try await get(hub.appending(path: "v1/device-sessions"), session)
         let active = try JSONDecoder().decode(ActiveSessions.self, from: reply.body)
-        guard active.currentId == session.id else { throw Failure.http(401) }
+        guard active.currentId == session.id, active.sessions.contains(where: { $0.id == session.id }) else {
+            throw Failure.http(401)
+        }
     }
 
     func markets(_ session: Session) async throws -> [IndexQuote] {
