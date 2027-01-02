@@ -68,14 +68,15 @@ The service must be able to open its regular marker both times. Only a
 permission denial passes the runner check. Neither account reads the contents.
 Remove the marker as the service user after the rehearsal.
 
-The [hosted rehearsal](#rehearse-on-hosted-apple-silicon) also runs an independent
-Linux `isolation` job. In one offline container, UID 12001 opens a synthetic
-marker, switches between empty release directories and restores the original
-`app` link. UID 12002 must be denied both the marker and the link before
-activation, while the candidate is active and after rollback. The service
-checks the marker's device and inode across all three probes. This tests
-filesystem permissions only. The Mac login checks and live deployment
-rehearsal remain required.
+The [hosted rehearsal](#rehearse-on-hosted-apple-silicon) runs the same
+filesystem check in an offline Linux container and on a fresh hosted Mac.
+Linux uses UIDs 12001 and 12002. On macOS the job runs as the existing
+non-admin identities `_www` and `daemon` with a synthetic home. It creates no
+login accounts. The first identity activates a candidate directory and rolls
+back the `app` link. The second must be denied access to the marker and the
+link before activation, while active and after rollback. The first must
+retain the same marker device and inode. Neither exercise checks login
+sessions, Keychain, network access or a live deployment.
 
 Before any authorized change to production, record the following in private.
 
