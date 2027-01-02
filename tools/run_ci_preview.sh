@@ -56,14 +56,11 @@ cd apps/web
 result=0
 reporter=line
 run_browser_tests() {
-  node_modules/.bin/playwright test --config=e2e/ci.config.ts --retries=1 \
+  node_modules/.bin/playwright test --config=e2e/ci.config.ts --retries=0 \
     --fail-on-flaky-tests --reporter="$reporter" "$@" || result=1
 }
 
 reporter=list
-for mode in original scoped scoped original scoped original original scoped; do
-  echo "Mode $mode"
-  export SEARCH_SCOPE="$mode"
-  run_browser_tests --project=mobile --workers=1 --grep "overlapping searches expose only" look-through.spec.ts
-done
+run_browser_tests --project=mobile --workers=1 --repeat-each=4 --grep "overlapping searches expose only" look-through.spec.ts
+run_browser_tests --project=desktop --workers=1 --repeat-each=2 --grep "overlapping searches expose only" look-through.spec.ts
 exit "$result"

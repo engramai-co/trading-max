@@ -425,26 +425,18 @@ test.describe("look-through 5,100 companies", () => {
 
   test("overlapping searches expose only rows and counts for the latest input", async ({ page }) => {
     test.setTimeout(60_000);
-    const started = Date.now();
-    const stage = (name: string) => console.log("timing", process.env.SEARCH_SCOPE, name, Date.now() - started);
     await open(page, "en", undefined, largePositions);
-    stage("opened");
-    const scoped = process.env.SEARCH_SCOPE === "scoped";
-    const footer = scoped ? page.locator(".mx-exposure-paging").last() : page;
+    const footer = page.locator(".mx-exposure-paging").last();
     await footer.getByRole("button", { name: "Show all 5,100", exact: true }).click();
-    stage("expanded");
     await expect(footer.getByRole("button", { name: "Show in pages", exact: true })).toBeVisible();
-    stage("collapse-visible");
-    const toolbar = scoped ? page.locator(".mx-exposure-toolbar, .mx-exposure-filters") : page;
+    const toolbar = page.locator(".mx-exposure-toolbar, .mx-exposure-filters");
     const search = toolbar.getByRole("searchbox", { name: "Search underlying holdings" });
     const count = page.locator("[data-company-count]");
     await search.fill("L0");
-    stage("filled");
     await expect(count).toHaveText("999 / 5,100");
     await expect(count).toBeVisible();
     await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
 
-    stage("ready");
     const observation = await search.evaluateHandle((input: HTMLInputElement) => {
       const panel = input.closest('[role="tabpanel"]')!;
       const rows = () => panel.querySelector<HTMLElement>("[data-company-result]:not([data-company-retired])");
@@ -486,7 +478,6 @@ test.describe("look-through 5,100 companies", () => {
       };
     });
 
-    stage("watching");
     let samples: Array<{
       source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
     }>;
@@ -518,17 +509,14 @@ test.describe("look-through 5,100 companies", () => {
         inert: true,
         filterKey: overlap.previousFilterKey,
       });
-      stage("typed");
       const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
       await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
       await expect(count).toHaveText("1 / 5,100");
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      stage("settled");
       samples = await observation.evaluate(stop => stop());
     } finally {
       await observation.dispose();
     }
-    stage("done");
     for (const query of ["L4", "L2500"]) {
       expect(samples).toContainEqual({ source: "input", search: query, ticker: null, count: "", announcement: "", covered: true });
     }
