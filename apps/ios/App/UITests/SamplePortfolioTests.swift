@@ -2,7 +2,7 @@ import XCTest
 
 final class SamplePortfolioTests: XCTestCase {
     @MainActor
-    func testExploreWithoutConnecting() {
+    func testExploreWithoutConnecting() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_GB"]
@@ -34,10 +34,18 @@ final class SamplePortfolioTests: XCTestCase {
             XCTAssertFalse(connect.exists)
         }
 
+        func auditScreen() throws {
+            if #available(iOS 17.0, *) {
+                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .trait, .textClipped, .dynamicType])
+            }
+        }
+
         checkSample("Portfolio value", "£10,000.00")
+        try auditScreen()
         app.tabBars.buttons["Markets"].tap()
         checkSample("Sample 100", "+1.25%")
         checkSample("Sample Volatility", "-0.50 pts")
+        try auditScreen()
 
         app.tabBars.buttons["Holdings"].tap()
         checkSample("Juniper Rail", "£6,000.00")
@@ -66,5 +74,16 @@ final class SamplePortfolioTests: XCTestCase {
         XCTAssertFalse(app.tabBars.firstMatch.exists)
         XCTAssertFalse(juniper.exists)
         XCTAssertFalse(cost.exists)
+
+        explore.tap()
+        checkSample("Portfolio value", "£10,000.00")
+        app.tabBars.buttons["Holdings"].tap()
+        checkSample("Juniper Rail", "£6,000.00")
+        XCTAssertTrue(willow.waitForExistence(timeout: 5))
+        XCTAssertFalse(cost.exists)
+        try auditScreen()
+        app.buttons["Done"].tap()
+        XCTAssertTrue(explore.waitForExistence(timeout: 5))
+        XCTAssertFalse(marker.exists)
     }
 }

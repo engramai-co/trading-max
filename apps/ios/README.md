@@ -92,7 +92,10 @@ Manual runs on `main` also test the archived [sample journey](App/UITests/Sample
 on a GitHub-hosted iPhone simulator with no Hub session. The test checks
 the sample marker, portfolio total, signed index changes, ticker search
 and expanded cost. It verifies that closing the sample returns to the
-welcome screen and removes the holding. Tag builds skip this test.
+welcome screen and removes the holding. Reopening must reset the selected
+tab, search and expanded cost. On iOS 17 or later, XCTest also audits
+descriptions, traits, clipped text and Dynamic Type on the three sample
+tabs. Verify reading order separately on a device. Tag builds skip this test.
 
 ## Device acceptance
 
