@@ -1,3 +1,4 @@
+import json
 import os
 import runpy
 import sys
@@ -8,7 +9,7 @@ from tools.deployment_isolation import check_path, check_state_canary
 
 
 def rehearse(home: Path, phase: str) -> None:
-    assert phase in {"install", "switch", "verify", "runner"}
+    assert phase in {"install", "switch", "rollback", "verify", "runner"}
     assert os.getuid() == os.geteuid() != 0
     assert os.getgid() == os.getegid() != 0 and 0 not in os.getgroups()
     service = home / "Services/trading-max"
@@ -39,16 +40,31 @@ def rehearse(home: Path, phase: str) -> None:
             return
         raise AssertionError("runner can inspect the service pointer")
 
-    assert app.resolve(strict=True) == previous
-    if phase == "switch":
-        manager = Path(__file__).resolve().parents[3] / "deploy/macos/release-manager.py"
-        deploy = runpy.run_path(str(manager))["Deployment"]("a" * 40, service, app, state)
-        rollback = deploy._stage_rollback_link()
-        deploy.activate()
-        assert app.resolve(strict=True) == deploy.candidate
-        check_state_canary(home, uid, runner=False)
-        deploy._restore_pointer(rollback)
+    if phase != "rollback":
         assert app.resolve(strict=True) == previous
+    if phase in {"switch", "rollback"}:
+        manager = Path(__file__).resolve().parents[3] / "deploy/macos/release-manager.py"
+        deployment = runpy.run_path(str(manager))["Deployment"]
+        if phase == "switch":
+            deploy = deployment("a" * 40, service, app, state)
+            deploy._stage_rollback_link()
+            deploy.activate()
+            assert app.resolve(strict=True) == deploy.candidate
+            deploy.save_record("checking")
+        else:
+            (record,) = (service / "deployments").glob("*.json")
+            (rollback,) = service.glob(".app-*")
+            data = json.loads(record.read_text())
+            deploy = object.__new__(deployment)
+            deploy.app = app
+            deploy.previous = Path(data["previous"])
+            deploy.active = Path(data["originalActive"])
+            deploy.candidate = Path(data["candidate"])
+            assert app.resolve(strict=True) == deploy.candidate != previous
+            assert rollback.readlink() == deploy.previous == previous
+            deploy._restore_pointer(rollback)
+            assert app.resolve(strict=True) == previous
+        check_state_canary(home, uid, runner=False)
     sys.stdout.write(f"{marker.stat().st_dev}:{marker.stat().st_ino}\n")
 
 

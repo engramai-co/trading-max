@@ -1,13 +1,11 @@
 #!/bin/bash
 set -euo pipefail
+checker="$(cd "$(dirname "$0")" && pwd)/check_macos_loads.awk"
 cd "$1"
 find . -type f \( -name '*.so' -o -name '*.dylib' -o -name '*.node' -o -path './.venv/bin/python' -o -path './.node-runtime/node' \) -print0 |
 while IFS= read -r -d '' binary; do
   lipo "$binary" -verify_arch arm64
-  otool -arch arm64 -L "$binary" | awk -v file="$binary" '
-    NR == 1 || (NR == 2 && file ~ /\.dylib$/) { next }
-    $1 !~ /^(\/usr\/lib\/|\/System\/Library\/|@(loader_path|executable_path|rpath)\/)/ { print file, $1; exit 1 }
-  '
+  otool -arch arm64 -l "$binary" | awk -v file="$binary" -f "$checker"
 done
 
 .venv/bin/python -I -m trading_max.cli --help

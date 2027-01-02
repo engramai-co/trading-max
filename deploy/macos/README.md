@@ -71,10 +71,11 @@ Remove the marker as the service user after the rehearsal.
 The [hosted rehearsal](#rehearse-on-hosted-apple-silicon) also runs an independent
 Linux `isolation` job. In one offline container, UID 12001 opens a synthetic
 marker, switches between empty release directories and restores the original
-`app` link. UID 12002 must be denied both the marker and the link before and
-after the switch and rollback. The service checks the marker's device and
-inode across both probes. This tests filesystem permissions only. The Mac
-login checks and live deployment rehearsal remain required.
+`app` link. UID 12002 must be denied both the marker and the link before
+activation, while the candidate is active and after rollback. The service
+checks the marker's device and inode across all three probes. This tests
+filesystem permissions only. The Mac login checks and live deployment
+rehearsal remain required.
 
 Before any authorized change to production, record the following in private.
 
@@ -210,7 +211,9 @@ change repository settings to make the rehearsal pass.
 
 Two fresh Macs build and check a one-day Actions artifact. The second Mac
 compares its manifest with a fresh release response, tests an altered archive,
-checks native libraries and loads Python and Node modules from a new path.
+checks arm64 library loads and loads Python and Node modules from a new path.
+The check distinguishes a library's own install name from the dependencies
+it loads, including when the library is packaged as a Python extension.
 It starts no services. Deployment and rollback stay unchanged.
 
 Signing defaults to off. Adding `-f attest=true` permanently records a
