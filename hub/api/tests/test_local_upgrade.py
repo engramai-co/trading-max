@@ -8928,6 +8928,46 @@ def test_state_scan_treats_interrupted_journal_writes_as_transient(tmp_path: Pat
     assert not is_interrupted_journal_tmp(tmp_path, Path("runtime/.upgrade-journal.json.20049.tmp"))
 
 
+def test_journal_write_preserves_existing_temporary_entries(tmp_path: Path) -> None:
+    fp = _load_tm_fp_lib(tmp_path)
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    journal = runtime / "upgrade-journal.json"
+    journal.write_bytes(b"original")
+    pid = os.getpid()
+    occupied = runtime / f".upgrade-journal.json.{pid}.tmp"
+    occupied.write_bytes(b"keep")
+    directory = runtime / f".upgrade-journal.json.{pid + 1}.tmp"
+    directory.mkdir()
+    link = runtime / f".upgrade-journal.json.{pid + 2}.tmp"
+    link.symlink_to(occupied)
+    entries = set(runtime.iterdir())
+
+    fp.write_atomic(journal, b"updated")
+
+    assert journal.read_bytes() == b"updated"
+    assert stat.S_IMODE(journal.stat().st_mode) == 0o600
+    assert occupied.read_bytes() == b"keep"
+    assert directory.is_dir()
+    assert link.is_symlink()
+    assert set(runtime.iterdir()) == entries
+
+
+def test_failed_journal_replace_removes_only_its_own_file(tmp_path: Path) -> None:
+    fp = _load_tm_fp_lib(tmp_path)
+    runtime = tmp_path / "runtime"
+    journal = runtime / "upgrade-journal.json"
+    journal.mkdir(parents=True)
+    occupied = runtime / f".upgrade-journal.json.{os.getpid()}.tmp"
+    occupied.write_bytes(b"keep")
+    with pytest.raises(OSError):
+        fp.write_atomic(journal, b"unpublished")
+
+    assert journal.is_dir()
+    assert occupied.read_bytes() == b"keep"
+    assert set(runtime.iterdir()) == {journal, occupied}
+
+
 def test_bridge_journal_tmp_backup_restore_and_failed_upgrade_scope(upgrade_env: dict) -> None:
     """Backup and --restore-backup preserve PID/non-PID/dir runtime entries, while failed-upgrade checks only exempt new regular PID journal temp files."""
     checkout = upgrade_env["checkout"]
@@ -8997,6 +9037,7 @@ def test_bridge_journal_tmp_backup_restore_and_failed_upgrade_scope(upgrade_env:
         encoding="utf-8"
     ) == "control-value\n"
 
+    assert pid_file.read_bytes() == b"preexisting-pid-tmp\n"
     pid_file.unlink()
     non_pid_file.write_text("mutated\n", encoding="utf-8")
     shutil.rmtree(numeric_dir_keep.parent)

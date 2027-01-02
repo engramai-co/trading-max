@@ -4,6 +4,12 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.15] - 2027-01-02
+
+### Fixed
+
+- Preserve existing journal temporary files when a local upgrade or restore reuses a process ID.
+
 ## [1.107.14] - 2027-01-02
 
 ### Fixed
