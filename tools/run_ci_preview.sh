@@ -61,6 +61,8 @@ run_browser_tests() {
 }
 
 reporter=list
-run_browser_tests --project=mobile --workers=1 --repeat-each=4 --grep "overlapping searches expose only" look-through.spec.ts
-run_browser_tests --project=desktop --workers=1 --repeat-each=2 --grep "overlapping searches expose only" look-through.spec.ts
+for mode in retire original retire retire; do
+  export SEARCH_SCOPE="$mode"
+  run_browser_tests --project=mobile --workers=1 --grep "overlapping searches expose only" look-through.spec.ts
+done
 exit "$result"

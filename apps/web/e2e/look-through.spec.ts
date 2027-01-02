@@ -425,6 +425,8 @@ test.describe("look-through 5,100 companies", () => {
 
   test("overlapping searches expose only rows and counts for the latest input", async ({ page }) => {
     test.setTimeout(60_000);
+    const started = Date.now();
+    const stage = (name: string) => console.log("timing", process.env.SEARCH_SCOPE, name, Date.now() - started);
     await open(page, "en", undefined, largePositions);
     const footer = page.locator(".mx-exposure-paging").last();
     await footer.getByRole("button", { name: "Show all 5,100", exact: true }).click();
@@ -437,6 +439,7 @@ test.describe("look-through 5,100 companies", () => {
     await expect(count).toBeVisible();
     await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
 
+    stage("ready");
     const observation = await search.evaluateHandle((input: HTMLInputElement) => {
       const panel = input.closest('[role="tabpanel"]')!;
       const rows = () => panel.querySelector<HTMLElement>("[data-company-result]:not([data-company-retired])");
@@ -482,6 +485,7 @@ test.describe("look-through 5,100 companies", () => {
       source: string; search: string; ticker: string | null; count: string; announcement: string; covered: boolean;
     }>;
     try {
+      stage("watching");
       const overlap = await search.evaluate((input: HTMLInputElement) => {
         const panel = input.closest('[role="tabpanel"]')!;
         const results = panel.querySelector<HTMLElement>("[data-company-filter-key]")!;
@@ -502,6 +506,7 @@ test.describe("look-through 5,100 companies", () => {
         typeQuery("L2500");
         return { previousFilterKey, inertBeforeFirst, beforeSecond };
       });
+      stage("typed");
       expect(overlap.inertBeforeFirst).toBe(false);
       expect(overlap.previousFilterKey).toBe(JSON.stringify(["l0", "all", "all", "all", "total"]));
       expect(overlap.beforeSecond).toEqual({
@@ -510,13 +515,23 @@ test.describe("look-through 5,100 companies", () => {
         filterKey: overlap.previousFilterKey,
       });
       const activeResult = page.locator("[data-company-result]:not([data-company-retired])");
+      if (process.env.SEARCH_SCOPE !== "original") {
+        await expect(count).toHaveText("1 / 5,100");
+        stage("count-ready");
+        await expect(page.locator("[data-company-retired]")).toHaveCount(0, { timeout: 20_000 });
+        stage("retired");
+      }
       await expect(activeResult.getByRole("button", { name: /L2500/ })).toBeVisible();
+      stage("visible");
       await expect(count).toHaveText("1 / 5,100");
+      stage("count");
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      stage("frame");
       samples = await observation.evaluate(stop => stop());
     } finally {
       await observation.dispose();
     }
+    stage("samples");
     for (const query of ["L4", "L2500"]) {
       expect(samples).toContainEqual({ source: "input", search: query, ticker: null, count: "", announcement: "", covered: true });
     }
@@ -529,6 +544,7 @@ test.describe("look-through 5,100 companies", () => {
       sample.announcement !== "" && sample.announcement !== "1 / 5,100"
     ))).toEqual([]);
     await expect(count.locator("..").getByRole("status")).toHaveText("1 / 5,100");
+    stage("done");
   });
 });
 
