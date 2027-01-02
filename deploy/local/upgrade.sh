@@ -281,10 +281,8 @@ cleanup_owned_target_pi_restore_tmp_bash() {
   if [[ -z "$TARGET_PI_NM_RESTORE_TMP_DIR" ]]; then
     return 0
   fi
-  local py fp_lib
+  local py
   py="$(resolve_python)"
-  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
   if "$py" - "$APP_ROOT" "$TARGET_BACKEND_REL" "$TX_ID" "$TARGET_PI_NM_STASH_SHA256" "$TARGET_PI_NM_RESTORE_TMP_DIR" "$TMP_WORK_DIR" <<'PY'
 import sys
 from pathlib import Path
@@ -359,8 +357,6 @@ PY
     TARGET_PI_NM_STASH_DIR=""
     return 1
   }
-  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
   local script_file="$TMP_WORK_DIR/stash-target-helper.py"
   cat >"$script_file" <<'PY'
 from __future__ import annotations
@@ -561,12 +557,10 @@ restore_stashed_target_pi_nm() {
     fi
     return 0
   fi
-  local active_backend_rel journal_phase py fp_lib macos_flag
+  local active_backend_rel journal_phase py macos_flag
   active_backend_rel="$(checkout_backend_rel)"
   journal_phase="${CURRENT_JOURNAL_PHASE:-${RECOVER_PHASE:-rolling_back}}"
   py="$(resolve_python)"
-  fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
   macos_flag="0"
   if is_macos; then
     macos_flag="1"
@@ -1706,6 +1700,9 @@ role = sys.argv[1]
 work_cwd = sys.argv[2]
 parent_pid = int(sys.argv[3])
 active_pgids_file = Path(sys.argv[4])
+sys.path.insert(0, str(active_pgids_file.parent))
+import tm_fp_lib
+
 journal_paths = [Path(p) for p in sys.argv[5:7] if p]
 cmd = sys.argv[7:]
 
@@ -1742,15 +1739,8 @@ my_entry = {
 
 
 def _atomic_write_json(dest: Path, data: object) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(data, indent=2) + "\n").encode("utf-8")
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-    with tmp.open("wb") as fh:
-        fh.write(raw)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+    tm_fp_lib.write_atomic(dest, raw)
 
 
 def _read_active() -> list[dict]:
@@ -2166,6 +2156,9 @@ from pathlib import Path
     target_pi_nm_restore_tmp_dir,
 ) = sys.argv[1:52]
 
+sys.path.insert(0, str(Path(active_pgids_path_str).parent))
+import tm_fp_lib
+
 try:
     active_subprocesses = json.loads(active_subprocesses_json or "[]")
     if not isinstance(active_subprocesses, list):
@@ -2252,14 +2245,7 @@ for dest_str in (checkout_journal, state_journal):
     if not dest_str:
         continue
     dest = Path(dest_str)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-    with tmp.open("wb") as fh:
-        fh.write(raw)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+    tm_fp_lib.write_atomic(dest, raw)
     try:
         dir_fd = os.open(dest.parent, os.O_RDONLY)
         try:
@@ -2347,6 +2333,27 @@ EPHEMERAL_RUNTIME_FILES = {
     Path("runtime/worker-sqlite.json"),
     Path("runtime/web-runtime.json"),
 }
+
+
+def write_atomic(dest: Path, raw: bytes) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    number = os.getpid()
+    while True:
+        tmp = dest.with_name(f".{dest.name}.{number}.tmp")
+        try:
+            fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            break
+        except FileExistsError:
+            number += 1
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(raw)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, dest)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def sync_directory(path: Path, *, barrier: bool = True) -> None:
@@ -5355,8 +5362,6 @@ backup_state_root() {
   elif [[ "$kind" == "online" ]]; then
     fp_out="$ONLINE_FINGERPRINT_FILE"
   fi
-  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
   local result_file="$TMP_WORK_DIR/backup-${kind}-result"
   rm -f "$result_file"
 
@@ -5532,15 +5537,8 @@ def backup_sqlite(src: Path, dst: Path, *, in_secrets: bool) -> None:
     os.chmod(dst, mode)
 
 def _atomic_write_json(dest: Path, obj: object) -> str:
-    dest.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(obj, sort_keys=True) + "\n").encode("utf-8")
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-    with tmp.open("wb") as fh:
-        fh.write(raw)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+    tm_fp_lib.write_atomic(dest, raw)
     tm_fp_lib.sync_directory(dest.parent)
     return tm_fp_lib.sha256_file(dest)
 
@@ -7041,8 +7039,6 @@ check_backward_compatible_state() {
         ! -L "$SAVED_RUNTIME_DIR" && -x "$SAVED_RUNTIME_DIR/.venv/bin/python" ]]; then
     py="$SAVED_RUNTIME_DIR/.venv/bin/python"
   fi
-  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
   if ! "$py" - "$APP_ROOT" "$PREVIOUS_COMMIT" "$STATE_ROOT" "$QUIESCENT_FINGERPRINT_FILE" "$CANDIDATE_WRITERS_STARTED" "$TMP_WORK_DIR" "$QUIESCENT_FINGERPRINT_SHA256" <<'PY'
 from __future__ import annotations
 
@@ -8246,9 +8242,6 @@ restore_from_backup() {
     die 65 "cannot restore backup while Trading Max processes or ports ($API_PORT, $WEB_PORT) are still active"
   fi
 
-  local fp_lib="$TMP_WORK_DIR/tm_fp_lib.py"
-  _write_fingerprint_lib "$fp_lib"
-
   local expected_commit_for_migrations="$PREVIOUS_COMMIT"
   if [[ -z "$expected_commit_for_migrations" ]]; then
     expected_commit_for_migrations="$(git -C "$APP_ROOT" rev-parse HEAD)"
@@ -8611,15 +8604,8 @@ _fsync_dir = tm_fp_lib.sync_directory
 
 
 def _atomic_write_json(dest: Path, data: object) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
     raw = (json.dumps(data, indent=2) + "\n").encode("utf-8")
-    tmp = dest.with_name(f".{dest.name}.{os.getpid()}.tmp")
-    with tmp.open("wb") as fh:
-        fh.write(raw)
-        fh.flush()
-        os.fsync(fh.fileno())
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+    tm_fp_lib.write_atomic(dest, raw)
     _fsync_dir(dest.parent)
 
 
@@ -9048,6 +9034,7 @@ main() {
   chmod 700 "$TMP_WORK_DIR"
   trap cleanup_temp EXIT
   trap on_signal_during_cutover INT TERM
+  _write_fingerprint_lib "$TMP_WORK_DIR/tm_fp_lib.py"
 
   local py
   py="$(resolve_python)"
