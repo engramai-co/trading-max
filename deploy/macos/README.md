@@ -211,7 +211,9 @@ change repository settings to make the rehearsal pass.
 
 Two fresh Macs build and check a one-day Actions artifact. The second Mac
 compares its manifest with a fresh release response, tests an altered archive,
-checks native libraries and loads Python and Node modules from a new path.
+checks arm64 library loads and loads Python and Node modules from a new path.
+The check distinguishes a library's own install name from the dependencies
+it loads, including when the library is packaged as a Python extension.
 It starts no services. Deployment and rollback stay unchanged.
 
 Signing defaults to off. Adding `-f attest=true` permanently records a

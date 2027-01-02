@@ -1,10 +1,35 @@
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
 
 from tools import stage_macos_runtime
+
+
+def test_arm64_loads_distinguish_library_ids_from_dependencies():
+    checker = Path(__file__).resolve().parents[3] / "tools/check_macos_loads.awk"
+
+    def inspect(commands: str):
+        return subprocess.run(
+            ["/usr/bin/awk", "-v", "file=module.so", "-f", str(checker)],
+            input=commands,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    identity = "cmd LC_ID_DYLIB\n  name bazel-out/lib_module.so (offset 24)\n"
+    system = "cmd LC_LOAD_DYLIB\n  name /usr/lib/libSystem.B.dylib (offset 24)\n"
+    relative = "cmd LC_LOAD_WEAK_DYLIB\n  name @loader_path/lib.dylib (offset 24)\n"
+    assert inspect(identity + system + relative).returncode == 0
+    for kind in ("LOAD", "LOAD_WEAK", "REEXPORT", "LOAD_UPWARD", "LAZY_LOAD"):
+        external = f"cmd LC_{kind}_DYLIB\n  name /opt/local/lib.dylib (offset 24)\n"
+        result = inspect(external + system)
+        assert result.returncode != 0 and "module.so /opt/local/lib.dylib" in result.stdout
+    assert inspect(identity + "cmd LC_LOAD_DYLIB\n").returncode != 0
+    assert inspect("").returncode != 0
 
 
 def test_staging_bundles_the_interpreter_and_installed_packages_only(tmp_path, monkeypatch):
