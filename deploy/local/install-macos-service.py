@@ -264,6 +264,8 @@ def install(app_root: Path, state_root: Path) -> None:
     if not (state_root / "secrets" / "trading_max.env").is_file():
         raise ValueError("state root is not initialized; run trading-max setup first")
     with _hold_upgrade_locks(app_root, state_root):
+        agents = Path.home() / "Library" / "LaunchAgents"
+        _verify_agents_ownership(agents, app_root, state_root)
         web_build = app_root / "apps" / "web" / ".next"
         if (
             not (web_build / "BUILD_ID").is_file()
@@ -280,7 +282,6 @@ def install(app_root: Path, state_root: Path) -> None:
         if not re.fullmatch(r"v22\.\d+\.\d+", version):
             raise ValueError(f"Node.js 22 is required; found {version}")
 
-        agents = Path.home() / "Library" / "LaunchAgents"
         log_root = Path.home() / "Library" / "Logs" / "Trading Max"
         agents.mkdir(parents=True, exist_ok=True)
         log_root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -331,6 +332,123 @@ def install(app_root: Path, state_root: Path) -> None:
                     _ensure_private_log_file(Path(stream_path))
             _run(launchctl, "bootstrap", domain, str(path))
             _run(launchctl, "kickstart", "-k", target)
+
+
+ALLOWED_LOCAL_SCRIPTS = (
+    "deploy/local/start.sh",
+    "deploy/local/run-api.sh",
+    "deploy/local/run-worker.sh",
+    "deploy/local/run-web.sh",
+)
+
+
+def _plist_program_script(prog_args: list[object]) -> Path | None:
+    if not prog_args or not isinstance(prog_args[0], str):
+        return None
+    first = prog_args[0].strip()
+    if not first:
+        return None
+    first_name = Path(first).name
+    if first_name in {"sh", "bash", "zsh", "dash", "ash"}:
+        for arg in prog_args[1:]:
+            if isinstance(arg, str) and arg.strip() and not arg.startswith("-"):
+                return Path(arg.strip()).expanduser().resolve(strict=False)
+        return None
+    return Path(first).expanduser().resolve(strict=False)
+
+
+def _allowed_web_standalone_dir(app_root: Path) -> Path | None:
+    current = app_root
+    for part in ("apps", "web", ".next", "standalone"):
+        current = current / part
+        if current.is_symlink():
+            return None
+    resolved = current.resolve(strict=False)
+    if app_root not in resolved.parents:
+        return None
+    return resolved
+
+
+def _is_node_exe(exe: str, expected_node: str | None = None) -> bool:
+    if not exe:
+        return False
+    if expected_node:
+        exp = Path(expected_node).expanduser()
+        if exe == expected_node or exe == str(exp) or (exe == "node" and exp.name == "node"):
+            return True
+        if exe.startswith("/"):
+            cand = Path(exe)
+            try:
+                return (
+                    cand.is_file()
+                    and os.access(cand, os.X_OK)
+                    and cand.resolve(strict=False) == exp.resolve(strict=False)
+                )
+            except OSError:
+                return False
+        return False
+    if exe == "node":
+        return True
+    if not exe.startswith("/") or Path(exe).name != "node":
+        return False
+    if not any(ch.isspace() for ch in exe):
+        return True
+    cand = Path(exe)
+    try:
+        return cand.is_file() and os.access(cand, os.X_OK)
+    except OSError:
+        return False
+
+
+def _web_server_root(
+    raw_args: str,
+    *,
+    expected_node: str | None = None,
+    allow_trailing: bool = False,
+) -> Path | None:
+    text = raw_args.strip()
+    suffix = r"(?:\s|$)" if allow_trailing else r"$"
+    match = re.search(rf"/apps/web/\.next/standalone/server\.js{suffix}", text)
+    if not match:
+        return None
+    before = text[: match.start()]
+    for sep in re.finditer(r"\s+(?=/)", before):
+        exe = before[: sep.start()].rstrip()
+        if _is_node_exe(exe, expected_node):
+            return Path(before[sep.end() :])
+    return None
+
+
+def _is_web_standalone_process(
+    pargs: str,
+    app_root: Path,
+    standalone_dir: Path,
+    expected_node: str | None = None,
+) -> bool:
+    text = pargs.strip()
+    if not text:
+        return False
+    server_js = standalone_dir / "server.js"
+    if server_js.is_symlink():
+        return False
+    if re.fullmatch(
+        r"next-server(?:\s+\(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\))?",
+        text,
+    ):
+        return True
+    root = _web_server_root(text, expected_node=expected_node)
+    if root is None:
+        return False
+    cand = str(root / "apps" / "web" / ".next" / "standalone" / "server.js")
+    return cand in {
+        str(server_js),
+        str(app_root / "apps" / "web" / ".next" / "standalone" / "server.js"),
+    }
+
+
+def _checkout_from_web_server(raw_args: str) -> Path | None:
+    root = _web_server_root(raw_args, allow_trailing=True)
+    return root.expanduser().resolve(strict=False) if root is not None else None
 
 
 def _checkout_from_script(raw_path: str) -> Path | None:
@@ -442,12 +560,14 @@ def _verify_agents_ownership(
     uid = os.getuid()
     launchctl = _launchctl()
     default_sr = (Path.home() / "Library/Application Support/Trading Max").resolve(strict=False)
+    allowed_script_paths = {(app_root / rel).resolve(strict=False) for rel in ALLOWED_LOCAL_SCRIPTS}
 
     for name in ("api", "worker", "web", *LEGACY_SERVICES):
         label = f"{LABEL_PREFIX}.{name}"
         plist_path = agents / f"{label}.plist"
         is_legacy = name in LEGACY_SERVICES
         plist_verified = False
+        plist_node: str | None = None
 
         if plist_path.exists() or plist_path.is_symlink():
             if plist_path.is_symlink() or not plist_path.is_file():
@@ -477,31 +597,47 @@ def _verify_agents_ownership(
                             f"({wd_resolved} != {app_root})"
                         )
                     wd_matched = True
-                prog_args = payload.get("ProgramArguments") or []
-                if isinstance(prog_args, list) and prog_args and isinstance(prog_args[0], str):
-                    script_co = _checkout_from_script(prog_args[0])
+                prog_args = payload.get("ProgramArguments")
+                prog_script = (
+                    _plist_program_script(prog_args) if isinstance(prog_args, list) else None
+                )
+                if not is_legacy:
+                    expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(
+                        strict=False
+                    )
+                    if prog_script != expected_script:
+                        raise ValueError(
+                            f"installed LaunchAgent {plist_path.name} program belongs to another "
+                            f"checkout ({prog_script} != {expected_script})"
+                        )
+                elif prog_script is not None and prog_script not in allowed_script_paths:
+                    script_co = _checkout_from_script(str(prog_script))
                     if script_co is not None and script_co != app_root:
                         raise ValueError(
                             f"installed LaunchAgent {plist_path.name} program belongs to another "
                             f"checkout ({script_co} != {app_root})"
                         )
                 env = payload.get("EnvironmentVariables") or {}
-                if isinstance(env, dict) and expected_state_root is not None:
-                    sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
-                    if isinstance(sr, str) and sr.strip():
-                        sr_resolved = Path(sr).expanduser().resolve(strict=False)
-                        if sr_resolved != expected_state_root:
+                if isinstance(env, dict):
+                    raw_node = env.get("TRADING_MAX_NODE_BINARY")
+                    if isinstance(raw_node, str) and raw_node.strip():
+                        plist_node = raw_node.strip()
+                    if expected_state_root is not None:
+                        sr = env.get("TRADING_MAX_STATE_ROOT") or env.get("TRADING_MAX_DATA_ROOT")
+                        if isinstance(sr, str) and sr.strip():
+                            sr_resolved = Path(sr).expanduser().resolve(strict=False)
+                            if sr_resolved != expected_state_root:
+                                raise ValueError(
+                                    f"installed LaunchAgent {plist_path.name} state root "
+                                    f"{sr_resolved} conflicts with expected state root "
+                                    f"{expected_state_root}"
+                                )
+                        elif not is_legacy and expected_state_root != default_sr:
                             raise ValueError(
-                                f"installed LaunchAgent {plist_path.name} state root "
-                                f"{sr_resolved} conflicts with expected state root "
+                                f"installed LaunchAgent {plist_path.name} has no "
+                                "TRADING_MAX_STATE_ROOT and conflicts with expected state root "
                                 f"{expected_state_root}"
                             )
-                    elif not is_legacy and expected_state_root != default_sr:
-                        raise ValueError(
-                            f"installed LaunchAgent {plist_path.name} has no "
-                            "TRADING_MAX_STATE_ROOT and conflicts with expected state root "
-                            f"{expected_state_root}"
-                        )
                 plist_verified = (not is_legacy) or wd_matched
 
         target = f"gui/{uid}/{label}"
@@ -510,6 +646,7 @@ def _verify_agents_ownership(
             continue
 
         stdout = pr.stdout
+        expected_node = _launchctl_env_value(stdout, "TRADING_MAX_NODE_BINARY") or plist_node
         job_verified_app = False
         m_wd = re.search(r"(?m)^\s*working directory\s*=\s*(.+?)\s*$", stdout)
         if m_wd:
@@ -523,14 +660,42 @@ def _verify_agents_ownership(
                 job_verified_app = True
         m_prog = re.search(r"(?m)^\s*program\s*=\s*(.+?)\s*$", stdout)
         if m_prog:
-            prog_co = _checkout_from_script(m_prog.group(1).strip().strip('"'))
-            if prog_co is not None:
-                if prog_co != app_root:
-                    raise ValueError(
-                        f"loaded LaunchAgent {label} belongs to another checkout "
-                        f"({prog_co} != {app_root})"
+            prog_val = m_prog.group(1).strip().strip('"')
+            if prog_val:
+                prog_res = Path(prog_val).expanduser().resolve(strict=False)
+                prog_co = _checkout_from_script(prog_val)
+                if prog_co is not None:
+                    if prog_co != app_root:
+                        raise ValueError(
+                            f"loaded LaunchAgent {label} belongs to another checkout "
+                            f"({prog_co} != {app_root})"
+                        )
+                    job_verified_app = True
+                if not is_legacy:
+                    expected_script = (app_root / f"deploy/local/run-{name}.sh").resolve(
+                        strict=False
                     )
-                job_verified_app = True
+                    m_script = re.search(
+                        r"/deploy/local/(start|run-api|run-worker|run-web)\.sh(?:\s|$)",
+                        prog_val,
+                    )
+                    if m_script and m_script.group(1) != f"run-{name}":
+                        raise ValueError(
+                            f"loaded LaunchAgent {label} program belongs to another service "
+                            f"({prog_val} != {expected_script})"
+                        )
+                    if prog_res == expected_script:
+                        job_verified_app = True
+                    elif not (
+                        Path(prog_val).name in {"sh", "bash", "zsh", "dash", "ash", "env"}
+                        or (m_script is not None and prog_co == app_root)
+                    ):
+                        raise ValueError(
+                            f"loaded LaunchAgent {label} belongs to another checkout "
+                            f"({prog_val} != {expected_script})"
+                        )
+                elif prog_res not in allowed_script_paths and prog_co == app_root:
+                    job_verified_app = True
         job_verified_sr = False
         env_val = _launchctl_env_value(stdout, "TRADING_MAX_STATE_ROOT") or _launchctl_env_value(
             stdout, "TRADING_MAX_DATA_ROOT"
@@ -595,22 +760,34 @@ def _verify_agents_ownership(
         if m_pid:
             pid = m_pid.group(1)
             cwd = _proc_cwd(pid)
+            pargs = _proc_args(pid)
             if cwd:
-                if Path(cwd).resolve(strict=False) != app_root:
+                cwd_resolved = Path(cwd).resolve(strict=False)
+                standalone_dir = _allowed_web_standalone_dir(app_root) if name == "web" else None
+                if cwd_resolved == app_root or (
+                    standalone_dir is not None
+                    and (plist_verified or job_verified_app)
+                    and cwd_resolved == standalone_dir
+                    and _is_web_standalone_process(pargs, app_root, standalone_dir, expected_node)
+                ):
+                    pid_verified_app = True
+                else:
                     raise ValueError(
                         f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout "
                         f"({cwd} != {app_root})"
                     )
-                pid_verified_app = True
-            pargs = _proc_args(pid)
             arg_co = _checkout_from_script(pargs)
-            if arg_co is not None:
-                if arg_co != app_root:
-                    raise ValueError(
-                        f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout "
-                        f"({arg_co} != {app_root})"
-                    )
-                pid_verified_app = True
+            if arg_co is not None and arg_co != app_root:
+                raise ValueError(
+                    f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout "
+                    f"({arg_co} != {app_root})"
+                )
+            arg_web_co = _checkout_from_web_server(pargs)
+            if arg_web_co is not None and (arg_web_co != app_root or name != "web"):
+                raise ValueError(
+                    f"loaded LaunchAgent {label} (pid {pid}) belongs to another checkout "
+                    f"({arg_web_co} != {app_root})"
+                )
             env_sr = _proc_env_state_root(pid)
             if not env_sr:
                 for cpid in _child_pids(pid):

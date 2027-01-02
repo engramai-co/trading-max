@@ -30,6 +30,14 @@ from .source_checkout import (
 API_URL = "http://127.0.0.1:8421"
 WEB_URL = "http://127.0.0.1:3413"
 SUPPORTED_NODE_VERSION = (22, 19, 0)
+_EMPTY_STORE_BOOTSTRAP_ERROR = "FileNotFoundError: no typed snapshot has been published"
+_WEB_RUNTIME_METADATA_FIELDS = ("version", "gitCommit", "buildTime", "buildId")
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceReadiness:
+    snapshot_ready: bool
+    latest_run_id: str | None = None
 
 
 class OnboardingError(RuntimeError):
@@ -519,17 +527,133 @@ def install_macos_service(options: OnboardingOptions) -> bool:
     return True
 
 
-def _wait_for_service() -> None:
-    deadline = time.monotonic() + 30
-    with httpx.Client(timeout=2) as client:
+def _has_runtime_metadata(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    return any(
+        isinstance(value.get(field), str) and value[field].strip()
+        for field in _WEB_RUNTIME_METADATA_FIELDS
+    )
+
+
+def _healthy_worker(value: object) -> bool:
+    return isinstance(value, dict) and value.get("healthy") is True
+
+
+def _non_empty_string(value: object) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _allowed_bootstrap_error(value: object) -> bool:
+    return value is None or value == _EMPTY_STORE_BOOTSTRAP_ERROR
+
+
+def _resolve_web_url(bootstrap: dict[str, str]) -> str:
+    port_text = bootstrap.get("TRADING_MAX_WEB_PORT", "").strip()
+    if not port_text:
+        return WEB_URL
+    if not (port_text.isascii() and port_text.isdigit()):
+        raise OnboardingError("TRADING_MAX_WEB_PORT must be an integer between 1 and 65535")
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise OnboardingError("TRADING_MAX_WEB_PORT must be an integer between 1 and 65535")
+    return f"http://127.0.0.1:{port}"
+
+
+def _check_component_payload(
+    client: httpx.Client,
+    endpoint: str,
+    *,
+    require_web_heartbeat: bool = False,
+) -> dict[str, Any] | str:
+    response = client.get(f"{API_URL}{endpoint}")
+    if response.status_code != 200:
+        return f"{endpoint} returned HTTP {response.status_code}"
+    payload = response.json()
+    if not isinstance(payload, dict):
+        return f"{endpoint} returned non-object JSON"
+    if not _allowed_bootstrap_error(payload.get("bootstrapError")):
+        return "API bootstrap error"
+    if not _healthy_worker(payload.get("worker")):
+        return "worker is not healthy"
+    if require_web_heartbeat and not _has_runtime_metadata(payload.get("web")):
+        return "web runtime heartbeat is unavailable"
+    return payload
+
+
+def _classify_readiness(
+    health: dict[str, Any],
+    ready: dict[str, Any],
+) -> ServiceReadiness | None:
+    ready_status = ready.get("status")
+    ready_run_id = _non_empty_string(ready.get("latestRunId"))
+    health_run_id = _non_empty_string(health.get("latestRunId"))
+    health_status = health.get("status")
+    if (
+        ready_status == "ready"
+        and ready_run_id is not None
+        and health_run_id == ready_run_id
+        and health_status == "ok"
+        and health.get("bootstrapError") is None
+        and ready.get("bootstrapError") is None
+    ):
+        return ServiceReadiness(snapshot_ready=True, latest_run_id=ready_run_id)
+    if (
+        ready_status == "not_ready"
+        and ready_run_id is None
+        and health_run_id is None
+        and health_status == "degraded"
+    ):
+        return ServiceReadiness(snapshot_ready=False)
+    return None
+
+
+def _probe_service_readiness(
+    client: httpx.Client,
+    web_url: str,
+) -> ServiceReadiness | str:
+    health = _check_component_payload(client, "/health", require_web_heartbeat=True)
+    if isinstance(health, str):
+        return health
+    ready = _check_component_payload(client, "/ready")
+    if isinstance(ready, str):
+        return ready
+    readiness = _classify_readiness(health, ready)
+    if readiness is None:
+        return "/ready and /health are not ready yet"
+    web_response = client.get(f"{web_url}/")
+    if web_response.status_code != 200:
+        return f"web UI returned HTTP {web_response.status_code}"
+    return readiness
+
+
+def _wait_for_service(
+    *,
+    web_url: str = WEB_URL,
+    timeout_seconds: float = 30.0,
+    poll_interval: float = 0.5,
+) -> ServiceReadiness:
+    deadline = time.monotonic() + timeout_seconds
+    last_reason = "no response"
+    with httpx.Client(timeout=2, follow_redirects=False) as client:
         while time.monotonic() < deadline:
             try:
-                if client.get(f"{API_URL}/health").status_code == 200:
-                    return
+                result = _probe_service_readiness(client, web_url)
+            except ValueError:
+                last_reason = "local service returned invalid JSON"
             except httpx.HTTPError:
-                pass
-            time.sleep(0.5)
-    raise OnboardingError("installed local service did not become healthy within 30 seconds")
+                last_reason = "local service request failed"
+            else:
+                if isinstance(result, ServiceReadiness):
+                    return result
+                last_reason = result
+            time.sleep(poll_interval)
+    raise OnboardingError(
+        f"installed local service did not become ready within {timeout_seconds:.0f} seconds: "
+        f"{last_reason}"
+    )
 
 
 def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) -> int:
@@ -547,6 +671,7 @@ def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) ->
         raise OnboardingError(
             "bootstrap API/proxy tokens are missing or do not match; inspect the state with doctor"
         )
+    web_url = _resolve_web_url(bootstrap)
     if options.build_web:
         build_web(app_root)
     else:
@@ -568,10 +693,12 @@ def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) ->
         )
     service_installed = install_macos_service(options)
     print("\n[6/6] Verifying the installation")
+    readiness: ServiceReadiness | None = None
     if service_installed:
-        _wait_for_service()
+        readiness = _wait_for_service(web_url=web_url)
         print(f"  ✓ API healthy at {API_URL}")
-        print(f"  ✓ Trading Max available at {WEB_URL}")
+        print("  ✓ worker healthy")
+        print(f"  ✓ web responding at {web_url}")
         if broker_configured:
             with (
                 httpx.Client(base_url=API_URL, timeout=10) as client,
@@ -584,20 +711,45 @@ def onboard(options: OnboardingOptions, *, initialize: Callable[[Path], int]) ->
                     token=refresh_token,
                     payload={"scope": "all"},
                 )
-            print("  ✓ first portfolio refresh queued; follow progress from Health")
+            print("  ✓ first portfolio refresh queued")
+        if readiness.snapshot_ready:
+            print(f"  ✓ snapshot ready ({readiness.latest_run_id})")
+            print(f"  ✓ Trading Max available at {web_url}")
+            next_url = web_url
+            if broker_configured:
+                print(f"  → confirm updated broker totals at {web_url}/settings?tab=accounts")
+        else:
+            next_url = f"{web_url}/settings?tab=accounts"
+            if broker_configured:
+                print(
+                    f"  → wait for the first sync to finish and confirm broker totals at {next_url}"
+                )
+            else:
+                print(
+                    "  → no snapshot yet; connect accounts, start the first sync, and confirm "
+                    f"broker totals at {next_url}"
+                )
         if options.open_browser:
-            webbrowser.open(WEB_URL)
+            webbrowser.open(next_url)
     else:
         print("  ✓ configuration verified")
         print(
             "  → start Trading Max with: "
             f"TRADING_MAX_STATE_ROOT={shlex.quote(str(state_root))} deploy/local/start.sh"
         )
-        print(f"  → then open: {WEB_URL}")
-        print(f"  → configure your own API credentials at: {WEB_URL}/settings")
-    print(
-        "\nOnboarding complete. Provider secrets were not written to the checkout or bootstrap file."
-    )
+        print(f"  → then open: {web_url}")
+        print(f"  → configure your own API credentials at: {web_url}/settings")
+    if readiness is not None and not readiness.snapshot_ready:
+        print(
+            "\nServices are running; complete the first sync and confirm broker totals in "
+            "Settings → Accounts & data. Provider secrets were not written to the checkout or "
+            "bootstrap file."
+        )
+    else:
+        print(
+            "\nOnboarding complete. Provider secrets were not written to the checkout or "
+            "bootstrap file."
+        )
     return 0
 
 

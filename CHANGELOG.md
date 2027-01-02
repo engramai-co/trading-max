@@ -4,6 +4,13 @@ All notable public Trading Max releases are recorded here.
 
 ## [Unreleased]
 
+## [1.107.16] - 2027-01-03
+
+### Fixed
+
+- Recognize the web server running from its own standalone build directory during a local macOS upgrade or uninstall. Check existing service registrations before reinstalling so another checkout keeps its services.
+- Wait for a healthy worker and a responding page on the configured local port before opening Settings. A running installation can still be waiting for its first account snapshot.
+
 ## [1.107.15] - 2027-01-02
 
 ### Fixed
