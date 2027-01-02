@@ -118,7 +118,7 @@ jobs:
           COPYFILE_DISABLE=1 tar -czf "package/$STEM.tar.gz" -C runtime .
           python -m tools.runtime_manifest package --tag "$TAG" --commit "$COMMIT" --release release.json > manifest.json
           echo "manifest_sha=$(shasum -a 256 manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: runtime-rehearsal-${{ github.run_attempt }}
           path: |
