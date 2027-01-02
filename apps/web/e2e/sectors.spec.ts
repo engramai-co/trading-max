@@ -1017,7 +1017,9 @@ test.describe("market index layer", () => {
   });
 
   test("Global groups benchmarks and links the map to contribution rows", async ({ page }, testInfo) => {
-    await mockIndices(page);
+    const now = Date.UTC(2026, 11, 31, 23, 59, 59);
+    await page.clock.setFixedTime(now);
+    await mockIndices(page, { now });
     await page.goto("/sectors?market=global");
     const benchmarks = page.locator(".mx-global-benchmark");
     await expect(benchmarks).toHaveCount(4);

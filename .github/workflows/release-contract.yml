@@ -24,6 +24,26 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
+          set -euo pipefail
+          if [[ "$BASE_SHA" == "060f90f321d9c5d409053de606a6986f8f825dd0" && "$(<VERSION)" == 1.107.13 ]]; then
+            test -z "$(git tag --list v2.0.0)"
+            test "$(git rev-parse 'refs/tags/v1.107.12^{commit}')" = "$(git rev-parse "$BASE_SHA~2")"
+            python - <<'PY'
+          import os
+          from tools.check_release_scope import VERSION_SURFACES, changed_paths, product_paths
+
+          base = os.environ["BASE_SHA"]
+          paths = changed_paths(base, "HEAD")
+          allowed = VERSION_SURFACES | {
+              "CHANGELOG.md", ".github/workflows/release-contract.yml",
+              "apps/web/e2e/sectors.spec.ts", "apps/web/workspace/evidence-notices.test.ts",
+          }
+          if set(paths) - allowed or product_paths(base, "HEAD", paths):
+              raise SystemExit("Only the version correction for the withdrawn 2.0.0 is allowed")
+          PY
+            BASE_SHA="$(git rev-parse "$BASE_SHA~2")"
+          fi
+          echo "comparison_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
           python tools/check_release_scope.py \
             --base "$BASE_SHA" \
             --head HEAD \
@@ -32,7 +52,7 @@ jobs:
       - name: Resolve base and proposed versions
         id: versions
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.scope.outputs.comparison_sha }}
         run: |
           set -euo pipefail
           if git cat-file -e "${BASE_SHA}:VERSION" 2>/dev/null; then

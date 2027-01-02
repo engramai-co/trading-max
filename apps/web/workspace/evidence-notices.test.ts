@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { noticeKinds, noticeLine, predatesNotice, shownEvidence, type EvidenceNotice } from "./evidence-notices";
 
 const zh = (a: string) => a;
@@ -26,7 +26,9 @@ describe("evidence notices", () => {
     expect(noticeKinds(notice, en)).toBe("New statements, Restatement, EPS consensus, Revenue-growth consensus");
   });
 
-  it("reads each piece of evidence with its period and values", () => {
+  it("reads each piece of evidence with its period and values", ({ onTestFinished }) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.UTC(2026, 11, 31, 23, 59, 59));
+    onTestFinished(() => { clock.mockRestore(); });
     const [statements, restated, eps, loss, growth] = notice.items;
     expect(noticeLine(statements, zh, "zh")).toMatch(/^新报表 · 过去十二个月 截至 /);
     expect(noticeLine(restated, en, "en")).toMatch(/^Restatement · TTM to 30 Jun/);
