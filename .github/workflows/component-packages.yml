@@ -9,7 +9,12 @@ permissions:
 jobs:
   verify:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/jan02-phone-session'
-    name: Check revocation with the original foreground interval
+    strategy:
+      fail-fast: false
+      matrix:
+        tab: [Overview, Holdings]
+        denial: [MissingDevice, Revocation]
+    name: ${{ matrix.tab }} ${{ matrix.denial }}
     timeout-minutes: 25
     runs-on: macos-latest
     steps:
@@ -39,16 +44,17 @@ jobs:
           cd "$root/ios"
           printf 'IOS_SIMULATOR=%s\nIOS_ROOT=%s\n' "$iphone" "$root" >> "$GITHUB_ENV"
           xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$iphone" -derivedDataPath "$root/DerivedData" build-for-testing
-      - name: Run both 60-second checks on the booted simulator
+      - name: Run one 60-second check on a clean simulator
+        env:
+          TAB: ${{ matrix.tab }}
+          DENIAL: ${{ matrix.denial }}
         timeout-minutes: 9
         shell: bash
         run: |
           set -euo pipefail
           root="$IOS_ROOT"
           cd "$root/ios"
-          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$root/DerivedData" -resultBundlePath "$root/phone.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -parallel-testing-enabled NO -only-testing:TradingMaxUITests/PhoneRevocationTests test-without-building | tee "$root/result.txt"
-          for view in Overview Holdings; do
-            test "$(grep -Fc "phone tab=$view phase=visible" "$root/result.txt")" = 2
-            test "$(grep -Fc "phone tab=$view phase=hidden" "$root/result.txt")" = 2
-            test "$(grep -Fc "phone tab=$view phase=stillRevoked" "$root/result.txt")" = 2
+          xcodebuild -project TradingMax.xcodeproj -scheme TradingMax -destination "platform=iOS Simulator,id=$IOS_SIMULATOR" -derivedDataPath "$root/DerivedData" -resultBundlePath "$root/phone.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -parallel-testing-enabled NO "-only-testing:TradingMaxUITests/PhoneRevocationTests/test$TAB$DENIAL" test-without-building | tee "$root/result.txt"
+          for phase in visible hidden stillRevoked; do
+            test "$(grep -Fc "phone tab=$TAB phase=$phase" "$root/result.txt")" = 1
           done
