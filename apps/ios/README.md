@@ -16,7 +16,8 @@ use the sample without an account, private network or Hub address.
 2. Check **Sample data** stays visible across all three tabs. Overview shows
    £10,000. In Markets, check Sample 100 (+1.25%) and Sample Volatility
    (-0.50 pts).
-3. In Holdings, search for **JNR**. Willow Power should disappear. Expand
+3. In Holdings, search for **Willow**, clear the search, then enter **JNR**.
+   Willow Power should disappear. Expand
    Juniper Rail and check its £5,000 cost.
 4. Tap **Done**. The welcome screen returns with the sample hidden and
    **Connect** disabled. Reopen the sample and check that Holdings shows
@@ -92,7 +93,12 @@ Manual runs on `main` also test the archived [sample journey](App/UITests/Sample
 on a GitHub-hosted iPhone simulator with no Hub session. The test checks
 the sample marker, portfolio total, signed index changes, ticker search
 and expanded cost. It verifies that closing the sample returns to the
-welcome screen and removes the holding. Tag builds skip this test.
+welcome screen and removes the holding. Reopening must reset the selected
+tab, search and expanded cost. On iOS 17 or later, XCTest also audits
+descriptions, traits and clipped text on all three sample tabs. A separate
+test relaunches the app at four Dynamic Type sizes through the largest
+accessibility setting and checks that the measured text grows on each tab.
+Verify reading order separately on a device. Tag builds skip these tests.
 
 ## Device acceptance
 

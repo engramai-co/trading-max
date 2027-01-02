@@ -19,7 +19,7 @@ for a synthetic incident involving a Settings change.
 flowchart LR
   subgraph Devices["Owner and shared devices"]
     Browser["Browser and PWA"]
-    IOS["iOS App (planned)"]
+    IOS["Internal iPhone app"]
   end
   subgraph Tailnet["Tailnet ingress"]
     ServeMac["Serve on Mac<br/>:443 web, :8443 bridge"]
@@ -52,9 +52,9 @@ flowchart LR
   end
 
   Browser -->|B1| ServeMac
-  IOS -.->|B13| ServeMac
+  IOS -->|B13 connected only| ServeMac
   ServeMac -->|B2| Web
-  Web -->|"B3 shared or per-browser bearer"| API
+  Web -->|"B3 shared or device bearer"| API
   API --- Store
   Worker --- Store
   Worker -->|B5| T212
@@ -199,18 +199,19 @@ Tailscale sharing is the only admission control for the product (owner decision 
 
 ## B13 · iPhone reader contract
 
-The [contract](../../apps/ios/README.md) and [Hub tests](../../hub/api/tests/test_ios_read_contract.py)
-cover enrollment and reads. The native app and private HTTPS ingress remain planned.
-The proposed offline cache (IOS-2) has a 10 MiB limit, a 24-hour lifetime and a
-Face ID gate. There is no APNs data flow in this contract.
+The [internal app](../../apps/ios/README.md) offers a fictional sample without
+enrollment or network access. Connecting uses the existing private HTTPS web
+origin. The [native route](../../apps/web/app/api/ios/[...path]/route.ts) forwards
+enrollment and fixed reads. Reads require the device bearer. The app keeps
+portfolio data in memory and uses neither a persistent portfolio cache nor APNs.
 
 | | Threat | Controls | Residual | Risk | TODO |
 |---|---|---|---|---|---|
-| S, E | An admitted device impersonates the owner | [Per-device sessions](../adr/0140-device-sessions.md) can be revoked | The reader requests summaries, but its session has full product rights. An admitted device can enroll again | H | SEC-6 |
-| T | Summaries mix publications | Pin both requests to one run ID and check the returned view and run ID | Native validation still needs testing | M | IOS-4 |
+| S, E | An admitted device impersonates the owner | [Per-device sessions](../adr/0140-device-sessions.md) can be revoked. The iOS marker distinguishes traffic only | The reader is read-only but its session has full product rights. An admitted device can enroll again | H | SEC-6 |
+| T | Summaries mix publications | The [reader](../../apps/ios/HubReader.swift) pins both summaries to one run and checks the returned view and ID. [Contract tests](../../apps/ios/tests/ReadContract.swift) use synthetic replies | Device comparison against the same snapshot is pending | M | IOS-1 |
 | R | A change is disputed | Local Settings audit identifies the session | A session cannot identify the person holding the phone | M | SEC-6 |
-| I | A lost device exposes portfolio data | Hub checks revocation before conditional reads. The contract requires device-only Keychain storage and clearing local copies on 401 | Offline devices cannot learn of revocation. Native storage remains unverified | M | IOS-2 |
-| D | Storage unavailable | The contract distinguishes 503 from revoked access and allows retry | Fresh summaries are unavailable until recovery | L | IOS-4 |
+| I | A lost device exposes portfolio data | The [device-only Keychain item](../../apps/ios/App/Device.swift) requires a passcode and user presence. The app locks in the background. A 401 or missing session triggers [local removal](../../apps/ios/App/Workspace.swift) | Revocation requires connectivity. Verify the lock, Keychain and time to hide figures on hardware | M | IOS-2 |
+| D | Storage unavailable | A failed foreground session check hides figures and allows retry on temporary errors. The [Hub](../../hub/api/tests/test_ios_read_contract.py) checks revocation before conditional reads | Fresh summaries are unavailable until recovery | L | IOS-4 |
 
 ## High risks
 
